@@ -16,6 +16,8 @@
 | `topics.py` | 토픽 이름 상수 (HMI 연동 이름은 여기 한 곳) | 아니요 |
 | `hmi_state.py` | HMI로 보내는 상태 JSON(`/paving/inspect_result`), 요청·답 해석, 칸 번호 → HMI 위치 인덱스 | 아니요 |
 | `inspect_node.py` | ROS2 노드: 요청 대기(기본) 또는 한 번 실행(`once:=true`) | 예 |
+| `repair_judge.py` | 06-3 보수 대상 판정: 합격·재측정·보수·보류와 근거. 아직 노드에 연결하지 않음 ([설명](../../../docs/parts/inspect/repair-judge.md)) | 아니요 |
+| `repair_replay.py` | 저장된 검사 CSV를 06-3으로 다시 판정해 비교 | 아니요 |
 | `tamp_flat.py` | 다짐판 평탄화 노드 (따로 실행, 토픽 없음). 자세한 내용은 [TAMP_FLAT.md](TAMP_FLAT.md) | 예 |
 
 ## 칸 번호 (`layout.numbering: ui`, HMI와 같음)
