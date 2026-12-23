@@ -70,3 +70,5 @@ ros2 run paving_stock stock_depth_calib --ros-args -p counts:="[6,6,6,6]"
 | 보정 확인 | 실측 적재판이 11.0에서 4 mm 넘게 다르면 "카메라 보정 다시" 경고 |
 
 **카메라 보정(hand-eye)** 패키지 값은 rack-vision.md 1의 재보정 값(TCP 228 mm)입니다. 작업 시작 때(또는 카메라를 건드린 뒤) 맵이 보이는 사진 5장쯤(그리퍼 90° 회전, 위치 이동 포함)으로 `ros2 run paving_stock handeye_refine <사진 폴더>`를 돌리면 X·Y·회전을 다시 맞춰 `~/c1_logs/handeye/T_gripper2camera_live.npy`에 저장하고, 이후 측정은 이 값을 먼저 씁니다. 사진 쌍 어긋남이 2 mm를 넘으면 저장하지 않습니다. 높이 방향은 이 방법으로 정하기 어려워 매 측정의 적재판 실측으로 확인합니다.
+
+> **추후 YOLO로 대체 (2026-12-23 결정)** 블록 불량(외관) 판정은 객체 인식(YOLO)으로 바꿉니다. 적재대에서 한 번 보는 것이 아니라 블록을 포설하는 동안 상시 검출하는 것이 맞기 때문입니다. 그때까지 `measure_rack`의 빨강 비율(`red`)은 기록만 하고 `defect`는 항상 `None`입니다. YOLO 판정 노드가 생기면 `RED_DEFECT` 기준과 이 기록은 지웁니다.
