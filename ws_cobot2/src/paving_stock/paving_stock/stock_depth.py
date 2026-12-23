@@ -222,6 +222,7 @@ RACK_BASE_Z = 11.0             # 적재판 BASE Z (카메라로 잰 값. 1차 -3
 BLOCK_LEN, BLOCK_WID = (70.0, 79.0), (22.0, 28.5)
 TOP_TOL_MM = 6.0               # 윗면 Z 가 적재판 + 15 x 개수에서 이만큼 넘게 벗어나면 집지 않음
 PLATE_TOL_MM = 4.0             # 이번에 잰 적재판이 11.0 에서 이만큼 넘게 다르면 hand-eye 어긋남 경고
+RED_DEFECT = 0.15              # (보류) 윗면 빨간 비율 기준. 12-23 사용자: 불량은 객체 인식(YOLO)으로, 포설 중 상시 검출 → 여기선 판정 안 함
 PICK_DX = -1.7                 # 집는 위치 X 보정 (첫 블록 놓고 잰 오차 1회)
 
 
@@ -257,12 +258,7 @@ def plate_z(P, valid, slot_xy, expect=RACK_BASE_Z):
 
 
 def find_top_block(bgr, depth, K, T, slot_xy, P=None):
-    """칸 하나의 맨 위 블록 (rack-vision.md 3). 못 찾으면 None.
-    12-23 chan (사용자 "빨강으로 검출한 게 좀 그래서"): 컬러를 안 쓰고 깊이만으로 찾음. 수량은 깊이로만 (12-23 결정).
-      - 적재판은 윗면보다 15 mm 이상 낮아 높이 범위(±6 mm)에서 빠지고, 검은 판은 깊이 0 이라 처음부터 빠짐
-      - 블록 가장자리의 중간 깊이 값(윗면과 바닥 사이로 튀는 점)은 주변 3x3 중앙값과 3 mm 넘게 다르면 버림
-    12-23 사용자(적재대 수량 담당): "빨간 거 검출로 측정하는 게 말이 안 됨, 순수 뎁스로" → 컬러는 전혀 안 씀.
-      bgr 는 예전 호출 모양을 맞추려고 받기만 함. red 는 항상 None (불량은 YOLO 로, 포설 중 상시 검출)."""
+    """칸 하나의 맨 위 블록 (rack-vision.md 3). 못 찾으면 None. bgr 이 None 이면 색 거르기·빨강 비율 없이."""
     import cv2
     P = points_in_base(depth, K, T) if P is None else P
     near = (depth > 0) & (abs(P[..., 0] - slot_xy[0]) < 26) & (abs(P[..., 1] - slot_xy[1]) < 52)
@@ -272,9 +268,13 @@ def find_top_block(bgr, depth, K, T, slot_xy, P=None):
         return None
     top = np.percentile(z, 97)
     top = float(np.median(z[abs(z - top) < 5]))                                   # 윗면 높이
-    d32 = np.asarray(depth, np.float32)
-    smooth = abs(d32 - cv2.medianBlur(d32, 3)) < 3.0                              # 가장자리 튀는 점 빼기
-    m = (near & smooth & (abs(P[..., 2] - top) < 6)).astype(np.uint8)
+    m = near & (abs(P[..., 2] - top) < 6)
+    lab = None
+    if bgr is not None:
+        lab = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB)
+        # 검은 바닥이 아닌 곳. 12-23 jhk: 불량 블록의 빨간 띠는 어두워서(L 약 82) 바닥으로 빠지면 블록이 토막 남 → 빨간색은 밝기와 상관없이 포함
+        m &= (lab[..., 0] > 90) | (lab[..., 1] > 145)
+    m = m.astype(np.uint8)
     m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((7, 7)))
     m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((9, 9)))
     contours = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]
@@ -287,11 +287,14 @@ def find_top_block(bgr, depth, K, T, slot_xy, P=None):
     if np.linalg.norm(a) < np.linalg.norm(b):
         a, b = b, a
     x, y = q.mean(0)
+    red = None
+    if lab is not None and (m > 0).any():
+        red = float((lab[..., 1][m > 0] > 145).mean())
     M = cv2.moments(big)
     uv = (M["m10"] / M["m00"], M["m01"] / M["m00"]) if M["m00"] else tuple(box.mean(0))
     return {"x": float(x), "y": float(y), "top_z": top, "uv": [float(uv[0]), float(uv[1])],
             "angle": float(np.degrees(np.arctan2(a[1], a[0])) % 180),             # 긴 변과 BASE X 사이 각
-            "length": float(np.linalg.norm(a)), "width": float(np.linalg.norm(b)), "red": None}
+            "length": float(np.linalg.norm(a)), "width": float(np.linalg.norm(b)), "red": red}
 
 
 def measure_rack(frames, color, K, tcp, T_tc, block_h=15.0, max_stack=6, slots=None, base_z=RACK_BASE_Z):
@@ -322,12 +325,6 @@ def measure_rack(frames, color, K, tcp, T_tc, block_h=15.0, max_stack=6, slots=N
                      why="" if plates[k] is not None else "블록도 적재판도 안 보임")
             out.append(r)
             continue
-        if b["top_z"] - ref < 0.5 * block_h:
-            # 12-23 chan: 순수 깊이에선 빈 칸이면 가장 높은 면 = 적재판 → 판을 블록으로 잡아 "크기 104x52" 재확인이 떴음
-            #   (예전엔 컬러로 검은 판을 뺐음). 윗면이 적재판에서 반 층도 안 높으면 빈 칸
-            r.update(count=0, layers=round((b["top_z"] - ref) / block_h, 3), ok=True, top_z=b["top_z"])
-            out.append(r)
-            continue
         r.update({k2: b[k2] for k2 in ("x", "y", "top_z", "angle", "length", "width", "red")})
         layers = (b["top_z"] - ref) / block_h
         cnt = max(int(round(layers)), 0)
@@ -341,7 +338,7 @@ def measure_rack(frames, color, K, tcp, T_tc, block_h=15.0, max_stack=6, slots=N
             why.append(f"층 {layers:.2f}")
         if not 0 <= cnt <= max_stack:
             why.append(f"{cnt}개 > 최대 {max_stack}")
-        r["defect"] = None              # 12-23: 불량 판정은 YOLO 쪽 (포설 중 상시 검출)
+        r["defect"] = None              # 12-23 보류: 불량 판정은 YOLO 쪽. red 값은 기록만
         r["ok"] = not why
         r["why"] = ", ".join(why)
         if r["ok"]:

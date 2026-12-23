@@ -146,10 +146,3 @@ def test_rack_block_position_and_pick():
         assert abs(r["x"] - (x + 4.0)) < 2.0 and abs(r["y"] - y) < 2.0
         assert abs(r["pick"][0] - (r["x"] + S.PICK_DX)) < 1e-6
         assert 70 <= r["length"] <= 79 and 22 <= r["width"] <= 28.5
-
-
-def test_rack_empty_slots_depth_only():
-    """12-23 chan: 컬러 없이 빈 칸 = 0 개 (적재판을 블록으로 잡지 않음)."""
-    res, _ = S.measure_rack([_render_rack(S.RACK_CAPTURE, [3, 0, 2, 0])] * 8, None, K, S.RACK_CAPTURE, T_TC)
-    assert [(r["count"], r["ok"]) for r in res] == [(3, True), (0, True), (2, True), (0, True)], [r["why"] for r in res]
-    assert res[1]["pick"] is None
