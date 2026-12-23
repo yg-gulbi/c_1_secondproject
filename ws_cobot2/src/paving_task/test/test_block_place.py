@@ -1,0 +1,421 @@
+"""block_place_stock.py 를 로봇·카메라 없이 끝까지 돌려 봄. 벽·자갈·블록이 부딪히는 것만 간단히 흉내 낸다 (ROS 통신 안 함)."""
+import json
+import math
+import sys
+import types
+
+import numpy as np
+import pytest
+
+from paving_task import cells as CL
+from paving_task import plan as PL
+
+GRAVEL, WALL, T = 23.2, 33.0, 15.0
+YAW = math.radians(PL.YAW)
+
+
+class World:
+    """TCP 와 블록. 인도 좌표 u(길이), v(폭)."""
+    def __init__(self, counts=(6, 6, 6, 6), defects=(), droop=0.0, tcp_len=228.0, slip=0, askew=0.0):
+        self.t, self.p, self.out = 0.0, [400.0, 100.0, 300.0, 131.15, 179.97, 131.66], []
+        self.cmd = None                     # (시작, 목표, 속도, 시작 시각)
+        self.stx, self.f, self.w, self.held = None, [0.0] * 3, 95.0, None
+        self.beds = {"upper": CL.bed("upper", (356.5, 657.0), 0.6, GRAVEL), "lower": CL.bed("lower", (357.0, 658.5), -0.5, GRAVEL)}
+        self.blocks, self.counts, self.defects = [], list(counts), set(defects)
+        self.droop, self.tcp_len, self.slip, self.bad, self.top_speed = droop, tcp_len, slip, [], 0.0
+        self.max_force = 0.0
+        self.askew, self.photos = askew, 0       # askew: 첫 사진에서 적재대 위치가 틀린 정도
+
+    # ---- 좌표
+    def uv(self, x, y):
+        a = "upper" if y > 0 else "lower"
+        b = self.beds[a]
+        x0, y0 = CL.to_base(b, 0, 0)
+        dx, dy = x - x0, y - y0
+        return a, dx * math.cos(YAW) + dy * math.sin(YAW), -dx * math.sin(YAW) + dy * math.cos(YAW)
+
+    def end(self, a):
+        return (self.beds[a]["x"][1] - self.beds[a]["x"][0]) / math.cos(YAW)
+
+    def support(self, a, u, v, hu, hv, skip=None):
+        """그 넓이 아래 가장 높은 면."""
+        z = GRAVEL
+        if u - hu < -0.05 or u + hu > self.end(a) + .05 or abs(v) + hv > PL.HALF_WIDTH + .05:
+            z = WALL
+        for b in self.blocks:
+            if b is not skip and b["a"] == a and abs(b["u"] - u) < b["hu"] + hu - .05 and abs(b["v"] - v) < b["hv"] + hv - .05:
+                z = max(z, b["z"] + T)
+        return z
+
+    def tilt(self):
+        return math.radians(180.0 - abs(self.p[4])) if abs(self.p[4]) < 179 else 0.0
+
+    # ---- 움직임
+    def settle(self):
+        for b in self.blocks:               # 받치던 것이 없어지면 내려앉음
+            b["z"] = min(b["z"], self.support(b["a"], b["u"], b["v"], b["hu"], b["hv"], skip=b))
+
+    def step(self):
+        """명령 위치로 가되 부딪히면 막힘. 순응 제어면 밀린 거리 x 강성이 힘."""
+        if self.cmd is None:
+            return
+        a0, b0, vel, t0 = self.cmd
+        d = float(np.linalg.norm(np.subtract(b0[:3], a0[:3])))
+        k = 1.0 if d < 1e-6 else min(1.0, (self.t - t0) * vel / d)
+        want = [a0[i] + (b0[i] - a0[i]) * k for i in range(3)]
+        old = self.p[:3]
+        self.p[3:] = b0[3:]
+        self.p[:3] = self.block_motion(old, want)
+        if self.stx:
+            self.f = [(self.p[i] - want[i]) * self.stx[i] / 1000.0 for i in range(3)]
+        else:
+            self.f = [0.0] * 3
+            gap = max(abs(self.p[i] - want[i]) for i in range(3))
+            if gap > 1.5:
+                self.bad.append(f"순응 없이 {gap:.1f} mm 눌림 {np.round(want, 1)}")
+        self.max_force = max(self.max_force, max(map(abs, self.f)))
+        if k >= 1.0:
+            self.cmd = None
+
+    def block_motion(self, old, want):
+        x, y, z = want
+        if x < 330 and self.askew and self.photos == 2 and z < 100:      # 어긋난 자리: 손가락이 블록 윗면에 얹힘
+            return [x, y, max(z, 100.0)]
+        if z > 110 or x < 330:
+            return want
+        a, u, v = self.uv(x, y)
+        _, uo, vo = self.uv(*old[:2])
+        if self.held:
+            h, t = self.held, self.tilt()
+            if t:                                       # 기울임: 뒤쪽 모서리가 받침
+                ru = h["hu"] * math.cos(t) + h["b"] * math.sin(t)
+                rz = -h["hu"] * math.sin(t) + h["b"] * math.cos(t)
+                z = max(z, self.support(a, u + ru - 1, v, 1, h["hv"]) - rz)
+                return [x, y, z]
+            low = z + h["b"] < WALL - .5
+            if low and abs(z - old[2]) < .05:           # 낮은 곳에서 옆으로: 벽·블록에 막힘
+                if v > vo:
+                    lim = PL.HALF_WIDTH - h["hv"]
+                    for b in self.blocks:
+                        if b["a"] == a and b["v"] > vo and abs(b["u"] - u) < b["hu"] + h["hu"] - .05:
+                            lim = min(lim, b["v"] - b["hv"] - h["hv"])
+                    if v > lim:
+                        stop = lim if vo < lim + .2 else vo
+                        y, v = y - (v - stop) / math.cos(YAW), stop
+            z = max(z, self.support(a, u, v, h["hu"], h["hv"]) - h["b"])
+            return [x, y, z]
+        if self.w > 10:                                  # 벌린 손: 블록 사이로만 다님
+            return want
+        tip = z - 2.77
+        if abs(z - old[2]) < .05 and abs(u - uo) + abs(v - vo) > 1e-6:       # 다문 손끝으로 옆으로 밀기
+            near = sorted(self.blocks, key=lambda b: -(b["u"] + b["hu"]) if u < uo else b["v"])     # 손끝에 가까운 블록부터
+            for b in near:
+                if b["a"] != a or tip > b["z"] + T:
+                    continue
+                if u < uo and abs(b["v"] - v) < b["hv"] and uo - 12.5 >= b["u"] + b["hu"] - .6 and u - 12.5 < b["u"] + b["hu"]:
+                    goal = u - 12.5 - b["hu"]
+                    lim = b["hu"]
+                    for c in self.blocks:
+                        if c is not b and c["a"] == a and c["u"] < b["u"] and abs(c["v"] - b["v"]) < c["hv"] + b["hv"] - .05:
+                            lim = max(lim, c["u"] + c["hu"] + b["hu"])
+                    b["u"] = min(b["u"], max(goal, lim))
+                    self.settle()
+                    x += (b["u"] + b["hu"] + 12.5 - u) / math.cos(YAW)
+                    return [x, y, z]
+                if v > vo and abs(b["u"] - u) < b["hu"] and vo + 10.2 <= b["v"] - b["hv"] + .6 and v + 10.2 > b["v"] - b["hv"]:
+                    lim = PL.HALF_WIDTH - b["hv"]
+                    for c in self.blocks:
+                        if c is not b and c["a"] == a and c["v"] > b["v"] and abs(c["u"] - b["u"]) < c["hu"] + b["hu"] - .05:
+                            lim = min(lim, c["v"] - c["hv"] - b["hv"])
+                    b["v"] = max(b["v"], min(v + 10.2 + b["hv"], lim))
+                    y += (b["v"] - b["hv"] - 10.2 - v) / math.cos(YAW)
+                    return [x, y, z]
+        return [x, y, max(z, self.support(a, u, v, 1, 1) + 2.77)]
+
+    def sleep(self, s):
+        while s > 1e-9:
+            d = min(s, .02)
+            self.t += d
+            s -= d
+            self.step()
+
+    def go(self, pos, vel):
+        self.cmd = (list(self.p), [float(v) for v in pos], vel, self.t)
+
+    def run(self):
+        while self.cmd:
+            self.sleep(.02)
+
+    # ---- 그리퍼·카메라 (eyes 대신)
+    def ready(self):
+        pass
+
+    def width(self):
+        return self.w
+
+    def slot_xy(self, i):
+        return [(280.0, 152.4), (280.0, 40.0), (229.0, 152.4), (229.0, 40.0)][i]
+
+    def grip(self, w):
+        self.sleep(.5)
+        if w != "close":
+            if self.held:
+                h, (a, u, v), t = self.held, self.uv(*self.p[:2]), self.tilt()
+                if t:
+                    u = u + h["hu"] * math.cos(t) + h["b"] * math.sin(t) - h["hu"]
+                b = {"a": a, "u": u, "v": v, "hu": h["hu"], "hv": h["hv"], "z": 99.0, "d": h["d"]}
+                self.blocks.append(b)
+                self.settle()
+                self.held = None
+            self.w = float(w)
+            return self.w
+        for i in range(4):
+            x, y = self.slot_xy(i)
+            if math.hypot(self.p[0] - x, self.p[1] - y) < 3 and self.counts[i]:
+                axis = (self.p[3] - self.p[5]) % 180            # 벌어지는 방향. 적재대 블록의 긴 변은 90°
+                d = "H" if abs(axis - 90) < 5 else "V" if min(axis, 180 - axis) < 5 else None
+                top = 11.0 + T * self.counts[i]
+                depth = top - self.p[2]
+                assert d and self.w == {"H": 95, "V": 45}[d], (axis, self.w)
+                assert {"H": 15 < depth < 27, "V": 2 < depth < 5}[d], depth
+                if self.slip:
+                    self.slip -= 1
+                    self.w = 3.0
+                    return self.w
+                assert i not in self.defects, "불량을 집음"
+                self.counts[i] -= 1
+                self.held = {"d": d, "hu": CL.HALF[d], "hv": 12.0 if d == "H" else 37.5, "b": top - T - self.p[2]}
+                self.w = 74.5 if d == "H" else 23.7
+                return self.w
+        self.w = 1.4
+        return self.w
+
+    def rack(self, tcp):
+        from paving_task.eyes import judge
+        assert np.allclose(tcp[:3], (320, 15, 275), atol=.5) and self.held is None
+        self.photos += 1
+        out = []
+        for i, n in enumerate(self.counts):
+            top = 11.0 + T * n
+            out.append(judge({"slot": i + 1, "count": n, "ok": True, "why": "", "red": .5 if i in self.defects else 0.0,
+                              "pick": [*self.slot_xy(i), top, 90.0] if n else None}))
+        return out
+
+    def bed(self, area, code, tcp):
+        assert np.allclose(tcp[:2], PL.BEDS[area]["view"], atol=.5)
+        return self.beds[area], sum(b["a"] == area for b in self.blocks)
+
+
+class Param:
+    def __init__(self, v):
+        self.value = v
+
+
+def run(monkeypatch, world, link=None, **params):
+    """main() 을 가짜 두산 함수로 실행. link: HMI 대신 쓸 것 (없으면 HMI 없이)."""
+    W = world
+    log = types.SimpleNamespace(**{k: (lambda m, k=k: W.out.append(f"{W.t:7.1f} {k} {m}")) for k in ("info", "warn", "error", "debug")})
+    cli = types.SimpleNamespace(srv_name="x", wait_for_service=lambda timeout_sec=0: True,
+                                call_async=lambda r: types.SimpleNamespace(done=lambda: True, cancel=lambda: None,
+                                                                           result=lambda: types.SimpleNamespace(robot_mode=1, success=True)))
+    node = types.SimpleNamespace(get_logger=lambda: log, clients=[], destroy_node=lambda: None,
+                                 declare_parameter=lambda n, v: Param(params.get(n, v)))
+
+    def stop_client(t, name):
+        def call(r):
+            if "move_stop" in name:
+                W.cmd = None
+            return cli.call_async(r)
+        return types.SimpleNamespace(srv_name=name, wait_for_service=cli.wait_for_service, call_async=call)
+    node.create_client = stop_client
+    D = types.ModuleType("DSR_ROBOT2")
+    D.posx = lambda *a: list(a)
+    D.wait = W.sleep
+    D.movel = lambda p, vel, acc, ref, mod: (W.go(p, vel), W.run())
+    D.amovel = lambda p, vel, acc, ref, mod: W.go(p, vel)
+    D.movej = lambda *a, **k: None
+    D.check_motion = lambda: 2 if W.cmd else 0
+    D.change_operation_speed = D.set_robot_mode = D.set_tool = D.set_ref_coord = lambda *a: None
+    D.get_current_posx = lambda ref=0: (list(W.p), 2)
+
+    def flange(ref=0):
+        from paving_stock.stock_depth import posx_to_T
+        M = posx_to_T(W.p)
+        return [*(M[:3, 3] - M[:3, 2] * W.tcp_len), *W.p[3:]]
+    D.get_current_tool_flange_posx = flange
+
+    def force(ref=0):
+        W.sleep(.005)
+        s = -1 if ref == 1 else 1
+        return [s * v for v in W.f] + [0.0] * 3
+    D.get_tool_force = force
+    D.set_tcp, D.get_tcp = (lambda n: None), (lambda: "GripperDA_v1")
+
+    def comply(stx):
+        W.stx = list(stx)
+        W.p[2] -= W.droop
+    D.task_compliance_ctrl = comply
+
+    def release():
+        W.stx, W.f = None, [0.0] * 3
+        W.p[2] += W.droop
+    D.release_compliance_ctrl = release
+    for k, v in dict(ROBOT_MODE_MANUAL=0, ROBOT_MODE_AUTONOMOUS=1, DR_BASE=0, DR_TOOL=1, DR_MV_MOD_ABS=0, DR_QSTOP=1, DR_SSTOP=2).items():
+        setattr(D, k, v)
+    C = types.ModuleType("DR_common2")
+    C.posx = D.posx
+    srv = types.SimpleNamespace(Request=lambda: types.SimpleNamespace())
+    msgs = types.ModuleType("dsr_msgs2.srv")
+    msgs.MoveStop = msgs.GetRobotMode = srv
+    init = types.ModuleType("DR_init")
+    for n, m in {"DSR_ROBOT2": D, "DR_common2": C, "dsr_msgs2": types.ModuleType("dsr_msgs2"), "dsr_msgs2.srv": msgs, "DR_init": init}.items():
+        monkeypatch.setitem(sys.modules, n, m)
+    monkeypatch.delitem(sys.modules, "paving_task.block_place_stock", raising=False)
+    import importlib
+    B = importlib.import_module("paving_task.block_place_stock")
+    monkeypatch.setattr(B, "rclpy", types.SimpleNamespace(init=lambda args=None: None, create_node=lambda *a, **k: node, shutdown=lambda: None,
+                                                          spin_until_future_complete=lambda *a, **k: None))
+    monkeypatch.setattr(B, "time", types.SimpleNamespace(monotonic=lambda: W.t, sleep=W.sleep, strftime=lambda *a: "",))
+    monkeypatch.setattr(B, "Eyes", lambda log: W)
+    if link:
+        monkeypatch.setattr(B, "HmiLink", lambda *a, **k: link)
+    B.main()
+    return B
+
+
+def no_hmi(monkeypatch, w, **p):
+    return run(monkeypatch, w, hmi=False, wait_hmi=False, **p)
+
+
+def check(w, area, code):
+    """모두 자갈 위에 평평하게, 겹치지 않고, 앞으로 붙어 있는지."""
+    bs = sorted((b for b in w.blocks if b["a"] == area), key=lambda b: (b["u"], -b["v"]))
+    assert "".join(b["d"] for b in bs) == code
+    assert all(b["z"] == GRAVEL for b in bs), [round(b["z"], 1) for b in bs]
+    assert not w.bad, w.bad[:3]
+    for b in bs:
+        ahead = [c["u"] + c["hu"] for c in bs if c["u"] < b["u"] - 1 and abs(c["v"] - b["v"]) < c["hv"] + b["hv"] - .05]
+        assert abs(b["u"] - b["hu"] - max(ahead, default=0.0)) < 1.0, b
+
+
+@pytest.mark.parametrize("pid", ["1", "2", "3"])
+@pytest.mark.parametrize("area", ["upper", "lower"])
+@pytest.mark.parametrize("old", [True, False])
+def test_pattern(monkeypatch, pid, area, old):
+    w = World()
+    try:
+        no_hmi(monkeypatch, w, pattern=pid, area=area, old_way=old)
+        check(w, area, PL.CODES[pid])
+    except AssertionError:
+        print("\n".join(w.out[-60:]))
+        raise
+    assert w.max_force < 25 and sum(w.counts) == 12
+
+
+def test_both_beds(monkeypatch):
+    w = World()
+    no_hmi(monkeypatch, w, pattern="1", area="both")
+    check(w, "upper", PL.CODES["1"])
+    check(w, "lower", PL.CODES["1"])
+
+
+def test_defect_is_never_picked(monkeypatch):
+    w = World(defects=[0])
+    no_hmi(monkeypatch, w, pattern="2", area="lower")
+    check(w, "lower", "V" * 12)
+    assert w.counts[0] == 6
+
+
+@pytest.mark.parametrize("kw,text", [({"tcp_len": 280.0}, "TCP 길이"), ({"droop": 15.0}, "순응 제어")])
+def test_wrong_setup_stops_before_picking(monkeypatch, kw, text):
+    w = World(**kw)
+    no_hmi(monkeypatch, w, pattern="2")
+    assert sum(w.counts) == 24 and not w.blocks and any(text in m for m in w.out)
+
+
+def test_blocked_pick_takes_a_new_photo(monkeypatch):
+    w = World(askew=5.0)
+    no_hmi(monkeypatch, w, pattern="2", area="lower")
+    check(w, "lower", "V" * 12)
+    assert w.photos == 14 and any("걸림" in m for m in w.out)
+
+
+def test_no_sideways_push_by_default(monkeypatch):
+    w = World()
+    no_hmi(monkeypatch, w, pattern="1", area="upper")
+    assert not any("+Y" in m or "기울여" in m or "올라와서" in m for m in w.out)
+
+
+def test_missed_grip_stops_without_hmi(monkeypatch):
+    w = World(slip=1)
+    no_hmi(monkeypatch, w, pattern="2")
+    assert not w.blocks and any("잡기 실패" in m for m in w.out)
+
+
+# ---- HMI 연결
+def make_link():
+    import threading
+    from paving_task import hmi_link as H
+    got = types.SimpleNamespace(pub=[])
+    k = H.HmiLink.__new__(H.HmiLink)
+    k.log = types.SimpleNamespace(info=lambda m: None, warn=lambda m: None, error=lambda m: None)
+    k.lock, k.started = threading.Lock(), threading.Event()
+    k.can_reset = k.on_reset = k.stop_reason = k.ask_answer = k.area_codes = k.hb = k.speed_req = k.on_speed = None
+    k.reset_req = k.waiting = k.area_locked = False
+    k.controls, k.steps, k.alarm_id, k.cells_per_area = [], [True] * 4, 0, 12
+    k.flat_cmd_pub = k.tamp_cmd_pub = None
+    k._pub = lambda pub, d: got.pub.append(d)
+    k.pub = types.SimpleNamespace(publish=lambda m: got.pub.append(json.loads(m.data)))
+    k.plan = {"area": "upper", "rows": 4, "cols": 3, "passes": 4, "flat_force": 20.0, "tol": 1.5, "flat_mode": "fast"}
+    k.st = {"state": H.IDLE, "plan": None, "stock": {"counts": [None] * 4}, "flat": {}, "place": {}, "inspect": {}, "alarm": None,
+            "action": "", "stage": -1, "stage_st": [0] * 4}
+    k._set_area("upper")
+    k.send = lambda **c: k.on_cmd(types.SimpleNamespace(data=json.dumps(c)))
+    return k
+
+
+PLAN = {"cmd": "plan", "area": "both", "rows": 4, "cols": 3, "pattern": "1", "passes": 4, "flat_force": 20.0, "tol": 1.5,
+        "patterns": {"upper": {"id": "1", "code": PL.CODES["1"]}, "lower": {"id": "3", "code": PL.CODES["3"]}}, "steps": [True, False, True, False]}
+
+
+def test_hmi_plan_and_start():
+    k = make_link()
+    k.send(cmd="start")
+    assert not k.started.is_set() and "계획" in k.st["action"]
+    k.send(**PLAN)
+    assert k.st["plan_result"]["accepted"] and k.codes() == {"upper": PL.CODES["1"], "lower": PL.CODES["3"]}
+    assert k.st["state"] == "READY" and len(k.order) == 24 and not k.step_on(1)
+    k.send(cmd="run_stage", stage=0)
+    assert k.controls == ["stock_measure"]
+    k.send(cmd="run_stage", stage=2)
+    assert k.started.is_set() and k.st["state"] == "RUNNING"
+
+
+def test_hmi_rejects_bad_pattern():
+    k = make_link()
+    for code in ("HHV" * 4, "V" * 11, "HHH" * 5):
+        k.send(**dict(PLAN, area="upper", patterns={"upper": {"id": "custom", "code": code}}))
+        assert not k.st["plan_result"]["accepted"] and k.st["state"] == "IDLE"
+
+
+def test_hmi_plan_locked_while_holding():
+    k = make_link()
+    k.send(**PLAN)
+    k.area_locked, k.can_reset, k.st["state"] = True, lambda: "블록을 들고 있음", "STOPPED"
+    k.send(**dict(PLAN, area="upper"))
+    assert not k.st["plan_result"]["accepted"] and len(k.order) == 24
+
+
+def test_hmi_silence_pauses():
+    import time
+    k = make_link()
+    k.send(cmd="heartbeat")
+    k.st["state"], k.hb = "RUNNING", time.monotonic() - 5
+    k.publish()
+    assert k.st["state"] == "PAUSED"
+
+
+def test_start_position_from_photo():
+    """cells: 벽이 옮겨지면 자리도 같은 만큼 옮겨짐."""
+    a, b = CL.cells("V" * 12, CL.bed("upper")), CL.cells("V" * 12, CL.bed("upper", (358.0, 658.5), 1.0))
+    assert a[0]["x"] + 3 == pytest.approx(b[0]["x"], abs=.05) and b[0]["y"] - a[0]["y"] == pytest.approx(1.0, abs=.1)

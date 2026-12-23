@@ -1,0 +1,169 @@
+"""block_place_stock.py 의 눈과 손: 카메라로 적재대·인도를 재고, 그리퍼를 움직인다.
+
+두산 함수(DSR_ROBOT2)와 섞이지 않게 별도 노드·별도 스레드에서 돈다. 로봇은 움직이지 않는다 (찍을 때의 TCP 는 부르는 쪽이 줌).
+"""
+import threading
+import time
+
+import numpy as np
+
+from paving_task import cells as CL
+from paving_task import plan as PL
+
+RED = 0.15                      # 윗면의 빨간 비율이 이보다 크면 불량
+
+
+class EyeError(Exception):
+    """작업자가 봐야 하는 문제."""
+
+
+def judge(r):
+    """칸 하나의 측정값에 불량 여부와 집어도 되는지를 더함. 색을 못 봤으면 집지 않음."""
+    red = r.get("red")
+    defect = None if red is None else red > RED
+    return dict(r, defect=defect, usable=bool(r["ok"] and r["count"] and r.get("pick") and defect is False))
+
+
+class Eyes:
+    def __init__(self, logger):
+        import rclpy
+        from ament_index_python.packages import get_package_share_directory
+        from cv_bridge import CvBridge
+        from onrobot_rg_msgs.srv import SetCommand
+        from rclpy.executors import SingleThreadedExecutor
+        from sensor_msgs.msg import CameraInfo, Image, JointState
+        self.log, self.bridge, self.SetCommand = logger, CvBridge(), SetCommand
+        self.g2c = np.load(get_package_share_directory("paving_vision") + "/config/T_gripper2camera.npy")
+        self.K, self.color, self.j, self.depths = None, None, None, None
+        self.node = rclpy.create_node("paving_place_eyes")
+        self.cli = self.node.create_client(SetCommand, "/onrobot/sendCommand")
+        self.node.create_subscription(CameraInfo, "/camera/color/camera_info",
+                                      lambda m: setattr(self, "K", np.array(m.k).reshape(3, 3)), 5)
+        self.node.create_subscription(Image, "/camera/color/image_raw", self._color, 2)
+        self.node.create_subscription(Image, "/camera/aligned_depth_to_color/image_raw", self._depth, 5)
+        self.node.create_subscription(JointState, "/onrobot_joint_states", self._joint, 5)
+        self.j_time = 0.0
+        self.exe = SingleThreadedExecutor()
+        self.exe.add_node(self.node)
+        threading.Thread(target=self._spin, daemon=True).start()
+
+    def _spin(self):
+        try:
+            self.exe.spin()
+        except Exception as e:                  # noqa: BLE001  끝낼 때 나는 예외
+            self.log.debug(f"[카메라] spin 끝: {e}")
+
+    def _color(self, m):
+        self.color = m
+
+    def _joint(self, m):
+        self.j, self.j_time = m.position[0], time.monotonic()
+
+    def _depth(self, m):
+        d = self.depths
+        if d is not None and len(d) < 8:
+            d.append(self.bridge.imgmsg_to_cv2(m, "passthrough").astype(np.float32))
+
+    def ready(self):
+        """카메라·그리퍼 신호가 들어오는지. 힘은 20 N 으로 맞춤."""
+        t = time.monotonic()
+        while self.K is None or self.color is None or self.j is None:
+            if time.monotonic() - t > 5:
+                miss = "카메라 (bringup 을 camera:=true 로 켰는지 확인)" if self.K is None or self.color is None else "그리퍼"
+                raise EyeError(f"신호가 없음: {miss}")
+            time.sleep(0.05)
+        for c in ["d"] * 17 + ["i"] * 8:
+            self._command(c)
+            time.sleep(0.05)
+
+    # ---- 그리퍼
+    def _command(self, c):
+        if not self.cli.wait_for_service(timeout_sec=2.0):
+            raise EyeError("그리퍼 서비스가 없음 (bringup 확인)")
+        done, f = threading.Event(), self.cli.call_async(self.SetCommand.Request(command=c))
+        f.add_done_callback(lambda _: done.set())
+        if not done.wait(3.0) or f.result() is None or not f.result().success:
+            raise EyeError("그리퍼 명령 실패")
+
+    def width(self):
+        """손끝 사이 폭 [mm]."""
+        if time.monotonic() - self.j_time > 2.0:
+            raise EyeError("그리퍼 상태가 들어오지 않음")
+        return float(2 * (np.cos(self.j + 0.76794) * 55 - 14.4 + 108.505 * np.cos(1.41371)) - 7.3)
+
+    def grip(self, w):
+        """w: "close" 또는 벌릴 폭 [mm]. 멈출 때까지 기다린 뒤 폭을 돌려줌."""
+        self._command("c" if w == "close" else str(int(w * 10)))
+        t, h = time.monotonic(), [self.width()]
+        while time.monotonic() - t < 8:
+            time.sleep(0.1)
+            h.append(self.width())
+            there = abs(h[-1] - h[0]) > 3 if w == "close" else abs(h[-1] - w) < 9
+            if len(h) > 5 and max(h[-5:]) - min(h[-5:]) < 0.3 and (there or time.monotonic() - t > 1.5):
+                break
+        return h[-1]
+
+    # ---- 카메라 (로봇이 멈춘 뒤 부를 것)
+    def _grab(self):
+        time.sleep(0.5)
+        self.color, self.depths, t = None, [], time.monotonic()
+        while len(self.depths) < 8 or self.color is None:
+            if time.monotonic() - t > 5:
+                raise EyeError("카메라 영상이 들어오지 않음")
+            time.sleep(0.02)
+        frames, self.depths = self.depths, None
+        return frames, self.bridge.imgmsg_to_cv2(self.color, "bgr8")
+
+    def rack(self, tcp):
+        """적재대 4칸: 갯수, 윗면 높이, 집을 자리와 각도, 불량."""
+        from paving_stock.stock_depth import measure_rack
+        frames, bgr = self._grab()
+        K = self.K
+        slots, info = measure_rack(frames, bgr, (K[0, 0], K[1, 1], K[0, 2], K[1, 2]), tcp, self.g2c)
+        if info.get("handeye_warn"):
+            self.log.warn(info["handeye_warn"])
+        return [judge(r) for r in slots]
+
+    def bed(self, area, code, tcp):
+        """인도 하나: (잰 위치, 앞에서부터 이미 놓인 블록 수). 믿을 수 없으면 EyeError."""
+        from paving_stock.stock_depth import median_depth, points_in_base, posx_to_T
+        frames, bgr = self._grab()
+        depth, K, T = median_depth(frames), self.K, posx_to_T(tcp) @ self.g2c
+        P = points_in_base(depth, (K[0, 0], K[1, 1], K[0, 2], K[1, 2]), T)
+        return read_bed(area, code, bgr, P, depth > 0, K, T)
+
+
+def read_bed(area, code, bgr, P, valid, K, T):
+    name = PL.NAMES[area]
+    gravel = CL.gravel_z(P, valid, area)
+    if gravel is not None and not 18 <= gravel <= 29:
+        raise EyeError(f"{name}의 자갈 높이가 {gravel:.0f} mm 로 나옴 (정상 18~29)")
+    g = gravel or CL.GRAVEL
+    done = 0
+    guess = CL.cells(code, CL.bed(area))
+    occ = [PL.occupied(P, valid, {"x": c["fx"], "y": c["fy"], "angle": c["angle"]}, g) for c in guess]
+    if None in occ:
+        raise EyeError(f"{name}의 {occ.index(None) + 1}번 자리가 카메라에 안 보임")
+    done = PL.filled(occ)
+    if done is None:
+        k = max(i for i, o in enumerate(occ) if o)
+        raise EyeError(f"{name}의 {k + 1}번 자리에 블록이나 물건이 있는데 그 앞이 비어 있음. 치운 뒤 다시 시작하세요")
+    if area == "lower":
+        ends, hi, lo = PL.measure_lower(bgr, K, T, g) or (None, None, None)
+        shift = None
+        if hi:
+            mx, my = PL.BEDS[area]["mid"]
+            line = lambda x: my + (x - mx) * np.tan(np.radians(PL.YAW))
+            shift = float(np.median([y - line(x) for x, y in hi]) + np.median([y - line(x) for x, y in lo])) / 2
+    else:
+        ends, shift = PL.measure_bed_x(bgr, K, T, g), CL.side_shift(P, valid, area)
+    if ends is None or shift is None:
+        if not done:
+            raise EyeError(f"{name}의 벽을 카메라로 찾지 못함")
+        ends, shift = PL.BEDS[area]["x"], 0.0          # 놓인 블록에 가려서 못 재면 전에 잰 자리
+    off = max(abs(a - b) for a, b in zip(ends, PL.BEDS[area]["x"]))
+    if off > 6 or abs(shift) > 4:
+        if not done:
+            raise EyeError(f"{name}가 옮겨진 것 같음 (길이 방향 {off:.1f}, 폭 방향 {shift:+.1f} mm). 위치를 다시 재야 함")
+        ends, shift = PL.BEDS[area]["x"], 0.0
+    return CL.bed(area, ends, shift, g), done

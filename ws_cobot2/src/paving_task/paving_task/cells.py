@@ -1,0 +1,104 @@
+"""블록 놓을 자리 (block_place_stock.py 의 ROW1·ROW4·AREA_DY 고정 좌표를 대신함). ROS 의존 없음.
+
+1차에서 티칭한 값은 '벽에서 얼마나 떨어진 곳에 놓고 민다'는 거리로만 쓰고, 벽 자체는 카메라로 잰 값을 쓴다.
+u: 로봇 쪽 벽에서 먼 쪽으로, v: 인도 가운데 선에서 +Y 쪽으로 [mm]. BASE 로 바꿀 때 인도가 틀어진 각(YAW)만큼 돌림.
+"""
+import math
+
+import numpy as np
+
+from paving_task.plan import BEDS, HALF_WIDTH, YAW, L, W
+
+PITCH = {"H": 76.0, "V": 24.7}      # 밀어 붙인 블록이 차지하는 길이 (1차 로그: 24.7)
+HALF = {"H": L / 2, "V": W / 2}
+GAP_X = 22.9                        # 앞 블록·벽에서 이만큼 떨어뜨려 놓고 민다 (1차 1줄: 415.0 - 37.5 - 354.6)
+NEAR_GAP_X = 11.0                   # 벽·앞 블록 위치를 카메라로 아니까 이만큼만 떨어뜨려 놓음 (벌릴 때 손가락이 약 8 mm 나감)
+LAST_GAP_X = 11.0                   # 마지막 줄: 먼 쪽 벽에 걸쳐 놓고 민다 (1차 4줄: 약 10)
+FAR_CLEAR = 2.0                     # 마지막이 아니면 먼 쪽 벽에 걸치지 않게 남기는 거리
+WALL_TO_1, WALL_TO_2 = 18.82, 43.5  # 가로 1·2번: +Y 벽에서 놓는 자리까지 (1차 193.96 - 175.14, - 150.46)
+USUAL_1, PITCH_Y = 12.32, 24.7      # 다 밀린 뒤 1번 가운데까지의 거리, 칸 간격
+GRAVEL = 23.2                       # 자갈 윗면 Z (카메라, 2026-12-23)
+PLACE_FROM_GRAVEL = -15.7           # PLACE_Z = 자갈 + 이 값. 보통 PLACE_Z 보다 약 6 mm 위에서 닿음 (1차 로그 +3~+8.4)
+
+
+def bed(area, x=None, shift=0.0, gravel=GRAVEL):
+    """인도 하나의 위치. x: 양 끝 벽 안쪽 X (가운데 선에서), shift: 가운데 선이 기준에서 +Y 로 옮겨진 거리."""
+    return {"area": area, "x": tuple(x or BEDS[area]["x"]), "mid": (BEDS[area]["mid"][0], BEDS[area]["mid"][1] + shift),
+            "gravel": gravel, "place_z": gravel + PLACE_FROM_GRAVEL}
+
+
+def to_base(b, u, v):
+    t = math.radians(YAW)
+    x = b["x"][0] + u * math.cos(t)
+    y = b["mid"][1] + (x - b["mid"][0]) * math.tan(t)
+    return x - v * math.sin(t), y + v * math.cos(t)
+
+
+def cells(code, b, old_way=False):
+    """놓는 순서대로 칸 목록. x, y: 내려놓는 자리 / fx, fy: 다 밀렸을 때 블록 가운데 / front_x: 앞 블록·벽의 면.
+    old_way: 1차 방식 (멀리 놓고 +Y 로도 밀어 붙임). 아니면 가로 3장을 잰 폭 안에 같은 틈으로 나눠 놓고 옆으로는 안 밂."""
+    out, u, i, unit = [], 0.0, 0, 0
+    end = (b["x"][1] - b["x"][0]) / math.cos(math.radians(YAW))
+    while i < len(code):
+        d = code[i]
+        n = 1 if d == "V" else 3
+        last = i + n >= len(code)
+        u_final = u + HALF[d] + 0.3
+        if last:
+            u_put = u + LAST_GAP_X + HALF[d]
+        else:
+            u_put = min(u + (GAP_X if old_way else NEAR_GAP_X), end - FAR_CLEAR - 2 * HALF[d]) + HALF[d]
+        for c in range(n):
+            if d == "V":
+                vp = vf = 0.0
+            elif not old_way:
+                vp = vf = (1 - c) * (W + (2 * HALF_WIDTH - 3 * W) / 4)      # 틈 4개를 같게 (약 1.4 mm)
+            else:
+                vf = HALF_WIDTH - USUAL_1 - PITCH_Y * c
+                # 3번: 1·2번이 벽에 붙은 뒤 남은 자리의 가운데
+                vp = (HALF_WIDTH - WALL_TO_1, HALF_WIDTH - WALL_TO_2, (HALF_WIDTH - 2 * PITCH_Y - HALF_WIDTH) / 2)[c]
+            x, y = to_base(b, u_put, vp)
+            fx, fy = to_base(b, u_final, vf)
+            out.append({"area": b["area"], "dir": d, "unit": unit, "cell": c + 1, "last": last, "x": x, "y": y, "fx": fx, "fy": fy,
+                        "front_x": to_base(b, u, vf)[0], "end_x": to_base(b, end, vf)[0], "place_z": b["place_z"],
+                        "angle": YAW + (90.0 if d == "V" else 0.0)})
+        u, i, unit = u + PITCH[d], i + n, unit + 1
+    if u - PITCH[code[-1]] + 2 * HALF[code[-1]] > end:
+        raise ValueError(f"인도 길이가 모자랍니다 (블록 {u:.0f} mm, 인도 {end:.0f} mm)")
+    return out
+
+
+def side_shift(P, valid, area):
+    """옆 벽 두 개를 높이로 찾아 가운데 선이 기준에서 옮겨진 거리 [mm]. 못 찾으면 None.
+    깊이는 모서리에서 둥글게 나와 벽 위치 자체는 1~2 mm 어긋나지만, 양쪽이 같은 만큼이라 가운데는 맞는다."""
+    x0, x1 = BEDS[area]["x"]
+    mx, my = BEDS[area]["mid"]
+    off = P[..., 1] - my - (P[..., 0] - mx) * math.tan(math.radians(YAW))
+    near = valid & (abs(off) < 52)
+    got = []
+    for xc in np.arange(x0 + 25, x1 - 24, 25):
+        m = near & (abs(P[..., 0] - xc) < 10)
+        o, z = off[m], P[..., 2][m]
+        floor = z[abs(o) < 25]
+        if len(floor) < 200:
+            continue
+        floor, e = np.median(floor), []
+        for s in (1, -1):
+            prof = [np.median(z[k]) if (k := abs(o * s - q) < 1.5).sum() > 5 else np.nan for q in range(28, 50)]
+            top = np.nanmax(prof) if not np.isnan(prof).all() else np.nan
+            if not 5 < top - floor < 16:
+                break
+            e.append(s * (28 + int(np.argmax(np.array(prof) > (top + floor) / 2))))
+        if len(e) == 2:
+            got.append(sum(e) / 2)
+    return float(np.median(got)) if len(got) >= 4 else None
+
+
+def gravel_z(P, valid, area):
+    """인도 안쪽 자갈 높이. 블록이 많이 덮여 있으면 None."""
+    x0, x1 = BEDS[area]["x"]
+    mx, my = BEDS[area]["mid"]
+    off = P[..., 1] - my - (P[..., 0] - mx) * math.tan(math.radians(YAW))
+    z = P[..., 2][valid & (abs(off) < 25) & (P[..., 0] > x0 + 15) & (P[..., 0] < x1 - 15)]
+    z = z[(z > 12) & (z < 31)]
+    return float(np.median(z)) if len(z) > 3000 else None
