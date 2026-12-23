@@ -17,9 +17,29 @@
 | `paving_inspect/TAMP_FLAT.md` | 60 N | 80 N | 설정값과 문서 일치 |
 | 실행 안내의 경로 | `ws_cobot1` | `ws_cobot2` | 2차 폴더 구조 |
 
-가져온 노드 코드와 설정 파일은 1차와 같습니다.
+## TCP 280 → 228 mm 변환
 
-> **실물 실행 금지**　설정의 높이값이 1차 TCP 280 mm 기준입니다. `jhk` 브랜치 문서에 따르면 2차 TCP는 228 mm라 그대로 실행하면 52 mm 더 내려갑니다. 높이값을 바꾸고 확인한 뒤 실행해야 합니다.
+기준은 `jhk` 브랜치의 `docs/parts/system/tcp-228.md`입니다. 모두 계산값이며 실물에서 확인하지 않았습니다.
+
+| 파일 · 키 | 1차 (280) | 현재 (228) |
+| --- | --- | --- |
+| `inspect.yaml` `judge.target_z` | -11.55 | 40.45 |
+| `inspect.yaml` `calibrate.start_z` | 20.0 | 72.0 |
+| `inspect.yaml` `calibrate.limit_z`, `floor_limit_z` | -50.0 | 2.0 |
+| `inspect.yaml` `measure.to_finger_mm` | 38.5 | -13.5 |
+| `roller_test.yaml` `roller.wheel_from_tcp` | 35.3 | 87.3 |
+| `tamp_flat.yaml` `tamper.plate_offset_mm` | 31.2 | 83.2 |
+| `tamp_flat.yaml` `tamper.rack_pose` XYZ | 288.17, -214.71, -10.73 | 289.03, -214.61, 41.26 |
+| 세 파일 `workspace.z_range` 하한 | -55 | -3 |
+
+- 바퀴 바닥과 판 바닥 기준 높이(`path`, `top`, `bed_z`, `travel_z`), 힘, 속도, 높이 차이는 그대로입니다.
+- 거치대 자세는 공구가 0.95° 기울어 있어 X·Y도 바뀝니다. 플랜지 위치는 1차와 같습니다.
+- `tcp_check.py`: 움직이기 전에 플랜지와 TCP의 거리를 읽어 228 mm와 0.5 mm 넘게 다르면 멈춥니다. 1차와 이름(`GripperDA_v1`)이 같아 이름만으로는 구분되지 않기 때문입니다.
+- 보정 파일에 TCP 길이를 함께 저장합니다. 길이가 없거나 다른 파일(1차 파일)은 쓰지 않습니다.
+
+> **실물 확인 전**　첫 실행 전에 펜던트의 TCP Z 228 mm, 플랜지에서 손끝까지 길이(기록이 241.5와 233.5로 다름), 거치대와 롤러 받침 자세를 확인해야 합니다. 손끝 길이가 바뀌면 `target_z`와 `to_finger_mm`도 다시 정합니다.
+
+**통합할 때 맞출 것**: `CHAN` 브랜치 HMI의 `protocol.py`(`TAMP_PLATE_OFFSET` 31.2, `TAMP_RACK`), `real3d.py`(`top` -11.55), `insp_view.py`·`real3d.py`(`to_finger` 기본값 38.5)는 280 기준입니다.
 
 ## 추가한 기능
 
@@ -30,9 +50,9 @@
 ## 검증 범위
 
 - `colcon build`: 두 패키지 성공 (ROS 2 Jazzy)
-- 단위시험: 219개 통과 (가져온 168개 포함). 가짜 로봇을 사용했습니다.
+- 단위시험: 237개 통과 (가져온 168개 포함). 가짜 로봇을 사용했습니다.
 - 과거 데이터 재판정: 1차 실물 검사 CSV 16개, 75칸
-- 미검증: 2차 작업대에서의 실기 동작. 좌표와 허용값은 1차 작업대 기준이므로 실기 전에 다시 확인해야 합니다.
+- 미검증: 2차 작업대에서의 실기 동작. TCP 변환값은 계산으로만 맞췄고, 좌표와 허용값은 1차 작업대 기준이므로 실기 전에 다시 확인해야 합니다.
 - 두산 드라이버(`ws_dsr`)는 이 저장소에 없어 실기 노드 실행에는 별도 설치가 필요합니다.
 
 TESTING.md와 TROUBLESHOOTING.md는 1차 기록이라 당시 경로를 그대로 두었습니다.

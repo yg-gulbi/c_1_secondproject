@@ -108,7 +108,7 @@ ros2 run paving_inspect inspect_node --ros-args -p once:=true -p cells:="[9,10,1
    1. `calibrate.points_uv` 자리(지금 9번 칸: 도로 쪽 줄 Y≈124, 로봇 쪽)에 기준 젠가를 올바르게 놓고 실행하면 `calibrate.points_uv`에서 윗면 Z(top_z)를 잽니다.
    2. 터미널에 `기준 젠가를 빼고 Enter (건너뛰려면 s)`가 나오면 젠가를 빼고 Enter를 누릅니다. 같은 자리에서 바닥 Z(floor_z)를 재고(최저 `calibrate.floor_limit_z`), 두께 = top_z − floor_z를 계산합니다. 두께가 `layout.block.thickness`와 1 mm 넘게 다르면 경고합니다.
    3. 결과(time, top_z, floor_z, thickness, points_uv, tcp_name)를 `calibrate.save_path`(기본 `~/c1_logs/inspect/calibration.yaml`)에 저장합니다. 윗면이나 바닥 측정이 실패하면 저장하지 않습니다.
-   4. 검사에 쓰려면 `judge.calibration_file`에 저장 경로를 넣습니다. 검사 시작 때 그 파일의 top_z로 `judge.target_z`를 덮어쓰고 로그에 남깁니다. 파일을 못 읽으면 경고하고 설정의 target_z를 씁니다. 비워 두면(`""`) 설정의 target_z를 그대로 씁니다.
+   4. 검사에 쓰려면 `judge.calibration_file`에 저장 경로를 넣습니다. 검사 시작 때 그 파일의 top_z로 `judge.target_z`를 덮어쓰고 로그에 남깁니다. 파일을 못 읽거나 파일의 `tcp_len_mm`가 설정과 다르면(1차 파일 포함) 경고하고 설정의 target_z를 씁니다. 비워 두면(`""`) 설정의 target_z를 그대로 씁니다.
 4. 먼저 `once:=true -p cells:="[1]"`로 한 칸만 검사해 보고, 전체를 실행합니다.
 
 ```bash

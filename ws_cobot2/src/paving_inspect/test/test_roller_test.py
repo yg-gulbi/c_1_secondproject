@@ -144,7 +144,7 @@ def grips(s):
 def test_tcp_wheel_round_trip():
     c = cfg()['roller']
     tcp = rt.wheel_to_tcp(c['pick'], c['orient'], c['wheel_from_tcp'])
-    assert tcp[2] == pytest.approx(43.3, abs=0.05) and abs(tcp[0] - 508.2) < 1.0    # 파트1 tool_frame 과 같은 값
+    assert tcp[2] == pytest.approx(43.3 + 52.0, abs=0.05) and abs(tcp[0] - 508.2) < 1.6    # 파트1 tool_frame 값 + 52 (공구가 약 1° 기울어 X 도 1.5 어긋남)
     assert rt.tcp_to_wheel(tcp, c['wheel_from_tcp']) == pytest.approx(c['pick'])
 
 

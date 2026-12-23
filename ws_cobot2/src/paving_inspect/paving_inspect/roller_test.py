@@ -404,6 +404,7 @@ def main(args=None):
     from ament_index_python.packages import get_package_share_directory
     from paving_common.geometry import Workspace
     from paving_common.robot_io import RobotIO
+    from paving_inspect.tcp_check import check_tcp
     from rclpy.signals import SignalHandlerOptions
 
     # Ctrl+C 뒤에도 정지·반납 명령을 보내야 하므로 rclpy 가 먼저 닫지 않게 한다
@@ -429,7 +430,7 @@ def main(args=None):
         robot = RobotIO(node, ws, r['id'], r['model'])
         require_stop(robot, node)
         robot.setup(r['tool_name'], r['tcp_name'], r['set_autonomous'])
-        robot.ensure_tcp(r['tcp_name'])
+        check_tcp(robot, r)
         log.info(f'설정 {path}, 줄 {order}, dry_run {dry_run}')
         robot.movej(r['home_j'], r['home_vel'], r['home_acc'])
         run = RollerRun(robot, cfg, log, rows)

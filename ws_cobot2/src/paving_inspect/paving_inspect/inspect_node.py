@@ -52,6 +52,7 @@ from .inspector import run_inspection, summarize, write_csv
 from .layout import hmi_grid
 from .roller_inspect import RollerMeasure
 from .roller_test import RollerRun, require_stop, write_result
+from .tcp_check import check_tcp
 
 
 def load_config(path):
@@ -95,7 +96,7 @@ def run_calibrate(robot, cfg, log):
             return None
 
     # 3) 저장
-    rec = make_record(top_z, floor_z, pts, cfg['robot'].get('tcp_name', ''))
+    rec = make_record(top_z, floor_z, pts, cfg['robot'].get('tcp_name', ''), tcp_len_mm=cfg['robot'].get('tcp_len_mm'))
     warn = thickness_warning(rec, cfg['layout']['block'].get('thickness'))
     if warn:
         log.warn(warn)
@@ -205,7 +206,7 @@ def main(args=None):
         # 요청 대기(통합 실행)에서는 켜질 때 움직이지 않는다: 설치 노드가 시작 자세를 읽는 중일 수 있음.
         # 홈 이동은 요청을 받은 뒤 검사 직전에 한다.
         if mode == 'calibrate' or once:
-            robot.ensure_tcp(r.get('tcp_name', ''))   # 12-15: 단독 실행도 TCP 확인 (펜던트 TCP 가 바뀌어 도로를 찍은 사고)
+            check_tcp(robot, r)   # 12-15: 단독 실행도 TCP 확인 (펜던트 TCP 가 바뀌어 도로를 찍은 사고)
             go_home()
         if mode == 'calibrate':
             run_calibrate(robot, cfg, log)
@@ -426,7 +427,7 @@ def main(args=None):
                 ids, tol, area, no_off, keep = pending.pop(0)
                 pending.clear()
                 try:
-                    robot.ensure_tcp(r.get('tcp_name', ''))   # 12-15: 평탄화가 TCP 를 못 되돌렸을 때 대비
+                    check_tcp(robot, r)   # 12-15: 평탄화가 TCP 를 못 되돌렸을 때 대비
                     run(ids, tol, area, no_off, keep)
                 except Exception as e:  # 한 번 실패해도 다음 요청은 받는다
                     log.error(f'검사 중단: {e}')

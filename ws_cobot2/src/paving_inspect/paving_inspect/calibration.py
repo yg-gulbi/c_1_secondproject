@@ -30,7 +30,7 @@ def measure_points(robot, frame, points_uv, z_start, z_limit, orient, probe_cfg,
     return sum(zs) / len(zs) if zs else None
 
 
-def make_record(top_z, floor_z, points_uv, tcp_name, now=None):
+def make_record(top_z, floor_z, points_uv, tcp_name, now=None, tcp_len_mm=None):
     """저장할 보정 기록. floor_z가 None(바닥 측정 건너뜀)이면 thickness도 None."""
     return {
         'time': (now or datetime.now()).isoformat(timespec='seconds'),
@@ -39,6 +39,7 @@ def make_record(top_z, floor_z, points_uv, tcp_name, now=None):
         'thickness': None if floor_z is None else round(float(top_z) - float(floor_z), 3),
         'points_uv': [list(map(float, p)) for p in points_uv],
         'tcp_name': tcp_name,
+        'tcp_len_mm': tcp_len_mm,
     }
 
 
@@ -86,6 +87,10 @@ def apply_calibration(cfg):
     data = load_calibration(path)
     if data is None:
         return False, f'보정 파일 {path} 을 읽지 못했습니다 → 설정의 target_z {cfg["judge"]["target_z"]} 사용'
+    want, got = cfg.get('robot', {}).get('tcp_len_mm'), data.get('tcp_len_mm')
+    if want is not None and got != want:     # 1차(280) 기록에는 길이가 없음 → 52 mm 낮은 top_z 를 쓰지 않게
+        return False, (f'보정 파일 {path} 의 TCP 길이({got})가 설정({want})과 다름 '
+                       f'→ 설정의 target_z {cfg["judge"]["target_z"]} 사용. calibrate 를 다시 하세요')
     old = cfg['judge']['target_z']
     cfg['judge']['target_z'] = float(data['top_z'])
     return True, f'보정 파일 {path} ({data.get("time")}) → target_z {old} 를 {data["top_z"]} 로 바꿈'

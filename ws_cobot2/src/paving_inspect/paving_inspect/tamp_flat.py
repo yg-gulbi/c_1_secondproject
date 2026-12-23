@@ -391,6 +391,7 @@ def main(args=None):
     from ament_index_python.packages import get_package_share_directory
     from paving_common.geometry import Workspace
     from paving_common.robot_io import RobotIO
+    from paving_inspect.tcp_check import check_tcp
 
     rclpy.init(args=args)
     tmp = rclpy.create_node('tamp_flat_param')
@@ -414,7 +415,7 @@ def main(args=None):
         robot = RobotIO(node, ws, cfg['robot']['id'], cfg['robot']['model'])
         r = cfg['robot']
         robot.setup(r.get('tool_name', ''), r.get('tcp_name', ''), r.get('set_autonomous', True))
-        robot.ensure_tcp(r.get('tcp_name', ''))
+        check_tcp(robot, r)
         home = (r.get('home_j', [0, 0, 90, 0, 90, 0]), r.get('home_vel', 30), r.get('home_acc', 30))
         if wait_request:                     # 12-16 chan: 켜질 때 움직이지 않고 요청을 기다림 (검사 노드와 같음)
             from paving_inspect.tamp_serve import TampServer

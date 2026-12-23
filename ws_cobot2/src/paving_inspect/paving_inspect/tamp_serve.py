@@ -28,6 +28,7 @@ from rclpy.qos import DurabilityPolicy, QoSProfile
 from std_msgs.msg import String
 
 from paving_inspect.tamp_flat import TampAbort, run_tamp_flat, spot_xs, write_csv
+from paving_inspect.tcp_check import check_tcp
 
 REQ_TOPIC = '/paving/tamp_request'
 CMD_TOPIC = '/paving/tamp_cmd'
@@ -213,7 +214,7 @@ class TampServer:
         self.set()
         r = self.cfg['robot']
         try:
-            self.robot.ensure_tcp(r.get('tcp_name', ''))
+            check_tcp(self.robot, r)
             self.robot.movej(*self.home)
             run_tamp_flat(TampRobot(self.robot, self), self.cfg, areas, False, TampLog(self.log, self), self.rows)
             self.robot.movej(*self.home)

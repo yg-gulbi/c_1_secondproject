@@ -62,7 +62,7 @@ def test_all_pass_and_each_cell_shown(monkeypatch):
     run.beat = lambda: beats.append(s.t)
     r, d = inspect(s, m, on_cell_start=seen.append)
     assert len(r) == 12 and all(q['status'] == 'PASS' for q in r) and set(seen) == set(range(1, 13))
-    assert d[1]['ref_z_mm'] == pytest.approx(28.0 - 38.5, abs=0.05) and d[1]['height_source'] == 'roller'
+    assert d[1]['ref_z_mm'] == pytest.approx(28.0 + 13.5, abs=0.05) and d[1]['height_source'] == 'roller'
     assert max(b - a for a, b in zip(beats, beats[1:])) < 20
     assert grips(s) == ['open', 'close', 'open', 'close']
     check_safe(s)

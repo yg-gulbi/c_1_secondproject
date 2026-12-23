@@ -12,8 +12,8 @@
 | 토픽 | **없음.** 발행·구독하는 토픽이 없는 단독 실행 노드입니다 (HMI 연동 전) |
 | 팀 공용 코드 `paving_common` | **바꾸지 않음** (jhkzzinmak과 같음). 누르기·두드리기는 `tamp_flat.py` 안에 따로 있음 |
 | 검사 노드 | `once:=true` 단독 실행에서도 시작할 때 `ensure_tcp`로 TCP 확인 (한 줄 추가. 펜던트 TCP가 바뀌어 도로를 찍은 사고 방지) |
-| 로봇 설정 | 시작할 때 Tool `Tool Weight`, TCP `GripperDA_v1`로 맞춤 (MANUAL→설정→AUTONOMOUS) |
-| 작업 공간 | 다짐판 거치대 (288.2, −214.7, −10.7) 부근, 인도 홈 위쪽 Y 153.11 / 아래쪽 Y −120.15 |
+| 로봇 설정 | 시작할 때 Tool `Tool Weight`, TCP `GripperDA_v1`로 맞춤 (MANUAL→설정→AUTONOMOUS). TCP 길이가 228 mm가 아니면 움직이지 않음 |
+| 작업 공간 | 다짐판 거치대 (289.0, −214.6, 41.3) 부근, 인도 홈 위쪽 Y 153.11 / 아래쪽 Y −120.15 |
 
 ## 공정 위치 (안)
 ```
@@ -62,11 +62,11 @@ Ctrl+C로 끊으면 CSV가 저장되지 않을 수 있습니다.
 ## 설정 (`config/tamp_flat.yaml` 주요 값)
 | 키 | 값 | 설명 |
 | --- | --- | --- |
-| `tamper.rack_pose` | [288.17, −214.71, −10.73, 6.92, −179.05, 8.25] | 다짐판 손잡이 집는 자세 (12-15 교시) |
-| `tamper.plate_offset_mm` | 31.2 | 다짐판 쥔 TCP Z − 판 바닥 Z (실측) |
+| `tamper.rack_pose` | [289.03, −214.61, 41.26, 6.92, −179.05, 8.25] | 다짐판 손잡이 집는 자세 (12-15 교시값을 TCP 228 mm로 계산, 실기 미확인) |
+| `tamper.plate_offset_mm` | 83.2 | 다짐판 쥔 TCP Z − 판 바닥 Z (실측 31.2 + 52) |
 | `areas.upper.y` / `lower.y` | 153.11 / −120.15 | 인도 홈 가운데 Y (스크래퍼 `flat_precise` 실측값) |
 | `wall_x`, `wall_margin_mm`, `step_mm` | [354.6, 659.4], 3, 57 | 벽 위치, 판 끝 여유, 자리 간격 상한 → 6자리 |
-| `bed_z` | −25.5 | 다 고른 바닥 예상 높이 (젠가 윗면 −11.55 − 두께 14) |
+| `bed_z` | −25.5 | 다 고른 바닥 예상 높이 (판 바닥 기준이라 TCP 길이와 무관) |
 | `method` | `tap` | 두드리기 (12-16, ycs `tamp_tap` 방식). `press`(누르기)는 안 씀 |
 | `tap.count`, `depth_mm`, `max_force_n`, `abort_force_n` | 5, 3, 45, 80 | 두드리는 횟수, 깊이, 기록 상한, 전체 중단 힘 |
 | `press.force_n`, `hold_s`, `count` | 30, 2.0, 2 | 누르는 힘(12-16에 40 → 30), 유지 시간, 자리마다 횟수 |

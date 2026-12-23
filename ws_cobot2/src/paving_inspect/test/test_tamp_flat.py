@@ -9,7 +9,7 @@ from paving_common.geometry import Workspace
 from paving_inspect.tamp_flat import TampAbort, parse_areas, run_tamp_flat, spot_xs, write_csv
 
 CFG_PATH = os.path.join(os.path.dirname(__file__), '..', 'config', 'tamp_flat.yaml')
-WS = Workspace((-800, 800), (-800, 800), (-55, 600))
+WS = Workspace((-800, 800), (-800, 800), (-3, 600))
 
 
 def cfg(**kw):
@@ -20,7 +20,7 @@ def cfg(**kw):
     return c
 
 
-def bed(level=-24.0, off=31.2, high=None):
+def bed(level=-24.0, off=83.2, high=None):
     """판 바닥 높이 level 인 바닥 → 접촉 TCP Z. high=(x, 판 바닥 z) 이면 그 자리만 높음."""
     z = {}
 
@@ -112,7 +112,7 @@ def test_moves_stay_in_workspace_and_above_tap_limit():
     robot = FakeRobotIO(WS, s, on_tap=sink(s))
     run_tamp_flat(robot, cfg(), ['upper', 'lower'])
     zs = [e[1][2] for e in robot.log if e[0] == 'movel']
-    assert min(zs) >= -10.73 - 0.01                     # 가장 낮은 이동 = 거치대 집는 높이
+    assert min(zs) >= 41.26 - 0.01                     # 가장 낮은 이동 = 거치대 집는 높이
 
 
 def test_write_csv(tmp_path):

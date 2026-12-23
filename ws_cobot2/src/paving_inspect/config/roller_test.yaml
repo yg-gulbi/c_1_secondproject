@@ -1,6 +1,7 @@
 # 롤러로 블록 3줄 윗면 재기 시험 (roller_test 노드, 12-16). 길이 mm, 힘 N, 속도 mm/s, 좌표는 로봇 베이스.
 # 이 파일의 z 는 모두 **바퀴 맨 아래** 높이. 보낼 때 코드가 TCP(GripperDA_v1) 로 바꾼다 (공구 축 방향 wheel_from_tcp).
-# 손끝으로 잰 값(블록 윗면 TCP z 약 -11)과 기준이 다르다: 바퀴 기준 블록 윗면은 약 +28.
+# 손끝으로 잰 값(블록 윗면 TCP z 약 40)과 기준이 다르다: 바퀴 기준 블록 윗면은 약 +28.
+# 12-23: TCP 길이 280 → 228 mm 로 변환 (계산값, 2차 실기 미확인). 바퀴 높이는 그대로고 wheel_from_tcp 와 z_range 만 바뀜.
 
 robot:
   id: dsr01
@@ -11,15 +12,16 @@ robot:
   home_acc: 60
   tool_name: "Tool Weight"
   tcp_name: "GripperDA_v1"
+  tcp_len_mm: 228.0               # 플랜지 → TCP. 이름이 같아도 길이가 다르면 움직이지 않음 (tcp_check.py)
 
 workspace:                        # TCP 기준 (SR-S06)
   x_range: [-800, 800]
   y_range: [-800, 800]
-  z_range: [-55, 600]
+  z_range: [-3, 600]              # 하한 1차 -55 + 52. 상한은 그대로 둠
   max_reach: 850
 
 roller:
-  wheel_from_tcp: 35.3            # GripperDA_v1 → 바퀴 바닥. 파트1 실기 보정 315.3 - 280 (feat/part1-flatten-v3 params.py roller_tcp_pos)
+  wheel_from_tcp: 87.3            # GripperDA_v1 → 바퀴 바닥. 파트1 실기 보정 315.3 - 228 (feat/part1-flatten-v3 params.py roller_tcp_pos)
   pick: [508.2, -201.0, 8.0]      # 받침에 꽂힌 바퀴 바닥. 파트1 실기 확인 12-14 (roller_pick_*)
   orient: [171.80, 179.02, 82.32] # 집는 자세 = 굴리는 자세 (손가락이 Y 로 닫힘, 바퀴는 X 로 구름)
   slow_dz: 30.0                   # 받침에서 이 높이까지는 천천히
@@ -53,7 +55,7 @@ lane:
   edge_mm: 10.0                   # 블록 높이를 낼 때 양 끝에서 빼는 길이 (바퀴가 이음에서 옆 블록에 걸쳐 있는 구간)
 
 top:
-  expect_z: 28.0                  # 블록 윗면 예상 = 손끝 실측 -9.8~-11.55 + 38.5 (손끝이 TCP 보다 38.5 아래: 플랜지 → 손끝 241.5, TCP 280). 12-16 실기 가운데 줄: 닿은 높이 30.1, 굴린 높이 28.6~29.8
+  expect_z: 28.0                  # 블록 윗면 예상 (바퀴 기준이라 TCP 와 무관). 1차 손끝 실측에서 계산. 12-16 실기 가운데 줄: 닿은 높이 30.1, 굴린 높이 28.6~29.8
   max_above: 8.0                  # 예상보다 이만큼 높게 닿으면 걸린 것으로 보고 중단
   max_below: 8.0                  # 여기까지 내려가도 안 닿으면 블록 없음 (빈 자리 자갈은 약 14 아래)
 
