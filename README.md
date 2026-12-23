@@ -32,7 +32,7 @@ xdg-open docs/parts/system/concept.html
 | 보고 싶은 내용 | 열 파일 | 확인할 동작 |
 | --- | --- | --- |
 | 작업자와 로봇의 역할 | [공정 비교](docs/parts/system/concept.html) | 단계별 설명과 세부 기능 우선순위 확인 |
-| 작업을 멈추거나 재개하는 조건 | [공정도](docs/parts/system/flowchart.html) | 네 번째 탭에서 보수 직후의 재개 지점 확인 |
+| 작업을 멈추거나 재개하는 조건 | [공정도](docs/parts/system/flowchart.html) | 여섯 번째 탭에서 보수 직후의 재개 지점 확인 |
 | 높이 측정 한 곳이 가려진 경우 | [평탄화 그래프](docs/parts/flatten/height-profile.html) | ‘실측 30점’과 ‘X 600 가림’ 비교 |
 
 ## 포설 순서
