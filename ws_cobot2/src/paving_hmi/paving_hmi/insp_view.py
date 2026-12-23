@@ -153,7 +153,7 @@ class InspectPanel2D(QWidget):
         v = QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(4)
-        v.addWidget(self.grid, 1)
+        v.addWidget(self.grid, 2)        # 12-23 chan: 실제 배치 그림이 작아 글자가 겹쳐서 격자를 더 크게
         v.addWidget(self.section, 1)
 
     def set_data(self, *a, **kw):
@@ -161,3 +161,7 @@ class InspectPanel2D(QWidget):
 
     def set_roller(self, *a, **kw):
         self.section.set_state(*a, **kw)
+
+    def set_extra(self, **kw):
+        """12-23 chan: 칸마다 실제 블록 자리·방향을 격자에도 (설치 탭과 같은 그림)."""
+        self.grid.set_extra(**kw)

@@ -146,8 +146,15 @@ class PavingTask(Node):
         except Exception as e:                       # noqa: BLE001  무엇이든 로봇을 세우고 알람
             if not isinstance(e, SQ.Alarm):
                 self.get_logger().error(repr(e))
-                e = SQ.Alarm("ROBOT_ERROR", f"작업 중 오류: {e}")
+                # 12-23 chan: 파이썬 예외가 로봇 오류(E08)로 보여서 현장에서 구분이 안 됐음 → 프로그램 오류로 따로
+                e = SQ.Alarm("SW_ERROR", f"프로그램 오류 (로봇 이상 아님, 작업 노드 로그 확인): {e!r}")
             self.bot.halt()
+            if self.state == "ESTOP" or self.ctl.stop.is_set():
+                # 12-23 chan: 비상정지·정지로 로봇이 멈춰서 난 예외("목표에 도착하지 못함" 등)가 E07 알람을 덮고
+                #   stopped() 가 ESTOP 을 STOPPED 로 풀어 [비상정지 해제] 없이 다시 시작할 수 있었음 → 덮지 않음
+                self.get_logger().warning(f"정지 중 난 예외 (알람으로 안 띄움): [{e.code}] {e.msg}")
+                self.stopped(stage)
+                return
             e.actions = []
             self.raise_alarm(e)
             while not self.ctl.stop.is_set():
@@ -190,7 +197,12 @@ class PavingTask(Node):
         elif cmd == "resume" and self.state == "PAUSED":
             self.last_hb = time.monotonic()
             self.state = "RUNNING"
+            if self.alarm and self.alarm.get("code") == "HMI_LINK":      # 12-23 chan: E14 알람은 재개하면 지움
+                self.alarm = None
             self.ctl.pause.clear()
+        elif cmd == "action" and "id" in c and self.alarm and c["id"] != self.alarm.get("id"):
+            # 12-23 chan (리뷰 4): 오래된 팝업의 같은 이름 버튼이 새 알람에 적용되지 않게 알람 번호 확인
+            self.get_logger().warning(f"지난 알람({c['id']})에 대한 답이라 무시 (지금 알람 {self.alarm.get('id')})")
         elif cmd == "action" and self.state == "ALARM" and self.alarm and c.get("name") in self.alarm["actions"]:
             if c["name"] == "stop":
                 self.ctl.stop.set()
@@ -203,8 +215,13 @@ class PavingTask(Node):
                 pass
         elif self.busy() or self.state not in IDLE_LIKE:
             self.get_logger().warning(f"지금 상태({self.state})에서는 받을 수 없음: {cmd}")
+            if cmd == "plan":       # 12-23 chan (리뷰 3): 거절도 답을 줌 (HMI 는 답을 보고 시작함)
+                self.plan_result = {"accepted": False, "msg": f"지금 상태({self.state})에서는 계획을 바꿀 수 없음",
+                                    "need": 0, "req": c.get("req")}
         elif cmd == "plan":
             self.apply(c)
+            if self.plan_result is not None:    # 12-23 chan (리뷰 2·3): HMI 요청 번호를 돌려줌
+                self.plan_result["req"] = c.get("req")
         elif cmd == "run_stage" and c.get("stage") == 0 or cmd == "control" and c.get("command") == "stock_measure":
             self.begin(0, lambda: SQ.scan(self.bot))
         elif cmd == "run_stage" and c.get("stage") == 2 or cmd in ("start", "resume"):
@@ -237,7 +254,9 @@ class PavingTask(Node):
         with self.lock:
             self.alarm_id += 1
             self.state = "ESTOP"
-            self.alarm = {"id": self.alarm_id, "code": "E-STOP" if cmd == "estop" else "ROBOT_FAULT", "actions": [],
+            # 12-23 chan: 연결 끊김도 ROBOT_FAULT(E08)로 보내서 HMI 팝업(E09)과 알람 칸(E08)이 달랐음
+            code = {"estop": "E-STOP", "robot_disconnected": "ROBOT_LINK"}.get(cmd, "ROBOT_FAULT")
+            self.alarm = {"id": self.alarm_id, "code": code, "actions": [],
                           "msg": f"{text} {why}. 주변을 확인하고 [비상정지 해제]를 누르세요"}
 
     def apply(self, c):
@@ -265,6 +284,11 @@ class PavingTask(Node):
             self.ctl.pause.set()
             self.state, self.action = "PAUSED", "[E14] HMI 연결 끊김 → 일시정지"
             self.get_logger().warning(self.action)
+            # 12-23 chan: 상태 문구로만 남아서 HMI 가 다시 붙어도 왜 멈췄는지 안 보였음 → 알람으로도 (재개하면 지움)
+            with self.lock:
+                self.alarm_id += 1
+                self.alarm = {"id": self.alarm_id, "code": "HMI_LINK", "actions": [],
+                              "msg": "HMI 연결이 3초 넘게 끊겨 일시정지했습니다. 주변을 확인하고 [재개]하세요"}
         if self.manual and self.need_hb and time.monotonic() - self.last_hb > HEARTBEAT_TIMEOUT:
             self.ctl.stop.set()
         n = len(self.cells)

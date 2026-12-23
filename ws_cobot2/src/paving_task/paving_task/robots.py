@@ -173,7 +173,10 @@ class RealRobot:
         t = time.monotonic()
         while self.j is None or self.K is None or self.color is None:
             if time.monotonic() - t > 5:
-                raise Alarm("ROBOT_LINK", "그리퍼 또는 카메라 신호가 없음")
+                # 12-23 chan: 어느 신호가 없는지 알려줌 (와이파이에서 컬러 원본 영상만 안 오던 경우를 구분)
+                miss = [n for n, v in (("그리퍼 관절(/onrobot_joint_states)", self.j), ("카메라 정보(camera_info)", self.K),
+                                       ("카메라 컬러 영상", self.color)) if v is None]
+                raise Alarm("ROBOT_LINK", "신호가 없음: " + ", ".join(miss))
             time.sleep(0.05)
         if hand_only:
             return

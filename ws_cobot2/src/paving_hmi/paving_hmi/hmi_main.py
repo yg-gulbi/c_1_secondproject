@@ -51,14 +51,14 @@ from PyQt5.QtGui import QColor, QFont, QPainter, QPen
 from PyQt5.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QGridLayout,
     QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMessageBox, QProgressBar, QPushButton, QSpinBox, QTabWidget, QTextEdit,
-    QSlider, QVBoxLayout, QWidget, QTableWidget, QTableWidgetItem, QHeaderView, QStackedWidget,
+    QSlider, QVBoxLayout, QWidget, QTableWidget, QTableWidgetItem, QHeaderView,
 )
 
 from paving_hmi import protocol as P
 from paving_hmi import stt as STT
 from paving_hmi import tts as TTS
 from paving_hmi import plan_voice as PV
-from paving_hmi.plan_editor import MapView, PlanEditor, set_mic_button
+from paving_hmi.plan_editor import PlanEditor, set_mic_button
 FLAT_FORCE_FIXED = 20.0   # 평탄화 힘 (화면에서 없앰, 작업 노드 plan 형식 호환용)
 from paving_hmi.guard import Guard
 from paving_hmi import auth
@@ -114,6 +114,7 @@ class HmiNode(Node):
         self.create_subscription(String, P.STATUS_TOPIC, self.on_status, 10)
         self.create_subscription(JointState, P.JOINT_TOPIC, self.on_joint, 10)
         self.status, self.status_time = None, 0.0
+        self._bad_t = {}                  # 12-23 chan: 잘못된 메시지 로그 시각 (종류별)
         # 재고 측정 노드 (paving_stock) 와 직접 주고받음
         self.stock_req_pub = self.create_publisher(String, P.STOCK_REQ_TOPIC, 10)
         self.create_subscription(String, P.STOCK_TOPIC, self.on_stock,
@@ -139,7 +140,7 @@ class HmiNode(Node):
         # 12-16 chan: 다짐판 노드 상태 (다짐판 쥠·자리·누르기) → 3D 손의 다짐판, 2D 다지기 띠
         self.create_subscription(String, P.TAMP_STATUS_TOPIC, self.on_tamp_status,
                                  QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
-        self.tamp_st = {}
+        self.tamp_st, self.tamp_time = {}, 0.0
         # 12-15: 평탄화 노드 로그에서 잰 점 값 ("재기 x …: 닿은 z …") → ProbeRecorder.on_log (노드 값 그대로, 근사 대신)
         self.flat_logs = deque(maxlen=200)
         if HAVE_ROSLOG:
@@ -159,19 +160,31 @@ class HmiNode(Node):
         msg.data = json.dumps({"cmd": cmd, **kw}, ensure_ascii=False)
         self.cmd_pub.publish(msg)
 
-    def on_status(self, msg):
+    def _parse(self, msg, check, what):
+        """12-23 chan (리뷰 18): JSON + 모양 확인. 틀리면 None (받은 시각도 안 바꿔서 이전 값은 '오래된 값'으로 보임)."""
         try:
-            self.status = json.loads(msg.data)
-            self.status_time = time.time()
-        except json.JSONDecodeError:
-            self.get_logger().error("잘못된 상태 메시지")
+            d = json.loads(msg.data)
+        except (json.JSONDecodeError, TypeError):
+            why = "JSON 아님"
+        else:
+            why = check(d)
+            if why is None:
+                return d
+        now = time.time()
+        if now - self._bad_t.get(what, 0.0) > 10.0:          # 같은 종류는 10 s 에 한 번만
+            self._bad_t[what] = now
+            self.get_logger().error(f"잘못된 {what} 메시지 버림: {why}")
+        return None
+
+    def on_status(self, msg):
+        d = self._parse(msg, P.check_status, "상태")
+        if d is not None:
+            self.status, self.status_time = d, time.time()
 
     def on_stock(self, msg):
-        try:
-            self.stock_meas = json.loads(msg.data)
-            self.stock_time = time.time()
-        except json.JSONDecodeError:
-            self.get_logger().error("잘못된 재고 측정 메시지")
+        d = self._parse(msg, P.check_stock, "재고 측정")
+        if d is not None:
+            self.stock_meas, self.stock_time = d, time.time()
 
     def request_stock(self, need):
         self.stock_req_pub.publish(String(data=json.dumps({"need": need})))
@@ -185,11 +198,9 @@ class HmiNode(Node):
         self.stock_req_pub.publish(String(data=d))
 
     def on_inspect(self, msg):
-        try:
-            self.insp_meas = json.loads(msg.data)
-            self.insp_time = time.time()
-        except json.JSONDecodeError:
-            self.get_logger().error("잘못된 단차 검사 메시지")
+        d = self._parse(msg, P.check_inspect, "단차 검사")
+        if d is not None:
+            self.insp_meas, self.insp_time = d, time.time()
 
     def on_rosout(self, msg):
         if msg.name.endswith("paving_flat") and "닿은 z" in msg.msg:
@@ -210,9 +221,11 @@ class HmiNode(Node):
 
     def on_tamp_status(self, msg):
         try:
-            self.tamp_st = json.loads(msg.data)
+            d = json.loads(msg.data)
         except json.JSONDecodeError:
-            pass
+            return
+        if isinstance(d, dict):
+            self.tamp_st, self.tamp_time = d, time.time()     # 12-23 chan (리뷰 9): 받은 시각
 
     def on_flat_status(self, msg):
         try:
@@ -272,6 +285,13 @@ class GridView(QWidget):
         self.current = -1
 
         self.areas = [""]      # 인도 이름 (양쪽이면 2개, 위쪽 인도 = 로봇 왼쪽, 아래쪽 = 오른쪽)
+        self.blocks = []       # 12-23 chan: 칸마다 실제 놓는 자리 {"x","y","dir"} (protocol.plan_blocks). 없으면 예전 격자
+
+    def set_extra(self, blocks=None, **_):
+        """12-23 chan (사용자 "기존 사항에서 방향만 바꾸면 되는 일" → 세로 블록은 격자 자리에서 돌리면 겹침
+        ("456 왜 저따구로 놓음? 10 11 12도")): 그림 모양(색·번호·로봇 쪽 아래·인도 나란히)은 그대로 두고,
+        블록 자리·방향만 작업 노드가 실제로 놓는 좌표로. H = 긴 변이 로봇 앞뒤(화면 세로), V = 긴 변이 로봇 좌우(화면 가로)."""
+        self.blocks = list(blocks) if blocks and all(blocks) else []
 
     def set_data(self, rows, cols, cells, current=-1, shift=False, areas=None):
         """rows x cols 는 인도 한 곳 크기. cells 는 인도 순서대로 rows*cols 씩."""
@@ -292,6 +312,9 @@ class GridView(QWidget):
             p.drawText(self.rect(), Qt.AlignCenter, self.empty_text)
             return
         m, gap, band, agap = 14, 6, (18 if any(self.areas) else 0), 28
+        if len(self.blocks) == self.rows * self.cols * na:
+            self._paint_real(p, m, band, agap, na)
+            return
         extra = 0.5 if self.shift else 0.0
         free_w = self.width() - 2 * m - (na - 1) * agap - na * (self.cols - 1) * gap
         free_h = self.height() - 2 * m - 24 - band - (self.rows - 1) * gap
@@ -327,37 +350,48 @@ class GridView(QWidget):
                     p.setPen(QColor("#17202a"))
                     p.drawText(QRectF(x, y, w, h), Qt.AlignCenter | Qt.TextWordWrap, text)
 
-
-class PatternGrid(QStackedWidget):
-    """③ 설치 2D (12-23 chan, 사용자 "패턴마다 HMI 에도 반영해야 하는 거 아냐? 배치도처럼, 2D 3D 전부").
-    계획에 패턴이 있으면 시공 계획 창과 같은 배치도(plan_editor.MapView, BASE mm 그대로)에 블록을 패턴대로 그리고 칸 상태 색을 칠함.
-    패턴이 없으면(예전 계획) 예전 칸 격자(GridView). set_data 모양은 GridView 와 같음, 블록 자리는 set_extra(blocks=...)."""
-
-    def __init__(self, empty_text):
-        super().__init__()
-        self.grid, self.map = GridView(empty_text), MapView()
-        self.map.legend = False
-        self.addWidget(self.grid)
-        self.addWidget(self.map)
-        self.blocks = None
-
-    def set_extra(self, blocks=None, **_):
-        self.blocks = blocks
-
-    def set_data(self, rows, cols, cells, current=-1, shift=False, areas=None):
-        self.grid.set_data(rows, cols, cells, current, shift, areas)
-        b = self.blocks
-        if not b or len(cells) < len(b) or any(x is None for x in b):
-            self.setCurrentWidget(self.grid)
-            return
-        by = {}
-        for x in b:
-            by.setdefault(x["area"], []).append(dict(x, order=x["no"]))
-        fill = {(x["area"], x["no"]): QColor(cells[i][0]) for i, x in enumerate(b)}
-        sel = (b[current]["area"], b[current]["no"]) if 0 <= current < len(b) else None
-        self.map.fill = fill
-        self.map.set_plan(list(by), by, sel)
-        self.setCurrentWidget(self.map)
+    def _paint_real(self, p, m, band, agap, na):
+        """12-23 chan: 블록을 실제 놓는 자리(BASE mm)에 그림. 화면 위 = 로봇에서 먼 쪽(+X), 왼쪽 = +Y (예전 격자와 같은 방향)."""
+        L, W = 75.0, 24.0
+        per = self.rows * self.cols
+        boxes = []
+        for a in range(na):
+            bs = self.blocks[a * per:(a + 1) * per]
+            xs = [b["x"] + s * (L if b["dir"] == "H" else W) / 2 for b in bs for s in (-1, 1)]
+            ys = [b["y"] + s * (W if b["dir"] == "H" else L) / 2 for b in bs for s in (-1, 1)]
+            boxes.append((min(xs), max(xs), min(ys), max(ys)))
+        span_x = max(b[1] - b[0] for b in boxes)
+        span_y = max(b[3] - b[2] for b in boxes)
+        area_w = (self.width() - 2 * m - (na - 1) * agap) / na
+        area_h = self.height() - 2 * m - 24 - band
+        s = min(area_w / span_y, area_h / span_x)
+        aw, ah = span_y * s, span_x * s
+        x0 = (self.width() - (na * aw + (na - 1) * agap)) / 2
+        top = m + band
+        bottom = top + ah
+        p.setPen(QColor("#5d6d7e"))
+        p.drawText(QRectF(0, bottom + 4, self.width(), 20), Qt.AlignCenter, "▼ 로봇 쪽")
+        for a, name in enumerate(self.areas):
+            ax = x0 + a * (aw + agap)
+            xmin, _, _, ymax = boxes[a]
+            if band:
+                p.setPen(QColor("#5d6d7e"))
+                p.setFont(QFont(FONT, 9, QFont.Bold))
+                p.drawText(QRectF(ax, m, aw, band), Qt.AlignCenter, name)
+                p.setFont(QFont(FONT, 10))
+            for k in range(per):
+                i = a * per + k
+                b = self.blocks[i]
+                lx, ly = (L, W) if b["dir"] == "H" else (W, L)
+                cx, cy = ax + (ymax - b["y"]) * s, bottom - (b["x"] - xmin) * s
+                rc = QRectF(cx - ly * s / 2 + 1, cy - lx * s / 2 + 1, ly * s - 2, lx * s - 2)
+                color, text = self.cells[i]
+                p.setBrush(QColor(color))
+                p.setPen(QPen(QColor("#1b4f72"), 4) if i == self.current else QPen(QColor("#909497"), 1))
+                p.drawRoundedRect(rc, 4, 4)
+                p.setPen(QColor("#17202a"))
+                p.setFont(QFont(FONT, max(6, min(10, int(min(rc.width(), rc.height()) / 4)))))
+                p.drawText(rc, Qt.AlignCenter | Qt.TextWordWrap, text if min(rc.width(), rc.height()) > 40 else text.split("\n")[0])
 
 
 class StockView(QWidget):
@@ -550,6 +584,7 @@ class ForceGraph(QWidget):
         self.warn = P.FORCE_WARN_N         # 경고선 (8 N 고정)
 
     def add(self, v, limit, warn=None):
+        """v = None 이면 값 없음(지연·미수신) → 선을 끊고 회색 띠로 (12-23 chan, 리뷰 20: 0 N 으로 그리면 무부하처럼 보였음)."""
         self.data.append(v)
         self.limit = limit or self.limit
         self.warn = warn or self.limit * P.FORCE_WARN_RATIO
@@ -560,7 +595,7 @@ class ForceGraph(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         p.fillRect(self.rect(), QColor("#fdfefe"))
         W, H = self.width(), self.height()
-        top = max(self.limit * 1.25, max(self.data, default=0) * 1.05, 1.0)
+        top = max(self.limit * 1.25, max((v for v in self.data if v is not None), default=0) * 1.05, 1.0)
         wy = H - H * self.warn / top
         p.fillRect(QRectF(0, 0, W, wy), QColor(241, 196, 15, 28))      # 경고선 위 구간 옅게 표시
         p.setPen(QPen(QColor("#d4ac0d"), 1, Qt.DashLine))
@@ -573,8 +608,13 @@ class ForceGraph(QWidget):
         if len(self.data) < 2:
             return
         step = W / (self.data.maxlen - 1)
-        pts = [(i * step, H - H * max(0.0, v) / top, v) for i, v in enumerate(self.data)]
-        for (x1, y1, _), (x2, y2, v) in zip(pts, pts[1:]):
+        pts = [(i * step, None if v is None else H - H * max(0.0, v) / top, v) for i, v in enumerate(self.data)]
+        for x, y, v in pts:
+            if v is None:
+                p.fillRect(QRectF(x, 0, max(step, 1.0), H), QColor(127, 140, 141, 40))
+        for (x1, y1, v1), (x2, y2, v) in zip(pts, pts[1:]):
+            if v1 is None or v is None:
+                continue
             c = "#c0392b" if v >= self.limit else "#e67e22" if v >= self.warn else "#2874a6"
             p.setPen(QPen(QColor(c), 2))
             p.drawLine(int(x1), int(y1), int(x2), int(y2))
@@ -673,8 +713,13 @@ class JointDialog(QDialog):
 
     def can_move(self):
         s = self.win.node.status
+        if not P.CAPS["move_joint"]:                       # 12-23 chan (리뷰 7): 작업 노드에 아직 없음 → 임시로 끔
+            return False, "관절 조작은 아직 작업 노드에 구현되지 않아 꺼 두었습니다"
         if self.win.role != "admin":
             return False, "관리자만 조작할 수 있습니다"
+        ok, why = self.win.interlock("manual")             # 12-23 chan (리뷰 1): 검사·재고·예약 시작과 겹치지 않게
+        if not ok:
+            return False, why
         if not s or s.get("state") not in P.MANUAL_STATES:
             return False, "대기·정지·완료 상태에서만 움직일 수 있습니다"
         if self.win.node.joint_deg is None or time.time() - self.win.node.joint_time > LINK_TIMEOUT:
@@ -758,7 +803,21 @@ class MainWindow(QMainWindow):
         self.role = None          # 로그인 역할 (None = 로그인 안 함)
         self.last = {}            # 로그용 이전 값
         self.alarm_key = None
+        # 12-23 chan (리뷰 1~5·10·12~16): 공통 잠금·요청 대기 상태
+        self.closing = False      # 창 닫는 중: 새 명령·팝업 안 만듦
+        self.plan_req = 0         # 계획 요청 번호 (작업 노드가 plan_result.req 로 돌려줌)
+        self.plan_wait = None     # {"req", "t", "then": None|"start"|"fresh", "sent_pr"} 계획 답 기다리는 중
+        self.insp_pending = None  # {"area", "t", "seq0"} 검사 요청을 보냈고 검사 노드가 아직 시작 안 함
+        self.insp_manual = False
+        self.insp_local = None
+        self.insp_hist, self.insp_rounds, self.insp_seen = {}, {}, set()
+        self.insp_ignore = None   # 새 계획 직전의 검사 결과 (seq, area) → 새 계획에 안 섞음
+        self.stock_sent_t = 0.0   # 재고 측정 요청 시각 (노드가 measuring 을 보내기 전 겹침 방지)
+        self.alarm_shown = {}     # 출처(task/inspect) → 팝업을 띄운 (출처, id). 같은 알람은 다시 안 띄움
+        self.cur_alarms = {}      # 출처 → 지금 알람
+        self.stt_token = 0        # 12-23 chan (리뷰 17): 음성 요청 번호 (늦게 끝난 인식이 다른 창·상태에 적용되지 않게)
         self.popups = {}          # 종류별로 떠 있는 팝업 (alarm / link / done)
+        self.pending_popups = {}  # 12-23 chan: 로그인 창이 떠 있는 동안 미룬 팝업 (닫히면 띄움)
         self.setWindowTitle("M0609 보도블럭 자동 시공 HMI")
         self.resize(1360, 900)
         self.setFont(QFont(FONT, 10))
@@ -956,8 +1015,7 @@ class MainWindow(QMainWindow):
 
         # ③ 설치
         w = QWidget(); l = QVBoxLayout(w)
-        self.place_view = DualView(PatternGrid("시공 계획을 적용하세요"),       # 12-23 chan: 패턴 배치도
-                                   lambda: (RealPlace3D or Place3D)("시공 계획을 적용하세요"))
+        self.place_view = DualView(GridView("시공 계획을 적용하세요"), lambda: (RealPlace3D or Place3D)("시공 계획을 적용하세요"))
         l.addWidget(self.place_view, 1)
         l.addWidget(self.legend([(CELL_COLOR[k], t) for k, t in [
             (P.CELL_WAIT, "대기"), (P.CELL_DOING, "작업 중"), (P.CELL_DONE, "완료"),
@@ -1093,13 +1151,26 @@ class MainWindow(QMainWindow):
         self.cb_level.currentIndexChanged.connect(self.redraw_log)
         h.addWidget(self.cb_level)
         h.addStretch(1)
+        self.btn_db = QPushButton("DB 열람")             # 12-23 chan (사용자 "DB 열람 버튼 하나 만들어놔라, HMI에도")
+        self.btn_db.setToolTip("DB 기록(paving.db)을 읽기 전용으로 봄: 작업·알람·이벤트·블록 결과·공정 시간·로봇 값")
+        self.btn_db.clicked.connect(self.open_db)
+        h.addWidget(self.btn_db)
         v.addLayout(h)
         self.txt_log = QTextEdit()
         self.txt_log.setReadOnly(True)
         self.txt_log.setFixedHeight(44)   # 12-15 96 → 44: 창 최소 높이가 화면보다 커서 최대화가 안 됐음 (사용자 "로그 크기를 줄여"). 64 로는 실제 창 최소 1012 > 쓸 수 있는 1011 이라 여전히 안 됨
         v.addWidget(self.txt_log)
-        self.logs = []
+        self.logs = deque(maxlen=1000)    # 12-23 chan (리뷰 20): 끝없이 쌓이지 않게
+        self.txt_log.document().setMaximumBlockCount(300)
         return g
+
+    def open_db(self):
+        from paving_hmi.db_view import DbViewer
+        if getattr(self, "db_dlg", None) is None:
+            self.db_dlg = DbViewer(self)
+        else:
+            self.db_dlg.reload()
+        self.db_dlg.show(); self.db_dlg.raise_()
 
     # 작은 도우미
     def spin(self, lo, hi, val):
@@ -1129,8 +1200,68 @@ class MainWindow(QMainWindow):
         return b
 
     # ---------------------------------------------------------------- 동작
+    # ---- 12-23 chan (리뷰 1·5·6): 공통 잠금
+    def insp_busy(self):
+        m = self.node.insp_meas or {}
+        return bool(self.insp_queue or self.insp_pending
+                    or (self.inspect_alive() and m.get("state") in ("measuring", "deciding")))
+
+    def stock_busy(self):
+        m = self.node.stock_meas or {}
+        return (time.time() - self.stock_sent_t < 5.0 and not (self.stock_alive() and m.get("state") == "done")) \
+            or (self.stock_alive() and m.get("state") == "measuring")
+
+    def interlock(self, kind):
+        """kind: task(시작·공정·계획) / manual(홈·그리퍼·관절) / inspect / stock. (가능, 이유).
+        로봇을 움직이는 것끼리 겹치지 않게: 작업 노드 운전·수동, HMI 가 맡긴 검사·재고, 계획 답 대기, 안전 정지·사전 정지."""
+        if self.closing:
+            return False, "HMI 종료 중"
+        g = self.node.guard
+        if g.available and g.is_fault():
+            return False, "두산 안전 정지 상태: 먼저 [안전 정지 해제]"
+        if g.tripped:
+            return False, "사전 정지 상태: 원인 확인 뒤 [재무장]"
+        if g.available and g.enabled and not g.connected():
+            return False, "로봇 상태 응답 없음 (안전 감시가 유효하지 않음)"
+        if self.plan_wait and self.plan_wait.get("then"):
+            return False, "계획 적용 답을 기다리는 중"
+        s = self.node.status if time.time() - self.node.status_time < LINK_TIMEOUT else None
+        if s is None:
+            return False, "작업 노드 연결 없음 (로봇을 같이 쓰는지 알 수 없어 막음)"
+        if s.get("manual"):
+            return False, f"수동 동작 중: {s['manual']}"
+        if kind in ("manual", "inspect", "stock") and s.get("state") not in P.MANUAL_STATES:
+            return False, "작업 노드가 일하는 중"
+        if kind != "inspect" and self.insp_busy():
+            return False, "단차 검사 중"
+        if kind != "stock" and self.stock_busy():
+            return False, "재고 측정 중"
+        if kind == "inspect" and self.insp_busy():
+            return False, "단차 검사 중"
+        if kind == "stock" and self.stock_busy():
+            return False, "재고 측정 중"
+        return True, ""
+
+    def check_lock(self, kind, what):
+        ok, why = self.interlock(kind)
+        if not ok:
+            self.log("WARN", f"{what} 안 됨: {why}")
+        return ok
+
+    def stop_all(self, why, estop=False):
+        """12-23 chan (리뷰 5·10): 정지·비상정지·안전 정지·두산 오류·끊김·종료·로그아웃 공통.
+        HMI 가 맡긴 검사·재고를 취소하고, 남은 검사 대기열·검사 요청 대기·계획 뒤 예약 시작을 모두 버림."""
+        self.insp_queue, self.insp_pending, self.insp_manual, self.insp_started = [], None, False, False
+        if self.plan_wait and self.plan_wait.get("then"):
+            self.log("WARN", f"예약된 시작 취소 ({why})")
+            self.plan_wait["then"] = None
+        self.stock_sent_t = 0.0
+        self.node.cancel_helpers(estop=estop)
+
     def request_stock(self):
         if not self.require("재고 측정"):
+            return
+        if not self.check_lock("stock", "재고 측정"):
             return
         s = self.node.status
         need = s["stock"]["need"] if s and s.get("plan") else 0
@@ -1138,12 +1269,18 @@ class MainWindow(QMainWindow):
             self.node.request_stock(need)                   # 재고 측정 노드(paving_stock)
         else:
             self.node.send("control", command="stock_measure")   # 없으면 작업 노드가 직접 잼
+        self.stock_sent_t = time.time()
         self.tabs.setCurrentIndex(0)
         self.log("INFO", "[사용자] 재고 측정 요청" + (f" (필요 {need}개)" if need else ""))
 
     def run_stage(self, i):
         """12-23 chan: 공정 하나만 (② 평탄화 / ③ 블록 설치). 작업 노드가 /paving/cmd run_stage 로 받음."""
         if not self.require(f"{P.STAGES[i]}만 실행"):
+            return
+        if i == 1 and not P.CAPS["run_flat"]:
+            self.log("WARN", "② 평탄화만 실행은 아직 작업 노드에 구현되지 않아 꺼 두었습니다")
+            return
+        if not self.check_lock("task", f"{P.STAGES[i]}만 실행"):
             return
         if not (self.node.status or {}).get("plan"):
             self.log("WARN", f"{P.STAGES[i]}: 시공 계획을 먼저 적용하세요")
@@ -1155,9 +1292,10 @@ class MainWindow(QMainWindow):
         양쪽이면 위쪽 → 아래쪽 순서로, 위쪽이 끝난 뒤 아래쪽 요청을 보냄 (검사 노드는 검사 중 요청을 무시)."""
         if not self.require("단차 검사"):
             return
-        m = self.node.insp_meas or {}
-        if m.get("state") in ("measuring", "deciding") or self.insp_queue:
-            self.log("WARN", "단차 검사 중이라 요청하지 않음 (끝난 뒤 다시 누르세요)")
+        if not self.inspect_alive():
+            self.log("WARN", "단차 검사 노드 연결 없음")
+            return
+        if not self.check_lock("inspect", "단차 검사"):
             return
         s = self.node.status
         plan = s["plan"] if s and s.get("plan") else {}
@@ -1182,13 +1320,37 @@ class MainWindow(QMainWindow):
             plan = (self.node.status or {}).get("plan") or {}
             tol = plan.get("tol")
         self.insp_tol, self.insp_started = tol, False
+        m = self.node.insp_meas or {}
+        self.insp_pending = {"area": area, "t": time.time(), "seq0": m.get("seq")}   # 12-23 chan (리뷰 10)
         self.node.request_inspect(tol, area, offset, keep, cells)
         self.log("INFO", f"단차 검사 시작 요청: {P.AREAS.get(area, area)}"
                  + (f" 칸 {', '.join(str(c + offset) for c in cells)}" if cells else ""))
 
+    INSP_START_TIMEOUT = 8.0     # [s] 요청 뒤 검사 노드가 이 안에 시작(새 seq 또는 measuring)을 알려야 함
+
     def inspect_queue_tick(self):
-        """양쪽 인도: 앞 인도 검사가 끝나면(done) 다음 인도 요청."""
+        """양쪽 인도: 앞 인도 검사가 끝나면(done) 다음 인도 요청.
+        12-23 chan (리뷰 10): 요청 → 시작 확인(같은 인도, 요청 때와 다른 seq 또는 measuring) → 끝(done) 순서로.
+        요청 뒤 시작 소식이 없거나 검사 노드가 끊기면 대기열을 버리고 알림."""
         self.record_inspect_history()
+        m = self.node.insp_meas or {}
+        pend = self.insp_pending
+        if pend:
+            if not self.inspect_alive():
+                self.insp_fail("단차 검사 노드 연결이 끊겼습니다")
+                return
+            same_area = (m.get("area") or "upper") == pend["area"]
+            if same_area and (m.get("seq") != pend["seq0"] or m.get("state") in ("measuring", "deciding")):
+                self.insp_pending = None
+                self.insp_started = True
+            elif time.time() - pend["t"] > self.INSP_START_TIMEOUT:
+                self.insp_fail("검사 요청에 답이 없습니다 (요청 유실 또는 검사 노드 재시작)")
+                return
+            else:
+                return
+        if self.insp_started and not self.inspect_alive():
+            self.insp_fail("검사 중 단차 검사 노드 연결이 끊겼습니다")
+            return
         if not self.insp_queue:
             st = (self.node.insp_meas or {}).get("state")
             if getattr(self, "insp_manual", False) and st == "done" and self.insp_started:
@@ -1202,6 +1364,7 @@ class MainWindow(QMainWindow):
         if st in ("measuring", "deciding"):
             self.insp_started = True
         elif st == "done" and self.insp_started:
+            self.insp_started = False
             if (self.node.insp_meas or {}).get("error"):
                 # 12-23 chan (A4): 앞 인도가 실패로 끝났으면 다음 인도로 안 감 (롤러를 쥔 채일 수 있음. 작업 노드 흐름과 같게)
                 self.insp_queue = []
@@ -1213,6 +1376,12 @@ class MainWindow(QMainWindow):
                             ("불합격·실패 칸 재검사", lambda: self.request_reinspect(None)), ("닫기", None)])
                 return
             self.send_next_inspect(self.insp_tol)
+
+    def insp_fail(self, msg):
+        self.log("ERROR", f"단차 검사: {msg} → 남은 인도 검사 안 함")
+        self.insp_queue, self.insp_pending, self.insp_started, self.insp_manual = [], None, False, False
+        self.popup("insp_fail", QMessageBox.Warning, "단차 검사 중단", f"<b>{msg}</b><br><br>남은 인도는 검사하지 않았습니다.",
+                   [("④ 탭 보기", lambda: self.tabs.setCurrentIndex(3)), ("닫기", None)])
 
     def inspect_alive(self):
         return time.time() - self.node.insp_time < P.INSPECT_LINK_TIMEOUT
@@ -1235,14 +1404,25 @@ class MainWindow(QMainWindow):
                 "source": "inspect"}
 
     def answer(self, alarm, name):
-        """알람 버튼: 작업 노드 알람이면 /paving/cmd, 단차 검사 질문이면 /paving/inspect_decision."""
+        """알람 버튼: 작업 노드 알람이면 /paving/cmd, 단차 검사 질문이면 /paving/inspect_decision.
+        12-23 chan (리뷰 4): 누른 순간 그 알람이 아직 지금 알람인지(출처·번호), 통신이 살아 있는지 다시 확인. 번호도 같이 보냄."""
+        cur = (self.cur_alarms or {}).get(alarm.get("source") or "task") if alarm else None
+        if not cur or cur.get("id") != alarm.get("id"):
+            self.log("WARN", f"지난 알람에 대한 선택이라 보내지 않음: {P.ACTIONS.get(name, name)}")
+            return
+        if alarm.get("source") == "inspect" and not self.inspect_alive():
+            self.log("WARN", "단차 검사 노드 연결이 없어 선택을 보내지 않음")
+            return
+        if alarm.get("source") != "inspect" and time.time() - self.node.status_time > LINK_TIMEOUT and name != "stop":
+            self.log("WARN", "작업 노드 연결이 없어 선택을 보내지 않음")
+            return
         if alarm and alarm.get("source") == "inspect":
             if name != "stop" and not self.require("단차 검사 선택", admin=False):
                 return
             self.node.send_inspect_decision(alarm["id"], alarm.get("cell"), name)
             self.log("WARN", f"[사용자] 단차 검사 {alarm.get('cell')}번 칸: {P.ACTIONS.get(name, name)}")
         else:
-            self.cmd("action", "WARN", f"알람 처리: {P.ACTIONS.get(name, name)}", name=name)
+            self.cmd("action", "WARN", f"알람 처리: {P.ACTIONS.get(name, name)}", name=name, id=alarm.get("id"))
 
     def stock_alive(self):
         return time.time() - self.node.stock_time < P.STOCK_LINK_TIMEOUT
@@ -1271,9 +1451,12 @@ class MainWindow(QMainWindow):
         self.joint_dlg.show(); self.joint_dlg.raise_()
 
     def cmd(self, cmd, level, text, **kw):
-        if cmd in ("estop", "stop") or (cmd == "action" and kw.get("name") == "stop"):
-            self.insp_queue = []                             # 12-18: 멈추면 남은 인도 검사 요청도 버림
-            self.node.cancel_helpers(estop=cmd == "estop")   # 12-23 chan: 검사·재고 노드도 멈춤
+        stopping = cmd in ("estop", "stop") or (cmd == "action" and kw.get("name") == "stop")
+        if stopping:
+            self.stop_all(text, estop=cmd == "estop")        # 12-23 chan (리뷰 5): 검사·재고·대기열·예약 시작 모두
+        elif self.closing:
+            self.log("WARN", f"종료 중이라 안 보냄: {text}")
+            return
         if not self.allowed(cmd, kw.get("name")):
             self.log("WARN", f"권한 없음: {text} ({'로그인 필요' if not self.role else '관리자만'})")
             return
@@ -1283,9 +1466,21 @@ class MainWindow(QMainWindow):
             if getattr(self, "cur_alarm", None):
                 self.popup_alarm(self.cur_alarm)
             return
-        if cmd in ("action", "start", "resume") and g.tripped:
-            g.rearm()                                       # 사용자가 처리했으면 감시 다시 켜기
-            self.log("INFO", "안전 감시 재무장")
+        # 12-23 chan (리뷰 6): 예전엔 시작·재개·알람 선택이 사전 정지를 저절로 재무장했음 → 재무장은 [재무장]으로만.
+        #   시작·재개는 두산 안전 정지·사전 정지·로봇 상태 응답 없음이면 안 보냄
+        if cmd in ("start", "resume", "run_stage") or (cmd == "action" and kw.get("name") != "stop"):
+            if g.tripped:
+                self.log("WARN", "사전 정지 상태입니다. 원인을 확인한 뒤 [재무장]부터 하세요")
+                return
+            if cmd != "action" and g.available and g.is_fault():
+                self.log("WARN", "로봇이 안전 정지 상태입니다. 먼저 [안전 정지 해제]를 하세요")
+                return
+            if g.available and g.enabled and not g.connected():
+                self.log("WARN", "로봇 상태 응답이 없어 안전 감시가 유효하지 않습니다. 연결을 확인하세요")
+                return
+        if cmd == "control" and kw.get("command") in ("home", "gripper_open", "gripper_close", "move_joint") \
+                and not self.check_lock("manual", text):
+            return
         self.node.send(cmd, **kw)
         self.log(level, f"[사용자] {text}")
 
@@ -1323,6 +1518,8 @@ class MainWindow(QMainWindow):
             self.stt.toggle()
             self.lbl_stt.setText("글자로 바꾸는 중...")
         elif self.stt.toggle():
+            # 12-23 chan (리뷰 17): 녹음 시작 때의 사용자·역할·창·요청 번호 → 인식이 끝났을 때 같을 때만 실행
+            self.stt_ctx = (self.node.user, self.role, self.plan_dlg, self.stt_token)
             self.lbl_stt.setText(f"듣는 중... (최대 {STT.MAX_SEC:.0f}초, 다 말하면 다시 누르기)")
 
     def stt_poll(self):
@@ -1336,8 +1533,9 @@ class MainWindow(QMainWindow):
         while self.stt_q:
             kind, val = self.stt_q.popleft()
             if kind == "plan":                          # 12-23 chan: 키워드 뽑기 끝 (뒤 스레드) → 창에 반영
-                text, kw, how = val
-                if self.plan_dlg is None:
+                text, kw, how, tok, dlg = val
+                if self.plan_dlg is None or dlg is not self.plan_dlg or tok != self.stt_token or self.role != "admin":
+                    self.log("INFO", f"[음성 계획] '{text}' → 창이 바뀌어 적용 안 함")    # 12-23 chan (리뷰 17)
                     continue
                 res = self.plan_dlg.voice_plan(kw) if kw else "알아들은 키워드 없음"
                 self.lbl_stt.setText(f"'{text}' → {res}")
@@ -1356,10 +1554,17 @@ class MainWindow(QMainWindow):
                 "gripper_close": self.btn_gclose}
 
     def handle_voice(self, text):
+        ctx = getattr(self, "stt_ctx", None)
+        if ctx and (ctx[0] != self.node.user or ctx[1] != self.role or ctx[2] is not self.plan_dlg or ctx[3] != self.stt_token):
+            # 12-23 chan (리뷰 17): 녹음한 뒤 로그인·역할·계획 창이 바뀜 → 실행 안 함
+            self.lbl_stt.setText(f"'{text}' → 녹음 뒤 화면·사용자가 바뀌어 실행 안 함")
+            self.log("INFO", f"[음성] '{text}' → 녹음 뒤 상태가 바뀌어 버림")
+            return
         if self.plan_dlg is not None and self.plan_dlg.isVisible():
             # 12-23 chan: 시공 계획 창이 떠 있으면 말 전체를 계획 키워드로 (LLM 은 느려서 뒤 스레드)
             self.lbl_stt.setText(f"'{text}' → 계획 키워드 찾는 중...")
-            threading.Thread(target=lambda: self.stt_q.append(("plan", (text, *self.plan_kw.extract(text)))),
+            tok, dlg = self.stt_token, self.plan_dlg
+            threading.Thread(target=lambda: self.stt_q.append(("plan", (text, *self.plan_kw.extract(text), tok, dlg))),
                              daemon=True).start()
             return
         key, args = STT.parse(text)
@@ -1379,10 +1584,15 @@ class MainWindow(QMainWindow):
             self.lbl_stt.setText(f"'{text}' → {STT.LABEL[key]}: 지금은 할 수 없음 (버튼 꺼짐·권한)")
             return
         if key not in STT.IMMEDIATE:      # 잘못 알아들어 로봇이 움직이지 않게 확인 (멈추는 명령은 바로)
-            ans = QMessageBox.question(self, "음성 명령", f"'{text}'\n\n[{STT.LABEL[key]}] 을(를) 실행할까요?",
-                                       QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+            with self.popups_hidden():
+                ans = QMessageBox.question(self, "음성 명령", f"'{text}'\n\n[{STT.LABEL[key]}] 을(를) 실행할까요?",
+                                           QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
             if ans != QMessageBox.Yes:
                 self.lbl_stt.setText(f"'{text}' → 취소")
+                return
+            self.update_buttons(self.node.status if time.time() - self.node.status_time < LINK_TIMEOUT else None)
+            if not btn.isEnabled() or self.closing:    # 12-23 chan (리뷰 17): 확인창을 보는 동안 상태가 바뀜 → 다시 확인
+                self.lbl_stt.setText(f"'{text}' → 확인하는 동안 상태가 바뀌어 실행 안 함")
                 return
         self.lbl_stt.setText(f"'{text}' → {STT.LABEL[key]}")
         btn.click()
@@ -1422,7 +1632,10 @@ class MainWindow(QMainWindow):
                 if s.get("state") in (P.STOPPED, P.DONE) else "")
         dlg = PlanEditor(self, self.plan_draft, warn, mic=self.mic_clicked)
         self.plan_dlg = dlg
-        ok = dlg.exec_() == QDialog.Accepted
+        self.stt_token += 1                       # 12-23 chan (리뷰 17): 창을 열기 전 시작한 음성 결과는 이 창에 안 씀
+        with self.popups_hidden():
+            ok = dlg.exec_() == QDialog.Accepted
+        self.stt_token += 1
         self.plan_dlg = None
         if not ok:
             self.log("INFO", "[사용자] 시공 계획 창 취소 (계획 안 보냄)")
@@ -1432,13 +1645,61 @@ class MainWindow(QMainWindow):
         self.plan_draft = dict(kw)
         self.update_need()
         self.reset_flat_view()
-        self.insp_hist, self.insp_rounds = {}, {}           # 12-23 chan (H-4): 새 계획 → 검사 이력도 새로
+        if not self.send_plan(kw, None):
+            return False
         pats = ", ".join(f"{P.AREAS[a]} {P.PATTERNS[p['id']]}" for a, p in kw["patterns"].items())
-        self.cmd("plan", "INFO", f"계획 적용: {P.AREAS[kw['area']]} ({pats}), "
+        self.log("INFO", f"[사용자] 계획 적용 요청: {P.AREAS[kw['area']]} ({pats}), "
                  + (f"평탄화 고속 {kw['passes']}회" if kw["flat_mode"] == "fast" else "평탄화 정밀")
                  + " + 다지기"                 # 12-16 사용자 "다지기 그냥 평탄화에 무조건 포함", 12-23 "탬핑은 기존 그대로"
-                 + f", 단차 ±{kw['tol']:.1f}mm", **kw)
+                 + f", 단차 ±{kw['tol']:.1f}mm")
         return True
+
+    PLAN_TIMEOUT = 5.0
+
+    def send_plan(self, kw, then):
+        """12-23 chan (리뷰 2·3·16): 계획에 요청 번호를 붙여 보내고, 작업 노드가 같은 번호로 받아들였다고 답한 뒤에만
+        then("start" 처음부터 시작 / "fresh" 초기화 확인 뒤 시작)을 실행. 거절·시간 초과·정지·로그아웃·끊김이면 버림."""
+        if not self.allowed("plan"):
+            self.require("시공 계획 적용")
+            return False
+        self.plan_req += 1
+        pr = (self.node.status or {}).get("plan_result")
+        self.plan_wait = {"req": self.plan_req, "t": time.time(), "then": then,
+                          "sent_pr": json.dumps(pr, sort_keys=True) if pr else None}
+        self.cmd("plan", "INFO", f"계획 보냄 (요청 {self.plan_req})", req=self.plan_req, **kw)
+        return True
+
+    def plan_ack_tick(self, s):
+        """refresh 마다: 계획 답 확인. 옛 작업 노드(req 를 안 돌려줌)는 보낸 뒤 바뀐 plan_result 를 답으로 봄."""
+        w = self.plan_wait
+        if not w:
+            return
+        pr = (s or {}).get("plan_result")
+        mine = bool(pr) and (pr.get("req") == w["req"]
+                             or ("req" not in pr and json.dumps(pr, sort_keys=True) != w["sent_pr"]))
+        if not mine:
+            if time.time() - w["t"] > self.PLAN_TIMEOUT:
+                self.plan_wait = None
+                self.log("ERROR", "계획 적용 답이 없습니다 (작업 노드 확인). 시작하지 않음")
+                self.popup("plan", QMessageBox.Warning, "계획 적용 실패", "<b>작업 노드가 계획에 답하지 않았습니다</b><br>"
+                           "화면의 계획은 아직 적용되지 않은 초안입니다. 작업 노드를 확인한 뒤 다시 [계획 적용]을 누르세요.")
+            return
+        self.plan_wait = None
+        if not pr.get("accepted"):
+            return                                   # 거절 팝업은 refresh 의 plan_result 처리에서
+        self.reset_inspect_data()                    # 12-23 chan (리뷰 12): 승인된 새 계획 → 검사 결과·이력 새로
+        then = w.get("then")
+        if then == "start":
+            self.cmd("start", "INFO", "자동 시공 시작")
+        elif then == "fresh":
+            self._start_if_reset()
+
+    def reset_inspect_data(self):
+        m = self.node.insp_meas or {}
+        self.insp_local = None
+        self.insp_hist, self.insp_rounds, self.insp_seen = {}, {}, set()
+        self.insp_ignore = (m.get("seq"), m.get("area"))       # 지금 남아 있는(retained) 결과는 새 계획에 안 섞음
+        self.refresh_hist_table()
 
     def start_clicked(self):
         """[시작]. 12-14: 설치 구역 콤보만 바꾸고 [계획 적용]을 안 누르면 작업 노드는 예전 구역으로 했음
@@ -1446,6 +1707,13 @@ class MainWindow(QMainWindow):
         (같은 토픽이라 작업 노드는 계획 → 시작 순서로 받음)."""
         s = self.node.status or {}
         plan = s.get("plan") or {}
+        if not self.check_lock("task", "시작"):
+            return
+        steps = plan.get("steps") or [True] * 4
+        if plan and ((steps[1] and not P.CAPS["flat_in_start"]) or (steps[3] and not P.CAPS["inspect_in_start"])):
+            self.log("WARN", "계획에 평탄화·단차 검사가 켜져 있으면 [시작]은 아직 안 됩니다 (작업 노드 미구현). "
+                             "계획에서 끄거나 [③ 블록 설치]를 누르세요")
+            return
         # 12-23 chan (사용자 "모든 공정에서 중단 발생하면 재개할 수 있게 하고 초기화 할건지도 물어보게"):
         #   정지(또는 작업 노드를 다시 켜서 기록을 불러온) 상태에서 [시작] → 이어서 할지 처음부터 할지 묻는다
         r = s.get("resume") or {}
@@ -1461,8 +1729,10 @@ class MainWindow(QMainWindow):
                         ("처음부터 (초기화)", self.restart_fresh), ("취소", None)])
             return
         if not plan:                                # 12-23 chan: 계획이 없으면 시공 계획 창부터
-            if not self.apply_plan():               # 12-23 chan: 미리보기에서 취소하면 시작도 안 함
-                return
+            if self.apply_plan() and self.plan_wait:  # 12-23 chan (리뷰 3): 작업 노드가 받아들인 뒤에만 시작
+                self.plan_wait["then"] = "start"
+                self.log("INFO", "계획 적용 답을 받으면 시작합니다")
+            return
         self.cmd("start", "INFO", "자동 시공 시작")
 
     def resume_clicked(self):
@@ -1483,14 +1753,20 @@ class MainWindow(QMainWindow):
         plan = dict((self.node.status or {}).get("plan") or {})
         if not plan:
             return
+        if not self.require("처음부터 다시 (계획 다시 적용)"):     # 12-23 chan (리뷰 2): 작업자는 계획 권한이 없음
+            return
+        if not self.check_lock("task", "처음부터 다시"):
+            return
         self.reset_flat_view()
-        self.insp_hist, self.insp_rounds = {}, {}
-        self.cmd("plan", "WARN", "[사용자] 처음부터 다시 (진행 기록 초기화)", **plan)
-        QTimer.singleShot(1500, self._start_if_reset)
+        self.log("WARN", "[사용자] 처음부터 다시 (진행 기록 초기화)")
+        # 12-23 chan (리뷰 2): 1.5 s 단발 타이머 대신, 같은 요청 번호의 승인 답을 받은 뒤 시작 (정지·로그아웃 등이면 버림)
+        self.send_plan(plan, "fresh")
 
     def _start_if_reset(self):
         """초기화가 받아들여졌을 때만 시작 (블록을 들고 있거나 밀기 중이면 작업 노드가 초기화를 거부함)."""
         s = self.node.status or {}
+        if not self.check_lock("task", "처음부터 시작"):
+            return
         if s.get("resume") or any(s.get("stage_st") or []):
             self.log("WARN", "초기화가 안 됨 (블록을 들고 있거나 밀기 중). 작업 노드 메시지 확인 후 [시작] = 이어서")
             self.popup("resume", QMessageBox.Warning, "초기화 안 됨",
@@ -1504,17 +1780,27 @@ class MainWindow(QMainWindow):
         self.cmd("control", "INFO", f"속도 {v}%", command="set_speed", value=float(v))
 
     def log(self, level, text):
-        self.logs.append((level, time.strftime("%H:%M:%S"), text))
+        row = (level, time.strftime("%H:%M:%S"), text)
+        self.logs.append(row)
         self.node.log_pub.publish(String(data=json.dumps({"level": level, "text": text, "user": self.node.user},
                                                          ensure_ascii=False)))    # DB 에도 남김 (2026-12-14)
-        self.redraw_log()
+        if not hasattr(self, "cb_level"):
+            return
+        allowed = [("INFO", "WARN", "ERROR"), ("WARN", "ERROR"), ("ERROR",)][self.cb_level.currentIndex()]
+        if level in allowed:          # 12-23 chan (리뷰 20): 매번 전체를 다시 쓰지 않고 한 줄만 붙임
+            self.txt_log.append(self._log_html(row))
+            self.txt_log.verticalScrollBar().setValue(self.txt_log.verticalScrollBar().maximum())
+
+    @staticmethod
+    def _log_html(row):
+        l, t, m = row
+        color = {"INFO": "#17202a", "WARN": "#b9770e", "ERROR": "#c0392b"}.get(l, "#17202a")
+        return f'<span style="color:{color}">{t} [{l}] {html.escape(m)}</span>'
 
     def redraw_log(self):
         allowed = [("INFO", "WARN", "ERROR"), ("WARN", "ERROR"), ("ERROR",)][self.cb_level.currentIndex()]
-        color = {"INFO": "#17202a", "WARN": "#b9770e", "ERROR": "#c0392b"}
-        html = [f'<span style="color:{color[l]}">{t} [{l}] {m}</span>'
-                for l, t, m in self.logs[-300:] if l in allowed]
-        self.txt_log.setHtml("<br>".join(html))
+        rows = [r for r in list(self.logs)[-300:] if r[0] in allowed]
+        self.txt_log.setHtml("<br>".join(self._log_html(r) for r in rows))
         self.txt_log.verticalScrollBar().setValue(self.txt_log.verticalScrollBar().maximum())
 
     def fill_plan_form(self, plan):
@@ -1549,19 +1835,23 @@ class MainWindow(QMainWindow):
             if self.changed("held_obj", held) and self.last.get("held_init"):
                 self.force_rezero(f"쥔 것 바뀜: 스크래퍼 {held[0]}, 그리퍼 {'닫힘' if held[1] else '열림'}")
             self.last["held_init"] = True
-        if s and s.get("plan") and not getattr(self, "_form_synced", False):
+        # 12-23 chan (리뷰 16): 처음 한 번만이 아니라 작업 노드에 적용된 계획이 바뀔 때마다 계획 요약을 맞춤
+        #   (다른 HMI 에서 바꾼 경우 포함). 계획 창이 떠 있거나 답을 기다리는 중이면 초안을 건드리지 않음
+        if s and s.get("plan") and self.changed("approved_plan", json.dumps(s["plan"], sort_keys=True)) \
+                and self.plan_dlg is None and not self.plan_wait:
             self.fill_plan_form(s["plan"])
-            self._form_synced = True
+        self.plan_ack_tick(s)
         self.update_buttons(s)
         self.update_stock(s)                 # 재고 측정 노드 결과는 작업 노드 없이도 보여 줌
         self.update_inspect(s)               # 단차 검사 노드 결과도 작업 노드 없이 보여 줌
         if not s:
-            self.update_alarm(self.inspect_ask_alarm())
+            self.update_alarm(None, self.inspect_ask_alarm())
             self.lbl_state.setText("작업 노드 연결 없음")
             self.lbl_state.setStyleSheet("color: white; background: #7f8c8d; border-radius: 8px; padding: 6px;")
             if self.changed("link", False) and "state" in self.last:
                 self.log("ERROR", "작업 노드와 연결이 끊겼습니다")
-                self.close_popup("alarm")
+                self.stop_all("작업 노드 연결 끊김")         # 12-23 chan (리뷰 5): 예약 시작·검사 대기열 버림
+                # 12-23 chan (리뷰 14): 예전엔 여기서 'alarm' 팝업을 닫아 방금 띄운 검사 알람까지 닫혔음 → 작업 알람만 정리됨(update_alarm)
                 self.popup("link", QMessageBox.Warning, "통신 끊김",
                            "작업 노드와 연결이 끊겼습니다.\n작업 노드가 켜져 있는지, 같은 네트워크 설정인지 확인하세요."
                            "\n(다시 연결되면 이 창은 저절로 닫힘)",
@@ -1590,6 +1880,7 @@ class MainWindow(QMainWindow):
         elif not ce:
             self.close_popup("config")
         pr = s.get("plan_result")
+        # 12-23 chan (리뷰 16): 같은 내용의 거절이 반복돼도 요청 번호가 다르면 다시 알림 (req 포함 비교)
         if pr and self.changed("plan_result", json.dumps(pr, sort_keys=True)):
             if pr["accepted"]:
                 self.log("INFO", pr["msg"])
@@ -1616,7 +1907,7 @@ class MainWindow(QMainWindow):
         self.update_flat(s)
         self.update_place(s)
         self.update_robot(s)
-        self.update_alarm(s["alarm"] or self.inspect_ask_alarm())   # 작업 노드 알람이 먼저
+        self.update_alarm(s["alarm"], self.inspect_ask_alarm())   # 12-23 chan (리뷰 14): 출처별로 따로
 
     def update_stages(self, s):
         # 공정별 진행도 % (2026-12-14, chan): 단계 칸 글자 뒤에 붙임. 계산은 protocol.stage_progress (웹과 같음)
@@ -1765,7 +2056,7 @@ class MainWindow(QMainWindow):
         no = {idx: n + 1 for n, idx in enumerate(P.plan_order(plan))}
         cells = [(CELL_COLOR[c], str(no[i])) for i, c in enumerate(pl["cells"])]
         self.place_view.set_extra(states=pl["cells"], phase=pl["phase"],      # 3D: 칸 상태·지금 동작 (V2)
-                                  blocks=P.plan_blocks(plan))                # 12-23 chan: 패턴 자리 (2D 배치도·3D 블록 방향)
+                                  blocks=P.plan_blocks(plan))                # 12-23 chan: 칸마다 블록 방향 (2D·3D, 자리는 그대로)
         self.place_view.set_data(rows, cols, cells, pl["current"], plan["pattern"] == "running", areas)
         self.progress.setMaximum(max(P.plan_cells(plan), 1))
         self.progress.setValue(s["ok"] + s["skip"])
@@ -1825,7 +2116,7 @@ class MainWindow(QMainWindow):
         # 12-16: 롤러 굴린 높이 선·기준 (검사 노드 roller, ref_z) → 3D 블록 위 선, 2D 아래 롤러 단면
         self.insp_view.set_extra(dz=dzs, judges=judges, tol=tol, skip=skip,
                                  roller=(m or {}).get("roller"), ref_z=(m or {}).get("ref_z"),    # 3D: 단차 막대 높이·색 (V2)
-                                 blocks=P.plan_blocks(plan))                 # 12-23 chan: 패턴 자리·방향
+                                 blocks=P.plan_blocks(plan))                 # 12-23 chan: 칸마다 블록 방향
         self.insp_view.set_data(rows, cols, cells, cur, shift, areas)
         self.insp_view.view2d.set_roller(dict(m, tol=tol) if m else None, rows, cols,
                                          [t for _, t in (cells[i0:i0 + rows * cols] if m else cells)],      # 단면은 지금 인도만
@@ -1869,8 +2160,8 @@ class MainWindow(QMainWindow):
             return {}
         loc = getattr(self, "insp_local", None)
         if loc and loc["key"] == (tuple(areas), rc):
-            for i in range(n):
-                if jd[i] == P.J_NONE and loc["judge"][i] != P.J_NONE:
+            for i in range(n):          # 12-23 chan (리뷰 11): 칸마다 가장 최근의 유효 측정 (재검사로 합격이 되면 합격)
+                if loc["judge"][i] != P.J_NONE:
                     dz[i], jd[i] = loc["dz"][i], loc["judge"][i]
         order = P.install_order(rows, cols, len(areas))
         return {k + 1: (dz[idx], jd[idx]) for k, idx in enumerate(order)}
@@ -1933,11 +2224,14 @@ class MainWindow(QMainWindow):
     def record_inspect_history(self):
         """H-4: 검사 노드가 한 인도를 끝낼 때마다(seq 새로) 칸별 결과를 회차로 모음."""
         m = self.node.insp_meas or {}
-        if m.get("state") != "done" or not m.get("seq") or m.get("seq") == getattr(self, "_hist_seq", None):
+        if m.get("state") != "done" or not m.get("seq") or self.insp_is_old(m):
             return
-        self._hist_seq = m["seq"]
-        if not hasattr(self, "insp_hist"):
-            self.insp_hist, self.insp_rounds = {}, {}
+        # 12-23 chan (리뷰 13): seq 만으로는 검사 노드가 재시작하면 겹침 → (실행 id, 인도, seq, 받은 시각대) 로
+        key = (m.get("run") or m.get("session") or m.get("stamp"), m.get("area") or "upper", m["seq"],
+               json.dumps([m.get("dz"), m.get("judge")]))
+        if key in self.insp_seen:
+            return
+        self.insp_seen.add(key)
         area = m.get("area") or "upper"
         rnd = self.insp_rounds.get(area, 0) + 1
         self.insp_rounds[area] = rnd
@@ -2037,6 +2331,10 @@ class MainWindow(QMainWindow):
         self.tabs.setCurrentIndex(3)
         self.log("INFO", f"[사용자] 재검사 요청: {', '.join(f'{n}번' for n in nos)}")
 
+    def insp_is_old(self, m):
+        """12-23 chan (리뷰 12·13): 새 계획을 승인하기 전에 이미 있던(retained) 검사 결과인가."""
+        return self.insp_ignore is not None and (m.get("seq"), m.get("area")) == self.insp_ignore
+
     def merge_inspect(self, s, plan, side, m):
         """12-23 chan (HMI 버그 A5): 양쪽 인도 결과 모음. 작업 노드는 자기가 맡긴 검사만 모아서, HMI [단차 검사]로
         양쪽을 재면 아래쪽을 재는 동안·끝난 뒤 위쪽 결과가 화면(2D·3D)에서 사라졌음 → 검사 노드 결과를 인도마다 여기에도 모음."""
@@ -2046,14 +2344,15 @@ class MainWindow(QMainWindow):
         loc = getattr(self, "insp_local", None)
         if not loc or loc["key"] != key:
             loc = self.insp_local = {"key": key, "dz": [None] * n, "judge": [P.J_NONE] * n}
-        if side in areas and len(m.get("dz") or []) == rc:
+        if side in areas and len(m.get("dz") or []) == rc and not self.insp_is_old(m):
             i0 = areas.index(side) * rc
-            loc["dz"][i0:i0 + rc] = m["dz"]
-            loc["judge"][i0:i0 + rc] = m["judge"]
+            for k in range(rc):        # 12-23 chan (리뷰 11): 잰 칸만 덮음 (부분 재검사에서 안 잰 칸의 예전 판정 유지)
+                if m["judge"][k] != P.J_NONE:
+                    loc["dz"][i0 + k], loc["judge"][i0 + k] = m["dz"][k], m["judge"][k]
         ins = s["inspect"]
         if len(ins["dz"]) != n:
             return ins
-        use = [ins["judge"][i] == P.J_NONE and loc["judge"][i] != P.J_NONE for i in range(n)]
+        use = [loc["judge"][i] != P.J_NONE for i in range(n)]      # 최근 HMI 검사 결과가 먼저
         return {"dz": [loc["dz"][i] if u else ins["dz"][i] for i, u in enumerate(use)],
                 "judge": [loc["judge"][i] if u else ins["judge"][i] for i, u in enumerate(use)],
                 "current": ins.get("current", -1)}
@@ -2125,7 +2424,22 @@ class MainWindow(QMainWindow):
             self.log("WARN", f"힘 경고: {f:.1f} N (경고선 {warn:.1f} N, 위험선 {lim:.1f} N)")
         self.graph.add(f, lim, warn)
 
-    def update_alarm(self, alarm):
+    def update_alarm(self, task_alarm, insp_alarm=None):
+        """12-23 chan (리뷰 14·15): 작업 알람·검사 질문을 출처별로 따로 다룸.
+        팝업은 (출처, 번호)가 새로 생길 때만 띄움 → 같은 알람의 값만 바뀌면 알람 칸만 고치고, 사용자가 X 로 닫으면 다시 안 뜸.
+        출처의 알람이 없어지면 그 출처 팝업만 닫음. 알람 칸은 작업 알람이 먼저."""
+        if task_alarm is not None:
+            task_alarm = dict(task_alarm, source="task")
+        self.cur_alarms = {"task": task_alarm, "inspect": insp_alarm}
+        for src, a, kind in (("task", task_alarm, "alarm"), ("inspect", insp_alarm, "alarm_insp")):
+            ident = (src, a.get("id")) if a else None
+            if ident != self.alarm_shown.get(src):
+                self.alarm_shown[src] = ident
+                if a:
+                    self.popup_alarm(a, kind)
+                else:
+                    self.close_popup(kind)
+        alarm = task_alarm or insp_alarm
         self.cur_alarm = alarm
         key = json.dumps(alarm, sort_keys=True) if alarm else None
         if key == self.alarm_key:
@@ -2138,9 +2452,7 @@ class MainWindow(QMainWindow):
         if not alarm:
             self.lbl_alarm.setText("알람 없음")
             self.lbl_alarm.setStyleSheet("color: #1e8449; padding: 6px;")
-            self.close_popup("alarm")                      # 처리되면 팝업 자동 닫기
             return
-        self.popup_alarm(alarm)
         self.lbl_alarm.setText(f"<span style='font-size:14pt; font-weight:bold'>{html.escape(alarm_title(alarm))}</span>"
                                f"<br>{html.escape(alarm['msg'])}")
         self.lbl_alarm.setStyleSheet("background: #fadbd8; color: #922b21; padding: 6px; border-radius: 6px;")
@@ -2168,6 +2480,7 @@ class MainWindow(QMainWindow):
                 if m.level < 3:
                     continue
                 self.node.send("robot_error", msg=text)
+                self.stop_all("두산 오류", estop=True)        # 12-23 chan (리뷰 5)
                 if "fault" not in self.popups:
                     self.popup("dsr_error", QMessageBox.Critical, "두산 로봇 오류 (E08)",
                                f"<b>두산 컨트롤러 오류</b><br>{text}<br><br>"
@@ -2176,6 +2489,7 @@ class MainWindow(QMainWindow):
             else:
                 self.log("ERROR", "[E09] 로봇 연결이 끊겼습니다 (두산 컨트롤러)")
                 self.node.send("robot_disconnected", msg="컨트롤러 연결 끊김")
+                self.stop_all("로봇 연결 끊김", estop=True)   # 12-23 chan (리뷰 5)
                 self.popup("dsr_link", QMessageBox.Critical, "로봇 연결 끊김 (E09)",
                            "<b>로봇 컨트롤러와 연결이 끊겼습니다</b><br>"
                            "이더넷 케이블과 컨트롤러 전원을 확인하고 bringup 을 다시 실행하세요.<br>"
@@ -2193,27 +2507,52 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event):
         """창을 닫으면 확인 → 로봇이 일하는 중이면 먼저 멈춤 → HMI 종료.
         launch(block_place_hmi)로 띄웠으면 HMI 가 끝날 때 launch 가 다른 노드(작업·평탄화·검사·DB·웹)도 모두 끈다."""
-        s = self.node.status
-        busy = bool(s) and s.get("state") in (P.RUNNING, P.PAUSED, P.ALARM, P.CALIB)
-        ans = QMessageBox.question(
-            self, "HMI 종료",
-            "HMI를 끄면 같이 띄운 노드(작업·평탄화·검사·DB 기록·웹)가 모두 꺼집니다."
-            + ("\n\n지금 작업 중입니다. 로봇을 먼저 멈춘 뒤 끕니다." if busy else "") + "\n\n끌까요?",
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+        if self.closing:
+            event.accept()
+            return
+        busy = self.busy_for_exit()
+        with self.popups_hidden():
+            ans = QMessageBox.question(
+                self, "HMI 종료",
+                "HMI를 끄면 같이 띄운 노드(작업·평탄화·검사·DB 기록·웹)가 모두 꺼집니다."
+                + ("\n\n지금 작업 중입니다. 로봇을 먼저 멈춘 뒤 끕니다." if busy else "") + "\n\n끌까요?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
         if ans != QMessageBox.Yes:
             event.ignore()
             return
-        if busy:
-            self.node.send("stop")                                   # 작업 노드: 하던 일 멈춤
-            sent = self.node.guard.stop_robot()                      # 두산: 지금 동작 급정지
-            self.log("WARN", "HMI 종료: 작업 정지 요청" + (" + 로봇 급정지" if sent else " (급정지 서비스 없음)"))
-        self.log("INFO", f"HMI 종료 ({self.node.user or '로그인 안 함'})")
-        self.node.send("hmi_exit")                                   # 기록용
-        t0 = time.time()
-        while time.time() - t0 < 0.5:                                # 위 메시지가 나가도록 잠깐 돌림
-            exe = getattr(self.node, "exe", None)                   # 12-23 chan: main 의 executor 로 (노드는 executor 하나에만)
-            exe.spin_once(timeout_sec=0.05) if exe else rclpy.spin_once(self.node, timeout_sec=0.05)
+        self.shutdown("창 닫기")
         event.accept()
+
+    def busy_for_exit(self):
+        s = self.node.status
+        return (bool(s) and (s.get("state") in (P.RUNNING, P.PAUSED, P.ALARM, P.CALIB) or bool(s.get("manual")))) \
+            or self.insp_busy() or self.stock_busy()
+
+    def shutdown(self, why):
+        """12-23 chan (리뷰 5): 창 닫기·Ctrl+C·종료 신호 공통. 새 명령·팝업 금지 → 일하는 중이면 작업 노드·검사·재고 정지 +
+        두산 급정지 → 급정지 결과를 0.5 s 기다려 기록 → 종료."""
+        if self.closing:
+            return
+        busy = self.busy_for_exit()
+        self.closing = True
+        for k in list(self.popups):
+            self.close_popup(k)
+        self.pending_popups.clear()
+        if busy:
+            self.node.send("stop")
+            self.stop_all("HMI 종료", estop=False)
+            sent = self.node.guard.stop_robot()
+            self.log("WARN", f"HMI 종료({why}): 작업 정지 요청" + (" + 로봇 급정지 요청" if sent else " (급정지 서비스 없음)"))
+        self.log("INFO", f"HMI 종료 ({why}, {self.node.user or '로그인 안 함'})")
+        self.node.send("hmi_exit")                                   # 기록용
+        exe = getattr(self.node, "exe", None)                       # 12-23 chan: main 의 executor 로 (노드는 executor 하나에만)
+        t0 = time.time()
+        while time.time() - t0 < 0.5 and rclpy.ok():                # 위 메시지가 나가고 급정지 답이 오도록 잠깐 돌림
+            exe.spin_once(timeout_sec=0.05) if exe else rclpy.spin_once(self.node, timeout_sec=0.05)
+        if busy:
+            ok = self.node.guard.stop_ok
+            self.log("INFO" if ok else "ERROR", "급정지 결과: " + ("받아들여짐" if ok else "확인 안 됨 (TP 확인)" if ok is None
+                                                                     else "실패"))
         QApplication.instance().quit()
 
     # ---------------------------------------------------------------- 로그인 (2026-12-14)
@@ -2225,8 +2564,33 @@ class MainWindow(QMainWindow):
 
     def login_dialog(self):
         dlg = LoginDialog(self)
-        if dlg.exec_() == QDialog.Accepted:
-            self.set_user(dlg.user, dlg.role)
+        with self.popups_hidden():
+            if dlg.exec_() == QDialog.Accepted:
+                self.set_user(dlg.user, dlg.role)
+        for kind, args in list(self.pending_popups.items()):     # 12-23 chan: 로그인 동안 미룬 팝업 (그 사이 풀린 건 이미 빠짐)
+            self.pending_popups.pop(kind, None)
+            if kind in ("alarm", "alarm_insp"):
+                # 12-23 chan (리뷰 21): 알람은 지금도 그 알람인지 다시 확인 → 다음 갱신에서 지금 알람으로 다시 띄움
+                self.alarm_shown.pop("task" if kind == "alarm" else "inspect", None)
+                continue
+            self.popup(kind, *args)
+
+    def popups_hidden(self):
+        """12-23 chan (리뷰 21): 로그인·계획·확인 창을 띄우는 동안 이미 떠 있는 항상 위 팝업을 잠깐 숨김."""
+        win = self
+
+        class _Ctx:
+            def __enter__(self):
+                self.boxes = [b for b in win.popups.values() if b.isVisible()]
+                for b in self.boxes:
+                    b.hide()
+
+            def __exit__(self, *_):
+                for b in self.boxes:
+                    if b in win.popups.values():
+                        b.show()
+                return False
+        return _Ctx()
 
     def set_user(self, user, role):
         prev = self.node.user
@@ -2242,6 +2606,9 @@ class MainWindow(QMainWindow):
             self.lbl_user.setStyleSheet("color: #7f8c8d;")
             self.btn_login.setText("로그인")
             self.log("INFO", f"로그아웃: {prev}")
+            if self.plan_wait and self.plan_wait.get("then"):      # 12-23 chan (리뷰 2): 로그아웃이면 예약 시작 버림
+                self.plan_wait["then"] = None
+                self.log("WARN", "로그아웃: 예약된 시작 취소")
             self.node.send("logout", user=prev)
         self.apply_role()
 
@@ -2266,13 +2633,13 @@ class MainWindow(QMainWindow):
         if g.available and getattr(self, "_force_on", False) and g.force_stale():
             self.force_rel = None
             if self.changed("force_stale_lbl", True):
-                self.lbl_force.setText(f"현재 0.0 N (값 지연: 이동 중 측정 안 됨)  /  경고 {P.FORCE_WARN_N:.1f} N  /  위험 {P.FORCE_DANGER_N:.1f} N")
+                self.lbl_force.setText(f"현재 값 없음 (지연·미수신: 이동 중 측정 안 됨)  /  경고 {P.FORCE_WARN_N:.1f} N  /  위험 {P.FORCE_DANGER_N:.1f} N")
                 self.lbl_force.setStyleSheet("color: #7f8c8d;")
                 self.changed("force_warn_on", False)
             now = time.time()
             if now - getattr(self, "_t_stale_graph", 0.0) >= 0.1:
                 self._t_stale_graph = now
-                self.graph.add(0.0, P.FORCE_DANGER_N, P.FORCE_WARN_N)
+                self.graph.add(None, P.FORCE_DANGER_N, P.FORCE_WARN_N)
             return
         if not g.available or g.force_vec is None or g.t_force <= self.force_seen:
             return
@@ -2339,7 +2706,9 @@ class MainWindow(QMainWindow):
                 self.force_rezero("작업 시작 (힘 측정 켬)")
             self.log("INFO", "힘 측정 켬 (작업 중)" if on else "힘 측정 끔 (작업 중 아님, 0 N 표시)")
         ts = getattr(self.node, "tamp_st", None) or {}     # 12-16: 다짐판 누르는 중이면 정지 기준 60 N (guard.TAMP_PRESS_FORCE_STOP)
-        pressing = ts.get("state") == "running" and ts.get("phase") == "press"
+        # 12-23 chan (리뷰 9): 다짐 노드 소식이 2 s 넘게 없으면 누르는 중으로 안 봄 (마지막 press 로 80 N 기준이 남던 것)
+        pressing = (ts.get("state") == "running" and ts.get("phase") == "press"
+                    and time.time() - getattr(self.node, "tamp_time", 0.0) < 2.0)
         if self.changed("tamp_pressing", pressing):
             g.pressing = pressing
             self.log("INFO", "다짐판 누르기: 힘 정지 기준 60 N" if pressing else f"힘 정지 기준 {g.force_stop:.0f} N")
@@ -2354,8 +2723,7 @@ class MainWindow(QMainWindow):
                 text = (f"{info['reason']} {info['value']:.1f} {info['unit']} > 정지 {info['limit']:.0f} {info['unit']}")
                 self.log("ERROR", f"[사전 정지] {text}" + ("" if info["sent"] else " (정지 서비스 없음!)"))
                 self.node.send("guard_stop", msg=text)      # 작업 노드: 하던 일을 멈추고 알람
-                self.insp_queue = []                         # 12-23 chan (A2·B1): 검사·재고 노드도 그 자리에서 멈춤
-                self.node.cancel_helpers(estop=True)
+                self.stop_all("사전 정지", estop=True)        # 12-23 chan (리뷰 5)
                 if not (self.node.status and self.node.status.get("state") in (P.RUNNING, P.CALIB)):
                     self.popup("guard", QMessageBox.Warning, "사전 정지",
                                f"<b>사전 정지</b><br>{text}<br><br>두산 충돌 판정 전에 UI 가 로봇을 멈췄습니다."
@@ -2364,8 +2732,7 @@ class MainWindow(QMainWindow):
             elif kind == "fault":
                 self.log("ERROR", f"[두산 안전 정지] 로봇 상태 {info}")
                 self.node.send("robot_fault", msg=f"로봇 상태 {info}")
-                self.insp_queue = []
-                self.node.cancel_helpers(estop=True)         # 12-23 chan
+                self.stop_all("두산 안전 정지", estop=True)   # 12-23 chan (리뷰 5)
                 self.popup("fault", QMessageBox.Critical, "두산 안전 정지",
                            f"<b>로봇이 안전 정지했습니다 ({info})</b><br>두산 컨트롤러가 멈춘 상태입니다."
                            "<br>원인(충돌·걸림)을 없앤 뒤 [안전 정지 해제]를 누르세요.",
@@ -2373,10 +2740,14 @@ class MainWindow(QMainWindow):
             elif kind == "fault_clear":
                 self.log("INFO", f"두산 안전 정지 해제됨 → {info}")
                 self.close_popup("fault")
-                if getattr(self, "cur_alarm", None):
-                    self.popup_alarm(self.cur_alarm)         # 이제 재시도/정지 선택
+                a = (getattr(self, "cur_alarms", None) or {}).get("task")
+                if a:
+                    self.popup_alarm(a)                      # 이제 재시도/정지 선택 (12-23 chan: 작업 알람만)
             elif kind == "lost":                             # 12-16: 두산 답이 1 s 넘게 없어 다시 요청 (1·10·100·1000번째만)
                 self.log("WARN", f"[감시] {info}")
+            elif kind == "stop_result":                      # 12-23 chan (리뷰 5): 급정지 요청의 실제 결과
+                self.log("INFO" if info else "ERROR", "두산 급정지 요청: " + ("받아들여짐" if info else
+                                                                            "실패 또는 서비스 없음! TP 비상정지 확인"))
         ok = g.available and g.connected()
         # 12-15: 실제 노드는 동기 이동이라 늦음↔정상이 몇 초마다 바뀌어 로그가 이 경고로 덮였음(가상 시험 20분에 191번) → 1분에 한 번만
         if self.changed("force_stale", g.force_stale()) and g.force_stale() and time.time() - getattr(self, "_stale_t", 0.0) > 60.0:
@@ -2390,8 +2761,10 @@ class MainWindow(QMainWindow):
             txt, css = f"두산 안전 정지 ({g.state_text()})", "color: white; background: #c0392b; padding: 2px;"
         elif g.tripped:
             txt, css = "사전 정지함 (재무장 필요)", "color: white; background: #e67e22; padding: 2px;"
-        elif g.force_stale():
-            txt, css = "힘 값 지연: 이동 중 힘 감시 안 됨", "color: white; background: #d4ac0d; padding: 2px;"
+        elif g.force_stale() or g.torque_stale():
+            txt, css = "힘·외력 값 지연·미수신: 이동 중 감시 안 됨", "color: white; background: #d4ac0d; padding: 2px;"
+        elif g.available and not g.cli_stop.service_is_ready():
+            txt, css = "급정지 서비스 없음: 사전 정지 불가", "color: white; background: #c0392b; padding: 2px;"
         elif ok:
             txt, css = f"감시 중 · {g.state_text()}", "color: #1e8449; font-weight: bold;"
         else:
@@ -2450,6 +2823,13 @@ class MainWindow(QMainWindow):
     def popup(self, kind, icon, title, text, buttons=(("닫기", None),)):
         """화면을 막지 않는 팝업 (항상 위). buttons = [(글자, 누르면 실행할 함수 또는 None)]"""
         self.close_popup(kind)
+        if self.closing:                     # 12-23 chan (리뷰 5): 종료 중엔 새 팝업 안 만듦
+            return None
+        if isinstance(QApplication.activeModalWidget(), LoginDialog):
+            # 12-23 chan (사용자 "과거 노드 발행 이력이 남아서 로그인 창을 가림, X 눌러도 안 닫힘"): HMI 를 켜면 전에 켜 둔
+            #   작업·검사 노드의 알람(지난 상태)이 바로 와서, 로그인 창 위에 모달·항상 위 팝업으로 떴음 → 로그인이 끝난 뒤 띄움
+            self.pending_popups[kind] = (icon, title, text, buttons)
+            return None
         box = QMessageBox(self)
         # 12-23 chan (사용자 "닫기 눌러도 안 닫히는 게 있음"): 시공 계획 창·로그인 창·확인 창처럼 모달 창이 떠 있을 때
         #   뜬 팝업은 Qt 가 입력을 막아서 [닫기]가 안 눌렸음 → 그때는 팝업도 모달로 (가장 나중 모달이 입력을 받음)
@@ -2469,31 +2849,47 @@ class MainWindow(QMainWindow):
                 # 12-14: 그냥 닫는 버튼이 있으면 창의 X·Esc 로도 닫히게 (없으면 QMessageBox 가 X 를 무시해서
                 # "시공 완료" 창이 안 닫혔음). 고르기 전에는 진행 안 하는 알람 팝업(닫는 버튼 없음)은 그대로
                 box.setEscapeButton(b)
+        if box.escapeButton() is None:
+            # 12-23 chan (사용자 "그냥 X 누르면 닫히게"): 닫는 버튼이 없는 팝업도 X·Esc 로 닫힘 (아무 동작 안 함).
+            #   알람은 메인 화면 알람 칸에 남아서 거기서 고를 수 있음
+            esc = box.addButton("닫기", QMessageBox.RejectRole)
+            esc.setObjectName(f"pop_{kind}_esc")
+            actions[esc] = None
+            box.setEscapeButton(esc)
         box.buttonClicked.connect(lambda b: actions.get(b) and actions[b]())
-        box.finished.connect(lambda _: self.popups.get(kind) is box and self.popups.pop(kind))
+        def _done(_):
+            if self.popups.get(kind) is box:
+                self.popups.pop(kind)
+            box.deleteLater()                # 12-23 chan (리뷰 21): 닫힌 팝업 객체가 쌓이지 않게
+        box.finished.connect(_done)
         self.popups[kind] = box
         box.show()
         return box
 
     def close_popup(self, kind):
         # QMessageBox 는 Esc 버튼이 없으면 close() 를 무시해서 창이 쌓였다 (2026-12-13 수정) → done() 으로 닫는다
+        self.pending_popups.pop(kind, None)
         box = self.popups.pop(kind, None)
         if box:
             box.done(0)
             box.deleteLater()
 
-    def popup_alarm(self, alarm):
+    def popup_alarm(self, alarm, kind=None):
+        kind = kind or ("alarm_insp" if alarm.get("source") == "inspect" else "alarm")
         if alarm["code"] == "ROBOT_FAULT" and self.node.guard.is_fault():
             return              # 먼저 [안전 정지 해제] 팝업. 해제되면 이 알람 팝업을 띄운다
+        if alarm["code"] in ("ROBOT_FAULT", "ROBOT_LINK") and any(
+                k in self.popups or k in self.pending_popups for k in ("dsr_error", "dsr_link", "fault", "guard")):
+            return              # 12-23 chan: 같은 사건(두산 오류·끊김·안전 정지)을 HMI 가 이미 팝업으로 띄움 → 두 번 안 띄움 (알람 칸엔 남음)
         if alarm["code"] == "E-STOP":
-            self.popup("alarm", QMessageBox.Critical, "비상정지",
+            self.popup(kind, QMessageBox.Critical, "비상정지",
                        f"<b>비상정지</b><br>{alarm['msg']}",
                        [("비상정지 해제", lambda: self.cmd("reset", "WARN", "비상정지 해제")), ("닫기", None)])
             return
         btns = [(P.ACTIONS.get(n, n), (lambda n=n: self.answer(alarm, n))) for n in alarm.get("actions", [])]
         # 12-23 chan (사용자 "에러 팝업 안 닫히게 해놓냐"): 선택 버튼만 있으면 X·Esc 로도 안 닫혔음 → [닫기] 추가.
         #   팝업만 닫히고 알람은 그대로 (메인 화면 알람 칸에 같은 선택 버튼이 남고, 고를 때까지 로봇은 다음 동작 안 함)
-        self.popup("alarm", QMessageBox.Critical, f"알람 {alarm['code']}",
+        self.popup(kind, QMessageBox.Critical, f"알람 {alarm['code']}",
                    f"<b>{alarm_title(alarm)}</b><br>{alarm['msg']}<br><br>처리 방법을 선택하세요. "
                    "고를 때까지 다음 동작은 하지 않습니다.<br>(닫아도 화면 위 알람 칸에서 고를 수 있음)",
                    (btns or [("작업 정지", lambda: self.cmd("stop", "WARN", f"알람 {alarm['code']}: 작업 정지"))])
@@ -2523,11 +2919,8 @@ class MainWindow(QMainWindow):
             self.btn_start: state in (P.READY, P.STOPPED) and ready,
             self.btn_pause: state == P.RUNNING,
             self.btn_resume: state == P.PAUSED or (state == P.STOPPED and ready and bool(s.get("resume"))),   # 12-23 chan
-            # 12-23 chan (B3): 수동 조작·HMI [단차 검사]·[재고 측정] 중에도 [정지] (예전엔 꺼져 있어 비상정지밖에 없었음)
-            self.btn_stop: state in (P.RUNNING, P.PAUSED, P.ALARM, P.CALIB) or bool(s and s.get("manual"))
-                           or bool(self.insp_queue)
-                           or (self.inspect_alive() and (self.node.insp_meas or {}).get("state") in ("measuring", "deciding"))
-                           or (self.stock_alive() and (self.node.stock_meas or {}).get("state") == "measuring"),
+            # 12-23 chan (리뷰 19): [정지]는 언제나 (통신 끊김·실제 이동 중에도). 권한도 필요 없음
+            self.btn_stop: True,
             self.btn_reset: state == P.ESTOP,
             self.btn_home: state in P.MANUAL_STATES,
             self.btn_joint: state in P.MANUAL_STATES,
@@ -2548,6 +2941,21 @@ class MainWindow(QMainWindow):
         if s and s.get("config_error"):                  # E13: 계획·보정·시작 잠금
             for b in (self.btn_plan, self.btn_start):
                 en[b] = False
+        # 12-23 chan (리뷰 1): 로봇을 움직이는 버튼은 공통 잠금(검사·재고·수동·계획 답 대기·안전 상태)으로 한 번 더
+        lock = {k: self.interlock(k)[0] for k in ("task", "manual", "inspect", "stock")}
+        for b in (self.btn_start, self.btn_run_flat, self.btn_run_place):
+            en[b] = en[b] and lock["task"]
+        en[self.btn_plan] = en[self.btn_plan] and not self.insp_busy() and not self.stock_busy() and not self.plan_wait
+        for b in (self.btn_home, self.btn_gopen, self.btn_gclose, self.btn_joint):
+            en[b] = en[b] and lock["manual"]
+        en[self.btn_insp] = en[self.btn_insp] and lock["inspect"]
+        en[self.btn_stock] = en[self.btn_stock] and lock["stock"]
+        # 12-23 chan (리뷰 7): 작업 노드에 아직 없는 기능은 임시로 끔
+        en[self.btn_joint] = en[self.btn_joint] and P.CAPS["move_joint"]
+        en[self.btn_run_flat] = en[self.btn_run_flat] and P.CAPS["run_flat"]
+        steps = ((s or {}).get("plan") or {}).get("steps") or [True] * 4
+        if (steps[1] and not P.CAPS["flat_in_start"]) or (steps[3] and not P.CAPS["inspect_in_start"]):
+            en[self.btn_start] = False
         # 로그인 권한 (2026-12-14): 운전 버튼은 작업자 이상, 계획·수동은 관리자. 정지는 항상
         op, adm = self.role in ("operator", "admin"), self.role == "admin"
         for b in (self.btn_start, self.btn_pause, self.btn_resume, self.btn_reset):
@@ -2559,7 +2967,7 @@ class MainWindow(QMainWindow):
         en[self.btn_reinsp_fail] = en[self.btn_insp]         # 12-23 chan (H-3): 재검사도 [단차 검사]와 같은 조건
         en[self.btn_reinsp_sel] = en[self.btn_insp]
         for b, e in en.items():
-            b.setEnabled(e)
+            b.setEnabled(bool(e))
         if not s:
             hint = "작업 노드를 기다리는 중"
         elif s.get("config_error"):
@@ -2578,11 +2986,14 @@ class MainWindow(QMainWindow):
 
 
 def main(args=None):
-    rclpy.init(args=args)
+    from rclpy.signals import SignalHandlerOptions
+    rclpy.init(args=args, signal_handler_options=SignalHandlerOptions.NO)   # 12-23 chan: 신호는 HMI 종료 경로가 받음
     node = HmiNode()
     app = QApplication(sys.argv)
-    signal.signal(signal.SIGINT, lambda *_: app.quit())    # 터미널 Ctrl+C 로 종료
     win = MainWindow(node)
+    # 12-23 chan (리뷰 5): Ctrl+C·종료 신호도 창 닫기와 같은 종료 경로 (로봇 정지 후 끝). 전엔 바로 quit
+    signal.signal(signal.SIGINT, lambda *_: win.shutdown("Ctrl+C"))
+    signal.signal(signal.SIGTERM, lambda *_: win.shutdown("종료 신호"))
     win.show()                                              # 12-23 chan: 일반 창으로 시작, 최대화·F11 전체화면 가능
     win.apply_role()                                        # 로그인 전: 비상정지·정지만
     QTimer.singleShot(300, win.login_dialog)                # 켜자마자 로그인 창 (취소하면 보기만)
@@ -2596,15 +3007,19 @@ def main(args=None):
     node.exe = exe
 
     def drain():
-        t_end = time.monotonic() + 0.03
-        for _ in range(50):                     # spin_once(0) 은 처리할 게 없으면 바로 돌아옴
+        if not rclpy.ok():                      # 12-23 chan: ROS 가 먼저 꺼지면(신호) 창도 끝냄 → launch 가 나머지 노드를 끔
+            app.quit()
+            return
+        # 12-23 chan (리뷰 20): 10 ms 마다 30 ms 까지 잡던 것 → 20 ms 마다 최대 8 ms (나머지는 화면·버튼에)
+        t_end = time.monotonic() + 0.008
+        for _ in range(40):                     # spin_once(0) 은 처리할 게 없으면 바로 돌아옴
             exe.spin_once(timeout_sec=0.0)
             if time.monotonic() > t_end:
                 break
 
     spin = QTimer()
     spin.timeout.connect(drain)
-    spin.start(10)
+    spin.start(20)
 
     code = app.exec_()
     spin.stop()

@@ -258,6 +258,7 @@ def plan_blocks(plan):
     if not plan:
         return None
     from paving_hmi import pattern as PT
+    lay = PT.layout     # 12-23 chan: 화면용은 기울기 없는 HMI 배치 (작업 노드 좌표는 YAW 1.2° 라 줄이 삐뚤어 보임, 사용자 "정렬은 이쁘게")
     pats = plan.get("patterns") or {}
     seq = []
     try:
@@ -266,7 +267,18 @@ def plan_blocks(plan):
             code = PT.code_of(str(p.get("id")), p.get("code", ""))
             if not code:
                 return None
-            seq += [dict(b, area=a) for b in PT.layout(code, a)]
+            bs = [dict(b, area=a, dir=d) for b, d in zip(lay(code, a), code)]
+            # 12-23 chan (사용자 "한쪽으로 치우쳐져 있다 좌우대칭 맞춰"): 같은 줄(같은 X)의 블록 묶음을 인도 가운데(Y)에 맞춤
+            half = lambda b: (24.0 if b["dir"] == "H" else 75.0) / 2
+            mid = (min(b["y"] - half(b) for b in bs) + max(b["y"] + half(b) for b in bs)) / 2
+            rows = {}
+            for b in bs:
+                rows.setdefault(round(b["x"]), []).append(b)
+            for r in rows.values():
+                c = (min(b["y"] - half(b) for b in r) + max(b["y"] + half(b) for b in r)) / 2
+                for b in r:
+                    b["y"] = round(b["y"] + mid - c, 1)
+            seq += bs
     except (ValueError, KeyError):
         return None
     order = plan_order(plan)
@@ -363,3 +375,83 @@ def _stage_ratio(i, s, insp):
             return (off + (order.index(cur) if cur in order else 0)) / m
         return (off + sum(1 for v in insp.get("status") or [] if v)) / m
     return sum(1 for v in s["inspect"]["dz"] if v is not None) / n
+
+
+# ---- 12-23 chan (리뷰 18): 받은 메시지 모양 확인. JSON 문법만 보면 null·필드 누락·길이 틀림으로 화면 갱신이 죽었음
+def _num_or_none(v):
+    return v is None or (isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and abs(v) != float("inf"))
+
+
+def check_status(d):
+    """작업 노드 상태. 문제가 없으면 None, 있으면 이유 (그 메시지는 버리고 이전 값을 오래된 값으로 둠)."""
+    if not isinstance(d, dict):
+        return "dict 아님"
+    if not isinstance(d.get("state"), str) or d["state"] not in STATE_TEXT:
+        return f"state 모름: {d.get('state')!r}"
+    if not isinstance(d.get("action", ""), str):
+        return "action 이 글자 아님"
+    for k in ("plan", "alarm", "plan_result", "resume"):
+        if d.get(k) is not None and not isinstance(d[k], dict):
+            return f"{k} 가 dict 아님"
+    st = d.get("stage_st")
+    if st is not None and not (isinstance(st, list) and len(st) == 4):
+        return "stage_st 길이 4 아님"
+    plan = d.get("plan")
+    if plan:
+        try:
+            n = plan_cells(plan)
+        except (KeyError, TypeError):
+            return "plan 에 rows·cols 없음"
+        for sec, keys in (("place", ("cells",)), ("inspect", ("dz", "judge"))):
+            v = d.get(sec)
+            if v is None:
+                continue
+            if not isinstance(v, dict):
+                return f"{sec} 가 dict 아님"
+            for k in keys:
+                if k in v and not (isinstance(v[k], list) and len(v[k]) == n):
+                    return f"{sec}.{k} 길이가 {n} 아님"
+        ins = d.get("inspect") or {}
+        if any(not _num_or_none(x) for x in ins.get("dz") or []):
+            return "inspect.dz 에 숫자 아닌 값"
+    r = d.get("resume")
+    if r and not (isinstance(r.get("stage"), int) and 0 <= r["stage"] < 4):
+        return "resume.stage 범위 밖"
+    a = d.get("alarm")
+    if a and not (isinstance(a.get("code"), str) and isinstance(a.get("actions", []), list) and "id" in a):
+        return "alarm 모양 틀림"
+    return None
+
+
+def check_inspect(d):
+    """단차 검사 노드 결과."""
+    if not isinstance(d, dict) or not isinstance(d.get("state"), str):
+        return "dict·state 없음"
+    dz, jd = d.get("dz"), d.get("judge")
+    if dz is not None or jd is not None:
+        if not (isinstance(dz, list) and isinstance(jd, list) and len(dz) == len(jd)):
+            return "dz·judge 길이 다름"
+        if any(not _num_or_none(x) for x in dz):
+            return "dz 에 숫자 아닌 값"
+        rows, cols = d.get("rows"), d.get("cols")
+        if not (isinstance(rows, int) and isinstance(cols, int) and rows * cols == len(dz)):
+            return "rows·cols 와 dz 길이 다름"
+    a = d.get("ask")
+    if a is not None and not (isinstance(a, dict) and "id" in a and isinstance(a.get("code"), str)):
+        return "ask 모양 틀림"
+    return None
+
+
+def check_stock(d):
+    """재고 측정 노드 결과."""
+    if not isinstance(d, dict) or not isinstance(d.get("state", ""), str):
+        return "dict 아님"
+    return None
+
+# 12-23 chan (리뷰 7): 작업 노드(paving_task)가 아직 못 하는 것 → HMI 버튼을 임시로 끔. 구현되면 True 로
+CAPS = {
+    "move_joint": False,      # 수동 관절 조작 (control move_joint)
+    "run_flat": False,        # ② 평탄화만 (run_stage 1)
+    "flat_in_start": False,   # [시작] 전체 공정에 평탄화 포함
+    "inspect_in_start": False,  # [시작] 전체 공정에 단차 검사 포함
+}

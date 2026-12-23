@@ -222,7 +222,6 @@ RACK_BASE_Z = 11.0             # 적재판 BASE Z (카메라로 잰 값. 1차 -3
 BLOCK_LEN, BLOCK_WID = (70.0, 79.0), (22.0, 28.5)
 TOP_TOL_MM = 6.0               # 윗면 Z 가 적재판 + 15 x 개수에서 이만큼 넘게 벗어나면 집지 않음
 PLATE_TOL_MM = 4.0             # 이번에 잰 적재판이 11.0 에서 이만큼 넘게 다르면 hand-eye 어긋남 경고
-RED_DEFECT = 0.15              # (보류) 윗면 빨간 비율 기준. 12-23 사용자: 불량은 객체 인식(YOLO)으로, 포설 중 상시 검출 → 여기선 판정 안 함
 PICK_DX = -1.7                 # 집는 위치 X 보정 (첫 블록 놓고 잰 오차 1회)
 
 
@@ -258,7 +257,8 @@ def plate_z(P, valid, slot_xy, expect=RACK_BASE_Z):
 
 
 def find_top_block(bgr, depth, K, T, slot_xy, P=None):
-    """칸 하나의 맨 위 블록 (rack-vision.md 3). 못 찾으면 None. bgr 이 None 이면 색 거르기·빨강 비율 없이."""
+    """칸 하나의 맨 위 블록 (rack-vision.md 3). 못 찾으면 None. 깊이만 씀 (bgr 안 씀).
+    12-23 chan (사용자 "빨강 비율로 계측하는 부분은 제외"): 빨강 비율(red) 계산·기록 뺌. 불량은 YOLO/RGB 모듈(defect.py)이 포설 때 판정."""
     import cv2
     P = points_in_base(depth, K, T) if P is None else P
     near = (depth > 0) & (abs(P[..., 0] - slot_xy[0]) < 26) & (abs(P[..., 1] - slot_xy[1]) < 52)
@@ -269,11 +269,8 @@ def find_top_block(bgr, depth, K, T, slot_xy, P=None):
     top = np.percentile(z, 97)
     top = float(np.median(z[abs(z - top) < 5]))                                   # 윗면 높이
     m = near & (abs(P[..., 2] - top) < 6)
-    lab = None
-    if bgr is not None:
-        lab = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB)
-        # 검은 바닥이 아닌 곳. 12-23 jhk: 불량 블록의 빨간 띠는 어두워서(L 약 82) 바닥으로 빠지면 블록이 토막 남 → 빨간색은 밝기와 상관없이 포함
-        m &= (lab[..., 0] > 90) | (lab[..., 1] > 145)
+    # 12-23 chan (사용자 "순수 개수 측정을 하려는 거잖아"): 색(밝기·빨강)으로 거르던 것 뺌. 윗면 = 같은 높이(±6 mm)인 점만.
+    #   bgr 인자는 호출 호환용으로만 남김 (안 씀)
     m = m.astype(np.uint8)
     m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((7, 7)))
     m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((9, 9)))
@@ -287,19 +284,16 @@ def find_top_block(bgr, depth, K, T, slot_xy, P=None):
     if np.linalg.norm(a) < np.linalg.norm(b):
         a, b = b, a
     x, y = q.mean(0)
-    red = None
-    if lab is not None and (m > 0).any():
-        red = float((lab[..., 1][m > 0] > 145).mean())
     M = cv2.moments(big)
     uv = (M["m10"] / M["m00"], M["m01"] / M["m00"]) if M["m00"] else tuple(box.mean(0))
     return {"x": float(x), "y": float(y), "top_z": top, "uv": [float(uv[0]), float(uv[1])],
             "angle": float(np.degrees(np.arctan2(a[1], a[0])) % 180),             # 긴 변과 BASE X 사이 각
-            "length": float(np.linalg.norm(a)), "width": float(np.linalg.norm(b)), "red": red}
+            "length": float(np.linalg.norm(a)), "width": float(np.linalg.norm(b))}
 
 
 def measure_rack(frames, color, K, tcp, T_tc, block_h=15.0, max_stack=6, slots=None, base_z=RACK_BASE_Z):
     """기준 파일 없이 4칸을 셈. frames: 깊이 N 장 (8 장 이상 권장), tcp: 찍을 때 TCP posx.
-    칸마다 {slot, count, layers, x, y, top_z, plate_z, angle, length, width, red, defect, pick, ok, why}
+    칸마다 {slot, count, layers, x, y, top_z, plate_z, angle, length, width, defect, pick, ok, why}
     + 정보 {plate_z 칸별, plate_dz (이번에 잰 적재판 - 11.0), handeye_warn}."""
     T = posx_to_T(tcp) @ T_tc
     depth = median_depth(frames) if len(frames) > 1 else np.asarray(frames[0], np.float32)
@@ -325,7 +319,7 @@ def measure_rack(frames, color, K, tcp, T_tc, block_h=15.0, max_stack=6, slots=N
                      why="" if plates[k] is not None else "블록도 적재판도 안 보임")
             out.append(r)
             continue
-        r.update({k2: b[k2] for k2 in ("x", "y", "top_z", "angle", "length", "width", "red")})
+        r.update({k2: b[k2] for k2 in ("x", "y", "top_z", "angle", "length", "width")})
         layers = (b["top_z"] - ref) / block_h
         cnt = max(int(round(layers)), 0)
         r.update(layers=round(layers, 3), count=cnt)
@@ -338,7 +332,7 @@ def measure_rack(frames, color, K, tcp, T_tc, block_h=15.0, max_stack=6, slots=N
             why.append(f"층 {layers:.2f}")
         if not 0 <= cnt <= max_stack:
             why.append(f"{cnt}개 > 최대 {max_stack}")
-        r["defect"] = None              # 12-23 보류: 불량 판정은 YOLO 쪽. red 값은 기록만
+        r["defect"] = None              # 12-23: 불량 판정은 YOLO/RGB 모듈 (포설 때). 여기선 개수만
         r["ok"] = not why
         r["why"] = ", ".join(why)
         if r["ok"]:

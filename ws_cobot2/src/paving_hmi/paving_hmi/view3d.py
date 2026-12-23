@@ -382,6 +382,7 @@ if HAVE_3D:
             self.scene, self.model = scene, robot_model.load()
             self.q = list(robot_model.HOME_DEG)
             self.live, self.hold, self.base_y, self.visible = False, False, -6.0, True
+            self.hold_dir = "H"      # 12-23 chan: 쥔 블록 방향 (2차 작업 노드: H 는 길이를, V 는 폭을 잡음)
             self.parts = []
             for name, parts in self.model.links:
                 for v, f, org in parts:
@@ -486,7 +487,7 @@ if HAVE_3D:
                 #   12-15 다시 (사용자 "블럭도 90도 돌려서 잡네"): 손가락은 블록 길이(75 mm)를 잡음 → 손끝 간격 75 mm = 관절 0.01 (0.0 → 75.6)
                 tgt = 0.01 if self.hold else (robot_model.RG2.Q_CLOSED if closed else robot_model.RG2.Q_OPEN)
                 self.gq = approach(self.gq, tgt, dt, 8.0)
-            sig = (tuple(round(v, 2) for v in self.q), self.base_y, self.hold, round(self.gq, 3), self.scraper, self.tamper, self.roller)
+            sig = (tuple(round(v, 2) for v in self.q), self.base_y, self.hold, round(self.gq, 3), self.scraper, self.tamper, self.roller, self.hold_dir)
             if sig == self._sig:
                 return
             self._sig = sig
@@ -545,6 +546,10 @@ if HAVE_3D:
                 # 손가락 끝 사이. 12-15 사용자 "블럭도 90도 돌려서 잡네": 블록 길이를 플랜지 Y 로 그렸음.
                 #   놓는 자세(PLACE_ORI 131.15, 179.97, 131.66)에서 플랜지 X = 로봇 −X = 설치 블록 길이 방향,
                 #   잡는 자세(RZ + 90)에서 플랜지 X = 로봇 Y = 적재대 블록 길이 방향 → 길이는 플랜지 X (손가락이 길이를 잡음)
+                # 12-23 chan (사용자 "포설 위치는 가로인데 세로로 꼬라박고 있네"): 2차 작업 노드는 H 는 95 mm 로 벌려 길이를,
+                #   V 는 45 mm 로 벌려 폭을 잡고 놓을 때 그리퍼 각은 같음 (paving_task sequence OPEN·place). → V 는 길이가 플랜지 Y
+                if self.hold_dir == "V":
+                    bl, bw = bw, bl
                 self.block.setTransform(_np_mat(box(0, 0, tip - bt - 0.004, bl, bw, bt)))
                 self.block.show()
             else:
