@@ -272,7 +272,8 @@ def find_top_block(bgr, depth, K, T, slot_xy, P=None):
     lab = None
     if bgr is not None:
         lab = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB)
-        m &= lab[..., 0] > 90                                                     # 검은 바닥이 아닌 곳
+        # 검은 바닥이 아닌 곳. 12-23 jhk: 불량 블록의 빨간 띠는 어두워서(L 약 82) 바닥으로 빠지면 블록이 토막 남 → 빨간색은 밝기와 상관없이 포함
+        m &= (lab[..., 0] > 90) | (lab[..., 1] > 145)
     m = m.astype(np.uint8)
     m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((7, 7)))
     m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((9, 9)))
