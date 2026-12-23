@@ -1,0 +1,98 @@
+# 다짐판 평탄화 (tamp_flat 노드, 12-15). 인도 홈 바닥(칼라스톤)을 다짐판으로 X 방향으로 옮겨 가며 두드려 다진다.
+# 스크래퍼 긁기 전·후 어느 쪽에도 따로 실행할 수 있다 (공정 순서는 통합 시험에서 정함).
+# 좌표는 로봇 베이스, TCP GripperDA_v1(닫은 RG2 손가락 끝) 기준. 길이 mm.
+# 다짐판: 판 70(X) × 76(Y) × 8, 인도 홈 안쪽 폭 80 → Y 여유 한쪽 2 mm. 처음엔 꼭 dry_run:=true 로 위치부터 확인
+
+robot:
+  id: dsr01
+  model: m0609
+  set_autonomous: true
+  home_j: [0, 0, 90, 0, 90, 0]
+  home_vel: 60                    # 관절 속도 °/s (12-16 사용자 "홈 복귀속도 이런거 200으로": mm/s 가 아니라 관절 한계 150 때문에 30 → 60)
+  home_acc: 60
+  tool_name: "Tool Weight"        # 12-15 실기 RG2 tool weight
+  tcp_name: "GripperDA_v1"        # 시작할 때 ensure_tcp 로 확인 (12-15 펜던트 TCP 가 바뀌어 도로를 찍은 사고)
+
+workspace:
+  x_range: [-800, 800]
+  y_range: [-800, 800]
+  z_range: [-55, 600]
+  max_reach: 850
+
+tamper:                           # 다짐판 거치대 (12-15 실기 교시·실측, 단차 보정 시험 때와 같음)
+  rack_pose: [288.17, -214.71, -10.73, 6.92, -179.05, 8.25]   # 손끝 TCP 로 손잡이 홈을 잡는 자세
+  approach_dz_mm: 60.0            # 거치대 위 대기 높이 (rack_pose z + 이 값)
+  place_clear_mm: 0.5             # 반납할 때 rack_pose 보다 이만큼 위에서 놓음
+  grip_vel: 20
+  grip_wait_s: 1.0
+  carry_vel: 300                  # (12-17 사용자 "전부 300으로", 전 200) travel 높이에서 수평으로 나르는 속도: 거치대 ↔ 인도, 자리 → 자리 (12-16 사용자 "나르는 속도 전부 150" → "200으로 해보자", 블록과 같게)
+  carry_acc: 300                  # 200 이면 350 mm 이동에서 300 까지 못 올라가 빨라지지 않음 (12-17)
+  approach_vel: 300               # 거치대 위 수직 이동 (12-17, 전 60). 거치대에 물리는 60 mm 는 grip_vel 그대로
+  approach_acc: 200               # 반납 때 먼 자리(x 621)에서도 올라가므로 낮게
+  return_extra_mm: 70.0           # 다 다지고 거치대로 돌아갈 때 travel_z 보다 이만큼 더 올림 → 판 바닥 130. 세워 둔 롤러 꼭대기 117 (받침 8 + CAD 109) 위로.
+                                  #   12-16 사용자 "롤러를 치거든 ... 한 50mm더 올리자": 50 이면 110 이라 아직 걸려서 70
+  plate_offset_mm: 31.2           # 다짐판을 쥔 TCP Z - 판 바닥 Z (12-15 실측 B 20.0 - A -11.18)
+  orient: [0, 180, 0]             # 두드릴 때 자세 (판 70 변이 X 와 나란)
+
+areas:                            # 인도 홈. y = 홈 가운데 (판 가운데가 갈 Y)
+  upper: {y: 153.11}              # 스크래퍼 12-15 실측 3번 (paving_scraper flat_precise upper_prec_start_y, 폭 가운데). dry_run 으로 양쪽 벽 여유 확인
+  lower: {y: -118.15}             # 스크래퍼와 같은 y (flat_precise prec_start_y). 12-16 사용자 "스크래퍼처럼 y축 옮겨줄래": -120.15 → +2 mm
+wall_x: [354.6, 659.4]            # 인도 양 끝 벽 X (스크래퍼 코드 실측)
+wall_margin_mm: 3.0               # 판 끝과 벽 사이 최소 여유. 판 가운데 X 범위 = [벽 + 35 + 여유, 벽 - 35 - 여유]
+                                  #   (12-17 1.0 + 벽 감지를 넣었다가 사용자 "벽에 닿는거 감지하는거 빼 원래대로" → 3.0. 실제 벽이 설정보다 약 2 mm 안쪽이라 1.0 이면 판이 벽 윗면에 얹힘)
+step_mm: 57.0                     # 판 가운데 X 간격 이하 (판 70 → 13 mm 이상 겹침). 이 값 이하로 고르게 나눔 → X 392.6~621.4 에 6 자리
+
+travel_z: 60.0                    # 자리 사이 이동할 때 판 바닥 Z (벽 위로 충분히. TODO 벽 윗면 실측 후 조정)
+bed_z: -25.5                      # 다 고른 바닥 예상 판 바닥 Z (= 젠가 윗면 -11.55 - 두께 14). 접촉 측정 범위의 기준
+probe_above_mm: 25.0              # 측정 시작 = bed_z + 이 값 (판 바닥 -0.5)
+probe_below_mm: 10.0              # 최저 = bed_z - 이 값 (판 바닥 -35.5). 여기까지 안 닿으면 그 자리 건너뜀
+max_contact_above_mm: 20.0        # 닿은 높이가 bed_z + 이 값보다 높으면 벽·물체에 걸린 것으로 보고 전체 중단 (판 반납)
+
+probe:                            # 판으로 바닥 닿는 높이 재기 (검사 노드와 같은 방식: 순응제어 + 힘 변화)
+  probe_vel: 10.0
+  contact_n: 3.0
+  timeout_s: 8.0
+  settle_s: 0.3
+  approach_vel: 30
+  approach_acc: 30
+  rest_margin_mm: 2.0
+  stiffness: [3000, 3000, 200, 200, 200, 200]
+
+method: tap                       # 톡톡 두드리기 (12-16 사용자 결정: ycs tamp_tap 방식으로 바꿈). press(지그시 누르기)는 안 씀
+                                  # 12-15 실기: tap 중 브링업 heartbeat 끊김(1.3014)으로 네 번 정지 (5 ms·20 ms 간격 모두) → press 로 우회 시험
+
+press:                            # 힘 제어 누르기 (method: press). 닿은 높이 기준
+  count: 2                        # 자리마다 누르는 횟수
+  force_n: 30.0                   # 아래로 누르는 힘 (set_desired_force, 판 무게 상쇄한 상대값)
+                                  # 12-16: 40 → 30. 40 N 은 3번 자리(X 484)에서 관절2 외력 20.9 Nm 로 HMI 안전 감시 한계 20 Nm 를 넘어 멈춤
+  ramp_s: 0.5                     # 힘을 올리고 내리는 시간
+  hold_s: 2.0                     # 힘이 force_n × reach_ratio 에 닿은 뒤 유지 시간
+  reach_ratio: 0.8
+  contact_timeout_s: 5.0          # 힘을 건 뒤 이 안에 힘이 안 서면 no_force 로 끝냄
+  start_gap_mm: 1.0               # 누르기 시작 = 닿은 높이 + 이 값 (위치제어로 내려감)
+  max_push_mm: 6.0                # 닿은 높이보다 이만큼 더 내려가면 멈춤 (아래 probe 최저보다 위)
+  lift_mm: 10.0                   # 끝나면 닿은 높이 + 이 값으로 올림
+  stiffness: [3000, 3000, 500, 200, 200, 200]   # 누르는 동안 순응제어 강성 (Z 부드럽게)
+  abort_force_n: 70.0             # 힘 변화가 이를 넘으면 전체 중단, 판 반납
+  sample_dt_s: 0.05               # Z·힘 확인 간격 (초당 약 40번 요청)
+  settle_s: 0.3
+  approach_vel: 30
+  approach_acc: 30
+
+tap:                              # 두드리기. 값은 ycs 26b7cff tamp_tap.yaml 그대로 (12-15 실기 6자리 완료, 평균 1.01 mm, 첫 타격 40~51 N)
+  count: 5
+  lift_mm: 10.0                   # 시작·복귀 = 닿은 높이 + lift
+  depth_mm: 3.0                   # 치는 목표 = 닿은 높이 - depth (4 → 3, 힘 ≈ 강성 × 깊이 + 충격)
+  vel: 50.0
+  acc: 1000.0
+  stiffness: [3000, 3000, 10000, 200, 200, 200]
+  max_force_n: 45.0               # 넘으면 기록만 (정지 명령 없음)
+  abort_force_n: 80.0             # 넘으면 정지 명령 후 전체 중단, Z 로 올리고 판 반납 (12-15: 55 N 넘을 때 로봇 정지가 잦았음)
+                                  # 12-18 사용자 "80n까지 늘리자" (전 60): 다져진 자리 다시 칠 때 첫 타격 61~68 N 으로 중단 (~/c1_logs/tamp_flat/해석_2026-12-18_1050_abort.md)
+  settle_s: 0.3
+  poll_s: 0.02                    # 힘·동작 확인 간격 (12-15: 5 ms 간격에서 브링업 heartbeat 끊김 1.3014 세 번 → 20 ms)
+  approach_vel: 30
+  approach_acc: 30
+re_measure: true                  # 두드린 뒤 같은 자리를 다시 재서 얼마나 내려갔는지 기록
+
+log_dir: "~/c1_logs/tamp_flat"    # 자리별 결과 CSV
