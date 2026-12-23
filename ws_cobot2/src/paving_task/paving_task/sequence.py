@@ -17,8 +17,9 @@ Z_HIGH, Z_FAR, X_FAR = 275.0, 140.0, 560.0     # 먼 쪽은 높으면 팔이 다
 RED = 0.15
 # 속도 [mm/s]. 블록 근처에서 힘을 재며 내려갈 때만 느리게
 FAST, CARRY, DOWN, NEAR = 250, 180, 150, 60     # 빈손 이동, 블록 들고 이동, 바로 위까지 내려가기, 블록 옆에서 오르내리기
-V_PICK, V_PLACE, V_PRESS = 15, 8, 8             # 집으러, 놓으러, 누르러 내려가기. 힘 값이 0.1 s 마다만 바뀌므로
+V_PICK, V_PLACE, V_PRESS = 15, 8, 3             # 집으러, 놓으러, 누르러 내려가기. 힘 값이 0.1 s 마다만 바뀌므로
                                                 # 닿은 뒤 더 가는 거리는 약 속도 x 0.13 s (2 mm, 1 mm)
+F_PRESS = 8                                     # 누르다 멈추는 힘 [N]. 8 mm/s, 12 N 일 때 실제로 15~46 N 까지 올라 안전 정지됨
 HIGH = 5.0                      # 다 누른 뒤 윗면이 이만큼 넘게 높으면 덜 들어간 것 (정상 37.5~41.9 mm)
 
 
@@ -87,20 +88,37 @@ def held(bot, d):
         raise Alarm("GRIP_FAIL", "옮기는 중 블록을 떨어뜨림. 떨어진 블록을 치운 뒤 [정지]하고 다시 시작하세요")
 
 
+def drop(bot, x0, y0, z, rot, tries):
+    """이미 놓은 블록에서 (dx, dy) 떨어진 곳으로 내려간 뒤, 옆으로 밀어 제자리(또는 닿는 곳)까지. 되면 True, bot.at 에 놓은 X, Y.
+    바로 위에서 내리면 자리 오차 1~2 mm 만으로 밑면이 옆 블록 윗면에 걸린다 (2026-12-23 실제로 걸림)."""
+    for dx, dy in tries:
+        x, y = x0 + dx, y0 + dy
+        bot.go((x, y, z + 12, rot), DOWN)
+        if not bot.lower((x, y, z, rot), limit=4, v=V_PLACE):
+            bot.lower((x0, y0, z, rot), limit=4, v=V_PLACE)     # 닿으면 거기서 멈춤 = 옆 블록에 붙음
+            bot.at = bot.xy()
+            return True
+        bot.go((x, y, z + 12, rot), NEAR)
+    return False
+
+
 def place(bot, b, off):
     d, x0, y, zt = b["dir"], b["x"], b["y"], travel_z(b["x"])
     rot, z = YAW, RELEASE + off
     bot.go((x0, y, zt, rot), CARRY)
     held(bot, d)
     y0 = y
-    for dx, dy in [(0.0, 0.0), (0.7, 0.0), (-0.7, 0.0)] + ([(0.0, 0.7), (0.0, -0.7)] if d == "V" else []):
-        x, y = x0 + dx, y0 + dy
-        bot.go((x, y, z + 12, rot), DOWN)
-        if not bot.lower((x, y, z, rot), limit=4, v=V_PLACE):
-            break
-        bot.go((x, y, z + 12, rot), NEAR)
-    else:
-        raise Alarm("INSERT_FAIL", "여러 번 모두 걸려서 블록을 든 채 멈춤. [정지] 후 그리퍼를 열어 블록을 빼 주세요")
+    # 먼저 놓은 블록은 -X 쪽, 가로 묶음 안에서는 +Y 쪽에 있음. 마지막 자리는 +X 벽 때문에 덜 비킴
+    side = {0: 0.0, 1: -1.5, 2: -1.0}[b.get("row", 0)]
+    tries = [(dx, side) for dx in ((1.5, 2.2, 0.8) if b.get("last") else (3.0, 4.0, 2.0))]
+    if d == "V":
+        tries += [(tries[0][0], 0.7), (tries[0][0], -0.7)]
+    while not drop(bot, x0, y0, z, rot, tries):
+        bot.go((x0, y0, zt, rot), DOWN)
+        bot.ask(Alarm("INSERT_FAIL", f"{len(tries)}번 모두 걸림. 블록을 든 채 위에서 기다림. 자리를 확인하고 [다시 시도], "
+                      "또는 [정지] 후 블록을 받치고 그리퍼 열기", ["retry"]))
+        held(bot, d)
+    x, y = bot.at
     bot.grip(AFTER[d])
     bot.go((x, y, z + 22, rot), NEAR)
     bot.phase("누르기")
@@ -112,7 +130,7 @@ def place(bot, b, off):
     for k in (0, 22, -22):
         p = (x + (k if d == "H" else 0), y + (k if d == "V" else 0))
         bot.go((*p, up, rot), NEAR)
-        bot.lower((*p, TOP + K_TOP - 1, rot), limit=12, v=V_PRESS)
+        bot.lower((*p, TOP + K_TOP - 1, rot), limit=F_PRESS, v=V_PRESS)
         high = max(high, bot.height() - K_TOP) if k else 0.0      # 양 끝을 누른 뒤의 윗면 높이
         bot.go((*p, up, rot), NEAR)
     bot.go((x, y, zt, rot), FAST)
@@ -128,6 +146,8 @@ def install(bot, blocks, done):
         return
     bot.prepare([b for _, b in todo])
     for k, b in todo:
+        if k in done:                                # prepare 가 이미 놓인 것으로 확인한 자리
+            continue
         while True:
             bot.phase("집기", k)
             try:

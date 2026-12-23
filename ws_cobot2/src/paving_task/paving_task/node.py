@@ -63,7 +63,11 @@ class PavingTask(Node):
             mine = [b for b in self.blocks if b["area"] == area]
             if not todo:
                 continue
-            got = self.bot.check_bed(area, todo, measure=len(todo) == len(mine))
+            n, got = self.bot.check_bed(area, todo, measure=len(todo) == len(mine))
+            for k in range(self.blocks.index(todo[0]), self.blocks.index(todo[0]) + n):
+                self.on_placed(k)                   # 노드를 다시 켰을 때: 순서대로 놓여 있는 블록은 건너뜀
+            if n:
+                self.get_logger().info(f"{PL.NAMES[area]}: 이미 놓인 {n}개는 건너뜀")
             if not got:
                 continue
             ends, hi, lo = got                      # 그 인도의 첫 블록 전: 이번에 잰 벽에 맞춰 자리를 다시 계산

@@ -156,6 +156,8 @@ def real(force, pos=(224.7, 152.8, 83.0), v=400.0):
         return types.SimpleNamespace(robot_state=1, robot_mode=1, status=0 if idle else 2, tool_force=[*force(p[2]), 0, 0, 0],
                                      task_pos_info=[types.SimpleNamespace(data=[*p, 131.66, 180.0, 131.66, 2.0])])
     b.call, b.check_line = call, lambda *a: None
+    b.logs = []
+    b.node = types.SimpleNamespace(get_logger=lambda: types.SimpleNamespace(info=b.logs.append))
     return b
 
 
@@ -200,3 +202,91 @@ def test_pause_while_lowering_continues_to_same_target():
     b.ctl.pause.clear()
     t.join(5)
     assert out == [False] and len(b.sent) == 2
+
+
+def test_force_only_while_moving_is_not_contact():
+    """움직일 때만 6 N 이 나오면 닿은 것이 아니므로 목표까지 내려감."""
+    last = [None]
+
+    def force(z):
+        moving = last[0] is not None and abs(z - last[0]) > 1e-6
+        last[0] = z
+        return noise() + (6.0 if moving else 0.0), 0.0, 0.0
+    b = real(force)
+    assert b.lower((224.7, 152.8, 78.0, 0.0), limit=4, v=8) is False
+    assert abs(b.posx()[2] - 78.0) < 0.1 and "닿지 않음" in b.logs[0]
+
+
+def test_step_mode_still_finds_real_contact():
+    last = [None]
+
+    def force(z):
+        moving = last[0] is not None and abs(z - last[0]) > 1e-6
+        last[0] = z
+        return noise() + (6.0 if moving else 0.0), 0.0, max(0.0, 79.0 - z) * 20
+    b = real(force)
+    assert b.lower((224.7, 152.8, 70.0, 0.0), limit=4, v=8) is True
+    assert b.posx()[2] > 77.5
+
+
+def test_blocked_place_waits_above_and_retries():
+    _, b = bot()
+    n = {"v": 0}
+    low = b.lower
+
+    def lower(p, limit, v):
+        n["v"] += limit == 4
+        low(p, limit, v)
+        return limit == 4 and n["v"] <= 5            # 처음 다섯 번은 걸림
+    b.lower = lower
+    b.ask = lambda e: b.asked.append((e.code, e.actions, b.moves[-1][2]))
+    SQ.install(b, PL.layout(PL.CODES["2"], "lower"), set(range(11)))
+    assert b.asked == [("INSERT_FAIL", ["retry"], SQ.Z_FAR)] and b.log == [11]
+
+
+@pytest.mark.parametrize("code", list(PL.CODES.values()))
+@pytest.mark.parametrize("err", [0.0, 1.0, 2.0])
+def test_never_lands_on_previous_block(code, err):
+    """블록이 한 칸 걸러 err mm 치우쳐 잡혀도 옆 블록 윗면에 걸리지 않고, 옆으로 밀 때 닿으면 멈춤."""
+    _, b = bot()
+    blocks = PL.layout(code, "lower")
+    size = lambda q: (PL.W, PL.L) if q["dir"] == "V" else (PL.L, PL.W)
+    placed, hits, cur = [], [], {}
+
+    def overlap(x, y):
+        w, h = size(cur["b"])
+        return any(abs(x + cur["e"] - px) < (w + pw) / 2 - 1e-6 and abs(y - py) < (h + ph) / 2 - 1e-6 for px, py, pw, ph in placed)
+
+    def lower(p, limit, v):
+        a = b.moves[-1]
+        if limit == 4 and a[2] - p[2] > 1 and overlap(*p[:2]):          # 내려가다 윗면에 걸림
+            hits.append(p)
+            return True
+        if limit == 4 and a[2] - p[2] <= 1:                             # 옆으로 밀기
+            for s in range(31):
+                q = [a[i] + (p[i] - a[i]) * s / 30 for i in range(4)]
+                if overlap(*q[:2]):
+                    return True
+                b.moves.append(q)
+            return False
+        b.moves.append(p)
+        return False
+
+    def ask(e):
+        raise e
+    b.lower, b.ask, b.height = lower, ask, (lambda: 40.0)
+    b.phase = lambda text, k=None: cur.update(b=blocks[k], e=err * (k % 2 == 0)) if k is not None else None
+    b.placed = lambda k: (b.log.append(k), placed.append((b.at[0] + cur["e"], b.at[1], *size(blocks[k]))))
+    b.counts = [9, 9, 0, 0]
+    SQ.install(b, blocks, set())
+    assert b.log == list(range(12)) and not hits
+    assert max(p[0] + p[2] / 2 for p in placed) < PL.BEDS["lower"]["x"][1] + err
+
+
+def test_already_placed_prefix_is_skipped():
+    assert PL.filled([True, True, False]) == 2 and PL.filled([False] * 3) == 0 and PL.filled([True, False, True]) is None
+    _, b = bot()
+    done = set()
+    b.prepare = lambda x: done.update({0, 1})
+    SQ.install(b, PL.layout(PL.CODES["2"], "lower"), done)
+    assert b.log == list(range(2, 12))

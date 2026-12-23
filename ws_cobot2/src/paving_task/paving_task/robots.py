@@ -83,9 +83,12 @@ class FakeRobot:
     def height(self):
         return self.moves[-1][2]
 
+    def xy(self):
+        return self.moves[-1][:2]
+
     def check_bed(self, area, blocks, measure):
         self.ctl.sleep(0.3 * self.scale)
-        return None
+        return 0, None
 
     def check_path(self, blocks):
         pass
@@ -148,6 +151,9 @@ class RealRobot:
 
     def height(self):
         return self.posx()[2]
+
+    def xy(self):
+        return tuple(self.posx()[:2])
 
     def ready(self):
         s, m = self.call("state").robot_state, self.call("mode").robot_mode
@@ -262,7 +268,9 @@ class RealRobot:
         return np.array(self.call("force", ref=0).tool_force)[:3]
 
     def lower(self, p, limit, v):
-        """멈추지 않고 내려가며 힘을 계속 확인. 닿아서 멈추면 True."""
+        """멈추지 않고 내려가며 힘을 계속 확인. 닿아서 멈추면 True.
+        움직이는 중의 힘 값에는 마찰 때문에 생긴 값이 섞이므로, 멈춘 뒤 다시 재서 힘이 남아 있을 때만 닿은 것으로 본다.
+        남아 있지 않으면 나머지는 1 mm 씩 멈춰서 재며 내려간다."""
         self.ctl.sleep(0.3)
         f0, h, seen = np.mean([self.read_force() for _ in range(4)], 0), [], [time.monotonic(), None]
 
@@ -276,8 +284,33 @@ class RealRobot:
             h.append(float(np.abs(f - f0).max()))
             self.force = float(np.median(h[-3:]))
             return self.force > limit
+        def still():
+            self.ctl.sleep(0.15)                # 힘 값은 0.1 s 마다 바뀜
+            f = []
+            for _ in range(3):
+                f.append(self.read_force() - f0)
+                self.ctl.sleep(0.06)
+            return np.mean(f, 0)
+        x, y, z1, rot = p
+        a, end = np.array(self.posx()[:3]), np.array([x, y, z1], float)
         try:
-            return self.move(self.pose(p), v, 60.0, 20.0, contact)
+            if not self.move(self.pose(p), v, 60.0, 20.0, contact):
+                return False
+            f, at, moving = still(), np.array(self.posx()[:3]), self.force
+            real = np.abs(f).max() > 0.75 * limit
+            self.node.get_logger().info(f"힘 감지 {at.round(1).tolist()} (목표 {end.round(1).tolist()}): 움직일 때 {moving:.1f} N, "
+                                        f"멈춘 뒤 {f.round(1).tolist()} N -> {'닿음' if real else '닿지 않음, 1 mm 씩 계속'}")
+            left = float(np.linalg.norm(end - at))
+            step = (end - a) / max(1e-9, np.linalg.norm(end - a))
+            while not real and left > 1e-6:
+                left = max(0.0, left - 1.0)
+                self.move(self.pose((*(end - step * left), rot)), v, 60.0, 20.0)
+                f = still()
+                self.force = float(np.abs(f).max())
+                if self.force > limit:
+                    self.node.get_logger().info(f"닿음 {np.round(self.posx()[:3], 1).tolist()}: {f.round(1).tolist()} N")
+                    real = True
+            return bool(real)
         finally:
             self.force = 0.0
 
@@ -323,26 +356,35 @@ class RealRobot:
         self.go([*PL.BEDS[area]["view"], Z_HIGH, *VIEW_ORI], 250)
 
     def check_bed(self, area, blocks, measure):
-        """blocks 자리가 비었는지 보고, measure 면 벽을 재서 (양 끝 벽 X, +Y 벽, -Y 벽) 을 돌려줌."""
+        """(앞에서부터 이미 놓인 블록 수, measure 면 벽을 재서 (양 끝 벽 X, +Y 벽, -Y 벽) 아니면 None)."""
         from paving_stock.stock_depth import median_depth, points_in_base, posx_to_T
         self.view(area)
         depths, bgr, tcp = self.grab()
         T, K = posx_to_T(tcp) @ self.g2c, self.K
         depth = median_depth(depths)
         P = points_in_base(depth, (K[0, 0], K[1, 1], K[0, 2], K[1, 2]), T)
-        for b in blocks:
-            o = PL.occupied(P, depth > 0, b, GRAVEL)
-            if o is None or o:
-                raise Alarm("TARGET_INVALID", f"X {b['x']:.0f}, Y {b['y']:.0f} 자리"
-                            + ("에 이미 블록이나 물건이 있음" if o else "가 카메라에 안 보임") + ". 맵을 비우고 다시 시작하세요")
+        occ = [PL.occupied(P, depth > 0, b, GRAVEL) for b in blocks]
+        if None in occ:
+            b = blocks[occ.index(None)]
+            raise Alarm("TARGET_INVALID", f"X {b['x']:.0f}, Y {b['y']:.0f} 자리가 카메라에 안 보임")
+        n = PL.filled(occ)
+        if n is None or (n and not measure):    # 작업 중 이어 하기인데 다음 자리가 차 있거나, 순서와 다르게 놓임
+            b = blocks[max(i for i, o in enumerate(occ) if o)]
+            raise Alarm("TARGET_INVALID", f"X {b['x']:.0f}, Y {b['y']:.0f} 자리에 이미 블록이나 물건이 있음. 치우고 다시 시작하세요")
+        for b in blocks[:n]:
+            h = PL.top(P, depth > 0, b)
+            if not GRAVEL + 11 < h < 44:
+                raise Alarm("TARGET_INVALID", f"X {b['x']:.0f}, Y {b['y']:.0f} 자리의 블록 높이가 {h:.0f} mm (정상 37~42). 눌러 넣거나 빼 주세요")
         if not measure:
-            return None
+            return n, None
         if area == "lower":
             ends, hi, lo = PL.measure_lower(bgr, K, T, GRAVEL) or (None, None, None)
         else:
             ends, hi, lo = PL.measure_bed_x(bgr, K, T, GRAVEL), None, None
+        if n and (ends is None or max(abs(a - b) for a, b in zip(ends, PL.BEDS[area]["x"])) > 2):
+            return n, None                      # 놓인 블록에 가려 벽을 못 재면 전에 잰 자리를 씀
         if ends is None:
             raise Alarm("TARGET_INVALID", f"{PL.NAMES[area]}의 벽을 카메라로 찾지 못함")
         if max(abs(a - b) for a, b in zip(ends, PL.BEDS[area]["x"])) > 6:
             raise Alarm("TARGET_INVALID", f"인도 벽이 옮겨진 것 같음 (X {ends[0]:.1f} ~ {ends[1]:.1f}). 위치를 다시 재야 함")
-        return ends, hi, lo
+        return n, (ends, hi, lo)

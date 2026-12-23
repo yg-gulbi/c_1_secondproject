@@ -48,10 +48,10 @@ def layout(code, area="upper", bed_x=None):
         raise ValueError(f"인도 길이가 모자랍니다 (블록 {n_v * W + n_h * L:.0f} mm, 인도 {bed_x[1] - bed_x[0]:.1f} mm)")
     t, x, i, out = math.radians(YAW), bed_x[0] + gap, 0, []
 
-    def add(cx, off, d):
+    def add(cx, off, d, row=0):
         y = mid[1] + (cx - mid[0]) * math.tan(t)
         out.append({"x": cx - off * math.sin(t), "y": y + off * math.cos(t), "angle": YAW + (90 if d == "V" else 0), "dir": d,
-                    "area": area, "unit": unit})
+                    "area": area, "unit": unit, "row": row})
 
     unit = 0
     while i < len(code):
@@ -60,10 +60,18 @@ def layout(code, area="upper", bed_x=None):
             x, i = x + W + gap, i + 1
         else:
             for k in (1, 0, -1):
-                add(x + L / 2, k * (W + GAP), "H")
+                add(x + L / 2, k * (W + GAP), "H", 1 - k)
             x, i = x + L + gap, i + 3
         unit += 1
+    for b in out:
+        b["last"] = b["unit"] == unit - 1
     return out
+
+
+def filled(occ):
+    """앞에서부터 이어서 찬 자리 수. 중간에 빈 곳이 있는데 뒤가 찼으면 None (순서대로 놓인 것이 아님)."""
+    n = next((i for i, o in enumerate(occ) if not o), len(occ))
+    return None if any(occ[n:]) else n
 
 
 def occupied(P, valid, b, gravel):
@@ -73,6 +81,12 @@ def occupied(P, valid, b, gravel):
     u, v = dx * math.cos(a) + dy * math.sin(a), -dx * math.sin(a) + dy * math.cos(a)
     z = P[..., 2][valid & (abs(u) < L / 2 - 6) & (abs(v) < W / 2 - 5)]
     return None if len(z) < 100 else bool((z > gravel + 8).mean() > 0.15)
+
+
+def top(P, valid, b):
+    """그 자리 가운데의 윗면 높이 (중간값)."""
+    m = valid & (np.hypot(P[..., 0] - b["x"], P[..., 1] - b["y"]) < 8)
+    return float(np.median(P[..., 2][m]))
 
 
 def measure_bed_x(bgr, K, T, gravel):
