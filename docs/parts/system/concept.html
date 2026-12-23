@@ -1,0 +1,554 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>보도블록 포설 자동화 · 현장 작업과 2차 기획안 | C-1</title>
+<link rel="icon" href="data:,">
+<style>:root{--ink:#172328;--text:#283438;--sub:#586366;--yellow:#ffca31;--line:#d8ddda;--paper:#f9faf7;--g:clamp(9px,1vw,19px);--rad:10px;--photo:min(11.3vw,19vh,238px)}
+*{box-sizing:border-box}
+html{font-family:Pretendard,"Apple SD Gothic Neo","Noto Sans CJK KR","Noto Sans KR","Malgun Gothic",sans-serif;line-height:1.52;color:var(--ink);background:var(--paper);letter-spacing:-.038em;word-break:keep-all}
+body,p,h1,h2,h3,figure{margin:0}
+button,a{font:inherit;letter-spacing:inherit;color:inherit;cursor:pointer}
+button{padding:0;border:0;background:none;display:inline-flex;align-items:center;justify-content:center;gap:8px}
+button:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid #087ab2;outline-offset:3px}
+[hidden]{display:none!important}
+svg{display:block;width:1.3em;height:1.3em;flex:none;fill:none;stroke:currentColor;stroke-width:1.85;stroke-linecap:round;stroke-linejoin:round}
+.symbols{position:absolute;width:0;height:0}
+.wrap{width:92%;max-width:1750px;margin:0 auto}
+header{border-bottom:1px solid var(--line)}
+.head,.brand,nav,.intro,.under,.under p,.bar,.playback,.pair h3,.reach{display:flex;align-items:center}
+.head,.intro,.under,.bar,.playback{justify-content:space-between}
+.head{height:clamp(64px,8.3vh,88px)}
+.brand{font-weight:900;font-size:clamp(19px,1.5vw,26px);letter-spacing:-.065em;gap:10px}
+.brand svg{width:1.8em;height:1.7em;stroke:none}
+.brand span{font-weight:500;font-size:.69em;letter-spacing:-.025em;color:var(--sub);padding-left:16px;margin-left:6px;border-left:1px solid #cbd0ce}
+nav{gap:clamp(16px,2vw,36px);font-size:clamp(14px,1.02vw,18px);font-weight:600}
+nav button{min-height:40px}
+nav button:hover{color:#936400}
+#screen{padding-left:1.3em;position:relative}
+#screen::before{content:"";width:1px;height:1.2em;position:absolute;left:0;background:#cbd0ce}
+#screen svg{width:1.5em;height:1.5em}
+.intro{padding:clamp(25px,3vh,50px) 0 clamp(25px,3.1vh,50px);gap:18px}
+h1{font-weight:900;letter-spacing:-.065em;font-size:clamp(38px,3.45vw,68px);line-height:1.22}
+.intro p{font-size:clamp(16px,1.28vw,23px);color:#4c585c;margin-top:10px;letter-spacing:-.042em}
+.action{background:var(--yellow);font-size:clamp(15px,1.16vw,21px);font-weight:750;padding:.85em 1.4em;border-radius:10px;gap:10px;flex:none}
+.action:hover{background:#ffbc03}
+.action svg{width:1.1em}
+.matrix{display:grid;grid-template-columns:clamp(90px,7.1vw,136px) repeat(7,minmax(0,1fr));gap:var(--g);position:relative}
+.column,.side{display:grid;grid-template-rows:auto clamp(55px,6.9vh,78px) auto;gap:clamp(14px,2vh,25px);position:relative;font-weight:600;min-width:0}
+.column{grid-template-columns:minmax(0,1fr);align-items:stretch;font-size:clamp(12px,1.01vw,19px);letter-spacing:-.049em}
+.photo,.still,.caption,.side>div{display:block}
+.still{position:relative;overflow:hidden;border-radius:var(--rad);height:var(--photo);background:#d9dfdd;isolation:isolate}
+.still img{width:100%;height:100%;display:block;object-fit:cover;object-position:var(--pos);transition:transform .28s}
+.caption{margin-top:.68em;line-height:1.4}
+.side{text-align:center;grid-template-columns:1fr}
+.side>div{align-self:center;font-size:clamp(15px,1.27vw,23px);letter-spacing:-.055em}
+.side>div svg{width:3em;height:2.6em;margin:0 auto .42em;stroke:none}
+.side b,.side small{display:block}
+.side small{font-size:.79em;color:var(--sub);font-weight:500;margin-top:3px;letter-spacing:-.024em}
+.track{height:100%;display:flex;align-items:center;justify-content:center;gap:.55em;background:var(--ink);color:white;position:relative;font-size:clamp(15px,1.29vw,23px);font-weight:700;letter-spacing:-.05em}
+.track::before,.track::after{content:"";position:absolute;background:inherit;right:100%;width:var(--g);height:100%;top:0}
+.track::after{right:auto;left:100%;width:calc(.5 * var(--g) + 2px)}
+.track strong{color:var(--yellow);font:700 .89em/1 Arial,sans-serif;letter-spacing:.01em}
+.side .track{font-size:clamp(13px,1vw,19px);font-weight:700;border-radius:8px 0 0 8px;background:var(--yellow);color:var(--ink);gap:.32em}
+.side .track::before,.column:last-child .track::after{display:none}
+.side .track::after{width:calc(var(--g) * .5)}
+.side .track svg{width:1.15em}
+.column .track::before{width:calc(var(--g) * .5)}
+.column:last-child .track{border-radius:0 8px 8px 0}
+.track i{position:absolute;right:calc(var(--g) * -.5);height:100%;z-index:1;width:14px;display:grid;place-items:center;transform:translateX(50%);color:#97a2a4}
+.track i svg{width:1.12em;height:1.12em;stroke-width:1.5}
+.column:last-child i{display:none}
+@media(hover:hover){
+.column:hover .still img{transform:scale(1.055)}
+.column:hover .track,.column:focus-visible .track{background:#34474b}
+}
+.under{margin-top:clamp(15px,2.4vh,32px);font-size:clamp(13px,1.02vw,18px);color:var(--sub);letter-spacing:-.02em;gap:12px}
+.under p{gap:7px}
+.under span{font-size:.93em}
+.article a{color:#175b6d;text-underline-offset:3px}
+body:has(dialog[open]){overflow:hidden}
+dialog{padding:0;border:0;color:var(--ink);background:var(--paper);border-radius:18px;width:min(94vw,1560px);max-width:none;max-height:96dvh;overscroll-behavior:contain;box-shadow:0 16px 70px #1118}
+dialog::backdrop{background:#0e1a20c9}
+#compare{padding:clamp(18px,2vw,35px);width:min(95vw,1600px,170dvh)}
+.bar{gap:1em}
+#position{font-size:clamp(16px,1.2vw,21px);display:flex;align-items:center;gap:10px}
+#position span{font-family:Arial,sans-serif;background:var(--yellow);padding:.32em .58em;line-height:1.25;border-radius:6px;letter-spacing:.01em}
+.x{width:38px;height:38px;border:1px solid var(--line);border-radius:50%;flex:none}
+.x:hover,.playback button:hover{background:#e5e9e5}
+#topic{font-size:clamp(25px,min(2.4vw,4vh),46px);letter-spacing:-.06em;line-height:1.35;margin:10px 0 20px}
+.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1.6vw}
+.pair h3{gap:9px;font-size:clamp(17px,1.4vw,25px);margin-bottom:10px}
+.pair h3 svg{width:1.8em;height:1.5em;stroke:none}
+.frame{position:relative;border-radius:var(--rad);overflow:hidden;background:#e7ebe9;aspect-ratio:16/9}
+.frame img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:var(--pos,center)}
+#sketch{cursor:zoom-in}
+.pair p{margin-top:13px;font-size:clamp(16px,min(1.28vw,2.1vh),24px);line-height:1.68;color:var(--text)}
+.playback{margin-top:clamp(18px,3vh,37px);padding-top:clamp(12px,2vh,25px);border-top:1px solid var(--line);gap:8px}
+.playback button{height:42px;border-radius:8px;font-weight:700;font-size:16px;min-width:42px}
+.playback>button{padding:0 12px}
+.playback button[disabled]{opacity:.32;cursor:default}
+.reach{gap:7px}
+.reach button{font-family:Arial,sans-serif;letter-spacing:0;color:var(--sub)}
+.reach button[aria-current="step"]{background:var(--yellow);color:var(--ink)}
+.article{width:min(92vw,740px);padding:clamp(20px,3vw,40px);font-size:17px}
+.article h2{font-size:1.55em;letter-spacing:-.06em}
+.article h3{margin:24px 0 6px}
+.article p,.article li{line-height:1.75}
+.article p{margin-top:14px}
+.article img{display:block;width:100%;margin-top:20px;border:1px solid var(--line)}
+.article .fine{font-size:.88em;color:var(--sub)}
+.article table{width:100%;border-collapse:collapse;margin:20px 0;text-align:center;font-size:1.02em}
+.article th,.article td{padding:9px;border-bottom:1px solid var(--line)}
+.article thead th{background:var(--ink);color:white}
+.article ol{padding-left:1.55em}
+#light{background:transparent;width:auto;box-shadow:none;border-radius:0}
+#light img{display:block;max-width:94vw;max-height:92dvh;object-fit:contain}
+#light .x{position:absolute;top:12px;right:12px;background:#142024d9;color:white}
+@media(min-width:1001px) and (max-height:780px){
+:root{--photo:min(10.7vw,18.25vh)}
+.intro{padding:17px 0}.intro h1{font-size:min(3.5vw,6.2vh)}.intro p{margin-top:6px}
+.head{height:57px}.under{margin-top:18px}
+#compare{padding:18px 24px;width:min(94vw,165dvh)}
+#topic{margin:4px 0 12px}.playback{margin-top:14px;padding-top:10px}
+.pair p{margin-top:8px;line-height:1.53}
+}
+
+.robot .still,.diagram{background:#e7f0ef}
+.robot .still img,.diagram img{object-fit:contain;padding:4%}
+.diagram img{padding:1%}
+.decision-line{border-top:1px solid var(--line);border-bottom:1px solid var(--line);margin-top:clamp(15px,2.3vh,36px);display:flex;align-items:center;justify-content:space-between;gap:12px;padding:clamp(10px,1.6vh,24px) 0;font-size:clamp(14px,1.15vw,20px)}
+.decision-line h2{font-size:1.12em;letter-spacing:-.055em}
+.decision-line div{display:flex;align-items:center;gap:.6em}
+.decision-line i{width:.53em;height:.53em;background:#008c7b;border-radius:50%}
+.decision-line div:nth-of-type(2) i{background:#e6a719}
+.decision-line div:nth-of-type(3) i{background:#dc6348}
+.decision-line div svg{color:#6d7879;width:1.15em}
+.decision-line button{border-radius:50%;background:#ebeeea;width:2.1em;height:2.1em}
+.decision-line button:hover{background:var(--yellow)}
+.foot{font-size:clamp(13px,1.01vw,18px);color:var(--sub);letter-spacing:-.03em;margin:0.85em 0 1em;line-height:1.62}
+.foot{display:flex;justify-content:space-between;gap:8px}
+.foot b{color:#185653}
+.outcome{padding:15px 20px;display:flex;align-items:baseline;gap:16px;margin-top:22px;background:#e4efed;border-radius:8px;font-size:clamp(15px,1.15vw,22px);color:#114241}
+.outcome b{flex:none}
+.article tbody td{text-align:left;font-size:.93em}
+.article tbody th{width:30%}
+.article tbody tr:nth-child(even){background:#eef3f1}
+
+.column:last-child .track{background:#214d50}
+.column:last-child .track strong{color:var(--yellow)}
+@media screen and (min-width:1001px){
+.side,.column{grid-template-rows:1fr clamp(55px,6.9vh,78px) 1fr}
+.column{align-content:stretch}
+@supports(grid-template-rows:subgrid){
+.matrix{grid-template-rows:auto clamp(55px,6.9vh,78px) auto;row-gap:clamp(14px,2vh,25px)}
+.side,.column{grid-row:span 3;grid-template-rows:subgrid}
+}
+}
+@media screen and (min-width:1001px) and (max-height:780px){
+.under{margin-top:13px}
+.foot{margin:9px 0 10px}
+.decision-line{padding:9px 0;margin-top:13px}
+}
+
+@media screen and (min-width:1600px) and (min-height:900px){
+:root{--photo:min(11.3vw,18vh,238px)}
+.under{margin-top:1.9vh}
+.foot{margin-bottom:0.5em}
+}
+
+.rank{font:750 clamp(11px,.87vw,15px)/1.28 Arial,sans-serif;letter-spacing:.035em;display:inline-block;padding:.15em .51em;border-radius:4px;white-space:nowrap}
+.must{background:#d2f2e8;color:#065549}
+.should{background:#ffebbc;color:#724700}
+.column .track{flex-direction:column;line-height:1.2;gap:4px}
+.label,.level,.legend{display:flex;align-items:center;justify-content:center;gap:.48em}
+.level{font-size:.69em;color:#f4faff;font-weight:500}
+.track .rank{font-size:clamp(10px,.8vw,14px);padding:.1em .48em}
+.track .must{color:#98f0d8;background:#274544}
+.track .should{color:#ffe197;background:#514532}
+.track i{top:0}
+.legend .rank:nth-of-type(2){margin-left:.55em}
+.legend span{margin-left:.85em}
+#stageRanks{margin-left:auto;font-size:14px;font-weight:700;gap:1px;color:#105d60;min-height:35px}
+#priorities{width:min(93vw,730px);max-height:89dvh;font-size:16px}
+#priorities .bar{position:sticky;top:0;background:var(--paper);border-bottom:1px solid var(--line);padding:16px 26px;z-index:1}
+#priorities h2{font-size:1.45em;letter-spacing:-.055em}
+.priority-body{padding:18px 26px 22px}
+#tally{font-size:1.1em;font-weight:700;margin-top:10px}
+.basis{font-size:.88em;color:var(--sub);margin-top:.55em}
+.group{border-top:1px solid var(--line);padding:16px 0 5px}
+.groups{margin-top:16px}
+.group h3,.group li{display:flex;align-items:baseline;gap:12px}
+.group h3{font-size:1.08em}
+.group ul{list-style:none;padding:0;margin:12px 0}
+.group li{margin:7px 0;font-size:.95em;color:var(--text)}
+.group li .rank{width:6.25em;text-align:center;flex:none}
+.exception{margin:10px 0;padding:.75em;background:#fff2cf;line-height:1.6;font-size:.92em;border-radius:6px}
+#listAll{color:#185653;font-weight:700;min-height:40px}
+
+@media screen and (max-width:1000px){
+:root{--photo:28vw;--g:12px}
+.head{height:62px}
+.intro{padding:25px 0;align-items:flex-start}
+.intro p{margin-top:8px}
+.matrix{display:block}
+.side{display:grid;grid-template-rows:auto;grid-template-columns:1fr 1fr;gap:var(--g);padding:10px 0;background:var(--paper);position:sticky;top:0;z-index:2}
+.side .track,.side small,.track i{display:none}
+.side>div{display:flex;align-items:center;justify-content:center;gap:7px;font-size:17px}
+.side>div svg{margin:0;width:2em;height:1.8em}
+.column{width:100%;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:auto auto;gap:var(--g);font-size:clamp(14px,2.2vw,19px);margin-bottom:24px;scroll-margin-top:60px}
+.column .track{flex-direction:row;grid-row:1;grid-column:1/-1;height:42px;border-radius:7px!important;font-size:17px;gap:10px}
+.track::before,.track::after{display:none}
+.caption{margin-top:.45em}
+#compare{width:96%;padding:20px}
+.pair p{font-size:15px}
+}
+@media screen and (max-width:710px){
+html{letter-spacing:-.04em}
+nav{font-size:13px;gap:14px}
+nav button{gap:4px}
+.brand{font-size:18px;gap:6px}
+.brand span,#screen{display:none}
+.head{height:55px}
+.intro{padding:20px 0 8px;display:block}
+h1{font-size:clamp(28px,7.95vw,36px)}
+.intro p{font-size:15px;max-width:28em}
+.action{font-size:14px;margin-top:15px;border-radius:8px;padding:11px 15px}
+.side>div{font-size:15px}.side{margin:3px 0 2px}
+.under{font-size:12.5px}
+#compare{width:100%;height:100dvh;max-height:100dvh;border-radius:0;padding:13px 4% max(12px,env(safe-area-inset-bottom));margin:0;max-width:none}
+#topic{font-size:clamp(19px,5.4vw,27px);margin:8px 0 14px;letter-spacing:-.065em}
+.pair{display:block}
+.pair h3{font-size:15px;margin:0 0 6px;gap:6px}
+.pair article+article{margin-top:14px}
+.pair p{font-size:14px;line-height:1.54;margin-top:6px}
+.frame{height:min(51.75vw,22.5dvh);width:100%;aspect-ratio:auto;border-radius:8px}
+.playback{margin-top:14px;padding-top:9px;gap:0}
+.playback button{font-size:14px;min-width:0;width:min(8.9vw,44px);height:37px}
+.playback>button{padding:0;width:auto;gap:0}
+.playback>button span{font-size:13px}
+.reach{gap:1px}
+.x{width:34px;height:34px}
+.article{font-size:15px}
+.article h2{font-size:1.35em}
+}
+@media screen and (max-width:370px){
+:root{--g:8px}
+nav svg{display:none}
+.column{font-size:13px}
+.side>div{font-size:14px}
+#topic{font-size:18px}
+.pair p{font-size:13px}
+.playback>button span{display:none}
+}
+@media screen and (max-height:500px) and (orientation:landscape){
+#compare{padding:10px 16px}
+#topic{font-size:18px;margin:4px 0 9px}
+.pair{display:grid}
+.pair article+article{margin:0}
+.pair p,.pair h3{font-size:13px;margin:5px 0}
+.frame{height:37dvh;width:100%}
+.playback{margin-top:8px;padding-top:5px}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+@page{size:A4 landscape;margin:10mm}
+@media print{
+:root{--photo:33mm;--g:2mm}
+html{background:white;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+.wrap{width:100%}
+.head{height:13mm}
+.intro{padding:6mm 0}
+h1{font-size:25pt}.intro p{font-size:11pt}
+.matrix{grid-template-columns:22mm repeat(7,minmax(0,1fr))}
+.side,.column{grid-template-rows:auto 14mm auto;gap:4mm}
+.side>div,.track{font-size:11pt}
+.side .track,.column,.caption{font-size:9pt}
+nav,.action,.under p,dialog{display:none!important}
+}
+
+@media screen and (max-width:1000px){
+.decision-line{display:grid;grid-template-columns:auto 40px;gap:11px;padding:15px 0}
+.decision-line div{grid-column:1/-1}
+.decision-line button{grid-row:1;grid-column:2}
+.column{font-size:clamp(13px,3.6vw,19px)}
+}
+@media screen and (max-width:710px){
+.outcome{font-size:14px;margin-top:12px;gap:10px;padding:10px 12px}
+.decision-line div{gap:.43em}
+.reach button{font-size:13px}
+.playback>button span{display:none}
+}
+@media screen and (max-height:780px) and (min-width:1001px){.outcome{margin-top:13px;padding:10px 14px}}
+@media print{.decision-line{font-size:10pt}.decision-line button{display:none}.foot{font-size:9pt}}
+
+@media screen and (max-width:370px) and (max-height:700px) {
+#compare{padding:9px 4%}
+#topic{margin:5px 0 8px}
+.pair p{margin-top:4px}
+.frame{height:17dvh}
+.pair article+article,.outcome,.playback{margin-top:8px}
+.outcome{font-size:12.5px;padding:7px}
+.playback{padding-top:5px}
+}
+@media screen and (max-width:1000px) {
+.column .track{border-radius:7px}
+}
+@media print{.column .track::after{width:calc(var(--g) * .5 + 2px)}}
+
+@media screen and (max-width:1000px){
+.column .track{gap:13px}
+.column:last-child .level{gap:8px}
+main.wrap{display:flex;flex-direction:column}
+.intro{order:-2}
+.under{display:contents}
+.legend{order:-1;justify-content:flex-start;margin:9px 0 1px}
+.legend span{margin-left:3px}
+.foot{flex-direction:column}
+}
+@media screen and (max-width:710px){
+nav{gap:11px;font-size:12.5px}
+nav svg{display:none}
+#position{gap:6px;font-size:15px}
+#compare .bar{gap:8px}
+#stageRanks{font-size:13px}
+#priorities{font-size:15px}
+#priorities .bar{padding:12px 15px}
+.priority-body{padding:14px 15px}
+.group li,.group h3{gap:8px}
+}
+@media screen and (max-width:370px){
+.legend{gap:4px}
+.legend .rank:nth-of-type(2){margin-left:2px}
+#compare .bar{gap:4px}
+#position{font-size:13px;gap:4px}
+#stageRanks{font-size:12px}
+#position .rank{font-size:10px}
+}
+@media print{
+.under{display:flex;justify-content:flex-end;margin-top:3mm}
+.legend{font-size:9pt}
+.rank,.track .rank{font-size:7.5pt}
+.column .track{gap:2px}
+}
+
+.human .still{display:grid;place-items:center;text-wrap:balance;padding:10px;color:#24514d;background:#eef2ed;border:1px solid #dbe6df;line-height:1.55;font-size:1.07em}
+#light img{background:#e7f0ef;width:min(84vw,850px);height:min(75vh,610px);object-fit:contain}
+#manual{max-width:24em}
+@media(max-width:460px){.human .still{font-size:14px;padding:7px}}
+</style>
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true" class="symbols">
+<defs>
+<symbol id="logo" viewBox="0 0 44 40">
+<path fill="#1d262a" d="M1 20 14 13.5 34.5 24 21.5 30.5zM1 22.7l19.4 10v6.2L1 28.9zM22.7 32.7 43 22.2v6.2L22.7 39zM16.5 12.2 28.9 6 43 13.2v6.6l-6.1 3.1z"/>
+<path fill="#ffbd00" d="M1 10.4 21.5 0 34.9 6.8 14.4 17.3z"/><path fill="#e69500" d="m1 10.4 13.4 6.9v4.5L1 15z"/><path fill="#f8aa00" d="M14.4 17.3 34.9 6.8v4.5L14.4 21.8z"/>
+</symbol>
+<symbol id="hardhat" viewBox="0 0 60 52">
+<g stroke="currentColor" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round">
+<path d="M8 36v-3a22 22 0 0 1 44 0v3" fill="var(--yellow)"/><path d="M25 27 23.5 10a2 2 0 0 1 2-2.2h9a2 2 0 0 1 2 2.2L35 27" fill="var(--yellow)"/>
+<path d="M15 27v8m30-8v8" fill="none"/><rect x="4" y="35" rx="3" width="52" height="8" fill="var(--yellow)"/>
+</g></symbol>
+<symbol id="arm" viewBox="0 0 60 52">
+<g stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+<path d="M9 46v-4a6 6 0 0 1 6-6h10a6 6 0 0 1 6 6v4M5 46h30M45 19v7m-4 9-3-5 4-4h6l4 4-3 5" fill="none"/>
+<path d="M16 36 8 18l10-4 7 22zM15 11l29-4 1 11-29 2z" fill="var(--yellow)"/>
+<circle cx="14" cy="16" r="8" fill="var(--yellow)"/><circle cx="14" cy="16" r="1.4" fill="currentColor"/>
+<circle cx="45" cy="13" r="6.5" fill="var(--yellow)"/><circle cx="45" cy="13" r="1" fill="currentColor"/>
+</g></symbol>
+<symbol id="play" viewBox="0 0 24 24"><path d="M6 4.2Q6 2 8 3.2L21 11q1.5 1 0 2L8 20.8q-2 1.2-2-1z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="pause" viewBox="0 0 24 24"><path d="M6 4h4v16H6zm8 0h4v16h-4z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="full" viewBox="0 0 24 24"><path d="M3 9V4h5m8 0h5v5m0 6v5h-5M8 20H3v-5"/></symbol>
+<symbol id="exit" viewBox="0 0 24 24"><path d="M8 4v5H3m18 0h-5V4M3 15h5v5m8 0v-5h5"/></symbol>
+<symbol id="right" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+<symbol id="left" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
+<symbol id="close" viewBox="0 0 24 24"><path d="M5 5l14 14M5 19 19 5"/></symbol>
+<symbol id="list" viewBox="0 0 24 24"><path d="m3 6 1 1 3-3M10 6h11m-18 6 1 1 3-3m3 2h11M3 18l1 1 3-3m3 2h11"/></symbol>
+<symbol id="chart" viewBox="0 0 24 24"><path d="M4 3v17h17M9 15v-4m5 4V5m5 10V8"/></symbol>
+<symbol id="book" viewBox="0 0 24 24"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></symbol>
+<symbol id="zoom" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6M7 10h6M10 7v6"/></symbol>
+<symbol id="arrow" viewBox="0 0 24 24"><path d="M3 12h17m-6-6 6 6-6 6"/></symbol>
+<symbol id="info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.5"/></symbol>
+</defs>
+</svg>
+<header><div class="wrap head">
+<div class="brand"><svg aria-hidden="true"><use href="#logo"/></svg>C-1<span>협동로봇 2차 프로젝트</span></div>
+<nav aria-label="추가 자료">
+<button id="allRanks" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#list"/></svg>우선순위</button>
+<button data-show="decision"><svg aria-hidden="true"><use href="#chart"/></svg>검사와 보수</button>
+<button data-show="source"><svg aria-hidden="true"><use href="#book"/></svg>자료 출처</button>
+<button id="screen" title="전체 화면" aria-label="전체 화면"><svg aria-hidden="true"><use href="#full"/></svg></button>
+</nav></div></header>
+<main class="wrap">
+<section class="intro">
+<div><h1>보도블록 포설 자동화</h1>
+<p>현장에서 눈과 손으로 맞추는 높이와 간격을 로봇은 어떻게 확인할까요?</p></div>
+<button class="action" id="tour"><svg aria-hidden="true"><use href="#zoom"/></svg>단계별로 크게 보기</button>
+</section>
+<section aria-label="공정별 현장 작업과 2차 기획 비교" class="matrix">
+<div class="side"><div class="worker"><svg aria-hidden="true"><use href="#hardhat"/></svg><b>현장 작업</b><small>작업자</small></div>
+<span class="track">공정<svg aria-hidden="true"><use href="#arrow"/></svg></span>
+<div class="machine"><svg aria-hidden="true"><use href="#arm"/></svg><b>2차 기획</b><small>협동로봇</small></div></div>
+<button class="column" aria-label="01 포설 계획 · 공정 SHOULD 비교 보기. 현장 기준선과 범위 정하기, 로봇 배치와 순서 계산" aria-haspopup="dialog"><span class="photo human"><span class="still">어디서부터 어떤 순서로 깔까?</span><span class="caption">기준선과 범위 정하기</span></span><span class="track"><span class="label"><strong>01</strong>포설 계획</span><span class="level"><b class="rank should">SHOULD</b></span><i><svg aria-hidden="true"><use href="#right"/></svg></i></span><span class="photo robot"><span class="still"><img style="--pos:center" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNDAgMTc4IiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiPjxkZWZzPjxwYXR0ZXJuIGlkPSJkb3RzIiB3aWR0aD0iMTIiIGhlaWdodD0iMTIiIHBhdHRlcm5Vbml0cz0idXNlclNwYWNlT25Vc2UiPjxjaXJjbGUgY3g9IjIiIGN5PSIyIiByPSIwLjg1IiBmaWxsPSIjYjZjZWNkIi8+PC9wYXR0ZXJuPjwvZGVmcz48cmVjdCB3aWR0aD0iMjQwIiBoZWlnaHQ9IjE3OCIgZmlsbD0idXJsKCNkb3RzKSIvPjxyZWN0IHg9IjMwIiB5PSIyNCIgd2lkdGg9IjUyIiBoZWlnaHQ9IjI5IiByeD0iMiIgZmlsbD0iI2ZmYzYzMyIgc3Ryb2tlPSIjMjAzOTNlIiBzdHJva2Utd2lkdGg9IjEuOCIvPjxyZWN0IHg9Ijg2IiB5PSIyNCIgd2lkdGg9IjU0IiBoZWlnaHQ9IjI5IiByeD0iMiIgZmlsbD0iI2ZmZiIgc3Ryb2tlPSIjMjAzOTNlIiBzdHJva2Utd2lkdGg9IjEuOCIvPjxyZWN0IHg9IjE0NCIgeT0iMjQiIHdpZHRoPSI1NiIgaGVpZ2h0PSIyOSIgcng9IjIiIGZpbGw9IiNmZmYiIHN0cm9rZT0iIzIwMzkzZSIgc3Ryb2tlLXdpZHRoPSIxLjgiLz48cmVjdCB4PSIzMCIgeT0iNTciIHdpZHRoPSIyNyIgaGVpZ2h0PSIyOSIgcng9IjIiIGZpbGw9IiNmZmYiIHN0cm9rZT0iIzIwMzkzZSIgc3Ryb2tlLXdpZHRoPSIxLjgiLz48cmVjdCB4PSI2MSIgeT0iNTciIHdpZHRoPSI1MiIgaGVpZ2h0PSIyOSIgcng9IjIiIGZpbGw9IiNmZmYiIHN0cm9rZT0iIzIwMzkzZSIgc3Ryb2tlLXdpZHRoPSIxLjgiLz48cmVjdCB4PSIxMTciIHk9IjU3IiB3aWR0aD0iNTIiIGhlaWdodD0iMjkiIHJ4PSIyIiBmaWxsPSIjZmZmIiBzdHJva2U9IiMyMDM5M2UiIHN0cm9rZS13aWR0aD0iMS44Ii8+PHJlY3QgeD0iMTczIiB5PSI1NyIgd2lkdGg9IjI3IiBoZWlnaHQ9IjI5IiByeD0iMiIgZmlsbD0iI2ZmZiIgc3Ryb2tlPSIjMjAzOTNlIiBzdHJva2Utd2lkdGg9IjEuOCIvPjxyZWN0IHg9IjMwIiB5PSI5MCIgd2lkdGg9IjUyIiBoZWlnaHQ9IjI5IiByeD0iMiIgZmlsbD0iI2ZmZiIgc3Ryb2tlPSIjMjAzOTNlIiBzdHJva2Utd2lkdGg9IjEuOCIvPjxyZWN0IHg9Ijg2IiB5PSI5MCIgd2lkdGg9IjU0IiBoZWlnaHQ9IjI5IiByeD0iMiIgZmlsbD0iI2ZmZiIgc3Ryb2tlPSIjMjAzOTNlIiBzdHJva2Utd2lkdGg9IjEuOCIvPjxyZWN0IHg9IjE0NCIgeT0iOTAiIHdpZHRoPSI1NiIgaGVpZ2h0PSIyOSIgcng9IjIiIGZpbGw9IiNmZmYiIHN0cm9rZT0iIzIwMzkzZSIgc3Ryb2tlLXdpZHRoPSIxLjgiLz48cmVjdCB4PSIzMCIgeT0iMTIzIiB3aWR0aD0iMjciIGhlaWdodD0iMjkiIHJ4PSIyIiBmaWxsPSIjZmZmIiBzdHJva2U9IiMyMDM5M2UiIHN0cm9rZS13aWR0aD0iMS44Ii8+PHJlY3QgeD0iNjEiIHk9IjEyMyIgd2lkdGg9IjUyIiBoZWlnaHQ9IjI5IiByeD0iMiIgZmlsbD0iI2ZmZiIgc3Ryb2tlPSIjMjAzOTNlIiBzdHJva2Utd2lkdGg9IjEuOCIvPjxyZWN0IHg9IjExNyIgeT0iMTIzIiB3aWR0aD0iNTIiIGhlaWdodD0iMjkiIHJ4PSIyIiBmaWxsPSIjZmZmIiBzdHJva2U9IiMyMDM5M2UiIHN0cm9rZS13aWR0aD0iMS44Ii8+PHJlY3QgeD0iMTczIiB5PSIxMjMiIHdpZHRoPSIyNyIgaGVpZ2h0PSIyOSIgcng9IjIiIGZpbGw9IiNmZmM2MzMiIHN0cm9rZT0iIzIwMzkzZSIgc3Ryb2tlLXdpZHRoPSIxLjgiLz48cGF0aCBkPSJNMTYgMzZWMTJoMjVtMTQzIDBoMjV2MjRNMTYgMTQydjIzaDI1bTE0MyAwaDI1di0yMyIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjMDA3ZTgxIiBzdHJva2Utd2lkdGg9IjQuMiIgLz48cGF0aCBkPSJNNTUgMzlIMTcydjMySDU1djM0aDExNnYzMmgyMSIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjZmZmIiBzdHJva2Utd2lkdGg9IjciIC8+PHBhdGggZD0iTTU1IDM5SDE3MnYzMkg1NXYzNGgxMTZ2MzJoMjEiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzAwN2U4MSIgc3Ryb2tlLXdpZHRoPSIzLjYiIHN0cm9rZS1kYXNoYXJyYXk9IjUgNSIvPjxjaXJjbGUgY3g9IjU1IiBjeT0iMzkiIHI9IjYiIGZpbGw9IiMwMDdlODEiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLXdpZHRoPSIyIi8+PGcgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoMTkyIDEzNykiPjxjaXJjbGUgY3g9IjAiIGN5PSIwIiByPSIxNSIgZmlsbD0iIzAwN2U4MSIgc3Ryb2tlPSJ3aGl0ZSIgc3Ryb2tlLXdpZHRoPSIyLjgiLz48cGF0aCBkPSJNLTcgMGw1IDUgOS0xMCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSJ3aGl0ZSIgc3Ryb2tlLXdpZHRoPSIzLjYiIC8+PC9nPjwvc3ZnPg==" alt="배치도의 시작 칸에서 마지막 칸까지 이어지는 포설 순서"></span><span class="caption">배치와 순서 계산</span></span></button>
+<button class="column" aria-label="02 자재 확인 · 공정 MUST 비교 보기. 현장 수량과 파손 확인, 로봇 수량 추정·파손 감지" aria-haspopup="dialog"><span class="photo human"><span class="still">쓸 수 있는 블록이 충분할까?</span><span class="caption">수량과 파손 확인</span></span><span class="track"><span class="label"><strong>02</strong>자재 확인</span><span class="level"><b class="rank must">MUST</b></span><i><svg aria-hidden="true"><use href="#right"/></svg></i></span><span class="photo robot"><span class="still"><img style="--pos:center" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNDAgMTc4IiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiPjxkZWZzPjxwYXR0ZXJuIGlkPSJkb3RzIiB3aWR0aD0iMTIiIGhlaWdodD0iMTIiIHBhdHRlcm5Vbml0cz0idXNlclNwYWNlT25Vc2UiPjxjaXJjbGUgY3g9IjIiIGN5PSIyIiByPSIwLjg1IiBmaWxsPSIjYjZjZWNkIi8+PC9wYXR0ZXJuPjwvZGVmcz48cmVjdCB3aWR0aD0iMjQwIiBoZWlnaHQ9IjE3OCIgZmlsbD0idXJsKCNkb3RzKSIvPjxwYXRoIGQ9Ik0xMDAgNDAgMTcgMTA4SDIyMkwxNDAgNDB6IiBmaWxsPSIjMzhhZGJmIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMCIgb3BhY2l0eT0iLjE5Ii8+PHBhdGggZD0iTTEwMCA0MCAxNyAxMDhNMTQwIDQwbDgyIDY4IiBmaWxsPSJub25lIiBzdHJva2U9IiMwMDdlODEiIHN0cm9rZS13aWR0aD0iMiIgc3Ryb2tlLWRhc2hhcnJheT0iNSA1Ii8+PHJlY3QgeD0iNzgiIHk9IjEzIiB3aWR0aD0iODQiIGhlaWdodD0iMzAiIHJ4PSIzIiBmaWxsPSIjZmVmZWZhIiBzdHJva2U9IiMyMDM5M2UiIHN0cm9rZS13aWR0aD0iMi41Ii8+PHJlY3QgeD0iODUiIHk9IjE4IiB3aWR0aD0iNzAiIGhlaWdodD0iMjAiIHJ4PSI4IiBmaWxsPSIjMjAzOTNlIiBzdHJva2U9IiMyMDM5M2UiIHN0cm9rZS13aWR0aD0iMCIvPjxjaXJjbGUgY3g9Ijk4IiBjeT0iMjgiIHI9IjYiIGZpbGw9IiM2ZGQ5Y2YiIHN0cm9rZT0id2hpdGUiIHN0cm9rZS13aWR0aD0iMS4yIi8+PGNpcmNsZSBjeD0iMTQyIiBjeT0iMjgiIHI9IjYiIGZpbGw9IiM2ZGQ5Y2YiIHN0cm9rZT0id2hpdGUiIHN0cm9rZS13aWR0aD0iMS4yIi8+PGNpcmNsZSBjeD0iMTIwIiBjeT0iMjgiIHI9IjMiIGZpbGw9IiNmZmYiIHN0cm9rZT0iIzIwMzkzZSIgc3Ryb2tlLXdpZHRoPSIxIi8+PGcgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoMjggMTM1KSI+PHBhdGggZD0iTTAgMGwxMC03aDczbC0xMCA3eiIgZmlsbD0iI2ZhZmNmYSIgc3Ryb2tlPSIjMjAzOTNlIiBzdHJva2Utd2lkdGg9IjIiIC8+PHBhdGggZD0iTTczIDBsMTAtN3YxOGwtMTAgN3oiIGZpbGw9IiM3Nzk5OWMiIHN0cm9rZT0iIzIwMzkzZSIgc3Ryb2tlLXdpZHRoPSIyIiAvPjxyZWN0IHg9IjAiIHk9IjAiIHdpZHRoPSI3MyIgaGVpZ2h0PSIxOCIgcng9IjEuNSIgZmlsbD0iI2FlYzZjNyIgc3Ryb2tlPSIjMjAzOTNlIiBzdHJva2Utd2lkdGg9IjIuMSIvPjwvZz48ZyB0cmFuc2Zvcm09InRyYW5zbGF0ZSgyOCAxMTUpIj48cGF0aCBkPSJNMCAwbDEwLTdoNzNsLTEwIDd6IiBmaWxsPSIjZmFmY2ZhIiBzdHJva2U9IiMyMDM5M2UiIHN0cm9rZS13aWR0aD0iMiIgLz48cGF0aCBkPSJNNzMgMGwxMC03djE4bC0xMCA3eiIgZmlsbD0iIzc3OTk5YyIgc3Ryb2tlPSIjMjAzOTNlIiBzdHJva2Utd2lkdGg9IjIiIC8+PHJlY3QgeD0iMCIgeT0iMCIgd2lkdGg9IjczIiBoZWlnaHQ9IjE4IiByeD0iMS41IiBmaWxsPSIjYWVjNmM3IiBzdHJva2U9IiMyMDM5M2UiIHN0cm9rZS13aWR0aD0iMi4xIi8+PC9nPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDI4IDk1KSI+PHBhdGggZD0iTTAgMGwxMC03aDczbC0xMCA3eiIgZmlsbD0iI2ZhZmNmYSIgc3Ryb2tlPSIjMjAzOTNlIiBzdHJva2Utd2lkdGg9IjIiIC8+PHBhdGggZD0iTTczIDBsMTAtN3YxOGwtMTAgN3oiIGZpbGw9IiM3Nzk5OWMiIHN0cm9rZT0iIzIwMzkzZSIgc3Ryb2tlLXdpZHRoPSIyIiAvPjxyZWN0IHg9IjAiIHk9IjAiIHdpZHRoPSI3MyIgaGVpZ2h0PSIxOCIgcng9IjEuNSIgZmlsbD0iI2FlYzZjNyIgc3Ryb2tlPSIjMjAzOTNlIiBzdHJva2Utd2lkdGg9IjIuMSIvPjwvZz48ZyB0cmFuc2Zvcm09InRyYW5zbGF0ZSgyOCA3NSkiPjxwYXRoIGQ9Ik0wIDBsMTAtN2g3M2wtMTAgN3oiIGZpbGw9IiNhOWUxZGMiIHN0cm9rZT0iIzIwMzkzZSIgc3Ryb2tlLXdpZHRoPSIyIiAvPjxwYXRoIGQ9Ik03MyAwbDEwLTd2MThsLTEwIDd6IiBmaWxsPSIjMjY4NzgwIiBzdHJva2U9IiMyMDM5M2UiIHN0cm9rZS13aWR0aD0iMiIgLz48cmVjdCB4PSIwIiB5PSIwIiB3aWR0aD0iNzMiIGhlaWdodD0iMTgiIHJ4PSIxLjUiIGZpbGw9IiM1M2I3YWYiIHN0cm9rZT0iIzIwMzkzZSIgc3Ryb2tlLXdpZHRoPSIyLjEiLz48L2c+PGcgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoMTI5IDEzNSkiPjxwYXRoIGQ9Ik0wIDBsMTAtN2g3M2wtMTAgN3oiIGZpbGw9IiNmYWZjZmEiIHN0cm9rZT0iIzIwMzkzZSIgc3Ryb2tlLXdpZHRoPSIyIiAvPjxwYXRoIGQ9Ik03MyAwbDEwLTd2MThsLTEwIDd6IiBmaWxsPSIjNzc5OTljIiBzdHJva2U9IiMyMDM5M2UiIHN0cm9rZS13aWR0aD0iMiIgLz48cmVjdCB4PSIwIiB5PSIwIiB3aWR0aD0iNzMiIGhlaWdodD0iMTgiIHJ4PSIxLjUiIGZpbGw9IiNhZWM2YzciIHN0cm9rZT0iIzIwMzkzZSIgc3Ryb2tlLXdpZHRoPSIyLjEiLz48L2c+PGcgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoMTI5IDExNSkiPjxwYXRoIGQ9Ik0wIDBsMTAtN2g3M2wtMTAgN3oiIGZpbGw9IiNmYWZjZmEiIHN0cm9rZT0iIzIwMzkzZSIgc3Ryb2tlLXdpZHRoPSIyIiAvPjxwYXRoIGQ9Ik03MyAwbDEwLTd2MThsLTEwIDd6IiBmaWxsPSIjNzc5OTljIiBzdHJva2U9IiMyMDM5M2UiIHN0cm9rZS13aWR0aD0iMiIgLz48cmVjdCB4PSIwIiB5PSIwIiB3aWR0aD0iNzMiIGhlaWdodD0iMTgiIHJ4PSIxLjUiIGZpbGw9IiNhZWM2YzciIHN0cm9rZT0iIzIwMzkzZSIgc3Ryb2tlLXdpZHRoPSIyLjEiLz48L2c+PGcgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoMTI5IDk1KSI+PHBhdGggZD0iTTAgMGwxMC03aDczbC0xMCA3eiIgZmlsbD0iI2ZmY2RiYSIgc3Ryb2tlPSIjMjAzOTNlIiBzdHJva2Utd2lkdGg9IjIiIC8+PHBhdGggZD0iTTczIDBsMTAtN3YxOGwtMTAgN3oiIGZpbGw9IiNkMjYwNDMiIHN0cm9rZT0iIzIwMzkzZSIgc3Ryb2tlLXdpZHRoPSIyIiAvPjxyZWN0IHg9IjAiIHk9IjAiIHdpZHRoPSI3MyIgaGVpZ2h0PSIxOCIgcng9IjEuNSIgZmlsbD0iI2Y3OTI3OSIgc3Ryb2tlPSIjMjAzOTNlIiBzdHJva2Utd2lkdGg9IjIuMSIvPjwvZz48cGF0aCBkPSJNMTYzIDg5bC0zIDggOCAyLTYgMTAiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2MzNDgzMiIgc3Ryb2tlLXdpZHRoPSIzLjUiIC8+PGcgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoMzIgNzApIj48Y2lyY2xlIGN4PSIwIiBjeT0iMCIgcj0iMTUiIGZpbGw9IiMwMDdlODEiIHN0cm9rZT0id2hpdGUiIHN0cm9rZS13aWR0aD0iMi44Ii8+PHBhdGggZD0iTS03IDBsNSA1IDktMTAiIGZpbGw9Im5vbmUiIHN0cm9rZT0id2hpdGUiIHN0cm9rZS13aWR0aD0iMy42IiAvPjwvZz48ZyB0cmFuc2Zvcm09InRyYW5zbGF0ZSgyMDUgODgpIj48Y2lyY2xlIGN4PSIwIiBjeT0iMCIgcj0iMTUiIGZpbGw9IiNjMzQ4MzIiIHN0cm9rZT0id2hpdGUiIHN0cm9rZS13aWR0aD0iMi44Ii8+PHBhdGggZD0iTS01LTUgNSA1bTAtMTBMLTUgNSIgZmlsbD0ibm9uZSIgc3Ryb2tlPSJ3aGl0ZSIgc3Ryb2tlLXdpZHRoPSIzLjYiIC8+PC9nPjwvc3ZnPg==" alt="카메라로 블록 더미의 높이와 맨 위 블록의 파손을 확인하는 구상"></span><span class="caption">수량 추정·파손 감지</span></span></button>
+<button class="column" aria-label="03 평탄화 · 공정 MUST 비교 보기. 현장 모래 높이 고르기, 로봇 높이 지도 따라 쓸기" aria-haspopup="dialog"><span class="photo human"><span class="still">다음에는 어디를 쓸어야 할까?</span><span class="caption">모래 높이 고르기</span></span><span class="track"><span class="label"><strong>03</strong>평탄화</span><span class="level"><b class="rank must">MUST</b></span><i><svg aria-hidden="true"><use href="#right"/></svg></i></span><span class="photo robot"><span class="still"><img style="--pos:center" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNDAgMTc4IiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiPjxkZWZzPjxwYXR0ZXJuIGlkPSJkb3RzIiB3aWR0aD0iMTIiIGhlaWdodD0iMTIiIHBhdHRlcm5Vbml0cz0idXNlclNwYWNlT25Vc2UiPjxjaXJjbGUgY3g9IjIiIGN5PSIyIiByPSIwLjg1IiBmaWxsPSIjYjZjZWNkIi8+PC9wYXR0ZXJuPjwvZGVmcz48cmVjdCB3aWR0aD0iMjQwIiBoZWlnaHQ9IjE3OCIgZmlsbD0idXJsKCNkb3RzKSIvPjxyZWN0IHg9IjEzIiB5PSIxMzkiIHdpZHRoPSIyMTQiIGhlaWdodD0iMjUiIHJ4PSIxIiBmaWxsPSIjZWRjZDkzIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMi41Ii8+PGNpcmNsZSBjeD0iMTkiIGN5PSIxNDUiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIzMiIgY3k9IjE0NSIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjQ1IiBjeT0iMTQ1IiByPSIxLjYiIGZpbGw9IiNiZDg3NGEiIHN0cm9rZT0ibm9uZSIgc3Ryb2tlLXdpZHRoPSIyIi8+PGNpcmNsZSBjeD0iNTgiIGN5PSIxNDUiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSI3MSIgY3k9IjE0NSIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9Ijg0IiBjeT0iMTQ1IiByPSIxLjYiIGZpbGw9IiNiZDg3NGEiIHN0cm9rZT0ibm9uZSIgc3Ryb2tlLXdpZHRoPSIyIi8+PGNpcmNsZSBjeD0iOTciIGN5PSIxNDUiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxMTAiIGN5PSIxNDUiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxMjMiIGN5PSIxNDUiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxMzYiIGN5PSIxNDUiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxNDkiIGN5PSIxNDUiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxNjIiIGN5PSIxNDUiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxNzUiIGN5PSIxNDUiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxODgiIGN5PSIxNDUiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIyMDEiIGN5PSIxNDUiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIyMTQiIGN5PSIxNDUiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIyNCIgY3k9IjE1MiIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjM3IiBjeT0iMTUyIiByPSIxLjYiIGZpbGw9IiNiZDg3NGEiIHN0cm9rZT0ibm9uZSIgc3Ryb2tlLXdpZHRoPSIyIi8+PGNpcmNsZSBjeD0iNTAiIGN5PSIxNTIiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSI2MyIgY3k9IjE1MiIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9Ijc2IiBjeT0iMTUyIiByPSIxLjYiIGZpbGw9IiNiZDg3NGEiIHN0cm9rZT0ibm9uZSIgc3Ryb2tlLXdpZHRoPSIyIi8+PGNpcmNsZSBjeD0iODkiIGN5PSIxNTIiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxMDIiIGN5PSIxNTIiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxMTUiIGN5PSIxNTIiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxMjgiIGN5PSIxNTIiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxNDEiIGN5PSIxNTIiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxNTQiIGN5PSIxNTIiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxNjciIGN5PSIxNTIiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxODAiIGN5PSIxNTIiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxOTMiIGN5PSIxNTIiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIyMDYiIGN5PSIxNTIiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIyMTkiIGN5PSIxNTIiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxOSIgY3k9IjE1OSIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjMyIiBjeT0iMTU5IiByPSIxLjYiIGZpbGw9IiNiZDg3NGEiIHN0cm9rZT0ibm9uZSIgc3Ryb2tlLXdpZHRoPSIyIi8+PGNpcmNsZSBjeD0iNDUiIGN5PSIxNTkiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSI1OCIgY3k9IjE1OSIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjcxIiBjeT0iMTU5IiByPSIxLjYiIGZpbGw9IiNiZDg3NGEiIHN0cm9rZT0ibm9uZSIgc3Ryb2tlLXdpZHRoPSIyIi8+PGNpcmNsZSBjeD0iODQiIGN5PSIxNTkiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSI5NyIgY3k9IjE1OSIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjExMCIgY3k9IjE1OSIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjEyMyIgY3k9IjE1OSIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjEzNiIgY3k9IjE1OSIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjE0OSIgY3k9IjE1OSIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjE2MiIgY3k9IjE1OSIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjE3NSIgY3k9IjE1OSIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjE4OCIgY3k9IjE1OSIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjIwMSIgY3k9IjE1OSIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjIxNCIgY3k9IjE1OSIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxwYXRoIGQ9Ik0xMyAxMzlIMjI3IiBmaWxsPSJub25lIiBzdHJva2U9IiMyMDM5M2UiIHN0cm9rZS13aWR0aD0iMi4yIiAvPjxwYXRoIGQ9Ik0xMyAxMzhWMTEzUTMyIDExNiA0OSA5OFQ5MiA4NUwxMTkgMTA4UTEzNiAxMjQgMTczIDEyMlQyMjcgMTI1VjEzOSIgZmlsbD0iI2VjYzE3YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIuNiIgLz48cGF0aCBkPSJNMTMgMTEzUTMyIDExNiA0OSA5OFQ5MiA4NUwxMTkgMTA4UTEzNiAxMjQgMTczIDEyMlQyMjcgMTI1IiBmaWxsPSJub25lIiBzdHJva2U9IiMyMDM5M2UiIHN0cm9rZS13aWR0aD0iMi42IiAvPjxwYXRoIGQ9Ik0xMiAxMTZIMjI2IiBmaWxsPSJub25lIiBzdHJva2U9IiMwMDdlODEiIHN0cm9rZS13aWR0aD0iMi41IiBzdHJva2UtZGFzaGFycmF5PSI1IDUiLz48cGF0aCBkPSJNNTcgOGgyMGwyMSA3NC0xNyA0WiIgZmlsbD0iI2E0YmZjMCIgc3Ryb2tlPSIjMjAzOTNlIiBzdHJva2Utd2lkdGg9IjIuNiIgLz48cGF0aCBkPSJNNjYgNzNsMjYtOCAyMyA0My0zMSA4WiIgZmlsbD0iI2ZmZGE2OSIgc3Ryb2tlPSIjMjAzOTNlIiBzdHJva2Utd2lkdGg9IjIuNiIgLz48cGF0aCBkPSJNODQgMTE2bDMxLTgtMi02LTMyIDhaIiBmaWxsPSIjMjAzOTNlIiBzdHJva2U9IiMyMDM5M2UiIHN0cm9rZS13aWR0aD0iMi42IiAvPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDEyMiA2OCkgcm90YXRlKDApIj48cGF0aCBkPSJNMCAwSDU3bS05LTggOSA4LTkgOCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjMDA3ZTgxIiBzdHJva2Utd2lkdGg9IjQuNSIgLz48L2c+PHBhdGggZD0iTTE3MyAzNGEyMiAyMiAwIDEgMSA4IDE3bC00LTRtLTEgMTEgMS0xMiAxMiAyIiBmaWxsPSJub25lIiBzdHJva2U9IiMwMDdlODEiIHN0cm9rZS13aWR0aD0iMy43IiAvPjxjaXJjbGUgY3g9IjIwIiBjeT0iMTMwIiByPSIyLjIiIGZpbGw9IiNiNDdhMzYiIHN0cm9rZT0ibm9uZSIgc3Ryb2tlLXdpZHRoPSIyIi8+PGNpcmNsZSBjeD0iMjkiIGN5PSIxMjQiIHI9IjIuMiIgZmlsbD0iI2I0N2EzNiIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIzOCIgY3k9IjEzMCIgcj0iMi4yIiBmaWxsPSIjYjQ3YTM2IiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjQ3IiBjeT0iMTI0IiByPSIyLjIiIGZpbGw9IiNiNDdhMzYiIHN0cm9rZT0ibm9uZSIgc3Ryb2tlLXdpZHRoPSIyIi8+PGNpcmNsZSBjeD0iNTYiIGN5PSIxMzAiIHI9IjIuMiIgZmlsbD0iI2I0N2EzNiIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSI2NSIgY3k9IjEyNCIgcj0iMi4yIiBmaWxsPSIjYjQ3YTM2IiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9Ijc0IiBjeT0iMTMwIiByPSIyLjIiIGZpbGw9IiNiNDdhMzYiIHN0cm9rZT0ibm9uZSIgc3Ryb2tlLXdpZHRoPSIyIi8+PGNpcmNsZSBjeD0iODMiIGN5PSIxMjQiIHI9IjIuMiIgZmlsbD0iI2I0N2EzNiIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSI5MiIgY3k9IjEzMCIgcj0iMi4yIiBmaWxsPSIjYjQ3YTM2IiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjwvc3ZnPg==" alt="스크래퍼가 높은 곳의 골재를 밀고 같은 구역을 재측정하는 구상"></span><span class="caption">높이 지도 따라 쓸기</span></span></button>
+<button class="column" aria-label="04 다짐 · 공정 MUST 비교 보기. 현장 기층 다지기, 로봇 다짐 전후 높이 비교" aria-haspopup="dialog"><span class="photo human"><span class="still">얼마나 내려앉았을까?</span><span class="caption">기층 다지기</span></span><span class="track"><span class="label"><strong>04</strong>다짐</span><span class="level"><b class="rank must">MUST</b></span><i><svg aria-hidden="true"><use href="#right"/></svg></i></span><span class="photo robot"><span class="still"><img style="--pos:center" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNDAgMTc4IiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiPjxkZWZzPjxwYXR0ZXJuIGlkPSJkb3RzIiB3aWR0aD0iMTIiIGhlaWdodD0iMTIiIHBhdHRlcm5Vbml0cz0idXNlclNwYWNlT25Vc2UiPjxjaXJjbGUgY3g9IjIiIGN5PSIyIiByPSIwLjg1IiBmaWxsPSIjYjZjZWNkIi8+PC9wYXR0ZXJuPjwvZGVmcz48cmVjdCB3aWR0aD0iMjQwIiBoZWlnaHQ9IjE3OCIgZmlsbD0idXJsKCNkb3RzKSIvPjxyZWN0IHg9IjEzIiB5PSIxMzEiIHdpZHRoPSIyMTQiIGhlaWdodD0iMzMiIHJ4PSIxIiBmaWxsPSIjZWRjZDkzIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMi41Ii8+PGNpcmNsZSBjeD0iMTkiIGN5PSIxMzciIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIzMiIgY3k9IjEzNyIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjQ1IiBjeT0iMTM3IiByPSIxLjYiIGZpbGw9IiNiZDg3NGEiIHN0cm9rZT0ibm9uZSIgc3Ryb2tlLXdpZHRoPSIyIi8+PGNpcmNsZSBjeD0iNTgiIGN5PSIxMzciIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSI3MSIgY3k9IjEzNyIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9Ijg0IiBjeT0iMTM3IiByPSIxLjYiIGZpbGw9IiNiZDg3NGEiIHN0cm9rZT0ibm9uZSIgc3Ryb2tlLXdpZHRoPSIyIi8+PGNpcmNsZSBjeD0iOTciIGN5PSIxMzciIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxMTAiIGN5PSIxMzciIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxMjMiIGN5PSIxMzciIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxMzYiIGN5PSIxMzciIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxNDkiIGN5PSIxMzciIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxNjIiIGN5PSIxMzciIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxNzUiIGN5PSIxMzciIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxODgiIGN5PSIxMzciIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIyMDEiIGN5PSIxMzciIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIyMTQiIGN5PSIxMzciIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIyNCIgY3k9IjE0NCIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjM3IiBjeT0iMTQ0IiByPSIxLjYiIGZpbGw9IiNiZDg3NGEiIHN0cm9rZT0ibm9uZSIgc3Ryb2tlLXdpZHRoPSIyIi8+PGNpcmNsZSBjeD0iNTAiIGN5PSIxNDQiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSI2MyIgY3k9IjE0NCIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9Ijc2IiBjeT0iMTQ0IiByPSIxLjYiIGZpbGw9IiNiZDg3NGEiIHN0cm9rZT0ibm9uZSIgc3Ryb2tlLXdpZHRoPSIyIi8+PGNpcmNsZSBjeD0iODkiIGN5PSIxNDQiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxMDIiIGN5PSIxNDQiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxMTUiIGN5PSIxNDQiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxMjgiIGN5PSIxNDQiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxNDEiIGN5PSIxNDQiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxNTQiIGN5PSIxNDQiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxNjciIGN5PSIxNDQiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxODAiIGN5PSIxNDQiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxOTMiIGN5PSIxNDQiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIyMDYiIGN5PSIxNDQiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIyMTkiIGN5PSIxNDQiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxOSIgY3k9IjE1MSIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjMyIiBjeT0iMTUxIiByPSIxLjYiIGZpbGw9IiNiZDg3NGEiIHN0cm9rZT0ibm9uZSIgc3Ryb2tlLXdpZHRoPSIyIi8+PGNpcmNsZSBjeD0iNDUiIGN5PSIxNTEiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSI1OCIgY3k9IjE1MSIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjcxIiBjeT0iMTUxIiByPSIxLjYiIGZpbGw9IiNiZDg3NGEiIHN0cm9rZT0ibm9uZSIgc3Ryb2tlLXdpZHRoPSIyIi8+PGNpcmNsZSBjeD0iODQiIGN5PSIxNTEiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSI5NyIgY3k9IjE1MSIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjExMCIgY3k9IjE1MSIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjEyMyIgY3k9IjE1MSIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjEzNiIgY3k9IjE1MSIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjE0OSIgY3k9IjE1MSIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjE2MiIgY3k9IjE1MSIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjE3NSIgY3k9IjE1MSIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjE4OCIgY3k9IjE1MSIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjIwMSIgY3k9IjE1MSIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjIxNCIgY3k9IjE1MSIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjI0IiBjeT0iMTU4IiByPSIxLjYiIGZpbGw9IiNiZDg3NGEiIHN0cm9rZT0ibm9uZSIgc3Ryb2tlLXdpZHRoPSIyIi8+PGNpcmNsZSBjeD0iMzciIGN5PSIxNTgiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSI1MCIgY3k9IjE1OCIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjYzIiBjeT0iMTU4IiByPSIxLjYiIGZpbGw9IiNiZDg3NGEiIHN0cm9rZT0ibm9uZSIgc3Ryb2tlLXdpZHRoPSIyIi8+PGNpcmNsZSBjeD0iNzYiIGN5PSIxNTgiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSI4OSIgY3k9IjE1OCIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjEwMiIgY3k9IjE1OCIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjExNSIgY3k9IjE1OCIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjEyOCIgY3k9IjE1OCIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjE0MSIgY3k9IjE1OCIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjE1NCIgY3k9IjE1OCIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjE2NyIgY3k9IjE1OCIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjE4MCIgY3k9IjE1OCIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjE5MyIgY3k9IjE1OCIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjIwNiIgY3k9IjE1OCIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjIxOSIgY3k9IjE1OCIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxwYXRoIGQ9Ik0xMyAxMzFIMjI3IiBmaWxsPSJub25lIiBzdHJva2U9IiMyMDM5M2UiIHN0cm9rZS13aWR0aD0iMi4yIiAvPjxyZWN0IHg9Ijk4IiB5PSItOCIgd2lkdGg9IjQ0IiBoZWlnaHQ9IjQ2IiByeD0iMyIgZmlsbD0iI2U0ZWFlNyIgc3Ryb2tlPSIjMjAzOTNlIiBzdHJva2Utd2lkdGg9IjIuNSIvPjxyZWN0IHg9IjkyIiB5PSIyOSIgd2lkdGg9IjU2IiBoZWlnaHQ9IjE2IiByeD0iMyIgZmlsbD0iIzIwMzkzZSIgc3Ryb2tlPSIjMjAzOTNlIiBzdHJva2Utd2lkdGg9IjIuNSIvPjxyZWN0IHg9IjExMCIgeT0iNDUiIHdpZHRoPSIyMCIgaGVpZ2h0PSIzOSIgcng9IjMiIGZpbGw9IiNhN2JmYzEiIHN0cm9rZT0iIzIwMzkzZSIgc3Ryb2tlLXdpZHRoPSIyLjUiLz48cGF0aCBkPSJNODYgMTAwIDEwNCA3OUgxMzZMMTU0IDEwMFoiIGZpbGw9IiNmOWZiZmEiIHN0cm9rZT0iIzIwMzkzZSIgc3Ryb2tlLXdpZHRoPSIyLjYiIC8+PHJlY3QgeD0iNTQiIHk9Ijk4IiB3aWR0aD0iMTMyIiBoZWlnaHQ9IjE5IiByeD0iMyIgZmlsbD0iI2ZmYzYzMyIgc3Ryb2tlPSIjMjAzOTNlIiBzdHJva2Utd2lkdGg9IjIuNSIvPjxyZWN0IHg9IjQ4IiB5PSIxMTciIHdpZHRoPSIxNDQiIGhlaWdodD0iMTIiIHJ4PSIzIiBmaWxsPSIjNzE5NjlhIiBzdHJva2U9IiMyMDM5M2UiIHN0cm9rZS13aWR0aD0iMi41Ii8+PGcgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoNjIgMzMpIHJvdGF0ZSg5MCkiPjxwYXRoIGQ9Ik0wIDBINDRtLTktOCA5IDgtOSA4IiBmaWxsPSJub25lIiBzdHJva2U9IiMwMDdlODEiIHN0cm9rZS13aWR0aD0iNC41IiAvPjwvZz48ZyB0cmFuc2Zvcm09InRyYW5zbGF0ZSgxNzggMzMpIHJvdGF0ZSg5MCkiPjxwYXRoIGQ9Ik0wIDBINDRtLTktOCA5IDgtOSA4IiBmaWxsPSJub25lIiBzdHJva2U9IiMwMDdlODEiIHN0cm9rZS13aWR0aD0iNC41IiAvPjwvZz48cGF0aCBkPSJNMTggMTA1aDI3bTE1MCAwaDI3IiBmaWxsPSJub25lIiBzdHJva2U9IiNjMzQ4MzIiIHN0cm9rZS13aWR0aD0iMi4zIiBzdHJva2UtZGFzaGFycmF5PSI1IDUiLz48cGF0aCBkPSJNMjEyIDEwNnYyNG0tNi02IDYgNiA2LTYiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2MzNDgzMiIgc3Ryb2tlLXdpZHRoPSIzIiAvPjwvc3ZnPg==" alt="다짐판이 골재를 누르기 전과 후의 높이 변화를 표시한 단면"></span><span class="caption">다짐 전후 높이 비교</span></span></button>
+<button class="column" aria-label="05 블록 포설 · 공정 MUST 비교 보기. 현장 앞줄에 맞춰 놓기, 로봇 위치와 각도 보정" aria-haspopup="dialog"><span class="photo human"><span class="still">다음 블록을 어디에 맞출까?</span><span class="caption">앞줄에 맞춰 놓기</span></span><span class="track"><span class="label"><strong>05</strong>블록 포설</span><span class="level"><b class="rank must">MUST</b></span><i><svg aria-hidden="true"><use href="#right"/></svg></i></span><span class="photo robot"><span class="still"><img style="--pos:center" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNDAgMTc4IiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiPjxkZWZzPjxwYXR0ZXJuIGlkPSJkb3RzIiB3aWR0aD0iMTIiIGhlaWdodD0iMTIiIHBhdHRlcm5Vbml0cz0idXNlclNwYWNlT25Vc2UiPjxjaXJjbGUgY3g9IjIiIGN5PSIyIiByPSIwLjg1IiBmaWxsPSIjYjZjZWNkIi8+PC9wYXR0ZXJuPjwvZGVmcz48cmVjdCB3aWR0aD0iMjQwIiBoZWlnaHQ9IjE3OCIgZmlsbD0idXJsKCNkb3RzKSIvPjxyZWN0IHg9IjE2IiB5PSIxMTAiIHdpZHRoPSI2NiIgaGVpZ2h0PSI0NiIgcng9IjMiIGZpbGw9IiM4YWQwYzYiIHN0cm9rZT0iIzIwMzkzZSIgc3Ryb2tlLXdpZHRoPSIyLjUiLz48cmVjdCB4PSI4NyIgeT0iMTEwIiB3aWR0aD0iNjYiIGhlaWdodD0iNDYiIHJ4PSIzIiBmaWxsPSIjOGFkMGM2IiBzdHJva2U9IiMyMDM5M2UiIHN0cm9rZS13aWR0aD0iMi41Ii8+PHJlY3QgeD0iMTU4IiB5PSIxMTAiIHdpZHRoPSI2NiIgaGVpZ2h0PSI0NiIgcng9IjMiIGZpbGw9IiM4YWQwYzYiIHN0cm9rZT0iIzIwMzkzZSIgc3Ryb2tlLXdpZHRoPSIyLjUiLz48cGF0aCBkPSJNMjkgMTMzaDM5bTMyIDBoMzltMzIgMGgzOSIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNDQ5YjkyIiBzdHJva2Utd2lkdGg9IjIiIC8+PHBhdGggZD0iTTEyIDEwNEgyMjlNODQgMjlWMTYwTTE1NiAyOXYxMzEiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzAwN2U4MSIgc3Ryb2tlLXdpZHRoPSIyIiBzdHJva2UtZGFzaGFycmF5PSI1IDUiLz48ZyB0cmFuc2Zvcm09InJvdGF0ZSgxNiAxMjAgNzcpIj48cGF0aCBkPSJNODYgNTRoNjh2NDdIODZ6IiBmaWxsPSJub25lIiBzdHJva2U9IiNjMzQ4MzIiIHN0cm9rZS13aWR0aD0iMi44IiBzdHJva2UtZGFzaGFycmF5PSI1IDUiLz48L2c+PHJlY3QgeD0iODciIHk9IjU1IiB3aWR0aD0iNjYiIGhlaWdodD0iNDYiIHJ4PSIzIiBmaWxsPSIjZmZjNjMzIiBzdHJva2U9IiMyMDM5M2UiIHN0cm9rZS13aWR0aD0iMi41Ii8+PHJlY3QgeD0iNzYiIHk9IjY0IiB3aWR0aD0iMTAiIGhlaWdodD0iMjgiIHJ4PSIxIiBmaWxsPSIjMjAzOTNlIiBzdHJva2U9IiMyMDM5M2UiIHN0cm9rZS13aWR0aD0iMi41Ii8+PHJlY3QgeD0iMTU0IiB5PSI2NCIgd2lkdGg9IjEwIiBoZWlnaHQ9IjI4IiByeD0iMSIgZmlsbD0iIzIwMzkzZSIgc3Ryb2tlPSIjMjAzOTNlIiBzdHJva2Utd2lkdGg9IjIuNSIvPjxwYXRoIGQ9Ik0xNTcgNDFRMTMwIDE1IDkyIDM2bTMtMTItNSAxMyAxNCAyIiBmaWxsPSJub25lIiBzdHJva2U9IiMwMDdlODEiIHN0cm9rZS13aWR0aD0iNC41IiAvPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDIwIDc3KSByb3RhdGUoMCkiPjxwYXRoIGQ9Ik0wIDBINDNtLTktOCA5IDgtOSA4IiBmaWxsPSJub25lIiBzdHJva2U9IiMwMDdlODEiIHN0cm9rZS13aWR0aD0iNC41IiAvPjwvZz48ZyB0cmFuc2Zvcm09InRyYW5zbGF0ZSgyMjAgNzcpIHJvdGF0ZSgxODApIj48cGF0aCBkPSJNMCAwSDQzbS05LTggOSA4LTkgOCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjMDA3ZTgxIiBzdHJva2Utd2lkdGg9IjQuNSIgLz48L2c+PC9zdmc+" alt="위에서 본 앞줄과 줄눈을 기준으로 블록을 놓을 각도를 바로잡는 구상"></span><span class="caption">위치와 각도 보정</span></span></button>
+<button class="column" aria-label="06 품질 검사 · 공정 MUST 비교 보기. 현장 자로 단차 확인, 로봇 줄눈 양쪽 단차 측정" aria-haspopup="dialog"><span class="photo human"><span class="still">어느 두 블록 사이에 턱이 생겼을까?</span><span class="caption">자로 단차 확인</span></span><span class="track"><span class="label"><strong>06</strong>품질 검사</span><span class="level"><b class="rank must">MUST</b></span><i><svg aria-hidden="true"><use href="#right"/></svg></i></span><span class="photo robot"><span class="still"><img style="--pos:center" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNDAgMTc4IiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiPjxkZWZzPjxwYXR0ZXJuIGlkPSJkb3RzIiB3aWR0aD0iMTIiIGhlaWdodD0iMTIiIHBhdHRlcm5Vbml0cz0idXNlclNwYWNlT25Vc2UiPjxjaXJjbGUgY3g9IjIiIGN5PSIyIiByPSIwLjg1IiBmaWxsPSIjYjZjZWNkIi8+PC9wYXR0ZXJuPjwvZGVmcz48cmVjdCB3aWR0aD0iMjQwIiBoZWlnaHQ9IjE3OCIgZmlsbD0idXJsKCNkb3RzKSIvPjxyZWN0IHg9IjEzIiB5PSIxMzkiIHdpZHRoPSIyMTQiIGhlaWdodD0iMjUiIHJ4PSIxIiBmaWxsPSIjZWRjZDkzIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMi41Ii8+PGNpcmNsZSBjeD0iMTkiIGN5PSIxNDUiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIzMiIgY3k9IjE0NSIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjQ1IiBjeT0iMTQ1IiByPSIxLjYiIGZpbGw9IiNiZDg3NGEiIHN0cm9rZT0ibm9uZSIgc3Ryb2tlLXdpZHRoPSIyIi8+PGNpcmNsZSBjeD0iNTgiIGN5PSIxNDUiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSI3MSIgY3k9IjE0NSIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9Ijg0IiBjeT0iMTQ1IiByPSIxLjYiIGZpbGw9IiNiZDg3NGEiIHN0cm9rZT0ibm9uZSIgc3Ryb2tlLXdpZHRoPSIyIi8+PGNpcmNsZSBjeD0iOTciIGN5PSIxNDUiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxMTAiIGN5PSIxNDUiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxMjMiIGN5PSIxNDUiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxMzYiIGN5PSIxNDUiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxNDkiIGN5PSIxNDUiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxNjIiIGN5PSIxNDUiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxNzUiIGN5PSIxNDUiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxODgiIGN5PSIxNDUiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIyMDEiIGN5PSIxNDUiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIyMTQiIGN5PSIxNDUiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIyNCIgY3k9IjE1MiIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjM3IiBjeT0iMTUyIiByPSIxLjYiIGZpbGw9IiNiZDg3NGEiIHN0cm9rZT0ibm9uZSIgc3Ryb2tlLXdpZHRoPSIyIi8+PGNpcmNsZSBjeD0iNTAiIGN5PSIxNTIiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSI2MyIgY3k9IjE1MiIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9Ijc2IiBjeT0iMTUyIiByPSIxLjYiIGZpbGw9IiNiZDg3NGEiIHN0cm9rZT0ibm9uZSIgc3Ryb2tlLXdpZHRoPSIyIi8+PGNpcmNsZSBjeD0iODkiIGN5PSIxNTIiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxMDIiIGN5PSIxNTIiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxMTUiIGN5PSIxNTIiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxMjgiIGN5PSIxNTIiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxNDEiIGN5PSIxNTIiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxNTQiIGN5PSIxNTIiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxNjciIGN5PSIxNTIiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxODAiIGN5PSIxNTIiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxOTMiIGN5PSIxNTIiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIyMDYiIGN5PSIxNTIiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIyMTkiIGN5PSIxNTIiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxOSIgY3k9IjE1OSIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjMyIiBjeT0iMTU5IiByPSIxLjYiIGZpbGw9IiNiZDg3NGEiIHN0cm9rZT0ibm9uZSIgc3Ryb2tlLXdpZHRoPSIyIi8+PGNpcmNsZSBjeD0iNDUiIGN5PSIxNTkiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSI1OCIgY3k9IjE1OSIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjcxIiBjeT0iMTU5IiByPSIxLjYiIGZpbGw9IiNiZDg3NGEiIHN0cm9rZT0ibm9uZSIgc3Ryb2tlLXdpZHRoPSIyIi8+PGNpcmNsZSBjeD0iODQiIGN5PSIxNTkiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSI5NyIgY3k9IjE1OSIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjExMCIgY3k9IjE1OSIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjEyMyIgY3k9IjE1OSIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjEzNiIgY3k9IjE1OSIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjE0OSIgY3k9IjE1OSIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjE2MiIgY3k9IjE1OSIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjE3NSIgY3k9IjE1OSIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjE4OCIgY3k9IjE1OSIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjIwMSIgY3k9IjE1OSIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjIxNCIgY3k9IjE1OSIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxwYXRoIGQ9Ik0xMyAxMzlIMjI3IiBmaWxsPSJub25lIiBzdHJva2U9IiMyMDM5M2UiIHN0cm9rZS13aWR0aD0iMi4yIiAvPjxwYXRoIGQ9Ik0xMyAxMzlWMTE3SDExNFYxMzlaIiBmaWxsPSIjZWRjZDkzIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMi42IiAvPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDE0IDgzKSI+PHBhdGggZD0iTTAgMGwxMC03aDk2bC0xMCA3eiIgZmlsbD0iI2ZhZmNmYSIgc3Ryb2tlPSIjMjAzOTNlIiBzdHJva2Utd2lkdGg9IjIiIC8+PHBhdGggZD0iTTk2IDBsMTAtN3YzNWwtMTAgN3oiIGZpbGw9IiM3Nzk5OWMiIHN0cm9rZT0iIzIwMzkzZSIgc3Ryb2tlLXdpZHRoPSIyIiAvPjxyZWN0IHg9IjAiIHk9IjAiIHdpZHRoPSI5NiIgaGVpZ2h0PSIzNSIgcng9IjEuNSIgZmlsbD0iI2FlYzZjNyIgc3Ryb2tlPSIjMjAzOTNlIiBzdHJva2Utd2lkdGg9IjIuMSIvPjwvZz48ZyB0cmFuc2Zvcm09InRyYW5zbGF0ZSgxMTYgMTA0KSI+PHBhdGggZD0iTTAgMGwxMC03aDk5bC0xMCA3eiIgZmlsbD0iI2ZmZTM5NyIgc3Ryb2tlPSIjMjAzOTNlIiBzdHJva2Utd2lkdGg9IjIiIC8+PHBhdGggZD0iTTk5IDBsMTAtN3YzNWwtMTAgN3oiIGZpbGw9IiNlMjlmMGEiIHN0cm9rZT0iIzIwMzkzZSIgc3Ryb2tlLXdpZHRoPSIyIiAvPjxyZWN0IHg9IjAiIHk9IjAiIHdpZHRoPSI5OSIgaGVpZ2h0PSIzNSIgcng9IjEuNSIgZmlsbD0iI2ZmYzYzMyIgc3Ryb2tlPSIjMjAzOTNlIiBzdHJva2Utd2lkdGg9IjIuMSIvPjwvZz48cGF0aCBkPSJNMjggMmgyNGwxOCA0Mi0yMCA5WiIgZmlsbD0iI2ExYmFiYyIgc3Ryb2tlPSIjMjAzOTNlIiBzdHJva2Utd2lkdGg9IjIuNiIgLz48Y2lyY2xlIGN4PSI2NCIgY3k9IjU0IiByPSIyOCIgZmlsbD0iIzIwMzkzZSIgc3Ryb2tlPSIjMjAzOTNlIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSI2NCIgY3k9IjU0IiByPSIyMCIgZmlsbD0iI2ZmZiIgc3Ryb2tlPSIjMjAzOTNlIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSI2NCIgY3k9IjU0IiByPSI4IiBmaWxsPSIjZmZjNjMzIiBzdHJva2U9IiMyMDM5M2UiIHN0cm9rZS13aWR0aD0iMiIvPjxwYXRoIGQ9Ik05NCA4M2gxMTlNMTIwIDEwNGg5MyIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjYzM0ODMyIiBzdHJva2Utd2lkdGg9IjIuMyIgc3Ryb2tlLWRhc2hhcnJheT0iNSA1Ii8+PHBhdGggZD0iTTE3NyA3OXYzMG0tOC0xOCA4LTkgOCA5bS0xNiA1IDggOSA4LTkiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2MzNDgzMiIgc3Ryb2tlLXdpZHRoPSIzLjgiIC8+PHBhdGggZD0iTTEyMCA0Mmg3Mm0tMTAtOSAxMCA5LTEwIDkiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzAwN2U4MSIgc3Ryb2tlLXdpZHRoPSI0IiAvPjxwYXRoIGQ9Ik0xMTMgNzh2NDkiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2MzNDgzMiIgc3Ryb2tlLXdpZHRoPSIyLjIiIC8+PC9zdmc+" alt="두 블록 사이 높이 차와 검사 롤러의 이동 방향을 표시한 단면"></span><span class="caption">줄눈 양쪽 단차 측정</span></span></button>
+<button class="column" aria-label="07 부분 보수 · 공정 MUST · 결함 시 비교 보기. 현장 문제 블록 다시 놓기, 로봇 이웃 칸까지 재검사" aria-haspopup="dialog"><span class="photo human"><span class="still">고친 칸과 이웃 칸의 높이가 맞을까?</span><span class="caption">문제 블록 다시 놓기</span></span><span class="track"><span class="label"><strong>07</strong>부분 보수</span><span class="level"><b class="rank must">MUST</b> 결함 시</span><i><svg aria-hidden="true"><use href="#right"/></svg></i></span><span class="photo robot"><span class="still"><img style="--pos:center" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNDAgMTc4IiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiPjxkZWZzPjxwYXR0ZXJuIGlkPSJkb3RzIiB3aWR0aD0iMTIiIGhlaWdodD0iMTIiIHBhdHRlcm5Vbml0cz0idXNlclNwYWNlT25Vc2UiPjxjaXJjbGUgY3g9IjIiIGN5PSIyIiByPSIwLjg1IiBmaWxsPSIjYjZjZWNkIi8+PC9wYXR0ZXJuPjwvZGVmcz48cmVjdCB3aWR0aD0iMjQwIiBoZWlnaHQ9IjE3OCIgZmlsbD0idXJsKCNkb3RzKSIvPjxyZWN0IHg9IjEzIiB5PSIxMzkiIHdpZHRoPSIyMTQiIGhlaWdodD0iMjUiIHJ4PSIxIiBmaWxsPSIjZWRjZDkzIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMi41Ii8+PGNpcmNsZSBjeD0iMTkiIGN5PSIxNDUiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIzMiIgY3k9IjE0NSIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjQ1IiBjeT0iMTQ1IiByPSIxLjYiIGZpbGw9IiNiZDg3NGEiIHN0cm9rZT0ibm9uZSIgc3Ryb2tlLXdpZHRoPSIyIi8+PGNpcmNsZSBjeD0iNTgiIGN5PSIxNDUiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSI3MSIgY3k9IjE0NSIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9Ijg0IiBjeT0iMTQ1IiByPSIxLjYiIGZpbGw9IiNiZDg3NGEiIHN0cm9rZT0ibm9uZSIgc3Ryb2tlLXdpZHRoPSIyIi8+PGNpcmNsZSBjeD0iOTciIGN5PSIxNDUiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxMTAiIGN5PSIxNDUiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxMjMiIGN5PSIxNDUiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxMzYiIGN5PSIxNDUiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxNDkiIGN5PSIxNDUiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxNjIiIGN5PSIxNDUiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxNzUiIGN5PSIxNDUiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxODgiIGN5PSIxNDUiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIyMDEiIGN5PSIxNDUiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIyMTQiIGN5PSIxNDUiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIyNCIgY3k9IjE1MiIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjM3IiBjeT0iMTUyIiByPSIxLjYiIGZpbGw9IiNiZDg3NGEiIHN0cm9rZT0ibm9uZSIgc3Ryb2tlLXdpZHRoPSIyIi8+PGNpcmNsZSBjeD0iNTAiIGN5PSIxNTIiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSI2MyIgY3k9IjE1MiIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9Ijc2IiBjeT0iMTUyIiByPSIxLjYiIGZpbGw9IiNiZDg3NGEiIHN0cm9rZT0ibm9uZSIgc3Ryb2tlLXdpZHRoPSIyIi8+PGNpcmNsZSBjeD0iODkiIGN5PSIxNTIiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxMDIiIGN5PSIxNTIiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxMTUiIGN5PSIxNTIiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxMjgiIGN5PSIxNTIiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxNDEiIGN5PSIxNTIiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxNTQiIGN5PSIxNTIiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxNjciIGN5PSIxNTIiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxODAiIGN5PSIxNTIiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxOTMiIGN5PSIxNTIiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIyMDYiIGN5PSIxNTIiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIyMTkiIGN5PSIxNTIiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSIxOSIgY3k9IjE1OSIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjMyIiBjeT0iMTU5IiByPSIxLjYiIGZpbGw9IiNiZDg3NGEiIHN0cm9rZT0ibm9uZSIgc3Ryb2tlLXdpZHRoPSIyIi8+PGNpcmNsZSBjeD0iNDUiIGN5PSIxNTkiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSI1OCIgY3k9IjE1OSIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjcxIiBjeT0iMTU5IiByPSIxLjYiIGZpbGw9IiNiZDg3NGEiIHN0cm9rZT0ibm9uZSIgc3Ryb2tlLXdpZHRoPSIyIi8+PGNpcmNsZSBjeD0iODQiIGN5PSIxNTkiIHI9IjEuNiIgZmlsbD0iI2JkODc0YSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjIiLz48Y2lyY2xlIGN4PSI5NyIgY3k9IjE1OSIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjExMCIgY3k9IjE1OSIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjEyMyIgY3k9IjE1OSIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjEzNiIgY3k9IjE1OSIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjE0OSIgY3k9IjE1OSIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjE2MiIgY3k9IjE1OSIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjE3NSIgY3k9IjE1OSIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjE4OCIgY3k9IjE1OSIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjIwMSIgY3k9IjE1OSIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjIxNCIgY3k9IjE1OSIgcj0iMS42IiBmaWxsPSIjYmQ4NzRhIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMiIvPjxwYXRoIGQ9Ik0xMyAxMzlIMjI3IiBmaWxsPSJub25lIiBzdHJva2U9IiMyMDM5M2UiIHN0cm9rZS13aWR0aD0iMi4yIiAvPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDE0IDEwNSkiPjxwYXRoIGQ9Ik0wIDBsMTAtN2g2MGwtMTAgN3oiIGZpbGw9IiNmYWZjZmEiIHN0cm9rZT0iIzIwMzkzZSIgc3Ryb2tlLXdpZHRoPSIyIiAvPjxwYXRoIGQ9Ik02MCAwbDEwLTd2MzJsLTEwIDd6IiBmaWxsPSIjNzc5OTljIiBzdHJva2U9IiMyMDM5M2UiIHN0cm9rZS13aWR0aD0iMiIgLz48cmVjdCB4PSIwIiB5PSIwIiB3aWR0aD0iNjAiIGhlaWdodD0iMzIiIHJ4PSIxLjUiIGZpbGw9IiNhZWM2YzciIHN0cm9rZT0iIzIwMzkzZSIgc3Ryb2tlLXdpZHRoPSIyLjEiLz48L2c+PGcgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoMTUzIDEwNSkiPjxwYXRoIGQ9Ik0wIDBsMTAtN2g2MmwtMTAgN3oiIGZpbGw9IiNmYWZjZmEiIHN0cm9rZT0iIzIwMzkzZSIgc3Ryb2tlLXdpZHRoPSIyIiAvPjxwYXRoIGQ9Ik02MiAwbDEwLTd2MzJsLTEwIDd6IiBmaWxsPSIjNzc5OTljIiBzdHJva2U9IiMyMDM5M2UiIHN0cm9rZS13aWR0aD0iMiIgLz48cmVjdCB4PSIwIiB5PSIwIiB3aWR0aD0iNjIiIGhlaWdodD0iMzIiIHJ4PSIxLjUiIGZpbGw9IiNhZWM2YzciIHN0cm9rZT0iIzIwMzkzZSIgc3Ryb2tlLXdpZHRoPSIyLjEiLz48L2c+PHBhdGggZD0iTTgxIDEwNmg2NXYzMEg4MXoiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2MzNDgzMiIgc3Ryb2tlLXdpZHRoPSIyLjMiIHN0cm9rZS1kYXNoYXJyYXk9IjUgNSIvPjxyZWN0IHg9Ijg4IiB5PSI0OCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjI1IiByeD0iMyIgZmlsbD0iI2ZmYzYzMyIgc3Ryb2tlPSIjMjAzOTNlIiBzdHJva2Utd2lkdGg9IjIuNSIvPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDEyMCA2KSI+PHJlY3QgeD0iLTE0IiB5PSItMjYiIHdpZHRoPSIyOCIgaGVpZ2h0PSIzMSIgcng9IjMiIGZpbGw9IiNiMGM2YzYiIHN0cm9rZT0iIzIwMzkzZSIgc3Ryb2tlLXdpZHRoPSIyLjUiLz48cmVjdCB4PSItMzAiIHk9IjAiIHdpZHRoPSI2MCIgaGVpZ2h0PSIyMCIgcng9IjMiIGZpbGw9IiNmOWZhZjciIHN0cm9rZT0iIzIwMzkzZSIgc3Ryb2tlLXdpZHRoPSIyLjUiLz48cmVjdCB4PSItMTIiIHk9IjUiIHdpZHRoPSIyNCIgaGVpZ2h0PSIxMCIgcng9IjIiIGZpbGw9IiMyMDM5M2UiIHN0cm9rZT0iIzIwMzkzZSIgc3Ryb2tlLXdpZHRoPSIxIi8+PHBhdGggZD0iTS0yNiAyMGgxMnY4bC0xOCAxMXYxN2gtMTBWMzNsMTYtMTF6TTI2IDIwSDE0djhsMTggMTF2MTdoMTBWMzNMMjYgMjJ6IiBmaWxsPSIjOTFhZmIyIiBzdHJva2U9IiMyMDM5M2UiIHN0cm9rZS13aWR0aD0iMi42IiAvPjxyZWN0IHg9Ii00MiIgeT0iNDMiIHdpZHRoPSIxMCIgaGVpZ2h0PSIxNCIgcng9IjIiIGZpbGw9IiMyMDM5M2UiIHN0cm9rZT0iIzIwMzkzZSIgc3Ryb2tlLXdpZHRoPSIxIi8+PHJlY3QgeD0iMzIiIHk9IjQzIiB3aWR0aD0iMTAiIGhlaWdodD0iMTQiIHJ4PSIyIiBmaWxsPSIjMjAzOTNlIiBzdHJva2U9IiMyMDM5M2UiIHN0cm9rZS13aWR0aD0iMSIvPjwvZz48ZyB0cmFuc2Zvcm09InRyYW5zbGF0ZSgxMjAgMTAwKSByb3RhdGUoLTkwKSI+PHBhdGggZD0iTTAgMEgyMG0tOS04IDkgOC05IDgiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzAwN2U4MSIgc3Ryb2tlLXdpZHRoPSI0LjUiIC8+PC9nPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDQyIDEwNSkiPjxjaXJjbGUgY3g9IjAiIGN5PSIwIiByPSIxNSIgZmlsbD0iIzAwN2U4MSIgc3Ryb2tlPSJ3aGl0ZSIgc3Ryb2tlLXdpZHRoPSIyLjgiLz48cGF0aCBkPSJNLTcgMGw1IDUgOS0xMCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSJ3aGl0ZSIgc3Ryb2tlLXdpZHRoPSIzLjYiIC8+PC9nPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDE5NiAxMDUpIj48Y2lyY2xlIGN4PSIwIiBjeT0iMCIgcj0iMTUiIGZpbGw9IiMwMDdlODEiIHN0cm9rZT0id2hpdGUiIHN0cm9rZS13aWR0aD0iMi44Ii8+PHBhdGggZD0iTS03IDBsNSA1IDktMTAiIGZpbGw9Im5vbmUiIHN0cm9rZT0id2hpdGUiIHN0cm9rZS13aWR0aD0iMy42IiAvPjwvZz48cGF0aCBkPSJNMTcxIDI4YTIxIDIxIDAgMSAxIDQgMjFsLTQtNW0tMiAxMSAyLTEyIDEyIDMiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzAwN2U4MSIgc3Ryb2tlLXdpZHRoPSIzLjciIC8+PC9zdmc+" alt="한 장을 들어내고 인접한 두 칸도 함께 확인하는 보수 구상"></span><span class="caption">이웃 칸까지 재검사</span></span></button>
+</section>
+<div class="under"><p><svg aria-hidden="true"><use href="#zoom"/></svg>공정을 누르면 해당 공정의 판단 기준을 볼 수 있습니다.</p><div class="legend"><b class="rank must">MUST</b> 필수 <b class="rank should">SHOULD</b> 권장 <span>공정 기준 · 실물 검증 전</span></div></div>
+<section class="decision-line">
+<h2>검사 결과</h2>
+<div><i></i><b>모두 합격</b><svg aria-hidden="true"><use href="#arrow"/></svg>완료</div>
+<div><i></i><b>측정 불확실</b><svg aria-hidden="true"><use href="#arrow"/></svg>다시 측정</div>
+<div><i></i><b>결함 확인</b><svg aria-hidden="true"><use href="#arrow"/></svg>부분 보수<svg aria-hidden="true"><use href="#arrow"/></svg>이웃 칸까지 재검사</div>
+<button data-show="decision" aria-label="검사와 보수 판단 기준 보기"><svg aria-hidden="true"><use href="#right"/></svg></button>
+</section>
+<div class="foot"><p>현장에서는 기층을 다진 뒤 모래를 고르고, 로봇은 모형 골재를 고른 뒤 다집니다.</p>
+<p><b>07 부분 보수</b> 공정은 MUST이고 세부 기능 3개는 모두 SHOULD입니다.</p></div>
+</main>
+<dialog id="compare" aria-labelledby="topic">
+<div class="bar"><b id="position"></b><button id="stageRanks" aria-haspopup="dialog">세부 기능<svg aria-hidden="true"><use href="#right"/></svg></button><button class="x" aria-label="비교 닫기" autofocus><svg aria-hidden="true"><use href="#close"/></svg></button></div>
+<h2 id="topic"></h2>
+<div class="pair">
+<article><h3><svg aria-hidden="true"><use href="#hardhat"/></svg>현장 작업자</h3><p id="manual"></p></article>
+<article><h3><svg aria-hidden="true"><use href="#arm"/></svg>협동로봇 · 2차 기획</h3><div class="frame diagram"><img id="sketch" tabindex="0" role="button" title="도식 확대" alt=""></div><p id="automatic"></p></article>
+</div>
+<div class="outcome"><b>작업 결과</b><span id="transfer"></span></div>
+<div class="playback"><button id="prev" aria-label="이전 단계"><svg aria-hidden="true"><use href="#left"/></svg><span>이전</span></button>
+<div class="reach"><button aria-label="포설 계획로 이동" title="포설 계획">01</button><button aria-label="자재 확인로 이동" title="자재 확인">02</button><button aria-label="평탄화로 이동" title="평탄화">03</button><button aria-label="다짐로 이동" title="다짐">04</button><button aria-label="블록 포설로 이동" title="블록 포설">05</button><button aria-label="품질 검사로 이동" title="품질 검사">06</button><button aria-label="부분 보수로 이동" title="부분 보수">07</button></div>
+<button id="next" aria-label="다음 단계"><span>다음</span><svg aria-hidden="true"><use href="#right"/></svg></button></div>
+</dialog>
+<dialog id="priorities" aria-labelledby="prioritiesTitle">
+<div class="bar"><h2 id="prioritiesTitle">기능 우선순위</h2><button class="x" aria-label="우선순위 닫기" autofocus><svg aria-hidden="true"><use href="#close"/></svg></button></div>
+<div class="priority-body">
+<p><b class="rank must">MUST</b> 필수　<b class="rank should">SHOULD</b> 권장</p>
+<p id="tally">세부 기능 31개 · MUST 20개 · SHOULD 11개</p>
+<p class="basis">제목에는 대기능, 각 항목에는 세부 기능의 우선순위를 표시했습니다. 구현 여부와 검토 상태는 별개입니다.</p>
+<div class="groups"><section class="group" data-group="01"><h3>01 블록 포설 계획<b class="rank should">SHOULD</b></h3><ul><li><b class="rank should">SHOULD</b><span>01-1 영상으로 시공 범위 지정</span></li><li><b class="rank should">SHOULD</b><span>01-2 젠가 배치 가능 여부 계산</span></li><li><b class="rank should">SHOULD</b><span>01-3 칸 번호와 포설 순서 결정</span></li></ul></section><section class="group" data-group="02"><h3>02 자재 확인<b class="rank must">MUST</b></h3><ul><li><b class="rank must">MUST</b><span>02-1 RGB·깊이 영상으로 적재대별 재고 추정</span></li><li><b class="rank must">MUST</b><span>02-2 영상으로 블록 외관 검사</span></li><li><b class="rank must">MUST</b><span>02-3 집기 위치와 남은 수량 확인</span></li><li><b class="rank should">SHOULD</b><span>02-4 영상으로 밀착 블록 구분 후 한 장씩 분리</span></li></ul></section><section class="group" data-group="03"><h3>03 스크래퍼 평탄화<b class="rank must">MUST</b></h3><ul><li><b class="rank must">MUST</b><span>03-1 깊이 영상으로 바닥 높이 측정</span></li><li><b class="rank must">MUST</b><span>03-2 다음 쓸기 선택</span></li><li><b class="rank must">MUST</b><span>03-3 쓸기 후 깊이 영상으로 높이 재측정</span></li></ul></section><section class="group" data-group="04"><h3>04 다짐판<b class="rank must">MUST</b></h3><ul><li><b class="rank must">MUST</b><span>04-1 다짐 구역 확인</span></li><li><b class="rank must">MUST</b><span>04-2 다짐 수행과 침하량 기록</span></li><li><b class="rank should">SHOULD</b><span>04-3 추가 다짐 여부 판단 후 다짐</span></li></ul></section><section class="group" data-group="05"><h3>05 블록 포설<b class="rank must">MUST</b></h3><ul><li><b class="rank must">MUST</b><span>05-1 영상과 그리퍼 상태로 파지 성공 확인</span></li><li><b class="rank must">MUST</b><span>05-2 앞줄 영상으로 포설 위치·각도 보정</span></li><li><b class="rank must">MUST</b><span>05-3 블록 배치와 정렬</span></li><li><b class="rank should">SHOULD</b><span>05-4 밀착 적재 블록 직접 포설</span></li></ul></section><section class="group" data-group="06"><h3>06 품질 검사<b class="rank must">MUST</b></h3><ul><li><b class="rank must">MUST</b><span>06-1 이웃 블록 단차 측정(롤러 and 깊이 영상)</span></li><li><b class="rank should">SHOULD</b><span>06-2 영상으로 블록 누락·틀어짐 확인</span></li><li><b class="rank should">SHOULD</b><span>06-3 보수 대상 판정</span></li></ul></section><section class="group" data-group="07"><h3>07 부분 보수<b class="rank must">MUST</b></h3><p class="exception">결함이 확인된 경우에만 수행합니다. 공정은 MUST이고 세부 기능 세 가지는 모두 SHOULD입니다.</p><ul><li><b class="rank should">SHOULD</b><span>07-1 보수 방법과 접근성 판단</span></li><li><b class="rank should">SHOULD</b><span>07-2 문제 칸 보정과 재포설</span></li><li><b class="rank should">SHOULD</b><span>07-3 보수 칸과 이웃 칸 재검사 요청</span></li></ul></section><section class="group" data-group="H"><h3>H HMI · 작업자 화면<b class="rank must">MUST</b></h3><ul><li><b class="rank must">MUST</b><span>H-1 배치안 미리보기</span></li><li><b class="rank must">MUST</b><span>H-2 진행 상황과 불량 위치 표시</span></li><li><b class="rank must">MUST</b><span>H-3 작업자 요청 전달</span></li><li><b class="rank must">MUST</b><span>H-4 검사와 보수 전후 비교</span></li></ul></section><section class="group" data-group="P"><h3>P 공정 순서 관리<b class="rank must">MUST</b></h3><ul><li><b class="rank must">MUST</b><span>P-1 공정 순서와 전환 조건 관리</span></li><li><b class="rank must">MUST</b><span>P-2 재측정·보수·완료 분기</span></li><li><b class="rank must">MUST</b><span>P-3 오류 처리와 중복 실행 방지</span></li><li><b class="rank must">MUST</b><span>P-4 중단 지점 저장과 재개</span></li></ul></section></div>
+<button id="listAll" hidden><svg aria-hidden="true"><use href="#list"/></svg>전체 우선순위 보기</button>
+<p class="basis">2026-12-23 기능표 초판 기준 · 이후 운영안에 03-4 모래 보충·제거량 계산 추가</p>
+</div>
+</dialog>
+<dialog id="decision" class="article" aria-labelledby="decisionTitle">
+<div class="bar"><h2 id="decisionTitle">검사 후에는 어떻게 결정할까?</h2><button class="x" aria-label="판단 기준 닫기"><svg aria-hidden="true"><use href="#close"/></svg></button></div>
+<p>작업자는 화면에서 배치안을 확인하고 공정 진행 상황과 문제 칸을 살핍니다. 시스템은 칸별 측정 결과에 따라 다음 작업을 선택합니다.</p>
+<table><thead><tr><th>검사 결과</th><th>다음 작업</th></tr></thead>
+<tbody><tr><th>전체 합격</th><td>모든 대상 칸의 합격을 확인하고 완료합니다.</td></tr>
+<tr><th>측정 불확실</th><td>같은 위치를 다시 측정합니다.</td></tr>
+<tr><th>결함 확인</th><td>공구가 들어갈 공간을 확인한 뒤 결함 종류에 맞춰 보수합니다.</td></tr>
+<tr><th>보수 후</th><td>고친 칸과 이웃 칸을 다시 검사합니다.</td></tr>
+<tr><th>접근 불가 또는 재검사 실패</th><td>작업을 보류하고 화면에 원인과 확인할 위치를 표시합니다.</td></tr></tbody></table>
+<p>예를 들어 한 장이 주변보다 낮으면 해당 블록을 꺼내 바닥을 보정하고 다시 놓습니다. 옆 블록도 움직였을 수 있으므로 줄눈 양쪽 높이를 다시 잽니다.</p>
+<p class="fine">2차 기획의 판단 기준입니다. 실제 공구의 접근 가능 범위와 검사 정밀도는 실물 검증이 필요합니다.</p>
+</dialog>
+<dialog id="source" class="article" aria-labelledby="sourceTitle">
+<div class="bar"><h2 id="sourceTitle">자료 출처와 비교 기준</h2><button class="x" aria-label="자료 출처 닫기"><svg aria-hidden="true"><use href="#close"/></svg></button></div>
+<h3>현장 작업 참고 자료</h3>
+<p>서로 다른 현장의 작업을 2차 프로젝트 순서에 따라 짝지었습니다. 줄눈 모래 채움과 포설 뒤의 진동 다짐은 별도 현장 작업입니다.</p>
+<ol>
+<li>기준실 측정 · <a target="_blank" rel="noreferrer" href="https://gds.se/hantverksteknik/stenlaggare/belaggning-saa-lagger-du-en-fast-grund">Gör Det Själv</a></li>
+<li>블록 적재 · 프로젝트 보유 사진</li>
+<li>모래 고르기 · 프로젝트 보유 참고 이미지</li>
+<li>기층 다짐 · <a target="_blank" rel="noreferrer" href="https://www.homeimprovementandrepairs.com/post/build-a-paver-patio-step-by-step">Home Improvement &amp; Repairs</a></li>
+<li>블록 포설 · <a target="_blank" rel="noreferrer" href="https://commons.wikimedia.org/wiki/File:Paving_being_laid_arp.jpg">Adrian Pingstone, Wikimedia Commons</a> · 퍼블릭 도메인</li>
+<li>평탄성 확인 · <a target="_blank" rel="noreferrer" href="https://www.wko.at/oe/gewerbe-handwerk/bauhilfsgewerbe/kollektivvertrag-pflasterer">WKO · juefraphoto / Adobe Stock</a></li>
+<li>부분 보수 · <a target="_blank" rel="noreferrer" href="https://www.ulslifting.com/workplace-equipment/probst-paving-block-extractor-sz/">ULS Lifting · Probst SZ</a></li>
+</ol>
+<p>현장 작업은 <a target="_blank" rel="noreferrer" href="https://www.g2b.go.kr/pn/pnp/pnpe/UntyAtchFile/downloadFile.do?bidPbancNo=20241109312&amp;bidPbancOrd=000&amp;fileSeq=23&amp;fileType=&amp;prcmBsneSeCd=07#page=200">SMCS 41 80 12 보도블록 포장</a>과 <a target="_blank" rel="noreferrer" href="https://www.cmha.org/resource/pav-tec-004/">CMHA 포장 기술 자료</a>를 참고했습니다.</p>
+<h3>협동로봇 2차 기획</h3>
+<p>보도블록 포설과 마감 설계 검토에 배수 경사, 골재 공급, 줄눈 충전과 마감 후 검사 제안을 정리했습니다. 추가 제안은 우선순위 집계에서 제외했습니다.</p>
+<p>2026년 12월 23일 확인한 기능표와 상세 기능 문서를 토대로 작성했습니다. 작업자 화면과 공정 순서 관리는 전체 단계에 걸쳐 적용됩니다.</p>
+<p>세부 기능 31개 중 평탄화 관련 3개는 기획상 확정이고 나머지 28개는 초안입니다. 도식 속 배치와 장치 형태는 이해를 돕기 위한 예시입니다.</p>
+<p class="fine">외부 참고 자료를 열 때만 인터넷 연결이 필요합니다.</p>
+</dialog>
+<dialog id="light" aria-label="로봇 동작 도식"><img alt=""><button class="x" aria-label="도식 닫기"><svg aria-hidden="true"><use href="#close"/></svg></button></dialog>
+<script>const steps = [["포설 계획","기준선과 범위 정하기","배치와 순서 계산","어디서부터 어떤 순서로 깔까?","기준실을 걸고 길이와 폭을 잽니다. 경계와 비워 둘 곳을 확인하고, 블록을 놓을 방향과 순서를 정합니다.","카메라 영상에서 시작점과 끝점, 제외 구역을 지정합니다. 들어갈 블록 수와 남는 폭을 계산해 작업자에게 배치안을 보여 줍니다.","칸별 목표 위치와 각도, 필요한 블록 수","기준실과 모래 사이의 거리를 줄자로 재는 모습","배치도의 시작 칸에서 마지막 칸까지 이어지는 포설 순서","50% 33%",2],["자재 확인","수량과 파손 확인","수량 추정·파손 감지","쓸 수 있는 블록이 충분할까?","반입한 블록 수를 세고 깨지거나 모서리가 손상된 블록을 가려냅니다. 사용할 수 있는 수량을 계획과 대조합니다.","리얼센스 카메라의 컬러 영상과 깊이 정보로 더미별 수량을 추정하고 보이는 블록의 외관을 확인합니다. 가려져 판단하기 어려운 블록은 재확인 대상으로 남깁니다.","사용 가능한 수량, 부족분, 다음에 집을 위치","팔레트에 층층이 쌓아 둔 보도블록","카메라로 블록 더미의 높이와 맨 위 블록의 파손을 확인하는 구상","50% 53%",1],["평탄화","모래 높이 고르기","높이 지도 따라 쓸기","다음에는 어디를 쓸어야 할까?","레일에 곧은 날을 걸치고 당겨서 모래를 고릅니다. 높은 곳은 깎고 낮은 곳은 채운 뒤 다시 확인합니다.","깊이 카메라로 바닥의 높이 지도를 만듭니다. 스크래퍼로 한 번 쓸고 날을 뺀 뒤 같은 곳을 다시 측정해 다음에 쓸 위치와 깊이를 정합니다.","요철이 남으면 다시 쓸고, 기준을 만족하면 다짐으로 이동","작업자가 양쪽 레일을 따라 바탕모래를 고르는 모습","스크래퍼가 높은 곳의 골재를 밀고 같은 구역을 재측정하는 구상","50% 53%",3],["다짐","기층 다지기","다짐 전후 높이 비교","얼마나 내려앉았을까?","모래를 펴기 전에 아래쪽 기층을 다져 블록을 받칠 바닥을 만듭니다. 블록을 깐 뒤의 진동 다짐은 별도 공정입니다.","고른 모형 골재를 다짐판으로 누릅니다. 같은 지점의 전후 높이와 힘, 횟수를 기록합니다. 내려앉은 높이만으로 골재 밀도를 판단할 수는 없습니다.","구역별 침하량과 추가로 다질 곳, 포설 가능 여부","작업자가 진동 다짐기로 포장 전 자갈 기층을 다지는 모습","다짐판이 골재를 누르기 전과 후의 높이 변화를 표시한 단면","50% 52%",4],["블록 포설","앞줄에 맞춰 놓기","위치와 각도 보정","다음 블록을 어디에 맞출까?","첫 장을 기준선에 맞추고 뒤따르는 블록은 앞줄에 맞춥니다. 틈의 폭과 방향을 확인하며 한 장씩 자리를 잡습니다.","첫 장은 경계와 계획 좌표에 맞춥니다. 이후에는 카메라로 앞줄과 줄눈을 확인하고, 시공 범위 안에서 그리퍼가 놓을 위치와 각도를 보정합니다.","실제로 놓은 칸과 위치를 기록해 다음 블록의 기준으로 사용","작업자가 모래 위에 붉은 블록을 기존 무늬에 맞춰 설치하는 모습","위에서 본 앞줄과 줄눈을 기준으로 블록을 놓을 각도를 바로잡는 구상","42% 30%",5],["품질 검사","자로 단차 확인","줄눈 양쪽 단차 측정","어느 두 블록 사이에 턱이 생겼을까?","긴 자를 여러 블록에 걸쳐 대고 뜨는 부분이 있는지 확인합니다. 모서리의 높이 차와 줄눈의 어긋남도 살핍니다.","롤러로 이웃 블록의 높이 차를 잽니다. 깊이 영상에서도 같은 줄눈 양쪽을 비교하는 방안을 검토합니다. 영상으로 빈 칸과 틀어짐도 확인합니다.","불확실하면 재측정하고, 결함이 확인된 칸만 보수로 전달","블록 위에 긴 수평자를 대고 들뜬 부분을 확인하는 작업자","두 블록 사이 높이 차와 검사 롤러의 이동 방향을 표시한 단면","56% 80%",6],["부분 보수","문제 블록 다시 놓기","이웃 칸까지 재검사","고친 칸과 이웃 칸의 높이가 맞을까?","꺼지거나 솟은 블록을 들어내고 바닥 모래를 보정해 다시 놓습니다. 옆 블록과의 높이 차와 간격을 확인합니다.","결함 종류와 공구가 들어갈 공간을 확인합니다. 빈 칸은 채우고 틀어진 블록은 바로잡습니다. 단차가 있으면 블록을 들어내 바닥을 고친 뒤 다시 놓습니다.","고친 칸과 이웃 칸을 재검사합니다. 재검사에 실패하거나 접근이 어려우면 작업자가 확인합니다.","전용 집게를 보수 대상 블록 양쪽 틈에 끼우는 작업자","한 장을 들어내고 인접한 두 칸도 함께 확인하는 보수 구상","48% 55%",7]];
+const $ = s => document.querySelector(s);
+const stages = [...document.querySelectorAll('.column')];
+const jumps = [...document.querySelectorAll('.reach button')];
+const compare = $('#compare'), light = $('#light');
+const icon = id => '<svg aria-hidden="true"><use href="#'+id+'"/></svg>';
+let current = 0;
+function show(id){$('#'+id).showModal()}
+function present(n){
+  current = n;
+  const [name,,,title,field,robot,output,,artAlt] = steps[n];
+  const item = stages[n];
+  $('#position').innerHTML = '<span>0'+(n+1)+'</span>'+name;
+  $('#position').append(item.querySelector('.rank').cloneNode(true));
+  $('#topic').textContent = title;
+  $('#manual').textContent = field;
+  $('#automatic').textContent = robot;
+  $('#transfer').textContent = output;
+  $('#sketch').src = item.querySelector('.robot img').src;
+  $('#sketch').alt = artAlt;
+  $('#prev').disabled = n===0;
+  $('#next span').textContent = n===steps.length-1?'닫기':'다음';
+  $('#next').setAttribute('aria-label', n===steps.length-1 ? '비교 종료' : '다음 단계');
+  $('#next use').setAttribute('href', n===steps.length-1 ? '#close' : '#right');
+  jumps.forEach((b,i)=>i===n ? b.setAttribute('aria-current','step'):b.removeAttribute('aria-current'));
+  if(!compare.open) compare.showModal();
+  compare.scrollTop = 0;
+}
+function forward(){
+  if(current<steps.length-1) present(current+1);
+  else compare.close();
+}
+stages.forEach((b,i)=>b.onclick=()=>present(i));
+jumps.forEach((b,i)=>b.onclick=()=>present(i));
+$('#tour').onclick=()=>present(0);
+$('#prev').onclick=()=>{if(current)present(current-1)};
+$('#next').onclick=forward;
+compare.onkeydown=e=>{
+  if(e.key==='ArrowLeft' && current>0) present(current-1);
+  if(e.key==='ArrowRight' && current<steps.length-1) forward();
+};
+$('#sketch').onclick=()=>{
+  $('#light img').src=$('#sketch').src;
+  $('#light img').alt=$('#sketch').alt;
+  light.showModal();
+};
+$('#sketch').onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();$('#sketch').click()}};
+$('#light img').onclick=()=>light.close();
+document.querySelectorAll('dialog').forEach(d=>{
+  d.querySelector('.x').onclick=()=>d.close();
+  d.onclick=e=>{
+    if(e.target!==d)return;
+    const r=d.getBoundingClientRect();
+    if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)d.close();
+  };
+});
+document.querySelectorAll('[data-show]').forEach(b=>b.onclick=()=>show(b.dataset.show));
+function showRanks(index){
+  const single=Number.isInteger(index);
+  document.querySelectorAll('.group').forEach((g,i)=>g.hidden=single&&i!==index);
+  $('#prioritiesTitle').textContent=single?'공정별 우선순위':'기능 우선순위';
+  $('#tally').hidden=single;
+  $('#listAll').hidden=!single;
+  const dialog=$('#priorities');
+  if(!dialog.open)dialog.showModal();
+  dialog.scrollTop=0;
+  dialog.querySelector('.x').focus({preventScroll:true});
+}
+$('#stageRanks').onclick=()=>showRanks(current);
+$('#listAll').onclick=$('#allRanks').onclick=()=>showRanks();
+const screenButton=$('#screen');
+screenButton.hidden=!document.fullscreenEnabled;
+screenButton.onclick=async()=>{
+  try{
+    if(document.fullscreenElement) await document.exitFullscreen();
+    else await document.documentElement.requestFullscreen();
+  }catch{screenButton.hidden=true}
+};
+document.onfullscreenchange=()=>{
+  screenButton.innerHTML=icon(document.fullscreenElement?'exit':'full');
+  screenButton.title=document.fullscreenElement?'전체 화면 종료':'전체 화면';
+  screenButton.setAttribute('aria-label',screenButton.title);
+};
+</script>
+</body>
+</html>

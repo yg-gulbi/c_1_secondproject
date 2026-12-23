@@ -1,0 +1,40 @@
+# 개인 작업 기록과 협업 도구 설정
+.local/
+project-bootstrap-state.json
+초기화_대상.md
+AGENTS.md
+CLAUDE.md
+.vscode/
+.idea/
+.codex/
+.agents/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# ROS 2, Python, 웹 빌드
+build/
+install/
+log/
+logs/
+test_logs/
+output/
+*.log
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+node_modules/
+dist/
+.playwright-cli/
+
+# 장비 수집 원본과 로컬 DB
+*.bag
+*.mcap
+*.db3
+*.db
+*.sqlite*
+*.db-wal
+*.db-shm

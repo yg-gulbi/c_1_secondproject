@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>C-1 2차 · RealSense로 달라지는 보도블록 포설</title>
+<style>
+:root{--ink:#112d37;--muted:#48636d;--teal:#006d61;--red:#b4391d;--line:#d6e1df}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:#f5f7f6;font:16px/1.65 "Pretendard","Noto Sans CJK KR","Malgun Gothic",sans-serif;letter-spacing:-.024em;word-break:keep-all;font-variant-numeric:tabular-nums}
+main,header>div{max-width:1080px;margin:auto;padding:0 32px}
+header{background:#10303b;color:white;border-top:5px solid #67dbbd;padding:26px 0 32px}
+nav,.pair,.row,.legend,footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+nav{font-size:14px;color:#c7dedf}nav b{color:#85e6c7;letter-spacing:.04em}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(27px,4.5vw,43px);line-height:1.3;margin:22px 0 10px;letter-spacing:-.055em}
+header p{font-size:18px;color:#e2f4f1;max-width:800px}
+h2{font-size:clamp(21px,3vw,27px);letter-spacing:-.045em;line-height:1.4}h3{font-size:18px}
+a{color:var(--teal);text-underline-offset:4px;text-decoration-thickness:1px}
+section{padding:32px 0;border-bottom:1px solid var(--line)}
+small,.note,footer{font-size:14px;color:var(--muted)}
+.tag{color:var(--teal);font-size:14px;font-weight:700;display:block;margin-bottom:6px}
+.metrics{display:grid;grid-template-columns:1fr 1fr 1fr;gap:22px;margin-top:14px}
+.metric{border-top:2px solid #aac4c0;padding:11px 0 2px}
+.metric b{font-size:31px;letter-spacing:-.035em;display:block;line-height:1.45}
+.metric strong{color:var(--teal)}
+.bar{display:flex;height:8px;border-radius:4px;overflow:hidden;margin-top:11px}
+.bar i{background:var(--teal);width:35.52%}.bar i+i{width:26.45%;background:#c9d7d9}.bar i+i+i{width:38.03%;background:#218d7f}
+figure{margin:16px 0 12px;border:1px solid var(--line);border-radius:12px;padding:20px 24px 16px;background:white}
+.buttons{display:flex;gap:6px;flex-wrap:wrap}button{font:inherit;font-size:14px;font-weight:600;padding:7px 13px;border-radius:6px;color:var(--muted);background:#f4f7f7;border:1px solid #d5e0df;cursor:pointer}
+button[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:white}
+button:hover{border-color:var(--teal)}
+button:focus-visible{outline:3px solid #158bcb}
+#number{color:var(--red);font-size:19px}
+.legend{font-size:14px;color:var(--muted);justify-content:flex-start;gap:18px;margin-top:15px}
+.legend span:first-child{color:var(--teal)}.red{color:var(--red)}
+svg{display:block;width:100%;overflow:visible;margin:5px 0}
+figcaption{background:#eff6f4;padding:13px 16px;border-radius:6px;min-height:52px}
+.intro{margin:9px 0 16px;color:var(--muted)}
+.compare{display:grid;grid-template-columns:118px 1fr 1.5fr;align-items:start;gap:14px;border-bottom:1px solid var(--line);padding:14px 4px}
+.compare.head{font-weight:700;border-bottom:2px solid var(--ink);font-size:14px;padding:9px 4px}
+.compare span{color:var(--muted)}
+.compare b{font-size:16px}
+.compare div b{color:var(--teal)}
+.duo{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:18px}
+.duo article{padding:18px 22px;border-radius:10px;background:#fff;border:1px solid var(--line)}
+article h3{margin-bottom:6px}article p{color:var(--muted);margin:0}
+footer{padding:22px 0 38px;justify-content:flex-start;gap:10px 20px}
+@media(max-width:720px){
+.buttons{display:grid;grid-template-columns:1fr 1fr;width:100%}
+main,header>div{padding:0 17px}header{padding:17px 0 24px}header p{font-size:16px}
+.metrics,.duo{grid-template-columns:1fr;gap:10px}.metric{display:grid;grid-template-columns:1fr auto;align-items:center;padding:6px 0}.metric small,.bar{grid-column:1/-1}.metric b{font-size:25px}
+figure{padding:12px 10px}figcaption{font-size:15px}button{padding:6px 9px}
+.legend{gap:6px 12px;font-size:12px}.compare{grid-template-columns:1fr;gap:4px;padding:15px 0}
+.compare.head{display:none}.compare span:before{content:"1차  ·  "}.compare div:before{content:"제안  ·  ";font-weight:bold;color:var(--teal)}
+section{padding:24px 0}
+}
+@media print{body{background:white;font-size:11pt}header{background:white;color:var(--ink);padding:8px 0}header p,nav,nav b{color:inherit}section,figure,article,.compare{break-inside:avoid}.buttons{display:none}section{padding:14px 0}a{text-decoration:none}}
+</style>
+<header><div>
+<nav><b>C-1　/　2차 프로젝트</b><span>적용성 검토　·　2026.12.22</span></nav>
+<h1>RealSense로 평탄화 후<br>덜 펴진 곳을 찾는다</h1>
+<p>기존 스크래퍼와 경로 계산을 유지한다. 먼저 깊이 지도로 전체를 보고, 가려지거나 판단하기 어려운 곳을 접촉으로 확인하는 방식을 제안한다.</p>
+</div></header>
+<main>
+<section>
+<span class="tag">01　1차 실측　/　12월 18일 위쪽 보도 · 121회차</span>
+<h2>정밀 평탄화 17분 54초 중 약 13분이 높이 측정에 들었다</h2>
+<div class="metrics">
+<div class="metric"><strong>전후 측정 비중</strong><b>73.6%</b><small>작업 전 381초 · 작업 후 408초</small><div class="bar" aria-hidden="true"><i></i><i></i><i></i></div></div>
+<div class="metric"><strong>높이 표준편차</strong><b>3.95 → 1.09 mm</b><small>시작과 끝을 포함한 30점 · 쓸기 13회</small></div>
+<div class="metric"><strong>목표 범위 밖</strong><b>5 / 30곳</b><small>벽 가까운 끝은 목표보다 2.77 mm 높았다.</small></div>
+</div>
+<p class="note" style="margin-top:14px">한 번의 정밀 모드 기록이다. 73.6%는 당시 측정에 쓴 시간의 비율이다. 새 방식의 시간과 정확도는 실물 시험이 필요하다.</p>
+</section>
+<section>
+<span class="tag">02　실측값으로 확인한 결측 영향</span>
+<h2>카메라에 한 곳이 안 보이면 어떻게 될까?</h2>
+<p class="intro">작업 후 접촉값 한 곳을 가리고 기존 보간식으로 채우거나, 측정 기준에 오차를 줘서 결과를 비교할 수 있다.</p>
+<figure>
+<div class="row"><div class="buttons">
+<button data-index="0" aria-pressed="true">실측 30점</button>
+<button data-index="1" aria-pressed="false">X 600 가림</button>
+<button data-index="2" aria-pressed="false">끝 X 359 가림</button>
+<button data-index="3" aria-pressed="false">기준 −0.5 mm</button>
+</div><strong id="number" aria-live="polite">범위 밖 5곳</strong></div>
+<div class="legend"><span>● 범위 안</span><span class="red">◆ 범위 밖</span><span>옅은 녹색 영역　목표 ±1.5 mm</span></div>
+<svg id="chart" role="img" aria-label="작업 후 X 위치별 목표 높이 대비 편차 그래프"></svg>
+<figcaption id="explain" aria-live="polite"></figcaption>
+</figure>
+<p class="note">초기 목표 TCP Z 8.981 mm를 고정했다. 한 점씩 따로 가린 30번의 계산에서 이탈 5곳 중 4곳은 자기 위치가 빠지면 정상처럼 보였다. 실제 카메라 미검출률은 아직 알 수 없다. <a href="calculations.md">계산과 기준값</a></p>
+</section>
+<section>
+<span class="tag">03　공정별 변경 제안</span>
+<h2>높이·위치·접촉을 나눠서 확인한다</h2>
+<div class="compare head"><b>공정</b><span>1차에서 한 일</span><div>2차에서 달라지는 판단</div></div>
+<div class="compare"><b>재고·집기</b><span>적재대 4곳을 접촉 측정하고 집은 칸에서 한 장을 차감한다.</span><div>상면 높이로 수량을 추정하고 집기 전후에 <b>실제로 한 장 줄었는지</b> 대조한다. 불확실한 슬롯은 다시 잰다.</div></div>
+<div class="compare"><b>평탄화</b><span>전후 30곳을 재고 한 번 세운 계획대로 쓴다.</span><div>날이 빠졌을 때 2차원 지도를 얻고 <b>남은 봉우리·홈·양옆 차이</b>를 찾는다. 검증한 높이만 30점으로 바꿔 기존 계산기와 비교한다.</div></div>
+<div class="compare"><b>다짐</b><span>보도별 6곳을 각 5회 두드린다.</span><div>전후 지도를 비교해 <b>고르게 가라앉았는지</b> 본다. 다짐판의 접촉 높이와 힘 기록도 유지한다.</div></div>
+<div class="compare"><b>포설</b><span>앞줄과의 접촉을 이용한다. 미접촉 경고가 있어도 설치 완료로 남을 수 있다.</span><div>그리퍼가 물러난 뒤 <b>세 장의 유무와 앞줄 끝선</b>을 확인한다. 회전과 줄눈은 색상 영상에서 경계가 구분될 때 별도 측정한다.</div></div>
+<div class="compare"><b>최종 검사</b><span>롤러로 평균 대비 편차·이웃 단차·기울기를 검사한다.</span><div>롤러의 높이 판정을 유지하고 <b>평면 정렬 결과를 별도로</b> 붙인다. 이어 깔 때는 기존 줄과 새 줄을 함께 잰다.</div></div>
+<div class="compare"><b>이력·화면</b><span>SQLite에 작업·힘·칸별 검사 이력을 저장한다.</span><div><b>같은 회차의 원본 영상과 판정</b>을 연결한다. Docker로 분석·조회 서비스를 실행하고 재시작 후에도 결과를 볼 수 있게 한다.</div></div>
+</section>
+<section>
+<span class="tag">04　먼저 해 볼 실험</span>
+<h2>위쪽 보도 한 곳에서 시작한다</h2>
+<div class="duo">
+<article><h3>① 기존 동작 그대로 촬영</h3><p>고정식 장착을 먼저 검토한다. 같은 표면을 접촉하기 전에 촬영하고, 날 폭 75 mm 안의 높이와 접촉값을 대조한다. 끝점의 오차와 무효 영역을 따로 표시한다.</p></article>
+<article><h3>② 불확실한 곳만 확인</h3><p>벽 옆, 가려진 곳, 판정 경계에 가까운 곳을 재촬영하거나 접촉한다. 전수 접촉과 같은 검사로 품질을 비교하고, 촬영·이동·처리를 포함한 총시간을 잰다.</p></article>
+<article><h3>③ 필요할 때 남은 쓸기 재검토</h3><p>첫 목표를 유지하고 예측과 실측이 다른 구간을 표시한다. 이 환경에서 120만 회 탐색을 포함한 계획 계산에 약 119초가 걸렸다. 매번 새 계획을 계산할 가치가 있는지 먼저 비교한다.</p></article>
+<article><h3>④ 한 줄을 기준으로 이어 깔기</h3><p>처음에는 로봇이 놓은 첫 세 장을 촬영해 두 번째 줄의 기준선을 제시한다. 기존 블록이 있는 곳에서 시공하려면 전면 쓸기·다짐 경로와 작업 순서를 먼저 분리해야 한다.</p></article>
+</div>
+<p class="intro"><b>AI 학습 후보</b>　쓸기 직전의 지도와 동작 정보로 직후의 높이 변화를 예측한다. 1차의 13회 쓸기 기록에는 전체 작업 전후 한 쌍만 있어, 다음 실험부터 쓸기별 원본을 수집해야 한다.</p>
+<p class="note">카메라 기종과 설치 위치는 미정이다. 이번 검토에서는 1차 접촉 기록과 계산기만 사용했다. 로봇·카메라·DB·Docker 연동은 실행하지 않았다.</p>
+</section>
+<footer>
+<a href="requirements.md">요구사항</a><a href="architecture.md">기존 코드와 변경 위치</a><a href="verification.md">시험 기록</a><a href="decisions.md">결정과 미정 사항</a><a href="evidence/profile.csv">30점 CSV</a>
+</footer>
+</main>
+<script>
+const points=[[359,11.752,8.622],[370,8.622,10.0721],[380,8.545,9.059],[390,9.496,8.928],[400,9.311,9.7435],[410,9.991,9.1575],[420,9.004,9.4515],[430,8.912,9.2335],[440,9.463,8.6455],[450,8.379,9.407],[460,9.351,8.722],[470,9.065,8.9935],[480,8.636,8.799],[490,8.533,8.4585],[500,8.281,8.674],[510,8.815,8.208],[520,8.135,8.9725],[530,9.13,8.4305],[540,8.726,7.8495],[550,6.569,7.9095],[560,7.093,7.1185],[570,7.668,7.418],[580,7.743,7.9745],[590,8.281,9.527],[600,11.311,8.066],[610,7.851,9.1905],[620,7.07,8.948],[630,10.045,8.051],[640,9.032,9.6754],[656,9.084,9.032]];
+const chart=document.getElementById('chart'), buttons=[...document.querySelectorAll('button')];
+const notes=[
+'실측에서는 X 359와 600이 높고, X 550·560·620은 낮았다. 표준편차 하나만으로는 이 위치를 찾을 수 없다.',
+'X 600의 실측은 11.311 mm다. 두 이웃으로 보간하면 8.066 mm로 낮아져 목표보다 2.33 mm 높았던 곳이 정상 범위에 들어온다.',
+'X 359의 실측은 11.752 mm다. 끝점이 빠지면 가장 가까운 X 370의 8.622 mm가 대신 쓰여 벽 옆 돌출이 사라진다.',
+'작업 후 값만 전부 0.5 mm 낮게 가정했다. 표준편차는 그대로지만 X 570·580·610까지 범위를 벗어난다.'
+];
+let mode=0;
+function draw(){
+ const w=Math.max(265,Math.round(chart.clientWidth)),h=w<550?235:248;
+ const x=v=>38+(v-359)/297*(w-60), y=v=>26+(3.5-v)*(h-60)/7, hidden=[0,600,359,0][mode];
+ chart.setAttribute('viewBox','0 0 '+w+' '+h);
+ function txt(xx,yy,s,anchor='middle',ink='#48636d'){return '<text x="'+xx+'" y="'+yy+'" text-anchor="'+anchor+'" font-size="12" fill="'+ink+'">'+s+'</text>'}
+ function line(a,b,c,d,col,extra=''){return '<line x1="'+a+'" y1="'+b+'" x2="'+c+'" y2="'+d+'" stroke="'+col+'" '+extra+'/>'}
+ let g=txt(1,13,'목표 대비 편차 (mm)','start')+'<rect fill="#dff3ec" x="38" width="'+(w-60)+'" y="'+y(1.5)+'" height="'+(y(-1.5)-y(1.5))+'"/>';
+ for(let t of [3,1.5,0,-1.5,-3])g+=line(38,y(t),w-22,y(t),t===0?'#568c83':'#ccdcd9','stroke-dasharray="4 4"')+txt(30,y(t)+4,t>0?'+'+t:t,'end');
+ for(let t of (w<550?[359,450,550,656]:[359,400,450,500,550,600,656]))g+=txt(x(t),h-19,t);
+ g+=txt(w-1,h-2,'로봇 X (mm)','end');
+ const vals=points.map(([u,z,est])=>[u,(hidden===u?est:z)-8.981-(mode===3?0.5:0)]);
+ const path=ps=>ps.map(([u,z])=>x(u)+','+y(z)).join(' ');
+ if(mode)g+='<polyline fill="none" stroke="#8a979b" stroke-width="1.8" stroke-dasharray="4 3" points="'+path(points.map(([u,z])=>[u,z-8.981]))+'"/>';
+ g+='<polyline fill="none" stroke="#006d61" stroke-width="2.1" points="'+path(vals)+'"/>';
+ for(let [u,z] of vals){
+   const a=x(u),b=y(z);
+   g+='<g><title>X '+u+' mm · 편차 '+z.toFixed(3)+' mm</title>';
+   g+=Math.abs(z)>1.5?'<path d="M'+a+' '+(b-6)+'l6 6 -6 6 -6 -6Z" fill="#b4391d"/>':'<circle cx="'+a+'" cy="'+b+'" r="'+(u===hidden?6:3.6)+'" fill="#006d61" stroke="white" stroke-width="1"/>';
+   if(hidden===u)g+=txt(a+(u>500?-9:9),b-31,'복원값',u>500?'end':'start','#006d61');
+   g+='</g>';
+ }
+ chart.innerHTML=g;
+ document.getElementById('number').textContent='범위 밖 '+vals.filter(p=>Math.abs(p[1])>1.5).length+'곳';
+ document.getElementById('explain').textContent=notes[mode]+(mode?' 회색 점선은 원래 측정값이다.':'');
+ buttons.forEach((b,i)=>b.setAttribute('aria-pressed',String(i===mode)));
+}
+buttons.forEach((b,i)=>b.onclick=()=>{mode=i;draw()});window.addEventListener('resize',draw);draw();
+</script>
+</html>
