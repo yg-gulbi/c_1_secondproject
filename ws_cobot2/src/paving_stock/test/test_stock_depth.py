@@ -104,3 +104,45 @@ def test_speed():
     t0 = time.time()
     S.measure_all(frames, K, calib, BLOCK_H, MAX)
     assert time.time() - t0 < 0.5
+
+
+def _render_rack(tcp, counts, plate=11.0, shift=(0.0, 0.0), seed=0):
+    """12-23 chan: rack-vision 방식 시험용. 적재판(Z=plate) 위에 칸마다 75x24 블록 counts 층 (윗면만)."""
+    rng = np.random.default_rng(seed)
+    T = S.posx_to_T(tcp) @ T_TC
+    R, o = T[:3, :3], T[:3, 3]
+    us, vs = np.meshgrid(np.arange(W), np.arange(H))
+    dw = np.stack([(us - K[2]) / K[0], (vs - K[3]) / K[1], np.ones_like(us, float)], -1) @ R.T
+    t = (plate - o[2]) / dw[..., 2]
+    for (x, y), n in zip(S.RACK_SLOTS.values(), counts):
+        if n == 0:
+            continue
+        zt = plate + 15.0 * n
+        tt = (zt - o[2]) / dw[..., 2]
+        px, py = o[0] + dw[..., 0] * tt, o[1] + dw[..., 1] * tt
+        hit = (abs(px - x - shift[0]) < 12.0) & (abs(py - y - shift[1]) < 37.5)      # 블록 긴 변 = BASE Y
+        t = np.where(hit, tt, t)
+    return (t * 1.0 + rng.normal(0, 0.5, t.shape)).clip(0, 65535).astype(np.uint16)
+
+
+def test_rack_counts_with_live_plate():
+    """적재판 높이를 사진에서 재서 셈. 적재판이 3 mm 높게 보여도 (hand-eye Z 어긋남) 개수는 맞음."""
+    counts = [2, 2, 5, 3]
+    for plate in (11.0, 14.0):
+        d = _render_rack(S.RACK_CAPTURE, counts, plate=plate)
+        res, info = S.measure_rack([d] * 8, None, K, S.RACK_CAPTURE, T_TC)
+        assert [r["count"] for r in res] == counts, [(r["count"], r["why"]) for r in res]
+        assert abs(info["plate_live"] - plate) < 1.0
+        assert info["handeye_warn"] is None
+    res, info = S.measure_rack([_render_rack(S.RACK_CAPTURE, counts, plate=17.0)] * 8, None, K, S.RACK_CAPTURE, T_TC)
+    assert info["handeye_warn"]                          # 6 mm 차이 → 보정 다시
+
+
+def test_rack_block_position_and_pick():
+    d = _render_rack(S.RACK_CAPTURE, [3, 3, 3, 3], shift=(4.0, 0.0))
+    res, _ = S.measure_rack([d] * 8, None, K, S.RACK_CAPTURE, T_TC)
+    for r, (x, y) in zip(res, S.RACK_SLOTS.values()):
+        assert r["ok"], r["why"]
+        assert abs(r["x"] - (x + 4.0)) < 2.0 and abs(r["y"] - y) < 2.0
+        assert abs(r["pick"][0] - (r["x"] + S.PICK_DX)) < 1e-6
+        assert 70 <= r["length"] <= 79 and 22 <= r["width"] <= 28.5

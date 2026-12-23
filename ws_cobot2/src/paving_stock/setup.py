@@ -21,6 +21,7 @@ setup(
         'console_scripts': [
             'stock_depth_calib = paving_stock.stock_depth:calib_main',   # 칸 위치를 아는 경우: 기준 찍기
             'stack_count = paving_stock.stack_count:main',               # 맵 없이 깊이 사진 한 장에서 기둥 세기
+            'handeye_refine = paving_stock.handeye:main',               # 12-23 chan: 작업 시작 때 카메라 보정 다시
         ],
     },
 )

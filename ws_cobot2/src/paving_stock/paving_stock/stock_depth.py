@@ -64,8 +64,15 @@ def posx_to_T(p):
     return T
 
 
+LIVE_HANDEYE = os.path.expanduser("~/c1_logs/handeye/T_gripper2camera_live.npy")
+
+
 def load_handeye(path=None):
-    """TCP(그리퍼) → 카메라 4x4 [mm]. 교육 과정(cobot2) 손목 장착 값 (사용자 12-23: "손목 장착, 그 행렬 사용")."""
+    """TCP(그리퍼) → 카메라 4x4 [mm].
+    12-23 chan (rack-vision.md, 사용자 "카메라 보정값은 실시간으로"): 작업 시작 때 handeye.py 로 다시 맞춘 값
+    (~/c1_logs/handeye/T_gripper2camera_live.npy) 이 있으면 그걸, 없으면 패키지 값 (jhk 12-23 재보정, TCP 228 mm)."""
+    if path is None and os.path.exists(LIVE_HANDEYE):
+        return np.load(LIVE_HANDEYE)
     if path is None:
         from ament_index_python.packages import get_package_share_directory
         path = os.path.join(get_package_share_directory("paving_stock"), "config", "T_gripper2camera.npy")
@@ -204,6 +211,139 @@ def measure_all(frames, K, calib, block_h, max_stack):
             r = measure_slot(st, K, u, v, s["r"], s["base_depth"], block_h, max_stack)
         out.append(r)
     return out, frames[-1]
+
+
+# ------------------------------------------------------------------ 적재대 비전 (rack-vision.md, 12-23 chan)
+# 기준 파일 없이 hand-eye + 촬영 자세만으로: 칸마다 맨 위 블록을 찾고 (x, y, 윗면 Z, 각도, 빨강 비율),
+# 적재판 높이를 이번 사진에서 직접 재서 (사용자 "적재판이랑 높이로 생각해서") 개수 = (윗면 Z - 적재판 Z) / 15.
+RACK_CAPTURE = [320.0, 15.0, 275.0, 131.15, 179.97, 131.66]      # 네 칸이 다 보이는 TCP (228 mm)
+RACK_SLOTS = {1: (280.01, 152.38), 2: (280.01, 40.01), 3: (229.01, 152.38), 4: (229.01, 40.01)}
+RACK_BASE_Z = 11.0             # 적재판 BASE Z (카메라로 잰 값. 1차 -38.39 는 TCP 접촉 높이라 쓰면 안 됨)
+BLOCK_LEN, BLOCK_WID = (70.0, 79.0), (22.0, 28.5)
+TOP_TOL_MM = 6.0               # 윗면 Z 가 적재판 + 15 x 개수에서 이만큼 넘게 벗어나면 집지 않음
+PLATE_TOL_MM = 4.0             # 이번에 잰 적재판이 11.0 에서 이만큼 넘게 다르면 hand-eye 어긋남 경고
+RED_DEFECT = 0.15              # (보류) 윗면 빨간 비율 기준. 12-23 사용자: 불량은 객체 인식(YOLO)으로, 포설 중 상시 검출 → 여기선 판정 안 함
+PICK_DX = -1.7                 # 집는 위치 X 보정 (첫 블록 놓고 잰 오차 1회)
+
+
+def on_plane(uv, K, T, z):
+    """픽셀 시선이 BASE 수평면 Z=z 와 만나는 점. T = BASE->카메라, K = (fx, fy, cx, cy)."""
+    fx, fy, cx, cy = K
+    d = T[:3, :3] @ np.array([(uv[0] - cx) / fx, (uv[1] - cy) / fy, 1.0])
+    return T[:3, 3] + d * (z - T[2, 3]) / d[2]
+
+
+def points_in_base(depth, K, T):
+    """깊이 영상 전체 -> BASE 좌표 (H, W, 3)."""
+    fx, fy, cx, cy = K
+    v, u = np.mgrid[0:depth.shape[0], 0:depth.shape[1]]
+    ray = np.stack([(u - cx) / fx, (v - cy) / fy, np.ones(u.shape)], -1)
+    return (ray @ T[:3, :3].T) * depth[..., None] + T[:3, 3]
+
+
+def rack_base_z(tops, counts, layer=15.0):
+    """tops: 칸마다 맨 위 블록 윗면 Z, counts: 손으로 센 층수 → 적재판 Z (칸끼리 4 mm 넘게 다르면 오류)."""
+    base = np.asarray(tops, float) - np.asarray(counts) * layer
+    if np.ptp(base) > 4:
+        raise ValueError(f"칸마다 바닥 높이가 너무 다름: {base.round(1)}")
+    return float(np.median(base))
+
+
+def plate_z(P, valid, slot_xy, expect=RACK_BASE_Z):
+    """칸 둘레에서 적재판 높이를 이번 사진으로 잼 (expect ±10 mm 안 점의 중앙값). 점이 적으면 None (검은 판은 깊이가 잘 안 나옴)."""
+    near = valid & (abs(P[..., 0] - slot_xy[0]) < 40) & (abs(P[..., 1] - slot_xy[1]) < 70)
+    z = P[..., 2][near]
+    z = z[abs(z - expect) < 10]
+    return float(np.median(z)) if len(z) >= 80 else None
+
+
+def find_top_block(bgr, depth, K, T, slot_xy, P=None):
+    """칸 하나의 맨 위 블록 (rack-vision.md 3). 못 찾으면 None. bgr 이 None 이면 색 거르기·빨강 비율 없이."""
+    import cv2
+    P = points_in_base(depth, K, T) if P is None else P
+    near = (depth > 0) & (abs(P[..., 0] - slot_xy[0]) < 26) & (abs(P[..., 1] - slot_xy[1]) < 52)
+    z = P[..., 2][near]
+    z = z[z < 130]
+    if len(z) < 200:
+        return None
+    top = np.percentile(z, 97)
+    top = float(np.median(z[abs(z - top) < 5]))                                   # 윗면 높이
+    m = near & (abs(P[..., 2] - top) < 6)
+    lab = None
+    if bgr is not None:
+        lab = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB)
+        m &= lab[..., 0] > 90                                                     # 검은 바닥이 아닌 곳
+    m = m.astype(np.uint8)
+    m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((7, 7)))
+    m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((9, 9)))
+    contours = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]
+    if not contours:
+        return None
+    big = max(contours, key=cv2.contourArea)
+    box = cv2.boxPoints(cv2.minAreaRect(big))
+    q = np.array([on_plane(p, K, T, top)[:2] for p in box])
+    a, b = q[1] - q[0], q[2] - q[1]
+    if np.linalg.norm(a) < np.linalg.norm(b):
+        a, b = b, a
+    x, y = q.mean(0)
+    red = None
+    if lab is not None and (m > 0).any():
+        red = float((lab[..., 1][m > 0] > 145).mean())
+    M = cv2.moments(big)
+    uv = (M["m10"] / M["m00"], M["m01"] / M["m00"]) if M["m00"] else tuple(box.mean(0))
+    return {"x": float(x), "y": float(y), "top_z": top, "uv": [float(uv[0]), float(uv[1])],
+            "angle": float(np.degrees(np.arctan2(a[1], a[0])) % 180),             # 긴 변과 BASE X 사이 각
+            "length": float(np.linalg.norm(a)), "width": float(np.linalg.norm(b)), "red": red}
+
+
+def measure_rack(frames, color, K, tcp, T_tc, block_h=15.0, max_stack=6, slots=None, base_z=RACK_BASE_Z):
+    """기준 파일 없이 4칸을 셈. frames: 깊이 N 장 (8 장 이상 권장), tcp: 찍을 때 TCP posx.
+    칸마다 {slot, count, layers, x, y, top_z, plate_z, angle, length, width, red, defect, pick, ok, why}
+    + 정보 {plate_z 칸별, plate_dz (이번에 잰 적재판 - 11.0), handeye_warn}."""
+    T = posx_to_T(tcp) @ T_tc
+    depth = median_depth(frames) if len(frames) > 1 else np.asarray(frames[0], np.float32)
+    P = points_in_base(depth, K, T)
+    valid = depth > 0
+    slots = slots or RACK_SLOTS
+    plates = {k: plate_z(P, valid, xy, base_z) for k, xy in slots.items()}
+    seen = [v for v in plates.values() if v is not None]
+    live = float(np.median(seen)) if seen else None                    # 이번 사진의 적재판 높이 (칸들 중앙값)
+    info = {"plate_z": plates, "plate_live": live, "plate_dz": None if live is None else live - base_z,
+            "handeye_warn": None}
+    if live is not None and abs(live - base_z) > PLATE_TOL_MM:
+        info["handeye_warn"] = (f"이번에 잰 적재판 Z {live:.1f} mm 가 기준 {base_z:.1f} 와 {live - base_z:+.1f} mm 다름 "
+                                f"→ 카메라 보정(handeye) 다시")
+    out = []
+    for k, xy in slots.items():
+        r = {"slot": k, "count": None, "layers": None, "ok": False, "why": "", "defect": None, "pick": None}
+        b = find_top_block(color, depth, K, T, xy, P)
+        ref = plates[k] if plates[k] is not None else (live if live is not None else base_z)   # 적재판 기준 높이
+        r["plate_z"] = ref
+        if b is None:
+            r.update(count=0, layers=0.0, ok=plates[k] is not None,
+                     why="" if plates[k] is not None else "블록도 적재판도 안 보임")
+            out.append(r)
+            continue
+        r.update({k2: b[k2] for k2 in ("x", "y", "top_z", "angle", "length", "width", "red")})
+        layers = (b["top_z"] - ref) / block_h
+        cnt = max(int(round(layers)), 0)
+        r.update(layers=round(layers, 3), count=cnt)
+        why = []
+        if not (BLOCK_LEN[0] <= b["length"] <= BLOCK_LEN[1] and BLOCK_WID[0] <= b["width"] <= BLOCK_WID[1]):
+            why.append(f"크기 {b['length']:.1f}x{b['width']:.1f} mm")
+        if abs(b["top_z"] - (ref + block_h * cnt)) > TOP_TOL_MM:
+            why.append(f"윗면 Z {b['top_z']:.1f} 가 {cnt}층 높이와 {b['top_z'] - ref - block_h * cnt:+.1f} mm")
+        if abs(layers - cnt) > MAX_FRAC:
+            why.append(f"층 {layers:.2f}")
+        if not 0 <= cnt <= max_stack:
+            why.append(f"{cnt}개 > 최대 {max_stack}")
+        r["defect"] = None              # 12-23 보류: 불량 판정은 YOLO 쪽. red 값은 기록만
+        r["ok"] = not why
+        r["why"] = ", ".join(why)
+        if r["ok"]:
+            r["pick"] = [b["x"] + PICK_DX, b["y"], b["top_z"], b["angle"]]
+        out.append(r)
+    return out, info
 
 
 # ------------------------------------------------------------------ 기준 파일
@@ -346,16 +486,22 @@ class DepthStock:
         self.log, self.block_h, self.max_stack = log, block_h, max_stack
         self.calib = load_calib()
         self.cam = None
-        if self.calib is None:
-            log.warn(f"[재고 깊이] 기준 파일 없음 ({CALIB_PATH}) → 깊이로 못 셈. 기준: ros2 run paving_stock stock_depth_calib")
-            return
+        self.T_tc = None
+        if self.calib is None:          # 12-23 chan: 기준 파일 없으면 rack-vision 방식 (hand-eye + 적재판 높이 실측)
+            try:
+                self.T_tc = load_handeye()
+            except Exception as e:
+                log.warn(f"[재고 깊이] 기준 파일도 hand-eye 도 없음 ({e}) → 깊이로 못 셈")
+                return
+            log.info(f"[재고 깊이] 기준 파일 없음 → 적재판 높이 실측 방식 (hand-eye: "
+                     f"{'작업 시작 때 다시 맞춘 값' if os.path.exists(LIVE_HANDEYE) else '패키지 값'})")
         try:
             self.cam = DepthGrabber()
         except Exception as e:
             log.warn(f"[재고 깊이] 카메라 수신 시작 실패: {e} → 깊이로 못 셈")
 
     def ready(self):
-        if self.calib is None or self.cam is None:
+        if (self.calib is None and self.T_tc is None) or self.cam is None:
             return False
         if not self.cam.alive(2.0):
             self.log.warn("[재고 깊이] D435 깊이·camera_info 가 안 들어옴 (realsense 켜졌는지) → 깊이로 못 셈")
@@ -363,16 +509,31 @@ class DepthStock:
         return True
 
     def capture_pose(self):
+        if self.calib is None:
+            return dict(zip(("x", "y", "z", "rx", "ry", "rz"), RACK_CAPTURE))
         return self.calib["capture"]
 
-    def measure(self, tag="stock"):
-        """반환 list[dict] (칸마다) 또는 None."""
-        g = self.cam.grab(5)
+    def measure(self, tag="stock", tcp=None):
+        """반환 list[dict] (칸마다) 또는 None. tcp: 찍을 때 TCP posx (적재판 실측 방식에 필요, 없으면 촬영 자세)."""
+        g = self.cam.grab(8, timeout=4.0)               # 12-23 chan: rack-vision.md "8장 이상 중앙값"
         if g is None:
-            self.log.warn("[재고 깊이] 깊이 5장을 3 s 안에 못 받음 → 깊이로 못 셈")
+            self.log.warn("[재고 깊이] 깊이 8장을 4 s 안에 못 받음 → 깊이로 못 셈")
             return None
         frames, color, K = g
         t0 = time.time()
+        if self.calib is None:
+            res, info = measure_rack(frames, color, K, tcp or RACK_CAPTURE, self.T_tc, self.block_h, self.max_stack)
+            dt = (time.time() - t0) * 1000
+            save_images(color, frames[-1], {"results": res, "info": info, "tcp": tcp or RACK_CAPTURE, "K": K,
+                                            "calc_ms": dt}, tag)
+            if info["handeye_warn"]:
+                self.log.warn("[재고 깊이] " + info["handeye_warn"])
+            for r in res:
+                self.log.info(f"[재고 깊이] {r['slot']}번 칸: {r['count']}개"
+                              + (f" (층 {r['layers']:.2f}, 적재판 Z {r['plate_z']:.1f})" if r["layers"] is not None else "")
+                              + ("" if r["ok"] else f" → 재확인: {r['why']}"))
+            self.log.info(f"[재고 깊이] 계산 {dt:.1f} ms")
+            return res
         res, depth = measure_all(frames, K, self.calib, self.block_h, self.max_stack)
         dt = (time.time() - t0) * 1000
         save_images(color, depth, {"results": res, "calib": self.calib, "K": K, "calc_ms": dt}, tag)
@@ -395,10 +556,9 @@ def calib_main(args=None):
     counts = list(p("counts", [6, 6, 6, 6]))
     slots = [tuple(xy) for xy in zip(p("slot_x", [280.01, 280.01, 229.01, 229.01]),
                                       p("slot_y", [152.38, 40.01, 152.38, 40.01]))]
-    slot_top_full = float(p("slot_top_z", 51.61))        # rokey SLOT_TOP_Z (6개 쌓은 맨 위, 다문 그리퍼 기준)
+    base_z = float(p("rack_base_z", RACK_BASE_Z))          # 12-23 chan: 카메라로 잰 적재판 Z (51.61 - 90 = TCP 접촉 높이는 안 씀)
     block_h, max_stack = float(p("block_h", 15.0)), int(p("max_stack", 6))
-    z = float(p("capture_z", 180.99))                     # rokey TRAVEL_Z
-    ori = list(p("ori", [131.15, 179.97, -138.34]))     # rokey RX, RY, RZ_PICK (잡는 자세와 같게 → 손목 안 돌림)
+    cap = list(p("capture", RACK_CAPTURE))               # 12-23 chan: rack-vision.md 네 칸이 다 보이는 TCP
     radius = float(p("roi_px", 18.0))
     move = bool(p("move", True))
     node0.destroy_node()
@@ -416,11 +576,9 @@ def calib_main(args=None):
         if not cam.alive(5.0):
             log.error("D435 깊이·camera_info 가 안 들어옴. realsense 를 켜고 다시 (bringup_camera 또는 realsense2_camera_node)")
             return
-        center = (np.mean([s[0] for s in slots]), np.mean([s[1] for s in slots]))
         if move:
-            tcp = capture_tcp(center, z, ori, T_tc)
-            log.info(f"카메라를 적재대 가운데 ({center[0]:.1f}, {center[1]:.1f}) 위로: TCP {['%.2f' % v for v in tcp]}")
-            movel(posx(*tcp), vel=60, acc=60, ref=DR_BASE, mod=DR_MV_MOD_ABS)
+            log.info(f"촬영 자세로: TCP {['%.2f' % v for v in cap]}")
+            movel(posx(*cap), vel=60, acc=60, ref=DR_BASE, mod=DR_MV_MOD_ABS)
         time.sleep(0.5)
         tcp = list(get_current_posx(ref=DR_BASE)[0])
         g = cam.grab(10, timeout=5.0)
@@ -431,7 +589,7 @@ def calib_main(args=None):
         depth = median_depth(frames)
         out = []
         for i, ((x, y), n) in enumerate(zip(slots, counts)):
-            top_z = slot_top_full - (max_stack - n) * block_h
+            top_z = base_z + n * block_h
             u, v, zc = project((x, y, top_z), tcp, T_tc, K)
             r = measure_slot(depth, K, u, v, radius, 0.0, block_h, 10 ** 6)
             if r["top_depth"] is None:
