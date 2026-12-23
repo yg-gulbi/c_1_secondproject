@@ -1,0 +1,143 @@
+"""블록 불량 판정 모듈 (12-23 chan, 노션 02-2 "영상으로 블록 외관 검사").
+
+언제: 포설할 때 블록을 집으러 가면서 (집기 직전 다시 찍은 컬러 사진 1장). 적재대 개수는 stock_depth(순수 깊이)가 따로.
+무엇을: 맨 위 블록(stock_depth.find_top_block / measure_rack 의 칸 결과) 하나가 불량인지.
+두 가지 방법, 같은 모양으로 씀:
+  RgbDefect   윗면 안 빨간(LAB a > 145) 픽셀 비율 > 0.15 → 불량. 모델 없이 바로 씀 (빨간 표시 불량 전용)
+  YoloDefect  Colab 에서 학습한 YOLO (classes 0 normal, 1 defect) → 블록 가운데를 덮는 검출 박스의 클래스.
+              가중치: 인자 → 환경변수 PAVING_YOLO_MODEL → ~/c1_logs/yolo/best.pt. 없거나 ultralytics 없으면 None (판정 못 함)
+공통
+  det = make("rgb" | "yolo" | "both")
+  r = det.check(bgr, block, K, T)   # block: x, y, top_z, angle, length, width (BASE mm), K=(fx,fy,cx,cy), T=BASE->카메라
+      → {"defect": True/False/None, "score": 0~1, "method": ..., "why": ...}
+  inspect = det.inspector(bgr, K, T)   # paving_task sequence.judge(slots, inspect=inspect) 에 그대로
+both: 둘 중 하나라도 불량이면 불량, 둘 다 판정 못 하면 None.
+"""
+import os
+
+import numpy as np
+
+RED_A = 145            # LAB a 채널: 이보다 크면 빨강
+RED_RATIO = 0.15       # 윗면 중 빨강 비율이 이보다 크면 불량 (합성 데이터: 정상 0.00, 불량 0.45~0.55)
+YOLO_CONF = 0.5
+YOLO_DEFAULT = os.path.expanduser("~/c1_logs/yolo/best.pt")
+
+
+def top_face_pixels(block, K, T, shrink=0.9):
+    """블록 윗면 사각형(BASE) 네 꼭짓점 → 화면 픽셀 (4x2). shrink: 가장자리 섞임 빼려고 조금 줄임."""
+    a = np.radians(block["angle"])
+    u, v = np.array([np.cos(a), np.sin(a)]), np.array([-np.sin(a), np.cos(a)])
+    hl, hw = block.get("length", 75.0) / 2 * shrink, block.get("width", 24.0) / 2 * shrink
+    c = np.array([block["x"], block["y"]])
+    Ti = np.linalg.inv(np.asarray(T, float))
+    fx, fy, cx, cy = K
+    out = []
+    for sl, sw in ((1, 1), (1, -1), (-1, -1), (-1, 1)):
+        p = c + sl * hl * u + sw * hw * v
+        q = Ti @ np.array([p[0], p[1], block["top_z"], 1.0])
+        out.append([fx * q[0] / q[2] + cx, fy * q[1] / q[2] + cy])
+    return np.array(out, np.float32)
+
+
+def face_mask(shape, poly):
+    import cv2
+    m = np.zeros(shape[:2], np.uint8)
+    cv2.fillPoly(m, [np.round(poly).astype(np.int32)], 1)
+    return m.astype(bool)
+
+
+class RgbDefect:
+    method = "rgb"
+
+    def __init__(self, red_a=RED_A, ratio=RED_RATIO):
+        self.red_a, self.ratio = red_a, ratio
+
+    def check(self, bgr, block, K, T):
+        import cv2
+        if bgr is None or block is None:
+            return {"defect": None, "score": None, "method": self.method, "why": "사진·블록 없음"}
+        m = face_mask(bgr.shape, top_face_pixels(block, K, T))
+        if m.sum() < 50:
+            return {"defect": None, "score": None, "method": self.method, "why": "윗면이 화면 밖"}
+        a = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB)[..., 1][m]
+        r = float((a > self.red_a).mean())
+        return {"defect": r > self.ratio, "score": r, "method": self.method,
+                "why": f"빨강 {r * 100:.0f}% (기준 {self.ratio * 100:.0f}%)"}
+
+    def inspector(self, bgr, K, T):
+        return lambda slot: self.check(bgr, slot if slot.get("x") is not None else None, K, T)["defect"]
+
+
+class YoloDefect:
+    """ultralytics YOLO (detect 또는 obb). 화면 전체에 돌리고, 블록 윗면 가운데를 덮는 박스 중 가장 확실한 것."""
+    method = "yolo"
+
+    def __init__(self, model=None, conf=YOLO_CONF):
+        self.path = model or os.environ.get("PAVING_YOLO_MODEL") or YOLO_DEFAULT
+        self.conf = conf
+        self.model, self.err = None, None
+        try:
+            from ultralytics import YOLO
+            if not os.path.exists(self.path):
+                raise FileNotFoundError(f"가중치 없음: {self.path} (Colab 에서 학습한 best.pt 를 여기에)")
+            self.model = YOLO(self.path)
+        except Exception as e:          # ultralytics 없음·가중치 없음 → 판정 못 함 (None)
+            self.err = f"{type(e).__name__}: {e}"
+        self._cache = (None, None)
+
+    def ready(self):
+        return self.model is not None
+
+    def _detect(self, bgr):
+        if self._cache[0] is bgr:       # 같은 사진에 칸 여러 개 → 한 번만 돌림
+            return self._cache[1]
+        res = self.model.predict(bgr, conf=self.conf, verbose=False)[0]
+        boxes = []
+        if getattr(res, "obb", None) is not None and len(res.obb):
+            for poly, c, s in zip(res.obb.xyxyxyxy.cpu().numpy(), res.obb.cls.cpu().numpy(), res.obb.conf.cpu().numpy()):
+                boxes.append((poly.reshape(4, 2), int(c), float(s)))
+        elif res.boxes is not None:
+            for (x0, y0, x1, y1), c, s in zip(res.boxes.xyxy.cpu().numpy(), res.boxes.cls.cpu().numpy(),
+                                              res.boxes.conf.cpu().numpy()):
+                boxes.append((np.array([[x0, y0], [x1, y0], [x1, y1], [x0, y1]]), int(c), float(s)))
+        self._cache = (bgr, boxes)
+        return boxes
+
+    def check(self, bgr, block, K, T):
+        import cv2
+        if not self.ready():
+            return {"defect": None, "score": None, "method": self.method, "why": self.err}
+        if bgr is None or block is None:
+            return {"defect": None, "score": None, "method": self.method, "why": "사진·블록 없음"}
+        cen = top_face_pixels(block, K, T).mean(0)
+        hit = [(c, s) for poly, c, s in self._detect(bgr)
+               if cv2.pointPolygonTest(poly.astype(np.float32), (float(cen[0]), float(cen[1])), False) >= 0]
+        if not hit:
+            return {"defect": None, "score": None, "method": self.method, "why": "블록 위치에 검출 없음"}
+        c, s = max(hit, key=lambda h: h[1])
+        return {"defect": c == 1, "score": s, "method": self.method,
+                "why": f"{'defect' if c == 1 else 'normal'} {s:.2f}"}
+
+    def inspector(self, bgr, K, T):
+        return lambda slot: self.check(bgr, slot if slot.get("x") is not None else None, K, T)["defect"]
+
+
+class BothDefect:
+    """RGB 와 YOLO 둘 다: 하나라도 불량이면 불량. 둘 다 None 이면 None."""
+    method = "both"
+
+    def __init__(self, model=None):
+        self.rgb, self.yolo = RgbDefect(), YoloDefect(model)
+
+    def check(self, bgr, block, K, T):
+        a, b = self.rgb.check(bgr, block, K, T), self.yolo.check(bgr, block, K, T)
+        ds = [r["defect"] for r in (a, b) if r["defect"] is not None]
+        return {"defect": (any(ds) if ds else None), "score": max([r["score"] for r in (a, b) if r["score"] is not None], default=None),
+                "method": self.method, "why": f"rgb: {a['why']} / yolo: {b['why']}"}
+
+    def inspector(self, bgr, K, T):
+        return lambda slot: self.check(bgr, slot if slot.get("x") is not None else None, K, T)["defect"]
+
+
+def make(kind="rgb", model=None):
+    return {"rgb": RgbDefect, "yolo": lambda: YoloDefect(model), "both": lambda: BothDefect(model)}[kind]()

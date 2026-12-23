@@ -37,12 +37,14 @@ def test_plan_refused():
             PL.pattern_code(p)
 
 
-def test_defective_or_unknown_is_never_picked():
+def test_defective_is_never_picked():
+    """12-23 chan: 불량은 검사 알고리즘 결과(defect 또는 inspect)로만. 검사 없음(None)이면 개수로 고름."""
     s = {"slot": 1, "count": 6, "ok": True, "pick": [1, 2, 3, 4]}
-    assert SQ.judge([dict(s, red=0.5)])[1] is None
-    assert SQ.judge([dict(s, red=None)])[1] is None
-    assert SQ.judge([dict(s, red=0.0, ok=False)])[1] is None
-    assert SQ.judge([dict(s, red=0.5), dict(s, slot=2, count=1, red=0.0)])[1]["slot"] == 2
+    assert SQ.judge([dict(s, defect=True)])[1] is None
+    assert SQ.judge([dict(s, defect=None)])[1]["slot"] == 1
+    assert SQ.judge([dict(s, ok=False)])[1] is None
+    assert SQ.judge([dict(s, defect=True), dict(s, slot=2, count=1, defect=False)])[1]["slot"] == 2
+    assert SQ.judge([s, dict(s, slot=2, count=1)], inspect=lambda r: r["slot"] == 1)[1]["slot"] == 2
 
 
 def test_all_twelve_and_defective_slot_untouched():
@@ -83,7 +85,8 @@ def test_pause_holds_and_stop_ends():
 
 @pytest.mark.parametrize("red_l", [60, 82, 120])
 def test_dark_red_band_still_counts_as_one_defective_block(red_l):
-    """불량 블록 1개: 빨간 띠가 어두워도 75 mm 블록 하나로 재고 불량으로 판정."""
+    """불량 블록 1개: 빨간 띠가 어두워도 75 mm 블록 하나로 잼 (12-23 chan: 순수 깊이 → 색과 상관없음).
+    불량 판정은 검사 알고리즘 몫 → 여기서는 검사 결과를 넣어 주면 안 집는지만 확인."""
     import cv2
     import numpy as np
     from paving_stock.stock_depth import measure_rack
@@ -103,8 +106,9 @@ def test_dark_red_band_still_counts_as_one_defective_block(red_l):
     lab[on(27.0, 12, 25) & ~on(27.0, 12, 8)] = (red_l, 175, 155)
     K = (f, f, 320.0, 240.0)
     r = measure_rack([depth], cv2.cvtColor(lab, cv2.COLOR_LAB2BGR), K, tcp, np.eye(4), slots={4: (229.0, 40.0)})[0]
-    s, best = SQ.judge(r)
-    assert s[0]["ok"] and s[0]["count"] == 1 and s[0]["defect"] and best is None
+    assert r[0]["ok"] and r[0]["count"] == 1 and 70 <= r[0]["length"] <= 79, r[0]
+    s, best = SQ.judge(r, inspect=lambda _: True)
+    assert s[0]["defect"] and best is None
 
 
 def test_lower_and_both_areas():

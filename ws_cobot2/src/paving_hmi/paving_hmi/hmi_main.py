@@ -2416,7 +2416,9 @@ class MainWindow(QMainWindow):
         """화면을 막지 않는 팝업 (항상 위). buttons = [(글자, 누르면 실행할 함수 또는 None)]"""
         self.close_popup(kind)
         box = QMessageBox(self)
-        box.setWindowModality(Qt.NonModal)
+        # 12-23 chan (사용자 "닫기 눌러도 안 닫히는 게 있음"): 시공 계획 창·로그인 창·확인 창처럼 모달 창이 떠 있을 때
+        #   뜬 팝업은 Qt 가 입력을 막아서 [닫기]가 안 눌렸음 → 그때는 팝업도 모달로 (가장 나중 모달이 입력을 받음)
+        box.setWindowModality(Qt.ApplicationModal if QApplication.activeModalWidget() is not None else Qt.NonModal)
         box.setWindowFlags(box.windowFlags() | Qt.WindowStaysOnTopHint)
         box.setIcon(icon)
         box.setWindowTitle(title)
@@ -2454,10 +2456,13 @@ class MainWindow(QMainWindow):
                        [("비상정지 해제", lambda: self.cmd("reset", "WARN", "비상정지 해제")), ("닫기", None)])
             return
         btns = [(P.ACTIONS.get(n, n), (lambda n=n: self.answer(alarm, n))) for n in alarm.get("actions", [])]
+        # 12-23 chan (사용자 "에러 팝업 안 닫히게 해놓냐"): 선택 버튼만 있으면 X·Esc 로도 안 닫혔음 → [닫기] 추가.
+        #   팝업만 닫히고 알람은 그대로 (메인 화면 알람 칸에 같은 선택 버튼이 남고, 고를 때까지 로봇은 다음 동작 안 함)
         self.popup("alarm", QMessageBox.Critical, f"알람 {alarm['code']}",
                    f"<b>{alarm_title(alarm)}</b><br>{alarm['msg']}<br><br>처리 방법을 선택하세요. "
-                   "고를 때까지 다음 동작은 하지 않습니다.",
-                   btns or [("작업 정지", lambda: self.cmd("stop", "WARN", f"알람 {alarm['code']}: 작업 정지")), ("닫기", None)])
+                   "고를 때까지 다음 동작은 하지 않습니다.<br>(닫아도 화면 위 알람 칸에서 고를 수 있음)",
+                   (btns or [("작업 정지", lambda: self.cmd("stop", "WARN", f"알람 {alarm['code']}: 작업 정지"))])
+                   + [("닫기", None)])
 
     def popup_done(self, s):
         dz = [abs(d) for d in s["inspect"]["dz"] if d is not None]
