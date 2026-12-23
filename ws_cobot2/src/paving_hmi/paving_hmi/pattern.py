@@ -1,10 +1,10 @@
-"""포설 패턴 1·2·3과 블록 자리 계산 (12-23 chan, ROS·Qt 의존 없음, mm·도).
+"""포설 패턴 1·3과 블록 자리 계산 (12-23 chan, ROS·Qt 의존 없음, mm·도).
 
-패턴 규칙과 자리 계산은 jhk 브랜치 paving_vision/bed.py (PATTERNS B·C·D, layout) 를 따른다.
+패턴 규칙과 자리 계산은 jhk 브랜치 paving_vision/bed.py (PATTERNS B·D, layout) 를 따른다.
 paving_vision 이 설치돼 있으면 그 layout 을 그대로 부르고, 없으면 아래 같은 내용의 복사본을 쓴다.
-  패턴 1 = B  HHHVVVHHHVVV   (가로 3 → 세로 3 → 가로 3 → 세로 3)
-  패턴 2 = C  VVVVVVVVVVVV   (세로 12)
-  패턴 3 = D  VVVHHHHHHVVV   (세로 3 → 가로 6 → 세로 3)
+  패턴 1 = B  VVVHHHVVVHHH   (세로 3 → 가로 3 → 세로 3 → 가로 3)
+  패턴 3 = D  HHHVVVVVVHHH   (가로 3 → 세로 6 → 가로 3)
+  끝줄은 항상 가로 3장. 세로로 끝나면 마지막 블록이 멀어 팔이 다 펴짐 (12-23 사용자, 패턴 2 = 세로 12 는 없앰)
   사용자 정의 = V(세로 1장)와 HHH(가로 3장 묶음)를 로봇 쪽부터 마음대로 이어 붙임
 V: 블록 긴 변이 인도 폭 방향(BASE Y), H: 긴 변이 인도 길이 방향(BASE X). 인도 경계는 로봇 쪽 벽 x0, 먼 쪽 벽 x1, y0 < y1.
 """
@@ -23,11 +23,10 @@ except ImportError:
 N_BLOCKS = 12                                   # 인도 한 곳 블록 수 (자르지 않고 12장)
 BLOCK_T = 15.0                                  # 블록 두께 (그림용)
 
-# 번호 → (이름, 코드, 설명). jhk patterns.md 의 B·C·D 를 1·2·3 으로 (12-23 사용자 "BCD를 채택하는데 그걸 123으로")
+# 번호 → (이름, 코드, 설명). jhk patterns.md 의 B·D
 PATTERNS = {
-    "1": ("패턴 1 (B)", "HHHVVVHHHVVV", "가로 3 → 세로 3 → 가로 3 → 세로 3"),
-    "2": ("패턴 2 (C)", "V" * 12, "세로 12"),
-    "3": ("패턴 3 (D)", "VVVHHHHHHVVV", "세로 3 → 가로 6 → 세로 3"),
+    "1": ("패턴 1 (B)", "VVVHHHVVVHHH", "세로 3 → 가로 3 → 세로 3 → 가로 3"),
+    "3": ("패턴 3 (D)", "HHHVVVVVVHHH", "가로 3 → 세로 6 → 가로 3"),
 }
 CUSTOM = "custom"
 
@@ -75,6 +74,8 @@ def check(code, area="upper"):
     left = (x1 - x0) - used_length(code)
     if len(code) != N_BLOCKS:
         return left, f"블록 {len(code)}장 (인도 한 곳 {N_BLOCKS}장이어야 함)"
+    if units(code)[-1] != "HHH":
+        return left, "끝줄은 가로 3장이어야 합니다 (끝에 세로로 놓으면 팔이 다 펴짐)"
     if left < 0:
         return left, f"길이가 {-left:.1f} mm 모자랍니다"
     if "H" in code and (y1 - y0) < 3 * (BLOCK_W + GAP) + GAP:

@@ -8,7 +8,7 @@ HMI 는 화면만 담당하고, 실제 로봇 노드든 가상 검증 노드(tas
    "passes": 4, "flat_force": 20.0, "tol": 1.0,        시공 계획 (flat_force 는 고정값, 화면에 없음)
    "flat_mode": "fast"|"precise"}                        평탄화 모드 (12-15, 없으면 fast). precise 는 passes 를 안 씀
    12-23 chan (2차, 시공 계획 창 plan_editor.py) 추가 키:
-   "pattern": "1"|"2"|"3"|"custom"                        첫 인도의 패턴 (1=B, 2=C, 3=D, jhk patterns.md)
+   "pattern": "1"|"3"|"custom"                        첫 인도의 패턴 (1=B, 3=D, jhk patterns.md)
    "patterns": {"upper": {"id", "code"}, "lower": ...}   인도별 패턴. code = V(세로 1장)·HHH(가로 3장) 문자열, 12장
    "blocks": {"upper": [{"x","y","angle","dir","order"}]} 인도 경계 기준 계획 자리 (BASE mm·도). 놓기 직전 깊이로 다시 맞춤
    "steps": [bool x4]                                    ①~④ 공정을 할지 (끈 단계는 건너뜀)
@@ -121,8 +121,8 @@ J_NONE, J_PASS, J_FAIL, J_ACCEPT = 0, 1, 2, 3
 
 PLACE_PHASES = ["집기", "이동", "내려놓기", "누르기"]
 
-# 12-23 chan: 2차 패턴 1·2·3 (jhk B·C·D) + 사용자 정의. 코드·자리 계산은 pattern.py
-PATTERNS = {"1": "패턴 1 (B)", "2": "패턴 2 (C)", "3": "패턴 3 (D)", "custom": "사용자 정의"}
+# 12-23 chan: 2차 패턴 1·3 (jhk B·D) + 사용자 정의. 코드·자리 계산은 pattern.py
+PATTERNS = {"1": "패턴 1 (B)", "3": "패턴 3 (D)", "custom": "사용자 정의"}
 PLAN_ROWS, PLAN_COLS = 4, 3                    # 인도 한 곳 12장 (칸 그림 호환)
 
 # 평탄화 모드 (12-15, jhk 3aacb78 scraper_node fast/precise). HMI 계획 칸에서 고름

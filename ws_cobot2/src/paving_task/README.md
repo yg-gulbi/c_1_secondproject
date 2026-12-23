@@ -15,6 +15,8 @@ ros2 run paving_task block_place_stock        # HMI [계획 적용] -> [시작] 
 | `eyes.py` | 카메라 측정(적재대·인도)과 그리퍼 |
 | `hmi_link.py` | HMI 연결 (1차 + 인도별 패턴) |
 
+놓는 순서: 앞 블록에서 3 mm 옆으로 내림 → 쥔 채 붙임 → 놓음 → 가운데를 누름. 닿는 동작은 모두 순응 제어입니다.
+
 `old_way:=true`면 기울이기, +Y 밀기 등 1차 방식으로 움직입니다. 변경 이유는 [작업 일지](../../../docs/branches/jhk-log.md)에 있습니다.
 
 ## paving_task 노드

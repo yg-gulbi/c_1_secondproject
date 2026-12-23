@@ -1,6 +1,6 @@
 # 자재 확인과 블록 포설
 
-[운영 시나리오](../system/operations.md) · [품질 검사](../inspect/repair.md) · [포설 패턴 B·C·D](patterns.md)
+[운영 시나리오](../system/operations.md) · [품질 검사](../inspect/repair.md) · [포설 패턴 B·D](patterns.md)
 
 <img src="../../images/01-plan.svg" width="31%" alt="시공 계획과 포설 순서"> <img src="../../images/02-stock.svg" width="31%" alt="적재대 수량과 파손 확인"> <img src="../../images/05-place.svg" width="31%" alt="앞줄에 맞춘 블록 배치">
 

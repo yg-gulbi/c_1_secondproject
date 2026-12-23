@@ -9,7 +9,8 @@ UPPER = (355.0, 659.0, 115.0, 194.0)    # 위쪽 인도 (1차 실측 벽 354.6 /
 SEARCH = 12
 BLOCK_L, BLOCK_W, GAP = 75.0, 24.0, 0.7
 # 로봇 쪽 벽부터의 순서. V: 세로 1장, HHH: 가로 3장
-PATTERNS = {"B": "HHHVVVHHHVVV", "C": "V" * 12, "D": "VVVHHHHHHVVV"}
+# 끝줄은 항상 가로 (세로로 끝나면 팔이 다 펴짐)
+PATTERNS = {"B": "VVVHHHVVVHHH", "D": "HHHVVVVVVHHH"}
 
 
 def points_in_base(depth, K, T):
@@ -91,7 +92,7 @@ def find_bed(P, rough=UPPER, min_step=3.0):
     return out
 
 
-def layout(bed, pattern=PATTERNS["C"]):
+def layout(bed, pattern=PATTERNS["B"]):
     """x0(로봇 쪽)·y1(+Y) 벽부터 채운 블록 자리 (인도가 틀어진 각도만큼 함께 돌림). V: 긴 변이 Y, H: 긴 변이 X 로 Y 방향 3장."""
     x, y1, y0 = bed["x0"] + GAP, bed["y1"], bed["y0"]
     out, i = [], 0

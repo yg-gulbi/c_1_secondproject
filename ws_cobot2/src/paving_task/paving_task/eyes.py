@@ -91,6 +91,10 @@ class Eyes:
             raise EyeError("그리퍼 상태가 들어오지 않음")
         return float(2 * (np.cos(self.j + 0.76794) * 55 - 14.4 + 108.505 * np.cos(1.41371)) - 7.3)
 
+    def open_start(self, w):
+        """벌리기 시작만 하고 바로 돌아옴 (이동하면서 미리 벌림). 다 벌어졌는지는 뒤에 grip(w) 로 확인."""
+        self._command(str(int(w * 10)))
+
     def grip(self, w):
         """w: "close" 또는 벌릴 폭 [mm]. 멈출 때까지 기다린 뒤 폭을 돌려줌."""
         self._command("c" if w == "close" else str(int(w * 10)))

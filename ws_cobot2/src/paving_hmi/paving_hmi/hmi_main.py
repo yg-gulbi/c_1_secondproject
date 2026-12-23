@@ -1262,7 +1262,7 @@ class MainWindow(QMainWindow):
         from collections import deque as _dq
         self.stt_q = _dq()
         self.stt = STT.Listener(lambda t: self.stt_q.append(("text", t)), lambda m: self.stt_q.append(("error", m)))
-        self.lbl_stt = QLabel("음성 명령: 마이크를 누르고 말한 뒤 다시 누르세요 (예: 시작, 일시정지, 정지, 위쪽 패턴 2)")
+        self.lbl_stt = QLabel("음성 명령: 마이크를 누르고 말한 뒤 다시 누르세요 (예: 시작, 일시정지, 정지, 위쪽 패턴 3)")
         self.lbl_stt.setStyleSheet("color:#5d6d7e;")
         self.btn_mic = QPushButton()
         set_mic_button(self.btn_mic)

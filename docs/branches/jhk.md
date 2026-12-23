@@ -5,7 +5,7 @@
 | 추가·변경 | 내용 |
 | --- | --- |
 | [paving_vision](../../ws_cobot2/src/paving_vision/README.md) | 블록 위치 찾기, 적재대 4칸의 맨 위 블록 층수·불량 판정. 로봇을 움직이지 않음 |
-| [포설 패턴 B·C·D](../parts/pick-place/patterns.md) | 깊이로 인도 경계를 찾아 블록 12개 자리를 계산 |
+| [포설 패턴 B·D](../parts/pick-place/patterns.md) | 깊이로 인도 경계를 찾아 블록 12개 자리를 계산 |
 | [paving_task](../../ws_cobot2/src/paving_task/README.md) | HMI의 [③ 블록 설치]를 실제 로봇의 집기·놓기로 연결 |
 | [적재대 비전](../parts/pick-place/rack-vision.md) | 맨 위 블록 위치, 적재대 바닥 높이, 카메라 보정값과 코드 |
 | [TCP 228 mm 전환](../parts/system/tcp-228.md) | 1차 높이값 변환표와 실행 전 확인 항목 |

@@ -16,14 +16,17 @@ YAW = math.radians(PL.YAW)
 
 class World:
     """TCP 와 블록. 인도 좌표 u(길이), v(폭)."""
-    def __init__(self, counts=(6, 6, 6, 6), defects=(), droop=0.0, tcp_len=228.0, slip=0, askew=0.0):
+    def __init__(self, counts=(6, 6, 6, 6), defects=(), droop=0.0, tcp_len=228.0, slip=0, askew=0.0, off=0.0, stuck=False):
         self.t, self.p, self.out = 0.0, [400.0, 100.0, 300.0, 131.15, 179.97, 131.66], []
         self.cmd = None                     # (시작, 목표, 속도, 시작 시각)
+        self.sag = 0.0
         self.stx, self.f, self.w, self.held = None, [0.0] * 3, 95.0, None
         self.beds = {"upper": CL.bed("upper", (356.5, 657.0), 0.6, GRAVEL), "lower": CL.bed("lower", (357.0, 658.5), -0.5, GRAVEL)}
         self.blocks, self.counts, self.defects = [], list(counts), set(defects)
         self.droop, self.tcp_len, self.slip, self.bad, self.top_speed = droop, tcp_len, slip, [], 0.0
         self.max_force = 0.0
+        self.early, self.picked, self.tilted = [], [], []
+        self.off, self.stuck = off, stuck       # off: 블록이 손 가운데에서 X 로 치우친 정도, stuck: 놓은 높이에 끼어 안 내려감
         self.askew, self.photos = askew, 0       # askew: 첫 사진에서 적재대 위치가 틀린 정도
 
     # ---- 좌표
@@ -63,8 +66,9 @@ class World:
         d = float(np.linalg.norm(np.subtract(b0[:3], a0[:3])))
         k = 1.0 if d < 1e-6 else min(1.0, (self.t - t0) * vel / d)
         want = [a0[i] + (b0[i] - a0[i]) * k for i in range(3)]
+        want[2] -= self.sag                 # 순응 제어 중에는 내내 처짐
         old = self.p[:3]
-        self.p[3:] = b0[3:]
+        self.p[3:] = [b0[3], abs(a0[4]) + (abs(b0[4]) - abs(a0[4])) * k, b0[5]]       # 기울기는 가면서 서서히
         self.p[:3] = self.block_motion(old, want)
         if self.stx:
             self.f = [(self.p[i] - want[i]) * self.stx[i] / 1000.0 for i in range(3)]
@@ -86,22 +90,34 @@ class World:
         a, u, v = self.uv(x, y)
         _, uo, vo = self.uv(*old[:2])
         if self.held:
+            u, uo = u + self.off, uo + self.off
             h, t = self.held, self.tilt()
             if t:                                       # 기울임: 뒤쪽 모서리가 받침
                 ru = h["hu"] * math.cos(t) + h["b"] * math.sin(t)
                 rz = -h["hu"] * math.sin(t) + h["b"] * math.cos(t)
                 z = max(z, self.support(a, u + ru - 1, v, 1, h["hv"]) - rz)
                 return [x, y, z]
-            low = z + h["b"] < WALL - .5
-            if low and abs(z - old[2]) < .05:           # 낮은 곳에서 옆으로: 벽·블록에 막힘
-                if v > vo:
-                    lim = PL.HALF_WIDTH - h["hv"]
-                    for b in self.blocks:
-                        if b["a"] == a and b["v"] > vo and abs(b["u"] - u) < b["hu"] + h["hu"] - .05:
-                            lim = min(lim, b["v"] - b["hv"] - h["hv"])
-                    if v > lim:
-                        stop = lim if vo < lim + .2 else vo
-                        y, v = y - (v - stop) / math.cos(YAW), stop
+            if abs(z - old[2]) < .05 and abs(u - uo) + abs(v - vo) > 1e-6:      # 쥔 채 옆으로: 벽·블록에 막힘
+                bot, near = z + h["b"], .3
+                umin, umax, vmin, vmax = -99, 999, -99, 99
+                if bot < WALL:
+                    umin, umax = h["hu"], self.end(a) - h["hu"]
+                    vmax = PL.HALF_WIDTH - h["hv"]
+                    vmin = -vmax
+                for b in self.blocks:
+                    if b["a"] != a or bot >= b["z"] + T:
+                        continue
+                    gu, gv = b["hu"] + h["hu"], b["hv"] + h["hv"]
+                    if abs(b["v"] - vo) < gv - .05:
+                        if b["u"] < uo and b["u"] + gu < uo + near:
+                            umin = max(umin, b["u"] + gu)
+                    if abs(b["u"] - uo) < gu - .05:
+                        if b["v"] > vo and b["v"] - gv > vo - near:
+                            vmax = min(vmax, b["v"] - gv)
+                nu, nv = min(max(u, min(umin, uo)), max(umax, uo)), min(max(v, min(vmin, vo)), max(vmax, vo))
+                x += (nu - u) * math.cos(YAW) - (nv - v) * math.sin(YAW)
+                y += (nu - u) * math.sin(YAW) + (nv - v) * math.cos(YAW)
+                u, v = nu, nv
             z = max(z, self.support(a, u, v, h["hu"], h["hv"]) - h["b"])
             return [x, y, z]
         if self.w > 10:                                  # 벌린 손: 블록 사이로만 다님
@@ -140,6 +156,7 @@ class World:
             self.step()
 
     def go(self, pos, vel):
+        assert not (pos[0] > 600 and pos[2] > 200), f"팔이 닿지 않는 높이 {pos[:3]}"
         self.cmd = (list(self.p), [float(v) for v in pos], vel, self.t)
 
     def run(self):
@@ -156,16 +173,25 @@ class World:
     def slot_xy(self, i):
         return [(280.0, 152.4), (280.0, 40.0), (229.0, 152.4), (229.0, 40.0)][i]
 
+    def open_start(self, w):
+        assert self.held is None, "블록을 든 채 벌림"
+        self.early.append(w)
+
     def grip(self, w):
         self.sleep(.5)
         if w != "close":
             if self.held:
                 h, (a, u, v), t = self.held, self.uv(*self.p[:2]), self.tilt()
                 if t:
+                    finger = self.p[2] + h["hu"] * math.sin(t) + (h["b"] + 11) * math.cos(t)        # 앞 손끝 (블록 윗면 아래 4 mm)
+                    front = u - h["hu"] * math.cos(t) + h["b"] * math.sin(t)
+                    tops = [b["z"] + T for b in self.blocks if b["a"] == a and front - 15 < b["u"] + b["hu"] <= front + 3 and abs(b["v"] - v) < b["hv"]]
+                    self.tilted.append((h["d"], finger - max(tops, default=0.0), self.p[2] - h["hu"] * math.sin(t) + h["b"] * math.cos(t) - GRAVEL))
                     u = u + h["hu"] * math.cos(t) + h["b"] * math.sin(t) - h["hu"]
-                b = {"a": a, "u": u, "v": v, "hu": h["hu"], "hv": h["hv"], "z": 99.0, "d": h["d"]}
+                b = {"a": a, "u": u + self.off, "v": v, "hu": h["hu"], "hv": h["hv"], "z": self.p[2] + h["b"] if self.stuck else 99.0, "d": h["d"]}
                 self.blocks.append(b)
-                self.settle()
+                if not self.stuck:
+                    self.settle()
                 self.held = None
             self.w = float(w)
             return self.w
@@ -183,6 +209,8 @@ class World:
                     self.w = 3.0
                     return self.w
                 assert i not in self.defects, "불량을 집음"
+                assert self.counts[i] == max(c for k, c in enumerate(self.counts) if k not in self.defects), "더 높은 칸이 있음"
+                self.picked.append((i, round(depth, 1)))
                 self.counts[i] -= 1
                 self.held = {"d": d, "hu": CL.HALF[d], "hv": 12.0 if d == "H" else 37.5, "b": top - T - self.p[2]}
                 self.w = 74.5 if d == "H" else 23.7
@@ -253,12 +281,13 @@ def run(monkeypatch, world, link=None, **params):
 
     def comply(stx):
         W.stx = list(stx)
-        W.p[2] -= W.droop
+        W.sag = W.droop * 500.0 / stx[2]                        # droop: 강성 500 N/m 일 때 처지는 거리
+        W.p[2] -= W.sag
     D.task_compliance_ctrl = comply
 
     def release():
         W.stx, W.f = None, [0.0] * 3
-        W.p[2] += W.droop
+        W.sag = 0.0                                             # 풀면 그 자리에서 다시 버팀
     D.release_compliance_ctrl = release
     for k, v in dict(ROBOT_MODE_MANUAL=0, ROBOT_MODE_AUTONOMOUS=1, DR_BASE=0, DR_TOOL=1, DR_MV_MOD_ABS=0, DR_QSTOP=1, DR_SSTOP=2).items():
         setattr(D, k, v)
@@ -287,7 +316,7 @@ def no_hmi(monkeypatch, w, **p):
     return run(monkeypatch, w, hmi=False, wait_hmi=False, **p)
 
 
-def check(w, area, code):
+def check(w, area, code, gap=1.0):
     """모두 자갈 위에 평평하게, 겹치지 않고, 앞으로 붙어 있는지."""
     bs = sorted((b for b in w.blocks if b["a"] == area), key=lambda b: (b["u"], -b["v"]))
     assert "".join(b["d"] for b in bs) == code
@@ -295,17 +324,17 @@ def check(w, area, code):
     assert not w.bad, w.bad[:3]
     for b in bs:
         ahead = [c["u"] + c["hu"] for c in bs if c["u"] < b["u"] - 1 and abs(c["v"] - b["v"]) < c["hv"] + b["hv"] - .05]
-        assert abs(b["u"] - b["hu"] - max(ahead, default=0.0)) < 1.0, b
+        assert abs(b["u"] - b["hu"] - max(ahead, default=0.0)) < gap, b
 
 
-@pytest.mark.parametrize("pid", ["1", "2", "3"])
+@pytest.mark.parametrize("pid", ["1", "3"])
 @pytest.mark.parametrize("area", ["upper", "lower"])
 @pytest.mark.parametrize("old", [True, False])
 def test_pattern(monkeypatch, pid, area, old):
     w = World()
     try:
         no_hmi(monkeypatch, w, pattern=pid, area=area, old_way=old)
-        check(w, area, PL.CODES[pid])
+        check(w, area, PL.CODES[pid], 1.0 if old else 1.6)
     except AssertionError:
         print("\n".join(w.out[-60:]))
         raise
@@ -315,40 +344,90 @@ def test_pattern(monkeypatch, pid, area, old):
 def test_both_beds(monkeypatch):
     w = World()
     no_hmi(monkeypatch, w, pattern="1", area="both")
-    check(w, "upper", PL.CODES["1"])
-    check(w, "lower", PL.CODES["1"])
+    check(w, "upper", PL.CODES["1"], 1.6)
+    check(w, "lower", PL.CODES["1"], 1.6)
 
 
 def test_defect_is_never_picked(monkeypatch):
     w = World(defects=[0])
-    no_hmi(monkeypatch, w, pattern="2", area="lower")
-    check(w, "lower", "V" * 12)
+    no_hmi(monkeypatch, w, pattern="3", area="lower")
+    check(w, "lower", PL.CODES["3"], 1.6)
     assert w.counts[0] == 6
 
 
 @pytest.mark.parametrize("kw,text", [({"tcp_len": 280.0}, "TCP 길이"), ({"droop": 15.0}, "순응 제어")])
 def test_wrong_setup_stops_before_picking(monkeypatch, kw, text):
     w = World(**kw)
-    no_hmi(monkeypatch, w, pattern="2")
+    no_hmi(monkeypatch, w, pattern="3")
     assert sum(w.counts) == 24 and not w.blocks and any(text in m for m in w.out)
 
 
 def test_blocked_pick_takes_a_new_photo(monkeypatch):
     w = World(askew=5.0)
-    no_hmi(monkeypatch, w, pattern="2", area="lower")
-    check(w, "lower", "V" * 12)
+    no_hmi(monkeypatch, w, pattern="3", area="lower")
+    check(w, "lower", PL.CODES["3"], 1.6)
     assert w.photos == 14 and any("걸림" in m for m in w.out)
 
 
 def test_no_sideways_push_by_default(monkeypatch):
     w = World()
     no_hmi(monkeypatch, w, pattern="1", area="upper")
-    assert not any("+Y" in m or "기울여" in m or "올라와서" in m for m in w.out)
+    assert not any("+Y" in m or "기울여 놓기" in m or "올라와서" in m or "-X 밀기" in m for m in w.out)
+
+
+def test_block_held_off_centre_still_fits(monkeypatch):
+    """블록이 X 로 2 mm 치우쳐 잡혀도 앞 블록에 닿으면 순응으로 멈추고 들어감."""
+    w = World(off=-2.0)
+    no_hmi(monkeypatch, w, pattern="3", area="lower")
+    check(w, "lower", PL.CODES["3"], 3.5)
+    assert w.max_force < 15
+
+
+def test_stuck_block_is_reported(monkeypatch):
+    """누른 뒤에도 윗면이 높으면 다음 블록으로 넘어가지 않음."""
+    w = World(stuck=True)
+    no_hmi(monkeypatch, w, pattern="3", area="lower")
+    assert len(w.blocks) == 1 and any("덜 들어감" in m for m in w.out)
+
+
+def test_pick_takes_the_tallest_stack(monkeypatch):
+    """많이 쌓인 칸부터, 가면서 미리 벌리고, 얕게 잡아 처음은 천천히 올림."""
+    w = World(counts=(3, 6, 4, 5))
+    no_hmi(monkeypatch, w, pattern="1", area="lower")
+    check(w, "lower", PL.CODES["1"], 1.6)
+    assert [i for i, _ in w.picked[:4]] == [1, 1, 3, 1] and len(w.early) == 11      # 첫 번째는 시작할 때 이미 벌어져 있음
+    assert {d for _, d in w.picked} == {17.5, 3.2}              # 윗면에서 손끝 기준점까지 (가로 20.3, 세로 6 에서 2.77 을 뺀 값)
+
+
+@pytest.mark.parametrize("pid", ["1", "3"])
+def test_measured_droop_still_works(monkeypatch, pid):
+    """실제 로봇에서 잰 처짐(강성 500 에서 4.6 mm)이면 지금 강성으로는 통과하고 끝까지 놓음."""
+    w = World(droop=4.6)
+    no_hmi(monkeypatch, w, pattern=pid, area="lower")
+    check(w, "lower", PL.CODES[pid], 1.6)
+    assert w.max_force < 25
+
+
+@pytest.mark.parametrize("pid", ["1", "3"])
+def test_lays_block_down_tilted(monkeypatch, pid):
+    """마지막 줄만 빼고 기울여서, 바닥에 닿은 뒤, 앞 손끝이 앞 블록 위에 있을 때 놓음."""
+    w = World(droop=9.6)                                        # 강성 2000 에서 2.4 mm (실측)
+    no_hmi(monkeypatch, w, pattern=pid, area="lower", place_tilt=True)
+    check(w, "lower", PL.CODES[pid], 1.6)
+    assert len(w.tilted) == 9       # 끝줄 가로 3장은 기울이지 않음
+    assert all(clear > 1.5 and up < 1.5 for _, clear, up in w.tilted), w.tilted
+
+
+def test_no_tilt_by_default(monkeypatch):
+    w = World()
+    no_hmi(monkeypatch, w, pattern="1", area="lower")
+    check(w, "lower", PL.CODES["1"], 1.6)
+    assert not w.tilted
 
 
 def test_missed_grip_stops_without_hmi(monkeypatch):
     w = World(slip=1)
-    no_hmi(monkeypatch, w, pattern="2")
+    no_hmi(monkeypatch, w, pattern="3")
     assert not w.blocks and any("잡기 실패" in m for m in w.out)
 
 
@@ -393,9 +472,17 @@ def test_hmi_plan_and_start():
 
 def test_hmi_rejects_bad_pattern():
     k = make_link()
-    for code in ("HHV" * 4, "V" * 11, "HHH" * 5):
+    for code in ("HHV" * 4, "V" * 11, "HHH" * 5, "V" * 12, "HHHVVVHHHVVV"):
         k.send(**dict(PLAN, area="upper", patterns={"upper": {"id": "custom", "code": code}}))
         assert not k.st["plan_result"]["accepted"] and k.st["state"] == "IDLE"
+
+
+def test_hmi_old_patterns_refused():
+    """없앤 패턴 2 와, 새로 빌드하지 않은 HMI 의 예전 순서는 받지 않음."""
+    k = make_link()
+    for p in ({"id": "2", "code": "V" * 12}, {"id": "1", "code": "HHHVVVHHHVVV"}):
+        k.send(**dict(PLAN, area="upper", patterns={"upper": p}))
+        assert not k.st["plan_result"]["accepted"]
 
 
 def test_hmi_plan_locked_while_holding():

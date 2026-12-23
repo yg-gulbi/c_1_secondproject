@@ -3,7 +3,8 @@ import math
 
 import numpy as np
 
-CODES = {"1": "HHHVVVHHHVVV", "2": "V" * 12, "3": "VVVHHHHHHVVV"}      # HMI 패턴 번호 (jhk B, C, D)
+# HMI 패턴 번호 (jhk B, D). 끝줄은 항상 가로: 세로로 끝나면 12번이 X 649 라 팔이 다 펴짐 (가로 끝줄은 621). 2번(세로 12)은 없앰
+CODES = {"1": "VVVHHHVVVHHH", "3": "HHHVVVVVVHHH"}
 L, W = 75.0, 24.0
 GAP, MIN_GAP = 0.9, 0.3       # 블록 사이 틈. 길이가 모자라면 X 방향 틈을 고르게 줄임
 YAW = 1.2                       # 위쪽 인도가 BASE X 와 이루는 각 (2026-12-23 측정)
@@ -29,21 +30,28 @@ def pattern_code(plan, area="upper"):
     if area not in BEDS:
         raise ValueError(f"모르는 설치 구역입니다 ({area})")
     p = (plan.get("patterns") or {}).get(area) or {"id": plan.get("pattern")}
-    code = CODES.get(str(p.get("id"))) or p.get("code") or ""
+    pid, sent = str(p.get("id")), p.get("code") or ""
+    if pid not in CODES and pid != "custom":
+        raise ValueError(f"{NAMES[area]} 패턴 {pid} 은(는) 없습니다 ({', '.join(CODES)} 중에서 고르세요)")
+    code = CODES.get(pid) or sent
+    if sent and sent != code:
+        raise ValueError(f"{NAMES[area]} 패턴 {pid} 의 순서가 HMI 와 다릅니다. HMI 를 새로 빌드하세요")
     n = plan.get("rows", 4) * plan.get("cols", 3)
     if len(code) != n:
         raise ValueError(f"{NAMES[area]} 패턴 블록 수가 {len(code)}개입니다 ({n}개여야 함)")
+    if not code.endswith("HHH"):
+        raise ValueError(f"{NAMES[area]} 패턴은 가로 3장으로 끝나야 합니다 (끝에 세로로 놓으면 팔이 다 펴짐)")
     layout(code, area)
     return code
 
 
-def layout(code, area="upper", bed_x=None):
+def layout(code, area="upper", bed_x=None, max_gap=GAP):
     """[{"x", "y", "angle", "dir", "area", "unit"}] 로봇 쪽부터. unit: 세로 1장 또는 가로 3장 묶음 번호."""
     bed_x, mid = bed_x or BEDS[area]["x"], BEDS[area]["mid"]
     if "H" in code.replace("HHH", "") or set(code) - {"V", "H"}:
         raise ValueError("패턴은 V 와 HHH 의 조합이어야 합니다")
     n_v, n_h = code.count("V"), code.count("H") // 3
-    gap = min(GAP, (bed_x[1] - bed_x[0] - n_v * W - n_h * L) / (n_v + n_h + 1))
+    gap = min(max_gap, (bed_x[1] - bed_x[0] - n_v * W - n_h * L) / (n_v + n_h + 1))
     if gap < MIN_GAP:
         raise ValueError(f"인도 길이가 모자랍니다 (블록 {n_v * W + n_h * L:.0f} mm, 인도 {bed_x[1] - bed_x[0]:.1f} mm)")
     t, x, i, out = math.radians(YAW), bed_x[0] + gap, 0, []

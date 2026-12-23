@@ -7,12 +7,12 @@ import math
 
 import numpy as np
 
-from paving_task.plan import BEDS, HALF_WIDTH, YAW, L, W
+from paving_task.plan import BEDS, HALF_WIDTH, YAW, L, W, layout
 
 PITCH = {"H": 76.0, "V": 24.7}      # 밀어 붙인 블록이 차지하는 길이 (1차 로그: 24.7)
 HALF = {"H": L / 2, "V": W / 2}
 GAP_X = 22.9                        # 앞 블록·벽에서 이만큼 떨어뜨려 놓고 민다 (1차 1줄: 415.0 - 37.5 - 354.6)
-NEAR_GAP_X = 11.0                   # 벽·앞 블록 위치를 카메라로 아니까 이만큼만 떨어뜨려 놓음 (벌릴 때 손가락이 약 8 mm 나감)
+GAP_LINE = 0.5                      # 줄 사이 목표 틈. 0.9 면 끝 벽까지 0.8 mm 만 남아 마지막 줄이 빠듯함 (실제 틈은 붙일 때 닿는 곳에서 정해짐)
 LAST_GAP_X = 11.0                   # 마지막 줄: 먼 쪽 벽에 걸쳐 놓고 민다 (1차 4줄: 약 10)
 FAR_CLEAR = 2.0                     # 마지막이 아니면 먼 쪽 벽에 걸치지 않게 남기는 거리
 WALL_TO_1, WALL_TO_2 = 18.82, 43.5  # 가로 1·2번: +Y 벽에서 놓는 자리까지 (1차 193.96 - 175.14, - 150.46)
@@ -35,8 +35,21 @@ def to_base(b, u, v):
 
 
 def cells(code, b, old_way=False):
-    """놓는 순서대로 칸 목록. x, y: 내려놓는 자리 / fx, fy: 다 밀렸을 때 블록 가운데 / front_x: 앞 블록·벽의 면.
-    old_way: 1차 방식 (멀리 놓고 +Y 로도 밀어 붙임). 아니면 가로 3장을 잰 폭 안에 같은 틈으로 나눠 놓고 옆으로는 안 밂."""
+    """놓는 순서대로 칸 목록. x, y: 블록을 놓을 자리(가운데). side: 내려갈 때 Y 로 비킬 거리 (가로 2·3번은 앞서 놓은 +Y 쪽 블록에서).
+    old_way: 1차 방식 자리 (멀리 놓고 밀어 붙임)."""
+    if old_way:
+        return old_cells(code, b)
+    shift = b["mid"][1] - BEDS[b["area"]]["mid"][1]
+    out = []
+    for c in layout(code, b["area"], b["x"], GAP_LINE):
+        x, y, row = c["x"], c["y"] + shift, c["row"]
+        out.append({"area": b["area"], "dir": c["dir"], "unit": c["unit"], "cell": row + 1, "last": c["last"], "x": x, "y": y, "fx": x, "fy": y,
+                    "side": (0.0, -1.5, -1.0)[row], "place_z": b["place_z"], "gravel": b["gravel"], "angle": c["angle"]})
+    return out
+
+
+def old_cells(code, b):
+    """1차 방식. x, y: 내려놓는 자리 / fx, fy: 다 밀렸을 때 블록 가운데 / front_x: 앞 블록·벽의 면."""
     out, u, i, unit = [], 0.0, 0, 0
     end = (b["x"][1] - b["x"][0]) / math.cos(math.radians(YAW))
     while i < len(code):
@@ -47,12 +60,10 @@ def cells(code, b, old_way=False):
         if last:
             u_put = u + LAST_GAP_X + HALF[d]
         else:
-            u_put = min(u + (GAP_X if old_way else NEAR_GAP_X), end - FAR_CLEAR - 2 * HALF[d]) + HALF[d]
+            u_put = min(u + GAP_X, end - FAR_CLEAR - 2 * HALF[d]) + HALF[d]
         for c in range(n):
             if d == "V":
                 vp = vf = 0.0
-            elif not old_way:
-                vp = vf = (1 - c) * (W + (2 * HALF_WIDTH - 3 * W) / 4)      # 틈 4개를 같게 (약 1.4 mm)
             else:
                 vf = HALF_WIDTH - USUAL_1 - PITCH_Y * c
                 # 3번: 1·2번이 벽에 붙은 뒤 남은 자리의 가운데
@@ -60,7 +71,7 @@ def cells(code, b, old_way=False):
             x, y = to_base(b, u_put, vp)
             fx, fy = to_base(b, u_final, vf)
             out.append({"area": b["area"], "dir": d, "unit": unit, "cell": c + 1, "last": last, "x": x, "y": y, "fx": fx, "fy": fy,
-                        "front_x": to_base(b, u, vf)[0], "end_x": to_base(b, end, vf)[0], "place_z": b["place_z"],
+                        "front_x": to_base(b, u, vf)[0], "end_x": to_base(b, end, vf)[0], "place_z": b["place_z"], "gravel": b["gravel"],
                         "angle": YAW + (90.0 if d == "V" else 0.0)})
         u, i, unit = u + PITCH[d], i + n, unit + 1
     if u - PITCH[code[-1]] + 2 * HALF[code[-1]] > end:

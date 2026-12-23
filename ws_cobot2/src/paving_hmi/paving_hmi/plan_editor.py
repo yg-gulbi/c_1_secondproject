@@ -408,7 +408,7 @@ class PlanEditor(QDialog):
         row2.addWidget(b, 1)
         self.btn_mic = QPushButton()                    # 오른쪽 아래. 창이 떠 있는 동안 HMI 마이크 대신 (같은 Listener)
         set_mic_button(self.btn_mic)
-        self.btn_mic.setToolTip("음성: '위쪽 패턴 2', '아래쪽 패턴 3', '패턴 1' (켜진 인도 모두)")
+        self.btn_mic.setToolTip("음성: '위쪽 패턴 1', '아래쪽 패턴 3', '패턴 1' (켜진 인도 모두)")
         self.btn_mic.setVisible(mic is not None)
         if mic:
             self.btn_mic.clicked.connect(mic)
@@ -518,7 +518,9 @@ class PlanEditor(QDialog):
         return " / ".join(done) if done else "바꾼 것 없음"
 
     def voice_pattern(self, area, pid):
-        """음성 '위쪽 패턴 2' → 그 인도 패턴을 바꿈. area None 이면 켜진 인도 모두. 결과 문구를 돌려줌."""
+        """음성 '위쪽 패턴 3' → 그 인도 패턴을 바꿈. area None 이면 켜진 인도 모두. 결과 문구를 돌려줌."""
+        if pid not in PT.PATTERNS:
+            return f"패턴 {pid}은(는) 없습니다 ({', '.join(PT.PATTERNS)} 중에서 고르세요)"
         targets = [area] if area else self.areas()
         targets = [a for a in targets if a in self.areas()]
         if not targets:

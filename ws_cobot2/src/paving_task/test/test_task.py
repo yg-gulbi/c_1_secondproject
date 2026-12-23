@@ -35,6 +35,11 @@ def test_plan_refused():
     for p in ({"pattern": "custom"}, {"patterns": {"upper": {"id": "custom", "code": "HH" * 6}}}):
         with pytest.raises(ValueError):
             PL.pattern_code(p)
+    bad = [({"pattern": "2"}, "없습니다"), ({"patterns": {"upper": {"id": "custom", "code": "V" * 12}}}, "가로 3장으로"),
+           ({"patterns": {"upper": {"id": "1", "code": "HHHVVVHHHVVV"}}}, "다릅니다")]
+    for p, why in bad:
+        with pytest.raises(ValueError, match=why):
+            PL.pattern_code(p)
 
 
 def test_defective_or_unknown_is_never_picked():
@@ -49,13 +54,13 @@ def test_all_twelve_and_defective_slot_untouched():
     _, b = bot()
     SQ.install(b, PL.layout(PL.CODES["1"]), set())
     assert b.log == list(range(12)) and b.counts[2] == 5 and sum(b.counts) == 19 - 12
-    assert min(p[2] for p in b.moves) >= 20
+    assert min(p[2] for p in b.moves) >= 8      # 가로를 맨 아래 한 장에서 집을 때 TCP 8.5 (손끝은 판보다 11 mm 위)
 
 
 def test_refill_then_continue():
     _, b = bot()
     b.counts = [0, 1, 5, 0]
-    SQ.install(b, PL.layout(PL.CODES["2"]), {0, 1, 2, 3, 4, 5, 6})
+    SQ.install(b, PL.layout("V" * 12), {0, 1, 2, 3, 4, 5, 6})
     assert b.asked == ["NO_STOCK"] and b.log == [7, 8, 9, 10, 11]
 
 
@@ -127,7 +132,7 @@ def test_block_left_high_raises():
     _, b = bot()
     b.height = lambda: 52.0
     with pytest.raises(SQ.Alarm) as e:
-        SQ.install(b, PL.layout(PL.CODES["2"]), set())
+        SQ.install(b, PL.layout("V" * 12), set())
     assert e.value.code == "INSERT_FAIL" and b.log == []
 
 
@@ -240,7 +245,7 @@ def test_blocked_place_waits_above_and_retries():
         return limit == 4 and n["v"] <= 5            # 처음 다섯 번은 걸림
     b.lower = lower
     b.ask = lambda e: b.asked.append((e.code, e.actions, b.moves[-1][2]))
-    SQ.install(b, PL.layout(PL.CODES["2"], "lower"), set(range(11)))
+    SQ.install(b, PL.layout("V" * 12, "lower"), set(range(11)))
     assert b.asked == [("INSERT_FAIL", ["retry"], SQ.Z_FAR)] and b.log == [11]
 
 
@@ -279,7 +284,8 @@ def test_never_lands_on_previous_block(code, err):
     b.placed = lambda k: (b.log.append(k), placed.append((b.at[0] + cur["e"], b.at[1], *size(blocks[k]))))
     b.counts = [9, 9, 0, 0]
     SQ.install(b, blocks, set())
-    assert b.log == list(range(12)) and not hits
+    # 끝줄은 먼 쪽 벽 때문에 1.5 mm 만 비켜 내려가므로, 2 mm 치우쳐 잡히면 한 번 걸리고 2.2 mm 비켜서 들어감
+    assert b.log == list(range(12)) and all(err > 1.5 and h[0] > 600 for h in hits) and len(hits) <= 2
     assert max(p[0] + p[2] / 2 for p in placed) < PL.BEDS["lower"]["x"][1] + err
 
 
@@ -288,5 +294,5 @@ def test_already_placed_prefix_is_skipped():
     _, b = bot()
     done = set()
     b.prepare = lambda x: done.update({0, 1})
-    SQ.install(b, PL.layout(PL.CODES["2"], "lower"), done)
+    SQ.install(b, PL.layout("V" * 12, "lower"), done)
     assert b.log == list(range(2, 12))
