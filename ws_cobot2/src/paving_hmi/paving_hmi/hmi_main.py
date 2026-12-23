@@ -1,0 +1,2479 @@
+"""M0609 보도블럭 자동 시공 HMI (PyQt5 + ROS2). 화면 전용: 로봇 로직 없음.
+
+비전이 없으므로 모든 판단은 로봇이 힘으로 눌러 잰 높이값이다 → 화면도 높이 맵 + 힘 그래프 중심.
+
+화면 구성
+  상단  : 작업 상태, 작업 노드/로봇 연결 표시, 비상정지
+  단계줄: ① 적재대 확인 → ② 바닥 평탄화 → ③ 블록 설치 → ④ 단차 검사 → 완료
+  왼쪽  : 시공 계획, 기준 보정, 운전 버튼 (자동 전용)
+  가운데: 단계별 탭 (적재대 높이 맵 / 평탄화 진행 / 설치 맵 / 단차 맵)
+  오른쪽: 로봇 상태, 힘 그래프, 알람(선택 버튼은 작업 노드가 보내준 것만 표시)
+  아래  : 로그
+
+ROS2: 발행 /paving/cmd, 구독 /paving/status, /dsr01/joint_states  (형식은 protocol.py)
+      단차 검사 노드와 직접: 발행 /paving/inspect_request, /paving/inspect_decision, 구독 /paving/inspect_result
+
+변경 (2026-12-13, chan)
+  - 힘 그래프: 선(경고·위험)은 그대로, "정지" 문구 → "위험"
+  - 칸 번호: 3 2 1 / 6 5 4 / 9 8 7 (protocol.install_order, 실제로 놓는 순서와 같음). ③ 설치·④ 단차 맵 둘 다
+  - 로봇 상태 관절: J1~J3 / J4~J6 두 줄 (J6 이 잘리던 문제)
+  - 단차 검사 노드 연동: [단차 검사] 버튼, ④ 맵에 검사 결과(칸 번호 + 단차), 검사 노드의 질문(ask)을 알람 패널에 띄우고
+    버튼을 누르면 /paving/inspect_decision 으로 답함 (작업 노드 알람이 있으면 그것이 먼저)
+  - [재고 측정]: 재고 측정 노드가 없으면 작업 노드에 control stock_measure 를 보냄
+
+V2 (2026-12-14, 브랜치 chan-hmi-v2. V1 = 태그 hmi-v1)
+  - 단계별 탭마다 오른쪽 위 [2D | 3D] 전환. 3D 는 view3d.py (pyqtgraph OpenGL, 없으면 2D 만).
+    각 그림을 view3d.DualView 로 감싸서 set_data 가 2D·3D 둘 다에 간다. 3D 전용 값은 set_extra (설치: 칸 상태·동작 단계,
+    단차: dz·판정·허용값). 그 밖의 화면 동작은 V1 과 같음.
+"""
+import html
+import json
+import math
+import signal
+import sys
+import time
+from collections import deque
+
+import rclpy
+import rclpy.executors
+from rclpy.node import Node
+from rclpy.qos import QoSProfile, DurabilityPolicy
+from sensor_msgs.msg import JointState
+try:
+    from rcl_interfaces.msg import Log as RosLog
+    HAVE_ROSLOG = True
+except ImportError:
+    HAVE_ROSLOG = False
+from std_msgs.msg import String
+from PyQt5.QtCore import QPointF, QRectF, Qt, QTimer
+from PyQt5.QtGui import QColor, QFont, QPainter, QPen
+from PyQt5.QtWidgets import (
+    QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QGridLayout,
+    QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMessageBox, QProgressBar, QPushButton, QSpinBox, QTabWidget, QTextEdit,
+    QSlider, QVBoxLayout, QWidget, QTableWidget, QTableWidgetItem, QHeaderView,
+)
+
+from paving_hmi import protocol as P
+FLAT_FORCE_FIXED = 20.0   # 평탄화 힘 (화면에서 없앰, 작업 노드 plan 형식 호환용)
+from paving_hmi.guard import Guard
+from paving_hmi import auth
+from paving_hmi.view3d import DualView, Flat3D, Inspect3D, Place3D, Stock3D      # V2: 단계별 탭 2D/3D 전환
+from paving_hmi.real3d import RealInspect3D, RealPlace3D, RealStock3D            # 12-15 V3: ①③④ 3D 도 실제 좌표 작업장
+from paving_hmi.insp_view import InspectPanel2D                                   # 12-16: ④ 롤러 단면 (평탄화처럼)
+from paving_hmi.sand_view import FlatPanel2D, FlatPanel3D, ProbeRecorder, blade_from_joints                                   # 평탄화 자갈 단면 (12-14)
+from paving_hmi import view3d                                                    # V3: 관절값 연동 (JOINT_SOURCE)
+
+# 로그인 권한 (2026-12-14, chan). 역할은 auth.py. 비상정지·정지는 로그인 없이도 항상 된다.
+#   작업자(operator): 자동 운전 + 알람 선택 + 힘 영점 + 두산 안전 정지 해제.  관리자(admin): 전부 (시공 계획, 수동 조작, 안전 감시 설정·해제)
+OPERATOR_CMDS = ("start", "pause", "resume", "reset", "action")
+
+try:                                        # 두산 오류(E08)·연결 끊김(E09) 토픽
+    from dsr_msgs2.msg import RobotDisconnection, RobotError
+    HAVE_DSR_MSG = True
+except ImportError:
+    HAVE_DSR_MSG = False
+
+DSR_ERROR_TOPIC = "/dsr01/error"
+DSR_DISCONN_TOPIC = "/dsr01/robot_disconnection"
+DSR_LEVEL = {1: "INFO", 2: "WARN", 3: "ERROR"}
+DSR_GROUP = {1: "시스템", 2: "모션", 3: "TP", 4: "인버터", 5: "안전 제어기"}
+
+LINK_TIMEOUT = 1.0   # 이 시간 동안 메시지가 없으면 연결 끊김 [s]
+FONT = "NanumSquare"
+
+GRAY, ORANGE, GREEN, RED, DARK = "#d5d8dc", "#f5b041", "#58d68d", "#ec7063", "#85929e"
+CELL_COLOR = {P.CELL_WAIT: GRAY, P.CELL_DOING: ORANGE, P.CELL_DONE: GREEN, P.CELL_FAIL: RED, P.CELL_SKIP: DARK}
+ACCEPT_C, MEASFAIL_C = "#d2b4de", "#f5cba7"
+JUDGE_COLOR = {P.J_NONE: GRAY, P.J_PASS: GREEN, P.J_FAIL: RED, P.J_ACCEPT: ACCEPT_C,
+               P.J_MEAS_FAIL: MEASFAIL_C, P.J_NOT_INST: DARK}
+STATE_COLOR = {
+    P.IDLE: "#d5d8dc", P.READY: "#2e86c1", P.CALIB: "#8e44ad", P.RUNNING: "#28b463", P.PAUSED: "#d4ac0d",
+    P.ALARM: "#e67e22", P.STOPPED: "#7f8c8d", P.DONE: "#1e8449", P.ESTOP: "#c0392b",
+}
+STAGE_STYLE = {
+    P.S_WAIT: ("#eaecee", "#7f8c8d"), P.S_DOING: ("#28b463", "white"),
+    P.S_DONE: ("#a9dfbf", "#145a32"), P.S_ALARM: ("#e67e22", "white"),
+}
+
+
+# ============================================================================
+# ROS2 노드
+# ============================================================================
+class HmiNode(Node):
+    def __init__(self):
+        super().__init__("paving_hmi")
+        self.cmd_pub = self.create_publisher(String, P.CMD_TOPIC, 10)
+        self.user = None                  # 로그인한 사용자 (명령 메시지에 "user" 로 실어 보냄 → DB·웹 기록)
+        self.mon_pub = self.create_publisher(String, P.MONITOR_TOPIC, 10)     # DB 기록용 로봇 값 (2026-12-14)
+        self.log_pub = self.create_publisher(String, P.HMI_LOG_TOPIC, 100)    # DB 기록용 HMI 로그
+        self.create_subscription(String, P.STATUS_TOPIC, self.on_status, 10)
+        self.create_subscription(JointState, P.JOINT_TOPIC, self.on_joint, 10)
+        self.status, self.status_time = None, 0.0
+        # 재고 측정 노드 (paving_stock) 와 직접 주고받음
+        self.stock_req_pub = self.create_publisher(String, P.STOCK_REQ_TOPIC, 10)
+        self.create_subscription(String, P.STOCK_TOPIC, self.on_stock,
+                                 QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+        self.stock_meas, self.stock_time = None, 0.0
+        # 단차 검사 노드 (paving_inspect) 와 직접 주고받음
+        self.insp_req_pub = self.create_publisher(String, P.INSPECT_REQ_TOPIC, 10)
+        self.insp_dec_pub = self.create_publisher(String, P.INSPECT_DECISION_TOPIC, 10)
+        self.create_subscription(String, P.INSPECT_TOPIC, self.on_inspect,
+                                 QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+        self.insp_meas, self.insp_time = None, 0.0
+        # 평탄화 v2 높이 지도 (2026-12-14): surface_probe 가 점마다 보냄. 측정(run)마다 보관, 최근 2개 (쓸기 전·다시 잰 값)
+        self.create_subscription(String, P.FLAT_SURF_TOPIC, self.on_flat_surface,
+                                 QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+        self.flat_surf = []
+        self.create_subscription(String, P.FLAT_PLAN_TOPIC, self.on_flat_plan,       # 쓸기 계획·진행 (scraper_pick)
+                                 QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+        self.flat_plan = None
+        # 12-15 사용자 "평탄화 집기도 그리퍼 ON/OFF 로": 평탄화 노드 상태를 직접 받아 gripper_closed (scraper_node 에 12-15 추가)
+        self.create_subscription(String, "/paving/flat_status", self.on_flat_status,
+                                 QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+        self.flat_st, self.flat_st_time = {}, 0.0
+        # 12-16 chan: 다짐판 노드 상태 (다짐판 쥠·자리·누르기) → 3D 손의 다짐판, 2D 다지기 띠
+        self.create_subscription(String, P.TAMP_STATUS_TOPIC, self.on_tamp_status,
+                                 QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+        self.tamp_st = {}
+        # 12-15: 평탄화 노드 로그에서 잰 점 값 ("재기 x …: 닿은 z …") → ProbeRecorder.on_log (노드 값 그대로, 근사 대신)
+        self.flat_logs = deque(maxlen=200)
+        if HAVE_ROSLOG:
+            self.create_subscription(RosLog, "/rosout", self.on_rosout, 100)
+        self.joint_deg, self.joint_time = None, 0.0
+        self.guard = Guard(self)          # 사전 차단 감시 (두산 서비스 직접 호출)
+        self.dsr_events = []              # ("error", RobotError) / ("disconnect", None)
+        if HAVE_DSR_MSG:
+            self.create_subscription(RobotError, DSR_ERROR_TOPIC, lambda m: self.dsr_events.append(("error", m)), 100)
+            self.create_subscription(RobotDisconnection, DSR_DISCONN_TOPIC,
+                                     lambda m: self.dsr_events.append(("disconnect", None)), 10)
+
+    def send(self, cmd, **kw):
+        msg = String()
+        if self.user and cmd != "heartbeat":
+            kw.setdefault("user", self.user)
+        msg.data = json.dumps({"cmd": cmd, **kw}, ensure_ascii=False)
+        self.cmd_pub.publish(msg)
+
+    def on_status(self, msg):
+        try:
+            self.status = json.loads(msg.data)
+            self.status_time = time.time()
+        except json.JSONDecodeError:
+            self.get_logger().error("잘못된 상태 메시지")
+
+    def on_stock(self, msg):
+        try:
+            self.stock_meas = json.loads(msg.data)
+            self.stock_time = time.time()
+        except json.JSONDecodeError:
+            self.get_logger().error("잘못된 재고 측정 메시지")
+
+    def request_stock(self, need):
+        self.stock_req_pub.publish(String(data=json.dumps({"need": need})))
+
+    def cancel_helpers(self, estop=False):
+        """12-23 chan (HMI 버그 A1·A2·B3): HMI 가 직접 맡긴 검사·재고 측정도 [정지]·비상정지·안전 정지로 멈춤.
+        (예전엔 작업 노드에만 보내서, 대기·완료 상태에서 HMI [단차 검사]·[재고 측정]으로 시작한 동작은 못 멈췄음)
+        estop: 멈춘 자리에서 롤러·스크래퍼를 반납하러 움직이지 않음. 할 일이 없으면 받는 노드가 무시함."""
+        d = json.dumps({"cancel": True, "estop": bool(estop)})
+        self.insp_req_pub.publish(String(data=d))
+        self.stock_req_pub.publish(String(data=d))
+
+    def on_inspect(self, msg):
+        try:
+            self.insp_meas = json.loads(msg.data)
+            self.insp_time = time.time()
+        except json.JSONDecodeError:
+            self.get_logger().error("잘못된 단차 검사 메시지")
+
+    def on_rosout(self, msg):
+        if msg.name.endswith("paving_flat") and "닿은 z" in msg.msg:
+            self.flat_logs.append(msg.msg)
+
+    def on_flat_surface(self, msg):
+        """같은 run 이면 덮어씀. tag=before 가 새로 오면 새 평탄화 → 앞의 것을 지움."""
+        try:
+            d = json.loads(msg.data)
+        except json.JSONDecodeError:
+            self.get_logger().error("잘못된 평탄화 높이 메시지")
+            return
+        runs = [r for r in self.flat_surf if r.get("run") != d.get("run")]
+        if d.get("tag") == "before" and all(r.get("run") != d.get("run") for r in self.flat_surf):
+            runs = []
+            self.flat_plan = None     # 12-15: 새 평탄화면 앞 회의 계획도 지움 (재는 중에 "평탄화 끝" 이 뜨던 것)
+        self.flat_surf = (runs + [d])[-2:]
+
+    def on_tamp_status(self, msg):
+        try:
+            self.tamp_st = json.loads(msg.data)
+        except json.JSONDecodeError:
+            pass
+
+    def on_flat_status(self, msg):
+        try:
+            self.flat_st, self.flat_st_time = json.loads(msg.data), time.time()
+        except json.JSONDecodeError:
+            pass
+
+    def on_flat_plan(self, msg):
+        try:
+            self.flat_plan = json.loads(msg.data)
+        except json.JSONDecodeError:
+            self.get_logger().error("잘못된 평탄화 계획 메시지")
+
+    def request_inspect(self, tol=None, area=None, no_offset=0, keep_roller=False, cells=None):
+        req = {} if tol is None else {"tol": tol}            # cells 생략 = 전체 칸
+        if cells:                                            # 12-23 chan (H-3): 고른 칸만 (인도 안 설치번호 1~12)
+            req["cells"] = list(cells)
+        if area:                                             # 12-18: 없으면 검사 노드가 위쪽 인도로 함
+            req.update(area=area, no_offset=no_offset, keep_roller=keep_roller)
+        self.insp_req_pub.publish(String(data=json.dumps(req)))
+
+    def send_inspect_decision(self, ask_id, cell, choice):
+        self.insp_dec_pub.publish(String(data=json.dumps({"id": ask_id, "cell": cell, "choice": choice})))
+
+    def on_joint(self, msg):
+        if len(msg.position) >= 6:
+            self.joint_deg = [math.degrees(p) for p in msg.position[:6]]
+            self.joint_time = time.time()
+            self.guard.on_joint(self.joint_deg, self.joint_time)
+
+
+# ============================================================================
+# 그림 위젯
+# ============================================================================
+class Led(QLabel):
+    def __init__(self, text):
+        super().__init__(text)
+        self.set(False)
+
+    def set(self, on):
+        c = "#28b463" if on else "#c0392b"
+        self.setStyleSheet(f"color: white; background: {c}; border-radius: 9px; padding: 4px 10px;")
+
+
+class GridView(QWidget):
+    """칸 격자 그림 (적재대 / 설치 / 단차 공용). 아래쪽이 로봇 쪽.
+    12-14: 줄 r=0(처음 까는 줄 = jhk 1줄 X 415 mm, 로봇에서 가장 가까움)을 맨 아래에 그림 (그 전엔 맨 위라 실제와 반대였음).
+    번호: 아래 줄부터 1 2 3 / 4 5 6 / ... (왼쪽이 1). 칸 인덱스·설치 순서(protocol.install_order)는 그대로."""
+
+    def __init__(self, empty_text):
+        super().__init__()
+        self.setMinimumSize(420, 300)
+        self.empty_text = empty_text
+        self.rows = self.cols = 0
+        self.shift = False
+        self.cells = []        # [(색, 글자)]
+        self.current = -1
+
+        self.areas = [""]      # 인도 이름 (양쪽이면 2개, 위쪽 인도 = 로봇 왼쪽, 아래쪽 = 오른쪽)
+
+    def set_data(self, rows, cols, cells, current=-1, shift=False, areas=None):
+        """rows x cols 는 인도 한 곳 크기. cells 는 인도 순서대로 rows*cols 씩."""
+        self.rows, self.cols, self.cells, self.current, self.shift = rows, cols, cells, current, shift
+        self.areas = areas or [""]
+        self.update()
+
+    def paintEvent(self, _):
+        """12-14 (사용자): 블록은 로봇 기준 세로(긴 쪽이 로봇 앞뒤)로 그림. 로봇에 가까운 줄(r=0)이 아래,
+        그 줄의 왼쪽이 1번 (jhk 1번 칸 Y 175 = 로봇 왼쪽). 양쪽 인도는 옆으로 나란히 (위쪽 인도 = 로봇 왼쪽, 아래쪽 = 오른쪽,
+        jhk AREA_DY lower -272 mm). 칸 인덱스·설치 순서는 그대로, 그림 위치만."""
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#f4f6f7"))
+        na = len(self.areas)
+        if self.rows * self.cols == 0 or len(self.cells) < self.rows * self.cols * na:
+            p.setPen(QColor("#7f8c8d"))
+            p.drawText(self.rect(), Qt.AlignCenter, self.empty_text)
+            return
+        m, gap, band, agap = 14, 6, (18 if any(self.areas) else 0), 28
+        extra = 0.5 if self.shift else 0.0
+        free_w = self.width() - 2 * m - (na - 1) * agap - na * (self.cols - 1) * gap
+        free_h = self.height() - 2 * m - 24 - band - (self.rows - 1) * gap
+        w = free_w / (na * (self.cols + extra))
+        h = free_h / self.rows
+        if h > 2 * w:                    # 블록 비율 세로 2 : 가로 1
+            h = 2 * w
+        else:
+            w = h / 2
+        area_w = (self.cols + extra) * w + (self.cols - 1) * gap
+        x0 = (self.width() - (na * area_w + (na - 1) * agap)) / 2
+        y0 = m + band
+        bottom = y0 + self.rows * h + (self.rows - 1) * gap
+        p.setPen(QColor("#5d6d7e"))
+        p.drawText(QRectF(0, bottom + 4, self.width(), 20), Qt.AlignCenter, "▼ 로봇 쪽")
+        for a, name in enumerate(self.areas):
+            ax = x0 + a * (area_w + agap)
+            if band:
+                p.setPen(QColor("#5d6d7e"))
+                p.setFont(QFont(FONT, 9, QFont.Bold))
+                p.drawText(QRectF(ax, m, area_w, band), Qt.AlignCenter, name)
+                p.setFont(QFont(FONT, 10))
+            for r in range(self.rows):
+                y = bottom - (r + 1) * h - r * gap                  # r=0 (가까운 줄) 이 맨 아래
+                sx = (w + gap) / 2 if (self.shift and r % 2) else 0
+                for c in range(self.cols):
+                    i = a * self.rows * self.cols + r * self.cols + c
+                    x = ax + sx + (self.cols - 1 - c) * (w + gap)   # c 큰 쪽(먼저 놓는 칸)이 왼쪽
+                    color, text = self.cells[i]
+                    p.setBrush(QColor(color))
+                    p.setPen(QPen(QColor("#1b4f72"), 4) if i == self.current else QPen(QColor("#909497"), 1))
+                    p.drawRoundedRect(QRectF(x, y, w, h), 5, 5)
+                    p.setPen(QColor("#17202a"))
+                    p.drawText(QRectF(x, y, w, h), Qt.AlignCenter | Qt.TextWordWrap, text)
+
+
+class StockView(QWidget):
+    """적재 기둥 그림: 기둥마다 쌓인 블록 수 (눌러서 잰 높이 / 블록 두께)."""
+
+    def __init__(self):
+        super().__init__()
+        self.setMinimumSize(420, 300)
+        self.slots = []          # [(개수 또는 None, 높이 또는 None, 측정 실패)]
+        self.current, self.max_stack, self.next = -1, 3, None
+
+    def set_data(self, slots, current, max_stack, nxt=None):
+        self.slots, self.current, self.max_stack, self.next = slots, current, max(max_stack, 1), nxt
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#f4f6f7"))
+        n = len(self.slots)
+        if not n:
+            return
+        m, gap = 20, 24
+        W = (self.width() - 2 * m - (n - 1) * gap) / n
+        top, bottom = m + 22, self.height() - m - 40
+        cap = max(self.max_stack, max((c or 0 for c, _, _ in self.slots), default=0))
+        bh = min((bottom - top) / cap, W * 0.45)
+        for i, (cnt, h, failed) in enumerate(self.slots):
+            x = m + i * (W + gap)
+            p.setPen(QColor("#17202a"))
+            p.setFont(QFont(FONT, 10, QFont.Bold))
+            p.drawText(QRectF(x, m, W, 20), Qt.AlignCenter, f"기둥 {i + 1}" + ("  ◀ 다음" if i == self.next else ""))
+            # 바닥판
+            p.setBrush(QColor("#aab7b8"))
+            p.setPen(Qt.NoPen)
+            p.drawRect(QRectF(x - 4, bottom, W + 8, 6))
+            if i == self.current:      # 측정 중
+                p.setBrush(Qt.NoBrush)
+                p.setPen(QPen(QColor("#1b4f72"), 3))
+                p.drawRoundedRect(QRectF(x - 8, top - 4, W + 16, bottom - top + 14), 6, 6)
+            for k in range(cnt or 0):
+                p.setBrush(QColor(GREEN))
+                p.setPen(QPen(QColor("#1e8449"), 1))
+                p.drawRoundedRect(QRectF(x, bottom - (k + 1) * bh + 2, W, bh - 4), 4, 4)
+            p.setFont(QFont(FONT, 10))
+            if failed:
+                text, color = "측정 실패", "#c0392b"
+            elif cnt is None:
+                text, color = "측정 전", "#7f8c8d"
+            else:
+                text, color = f"{cnt}개 · {h:.1f} mm" if h is not None else f"{cnt}개", "#17202a"
+            p.setPen(QColor(color))
+            p.drawText(QRectF(x - 10, bottom + 10, W + 20, 22), Qt.AlignCenter, text)
+
+
+class FlatView(QWidget):
+    """평탄화 영역을 위에서 본 그림: 판이 쓸고 지나간 정도.
+    2026-12-13: 긁기 1회 = 한 방향. 홀수 회차는 왼쪽 → 오른쪽, 짝수 회차는 오른쪽 → 왼쪽 (좌우좌우)."""
+
+    def __init__(self):
+        super().__init__()
+        self.setMinimumSize(420, 300)
+        self.passes, self.done, self.prog, self.tool, self.ratio = 0, 0, 0.0, "보관", 0.75
+        self.pf = None            # 정밀 모드 상태 (flat 딕셔너리) — None 이면 고속 모드 그림 (12-15)
+
+    def set_data(self, passes, done, prog, tool, ratio):
+        self.passes, self.done, self.prog, self.tool, self.ratio = passes, done, prog, tool, ratio
+        self.update()
+
+    def set_precise(self, f):
+        """정밀 모드면 상태의 flat 딕셔너리, 고속이면 None (12-15)."""
+        self.pf = f
+        self.update()
+
+    def paint_precise(self, p):
+        """정밀 모드 (12-15): 인도 위에서 본 그림 + 단계 4칸(재기 → 계획 → 쓸기 → 다시 재기) + 편차(σ) 전·예상·후.
+        재기: 인도 가운데 줄에 점 steps 개, 잰 점은 진하게. 쓸기: 계획 쓸기 수만큼 칸 (끝난 것 초록, 지금 것 주황)."""
+        f = self.pf
+        ph = f.get("phase")
+        m = 20
+        W = self.width() - 2 * m
+        H = min(self.height() - 2 * m - 110, W * self.ratio)
+        area = QRectF(m, m, W, H)
+        p.setBrush(QColor("#e5d3b3"))
+        p.setPen(QPen(QColor("#7d6608"), 2, Qt.DashLine))
+        p.drawRect(area)
+        steps, step = f.get("steps") or 0, f.get("step") or 0
+        if ph in ("measure", "remeasure") and steps:       # 재는 점 (가운데 줄)
+            for i in range(steps):
+                x = m + W * (i + 0.5) / steps
+                done = i < step
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor("#1e8449" if ph == "remeasure" and done else "#6e2c00" if done else "#d5c4a1"))
+                p.drawEllipse(QPointF(x, m + H / 2), 5 if done else 3.5, 5 if done else 3.5)
+        n, k = f.get("passes") or 0, f.get("pass_done") or 0
+        if ph == "sweep" and n:                            # 쓸기 진행 (지금 쓸기는 진행 비율만큼 덮음)
+            p.setBrush(QColor(195, 155, 211, 160))
+            p.setPen(Qt.NoPen)
+            p.drawRect(QRectF(m, m, W * min(1.0, (k + (f.get("progress") or 0.0)) / n), H))
+        title = {"measure": f"높이 재기 {step}/{steps}점", "plan": "쓸기 계획 계산 중",
+                 "sweep": f"쓸기 {min(k + 1, n)}/{n}" if n else "쓸기",
+                 "remeasure": f"다시 재기 {step}/{steps}점"}.get(ph, "정밀 평탄화" + (f" · {self.tool}" if self.tool else ""))
+        p.setPen(QColor("#17202a"))
+        p.setFont(QFont(FONT, 13, QFont.Bold))
+        p.drawText(QRectF(m, m + 8, W, 24), Qt.AlignCenter, "정밀 모드 · " + title)
+        # 단계 4칸
+        y = m + H + 12
+        names = [k_ for k_, _ in P.FLAT_PHASES]
+        cur = names.index(ph) if ph in names else -1
+        if cur < 0 and f.get("after_sd") is not None:
+            cur = len(names)                               # 다 끝남
+        bw = (W - 3 * 8) / 4
+        p.setFont(QFont(FONT, 10, QFont.Bold))
+        for i, (_, ko) in enumerate(P.FLAT_PHASES):
+            c = GREEN if i < cur else ORANGE if i == cur else GRAY
+            r = QRectF(m + i * (bw + 8), y, bw, 24)
+            p.setBrush(QColor(c))
+            p.setPen(QPen(QColor("#909497"), 1))
+            p.drawRoundedRect(r, 4, 4)
+            p.setPen(QColor("#17202a"))
+            p.drawText(r, Qt.AlignCenter, f"{i + 1}. {ko}")
+        # 편차 (σ, mm): 전 → 예상 → 후
+        def v(key):
+            x = f.get(key)
+            return "-" if x is None else f"{float(x):.2f}"
+        p.setFont(QFont(FONT, 11))
+        p.drawText(QRectF(m, y + 32, W, 22), Qt.AlignLeft,
+                   f"높이 편차 σ  전 {v('before_sd')}  →  계획 예상 {v('predict_sd')}  →  후 {v('after_sd')} mm")
+        p.drawText(QRectF(m, y + 56, W, 20), Qt.AlignLeft, f"평탄화 판: {self.tool}")
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#f4f6f7"))
+        if self.pf is not None:                  # 정밀 모드 (12-15)
+            self.paint_precise(p)
+            return
+        top_h = self.height()
+        if self.passes == 0:
+            p.setPen(QColor("#7f8c8d"))
+            p.drawText(QRectF(0, 0, self.width(), top_h), Qt.AlignCenter, "시공 계획을 적용하세요")
+            return
+        m = 20
+        W = self.width() - 2 * m
+        H = max(30, min(top_h - 2 * m - 60, W * self.ratio))
+        area = QRectF(m, m, W, H)
+        # 바닥: 평탄화 횟수만큼 진해짐
+        level = self.done / self.passes
+        base = QColor("#d7bde2").darker(100 + int(25 * level)) if level < 1 else QColor("#c39bd3")
+        p.setBrush(QColor("#e5d3b3") if self.done == 0 else base)
+        p.setPen(QPen(QColor("#7d6608"), 2, Qt.DashLine))
+        p.drawRect(area)
+        to_left = self.done % 2 == 1    # 지금 긁는 회차(done+1)가 짝수면 오른쪽 → 왼쪽
+        if self.prog > 0 and self.done < self.passes:   # 이번 회차에 쓸고 지나간 부분
+            p.setBrush(QColor(195, 155, 211, 160))
+            p.setPen(Qt.NoPen)
+            sw = W * self.prog
+            p.drawRect(QRectF(m + W - sw, m, sw, H) if to_left else QRectF(m, m, sw, H))
+            px = m + W - sw if to_left else m + sw
+            p.setBrush(QColor("#2c3e50"))
+            p.drawRoundedRect(QRectF(px - 7, m - 8, 14, H + 16), 4, 4)   # 평탄화 판
+            p.setPen(QColor("#2c3e50"))
+            p.setFont(QFont(FONT, 16, QFont.Bold))
+            p.drawText(QRectF(px - 30 + (-22 if to_left else 22), m + H / 2 + 14, 60, 24), Qt.AlignCenter,
+                       "◀" if to_left else "▶")   # 판이 가는 방향
+        p.setPen(QColor("#17202a"))
+        p.setFont(QFont(FONT, 13, QFont.Bold))
+        p.drawText(area, Qt.AlignCenter, f"평탄화 {self.done} / {self.passes} 회")
+        # 회차 표시
+        p.setFont(QFont(FONT, 10))
+        bw = min(60, (W - (self.passes - 1) * 6) / self.passes)
+        for i in range(self.passes):
+            c = GREEN if i < self.done else (ORANGE if i == self.done and self.prog > 0 else GRAY)
+            p.setBrush(QColor(c))
+            p.setPen(QPen(QColor("#909497"), 1))
+            r = QRectF(m + i * (bw + 6), m + H + 14, bw, 20)
+            p.drawRoundedRect(r, 4, 4)
+            p.setPen(QColor("#17202a"))
+            p.drawText(r, Qt.AlignCenter, "▶" if i % 2 == 0 else "◀")   # 회차별 방향 (좌우좌우)
+        p.setPen(QColor("#17202a"))
+        p.drawText(QRectF(m, m + H + 38, W, 20), Qt.AlignLeft, f"평탄화 판: {self.tool}")
+
+
+class ForceGraph(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.setMinimumHeight(120)
+        self.data = deque(maxlen=200)
+        self.limit = P.FORCE_DANGER_N      # 위험선 (2026-12-14: 9 N 고정)
+        self.warn = P.FORCE_WARN_N         # 경고선 (8 N 고정)
+
+    def add(self, v, limit, warn=None):
+        self.data.append(v)
+        self.limit = limit or self.limit
+        self.warn = warn or self.limit * P.FORCE_WARN_RATIO
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#fdfefe"))
+        W, H = self.width(), self.height()
+        top = max(self.limit * 1.25, max(self.data, default=0) * 1.05, 1.0)
+        wy = H - H * self.warn / top
+        p.fillRect(QRectF(0, 0, W, wy), QColor(241, 196, 15, 28))      # 경고선 위 구간 옅게 표시
+        p.setPen(QPen(QColor("#d4ac0d"), 1, Qt.DashLine))
+        p.drawLine(0, int(wy), W, int(wy))
+        p.drawText(W - 70, int(wy) - 3, f"경고 {self.warn:.0f}N")
+        ly = H - H * self.limit / top
+        p.setPen(QPen(QColor("#e74c3c"), 1, Qt.DashLine))
+        p.drawLine(0, int(ly), W, int(ly))
+        p.drawText(4, int(ly) - 3, f"위험 {self.limit:.0f}N")
+        if len(self.data) < 2:
+            return
+        step = W / (self.data.maxlen - 1)
+        pts = [(i * step, H - H * max(0.0, v) / top, v) for i, v in enumerate(self.data)]
+        for (x1, y1, _), (x2, y2, v) in zip(pts, pts[1:]):
+            c = "#c0392b" if v >= self.limit else "#e67e22" if v >= self.warn else "#2874a6"
+            p.setPen(QPen(QColor(c), 2))
+            p.drawLine(int(x1), int(y1), int(x2), int(y2))
+
+
+# ============================================================================
+# 메인 창
+# ============================================================================
+def alarm_title(a):
+    """[E05 INSERT_FAIL] 18번 칸 · 31.2 N > 한계 30 N"""
+    e = P.ALARM_E.get(a["code"])
+    t = f"[{e + ' ' if e else ''}{a['code']}]"
+    if a.get("cell"):
+        t += f" {a['cell']}번 칸"
+    if a.get("value") is not None and a.get("limit") is not None:
+        u, v, lim = a.get("unit", ""), a["value"], a["limit"]
+        if u == "개":
+            t += f" · 보유 {v:g}개 / 필요 {lim:g}개"
+        elif u == "mm":
+            t += f" · {v:+g} mm (허용 ±{lim:g} mm)"
+        else:
+            t += f" · {v:g} {u} (한계 {lim:g} {u})"
+    return t
+
+
+class PlanPreviewDialog(QDialog):
+    """12-23 chan (노션 H-1 배치안 미리보기): [계획 적용] 전에 놓을 칸·번호·순서를 그림으로 보여 주고 확인을 받는다."""
+
+    def __init__(self, parent, kw, summary, warn=""):
+        super().__init__(parent)
+        self.setWindowTitle("배치안 미리보기 (H-1)")
+        self.resize(560, 520)
+        v = QVBoxLayout(self)
+        lbl = QLabel(summary + (f"<br><b style='color:#c0392b'>{warn}</b>" if warn else ""))
+        lbl.setWordWrap(True); lbl.setTextFormat(Qt.RichText); lbl.setFont(QFont(FONT, 11))
+        v.addWidget(lbl)
+        grid = GridView("배치 없음")
+        areas = P.plan_areas(kw)
+        rows, cols = kw["rows"], kw["cols"]
+        order = P.install_order(rows, cols, len(areas))
+        no = {idx: k + 1 for k, idx in enumerate(order)}
+        cells = [(GRAY, f"{no.get(i, '?')}번") for i in range(rows * cols * len(areas))]
+        grid.set_data(rows, cols, cells, -1, kw.get("pattern") == "running", [P.AREAS[a] for a in areas])
+        v.addWidget(grid, 1)
+        hint = QLabel("번호 = 놓는 순서 (1번부터). 아래가 로봇 쪽")
+        hint.setStyleSheet("color: #5d6d7e;")
+        v.addWidget(hint)
+        bb = QDialogButtonBox()
+        bb.addButton("이 배치로 적용", QDialogButtonBox.AcceptRole)
+        bb.addButton("취소", QDialogButtonBox.RejectRole)
+        bb.accepted.connect(self.accept); bb.rejected.connect(self.reject)
+        v.addWidget(bb)
+
+
+class LoginDialog(QDialog):
+    """아이디·비밀번호 로그인 (2026-12-14). 맞으면 self.user, self.role 이 채워진다."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("로그인")
+        self.user = self.role = None
+        f = QFormLayout(self)
+        self.ed_id, self.ed_pw = QLineEdit(), QLineEdit()
+        self.ed_pw.setEchoMode(QLineEdit.Password)
+        self.lbl_err = QLabel("")
+        self.lbl_err.setStyleSheet("color: #c0392b;")
+        f.addRow(QLabel("<b>보도블럭 자동 시공 HMI</b>"))
+        f.addRow("아이디", self.ed_id)
+        f.addRow("비밀번호", self.ed_pw)
+        f.addRow(self.lbl_err)
+        bb = QDialogButtonBox()
+        bb.addButton("로그인", QDialogButtonBox.AcceptRole)
+        bb.addButton("취소", QDialogButtonBox.RejectRole)
+        bb.accepted.connect(self.try_login)
+        bb.rejected.connect(self.reject)
+        f.addRow(bb)
+        self.setMinimumWidth(320)
+
+    def try_login(self):
+        role = auth.check(self.ed_id.text(), self.ed_pw.text())
+        if role is None:
+            self.lbl_err.setText("아이디 또는 비밀번호가 틀립니다")
+            self.ed_pw.clear()
+            return
+        self.user, self.role = self.ed_id.text().strip(), role
+        self.accept()
+
+
+class JointDialog(QDialog):
+    """관절 각도 조작 창 (2026-12-14). J1~J6 세로 슬라이더를 위아래로 끌어 목표 각도를 정하고,
+    손을 떼면 그 자세로 이동 요청 (/paving/cmd control move_joint → 작업 노드가 movej).
+    관리자 로그인 + 대기·정지·완료 상태에서만 슬라이더가 움직인다. 움직이는 중이 아니면 슬라이더는 현재 각도를 따라간다."""
+
+    def __init__(self, win):
+        super().__init__(win)
+        self.win = win
+        self.setWindowTitle("관절 조작")
+        self.t_sent = 0.0
+        v = QVBoxLayout(self)
+        v.addWidget(QLabel("슬라이더를 위아래로 끌고 <b>손을 떼면</b> 그 각도로 이동합니다 (한 관절씩, "
+                           f"{P.JOG_VEL:.0f} °/s x 속도 %)."))
+        row = QHBoxLayout()
+        self.sl, self.lbl_tgt, self.lbl_cur = [], [], []
+        for i, lim in enumerate(P.JOG_LIMIT_DEG):
+            col = QVBoxLayout()
+            name = QLabel(f"<b>J{i + 1}</b>"); name.setAlignment(Qt.AlignCenter)
+            tgt, cur = QLabel("-"), QLabel("-")
+            for l in (tgt, cur):
+                l.setAlignment(Qt.AlignCenter); l.setFont(QFont("Monospace", 9))
+            s = QSlider(Qt.Vertical)
+            s.setRange(int(-lim), int(lim)); s.setMinimumHeight(260); s.setPageStep(5)
+            s.setToolTip(f"J{i + 1}: {-lim:.0f} ~ {lim:.0f}°")
+            s.valueChanged.connect(lambda x, l=tgt: l.setText(f"목표 {x:+d}"))
+            s.sliderReleased.connect(lambda i=i: self.send(i))
+            col.addWidget(name); col.addWidget(tgt); col.addWidget(s, 1, Qt.AlignHCenter); col.addWidget(cur)
+            row.addLayout(col)
+            self.sl.append(s); self.lbl_tgt.append(tgt); self.lbl_cur.append(cur)
+        v.addLayout(row)
+        self.lbl_msg = QLabel("")
+        v.addWidget(self.lbl_msg)
+        bb = QDialogButtonBox(); bb.addButton("닫기", QDialogButtonBox.RejectRole); bb.rejected.connect(self.reject)
+        v.addWidget(bb)
+        self.timer = QTimer(self); self.timer.timeout.connect(self.refresh); self.timer.start(200)
+        self.refresh(force=True)
+
+    def can_move(self):
+        s = self.win.node.status
+        if self.win.role != "admin":
+            return False, "관리자만 조작할 수 있습니다"
+        if not s or s.get("state") not in P.MANUAL_STATES:
+            return False, "대기·정지·완료 상태에서만 움직일 수 있습니다"
+        if self.win.node.joint_deg is None or time.time() - self.win.node.joint_time > LINK_TIMEOUT:
+            return False, "관절 값(joint_states)이 안 들어옵니다"
+        if self.win.node.guard.is_fault():
+            return False, "로봇이 안전 정지 상태입니다. 먼저 [안전 정지 해제]"
+        return True, ""
+
+    def refresh(self, force=False):
+        ok, why = self.can_move()
+        for s in self.sl:
+            s.setEnabled(ok)
+        jd = self.win.node.joint_deg
+        jv = self.win.node.guard.jvel
+        moving = bool(jv) and max(abs(x) for x in jv) > 0.5
+        if jd is not None:
+            for i, s in enumerate(self.sl):
+                self.lbl_cur[i].setText(f"현재 {jd[i]:+.1f}")
+                # 끄는 중·이동 중·보낸 직후가 아니면 슬라이더를 현재 각도에 맞춤
+                if force or not (s.isSliderDown() or moving or time.time() - self.t_sent < 1.5):
+                    s.blockSignals(True); s.setValue(int(round(jd[i]))); s.blockSignals(False)
+                    self.lbl_tgt[i].setText(f"목표 {s.value():+d}")
+        self.lbl_msg.setText(why or ("이동 중..." if moving else "준비"))
+        self.lbl_msg.setStyleSheet("color: #c0392b;" if why else "")
+
+    def send(self, i):
+        ok, why = self.can_move()
+        jd = self.win.node.joint_deg
+        if not ok or jd is None:
+            self.win.log("WARN", f"관절 조작 안 됨: {why}")
+            self.refresh(force=True)
+            return
+        pos = [round(x, 2) for x in jd]
+        lim = P.JOG_LIMIT_DEG[i]
+        pos[i] = float(max(-lim, min(lim, self.sl[i].value())))
+        if abs(pos[i] - jd[i]) < 0.5:
+            return
+        self.t_sent = time.time()
+        self.win.cmd("control", "INFO", f"수동: 관절 J{i + 1} {jd[i]:+.1f} → {pos[i]:+.1f}°", command="move_joint", pos=pos)
+
+
+class MainWindow(QMainWindow):
+    def __init__(self, node):
+        super().__init__()
+        self.node = node
+        # V3 (브랜치 chan-hmi-v3): 3D 장면의 M0609 가 로봇 관절값(/dsr01/joint_states)을 따라 실시간으로 움직임.
+        # 값이 1초(LINK_TIMEOUT) 넘게 끊기면 홈 자세. V2 는 이 줄이 없어서 홈 자세 고정
+        view3d.JOINT_SOURCE = lambda: (node.joint_deg if node.joint_deg and time.time() - node.joint_time < LINK_TIMEOUT
+                                       else None)
+        # 12-15 사용자 "그리퍼 열고 닫고 하게": 3D 그리퍼 손가락 = 작업 노드 상태의 gripper_closed (없으면 벌림)
+        # 12-15: 모든 3D 탭 팔에 스크래퍼. 실측 "집고 놓는 모션 안 나옴" → 집는 중·반납 중에는 그리퍼가 닫혀 있을 때만 손에 (아니면 받침에)
+        def _scraper_held():
+            st = getattr(node, "status", None) or {}
+            tool = str((st.get("flat") or {}).get("tool"))
+            # 12-15 사용자 "왜 못집음?": 평탄화만 따로 돌리면 작업 노드 상태에 tool 이 없어 받침에 남아 보였음
+            #   → 평탄화 노드가 직접 보내는 tool (/paving/flat_status) 을 먼저 봄
+            if node.flat_st.get("tool"):
+                tool = str(node.flat_st["tool"])
+            # 12-15 사용자 "아직도 집은 상태": 집는 중에 작업 노드 gripper_closed(① 적재대 잴 때 오므린 값)를 봐서 미리 쥐었음.
+            # 12-15 사용자 "그리퍼 ON/OFF 로": 평탄화 노드 gripper_closed (/paving/flat_status) 가 있으면 그것으로 — 집는 중·반납 중에 다물면 손에
+            fs = node.flat_st
+            if "gripper_closed" in fs and tool in ("집는 중", "집음", "사용 중", "반납 중"):
+                return bool(fs["gripper_closed"])
+            return tool in ("집음", "사용 중", "반납 중")
+        view3d.SCRAPER_SOURCE = _scraper_held
+        # 12-16 chan: 다짐판 = 다짐판 노드가 실제로 쥐었다고 알린 동안(holding)만 손에, 아니면 거치대에
+        view3d.TAMPER_SOURCE = lambda: bool(node.tamp_st.get("holding"))
+        # 12-16 ④ 롤러: 검사 노드가 보내는 roller.held (준혁 inspect_node, 찬형이 상태만 더함). 검사 소식이 끊기면 받침에
+        view3d.ROLLER_SOURCE = lambda: bool(((node.insp_meas or {}).get("roller") or {}).get("held")) \
+            and time.time() - node.insp_time < P.INSPECT_LINK_TIMEOUT
+        def _grip_closed():
+            ts = node.tamp_st                     # 12-16: 다짐판 노드가 판을 다루는 동안은 그 노드의 gripper_closed
+            if ts.get("state") == "running" and "gripper_closed" in ts:
+                return bool(ts["gripper_closed"])
+            # 12-15: 평탄화 노드가 스크래퍼를 다루는 동안(tool 보관 아님)은 평탄화 노드 gripper_closed, 그 밖엔 작업 노드 값
+            fs = node.flat_st
+            if "gripper_closed" in fs and fs.get("tool") not in (None, "보관"):
+                return bool(fs["gripper_closed"])
+            return bool((getattr(node, "status", None) or {}).get("gripper_closed"))
+        view3d.GRIP_SOURCE = _grip_closed
+        self.role = None          # 로그인 역할 (None = 로그인 안 함)
+        self.last = {}            # 로그용 이전 값
+        self.alarm_key = None
+        self.popups = {}          # 종류별로 떠 있는 팝업 (alarm / link / done)
+        self.setWindowTitle("M0609 보도블럭 자동 시공 HMI")
+        self.resize(1360, 900)
+        self.setFont(QFont(FONT, 10))
+
+        root = QWidget()
+        self.setCentralWidget(root)
+        v = QVBoxLayout(root)
+        v.addLayout(self.build_top())
+        v.addLayout(self.build_stages())
+        mid = QHBoxLayout()
+        mid.addLayout(self.build_left(), 0)
+        mid.addWidget(self.build_center(), 1)
+        mid.addLayout(self.build_right(), 0)
+        v.addLayout(mid, 1)
+        v.addWidget(self.build_log(), 0)
+
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.refresh)
+        self.timer.start(100)
+        self.guard_timer = QTimer(self)          # 사전 차단 감시 20 Hz
+        self.guard_timer.timeout.connect(self.guard_tick)
+        self.guard_timer.start(50)
+        self.hb_timer = QTimer(self)             # 작업 노드에 HMI 연결 신호 (끊기면 일시정지 E14)
+        self.hb_timer.timeout.connect(lambda: self.node.send("heartbeat"))
+        self.hb_timer.start(int(P.HEARTBEAT_SEC * 1000))
+        self.insp_queue, self.insp_started, self.insp_tol = [], False, None   # [단차 검사] 남은 인도 (12-18)
+        self.log("INFO", "HMI 시작")
+
+    # ---------------------------------------------------------------- 화면 구성
+    def build_top(self):
+        h = QHBoxLayout()
+        title = QLabel("보도블럭 자동 시공")
+        title.setFont(QFont(FONT, 18, QFont.Bold))
+        self.lbl_state = QLabel("-")
+        self.lbl_state.setFont(QFont(FONT, 15, QFont.Bold))
+        self.lbl_state.setAlignment(Qt.AlignCenter)
+        self.lbl_state.setMinimumWidth(240)
+        self.led_task, self.led_robot = Led("작업 노드"), Led("로봇")
+        self.btn_estop = QPushButton("비상정지")
+        self.btn_estop.setMinimumSize(170, 60)
+        self.btn_estop.setFont(QFont(FONT, 16, QFont.Bold))
+        self.btn_estop.setStyleSheet("QPushButton { background: #c0392b; color: white; border-radius: 30px; }"
+                                     "QPushButton:pressed { background: #922b21; }")
+        self.btn_estop.clicked.connect(lambda: self.cmd("estop", "WARN", "비상정지"))
+        for w in (title,):
+            h.addWidget(w)
+        h.addStretch(1)
+        for w in (self.lbl_state, self.led_task, self.led_robot, self.btn_estop):
+            h.addWidget(w)
+        return h
+
+    def build_stages(self):
+        h = QHBoxLayout()
+        self.stage_lbls = []
+        names = [f"{'①②③④'[i]} {n}" for i, n in enumerate(P.STAGES)] + ["완료"]
+        for i, n in enumerate(names):
+            l = QLabel(n)
+            l.setAlignment(Qt.AlignCenter)
+            l.setMinimumHeight(36)
+            l.setFont(QFont(FONT, 12, QFont.Bold))
+            h.addWidget(l, 1)
+            self.stage_lbls.append(l)
+            if i < len(names) - 1:
+                arrow = QLabel("➜")
+                arrow.setStyleSheet("color: #909497; font-size: 18px;")
+                h.addWidget(arrow)
+        return h
+
+    def build_left(self):
+        v = QVBoxLayout()
+        # 사용자 (2026-12-14): 왼쪽 맨 위. 그 아래 시공 계획 (기준 보정 칸은 없앰: 작업 노드가 고정값만 써서 실제로 재지 않았음)
+        g0 = QGroupBox("사용자")
+        h0 = QHBoxLayout(g0)
+        self.lbl_user = QLabel("로그인 안 됨")
+        self.lbl_user.setFont(QFont(FONT, 12, QFont.Bold))
+        self.btn_login = QPushButton("로그인")
+        self.btn_login.clicked.connect(self.login_toggle)
+        h0.addWidget(self.lbl_user, 1)
+        h0.addWidget(self.btn_login)
+        v.addWidget(g0)
+
+        g = QGroupBox("시공 계획")
+        f = QFormLayout(g)
+        self.cb_area = QComboBox()
+        for k, t in P.AREAS.items():
+            self.cb_area.addItem(t, k)
+        self.sp_rows = self.spin(1, P.MAX_ROWS, 4)       # 12-14: 기본 4줄 x 3칸 = 실제 작업 노드(jhk 1~3줄 + 4줄, 줄마다 3칸)
+        self.sp_cols = self.spin(1, P.MAX_COLS, 3)
+        self.lbl_need = QLabel("-")
+        for w in (self.cb_area, self.sp_rows, self.sp_cols):
+            (w.currentIndexChanged if isinstance(w, QComboBox) else w.valueChanged).connect(self.update_need)
+        self.cb_pattern = QComboBox()
+        for k, t in P.PATTERNS.items():
+            self.cb_pattern.addItem(t, k)
+        self.sp_passes = self.spin(1, 9, 4)       # 12-13: 3 → 4 (작업 노드 기본값 4회와 맞춤, 1방향 = 1회)
+        # 평탄화 모드 (12-15 사용자): 고속 = 기존 우리 쓸기, 정밀 = 파트1 알고리즘 (jhk scraper_node fast/precise)
+        self.cb_flat_mode = QComboBox()
+        for k, t in P.FLAT_MODES.items():
+            self.cb_flat_mode.addItem(t, k)
+        self.cb_flat_mode.setToolTip("고속: 정해진 높이로 평탄화 횟수만큼 쓸기\n"
+                                     "정밀: 자갈 높이를 재고 → 쓸기 계획 → 쓸기 → 다시 재기 (평탄화 횟수 안 씀)")
+        self.cb_flat_mode.currentIndexChanged.connect(lambda *_: self.apply_role())
+        # 2026-12-13: '평탄화 힘' 칸 없앰 (평탄화 노드가 지금은 동작만, 힘 제어 없음). 메시지 호환용으로 고정값만 보냄
+        self.sp_tol = self.dspin(0.2, 5, 1.0, " mm", 0.1)
+        self.btn_plan = QPushButton("계획 적용")
+        self.btn_plan.clicked.connect(self.apply_plan)
+        rc = QWidget(); rl = QHBoxLayout(rc); rl.setContentsMargins(0, 0, 0, 0)
+        rl.addWidget(self.sp_rows); rl.addWidget(QLabel("x")); rl.addWidget(self.sp_cols)
+        rl.addWidget(self.lbl_need, 1)
+        self.sp_rows.setToolTip("줄 (세로, 로봇에서 가까운 줄부터)"); self.sp_cols.setToolTip("칸 (가로)")
+        for label, w in [("설치 구역", self.cb_area), ("줄 x 칸", rc), ("패턴", self.cb_pattern),
+                         ("평탄화 모드", self.cb_flat_mode), ("평탄화 횟수", self.sp_passes), ("단차 허용", self.sp_tol)]:
+            f.addRow(label, w)
+        f.addRow(self.btn_plan)
+        self.update_need()
+        v.addWidget(g)
+
+        g3 = QGroupBox("운전 (자동)")
+        grid = QGridLayout(g3)
+        self.btn_start = self.big_button("시작", "#28b463", self.start_clicked)
+        self.btn_pause = self.big_button("일시정지", "#d4ac0d", lambda: self.cmd("pause", "INFO", "일시정지"))
+        self.btn_resume = self.big_button("재개", "#2e86c1", self.resume_clicked)
+        self.btn_stop = self.big_button("정지", "#7f8c8d", lambda: self.cmd("stop", "INFO", "정지"))
+        grid.addWidget(self.btn_start, 0, 0)
+        grid.addWidget(self.btn_pause, 0, 1)
+        grid.addWidget(self.btn_resume, 1, 0)
+        grid.addWidget(self.btn_stop, 1, 1)
+        self.btn_reset = QPushButton("비상정지 해제")
+        self.btn_reset.clicked.connect(lambda: self.cmd("reset", "WARN", "비상정지 해제"))
+        grid.addWidget(self.btn_reset, 2, 0, 1, 2)
+        self.lbl_hint = QLabel("")
+        self.lbl_hint.setWordWrap(True)
+        self.lbl_hint.setStyleSheet("color: #5d6d7e;")
+        self.lbl_hint.setFont(QFont(FONT, 9))
+        self.lbl_hint.setMinimumHeight(48)
+        self.lbl_hint.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+        grid.addWidget(self.lbl_hint, 3, 0, 1, 2)
+        v.addWidget(g3)
+
+        g4 = QGroupBox("속도 · 수동")
+        gl = QGridLayout(g4)
+        self.sl_speed = QSlider(Qt.Horizontal)
+        self.sl_speed.setRange(10, 100)
+        self.sl_speed.setSingleStep(10)
+        self.sl_speed.setPageStep(10)
+        self.sl_speed.setValue(100)
+        self.lbl_speed = QLabel("100 %")
+        self.sl_speed.valueChanged.connect(lambda x: self.lbl_speed.setText(f"{x} %"))
+        self.sl_speed.sliderReleased.connect(self.send_speed)
+        self.sl_speed.setObjectName("speed")
+        gl.addWidget(QLabel("속도"), 0, 0)
+        gl.addWidget(self.sl_speed, 0, 1)
+        gl.addWidget(self.lbl_speed, 0, 2)
+        self.btn_home = QPushButton("홈")
+        self.btn_gopen = QPushButton("그리퍼 열기")
+        self.btn_gclose = QPushButton("닫기")
+        self.btn_home.setToolTip("홈 위치로 이동 (대기·정지·완료 상태에서만)")
+        self.btn_home.clicked.connect(lambda: self.cmd("control", "INFO", "수동: 홈 복귀", command="home"))
+        self.btn_gopen.clicked.connect(lambda: self.cmd("control", "INFO", "수동: 그리퍼 열기", command="gripper_open"))
+        self.btn_gclose.clicked.connect(lambda: self.cmd("control", "INFO", "수동: 그리퍼 닫기", command="gripper_close"))
+        gl.addWidget(self.btn_home, 1, 0)
+        gl.addWidget(self.btn_gopen, 1, 1)
+        gl.addWidget(self.btn_gclose, 1, 2)
+        self.btn_stock = QPushButton("재고 측정")
+        self.btn_stock.setToolTip("로봇이 적재대 기둥을 차례로 눌러 블록 개수를 셉니다 (대기·정지·완료 상태에서만)")
+        self.btn_stock.clicked.connect(self.request_stock)
+        gl.addWidget(self.btn_stock, 2, 0, 1, 3)
+        self.btn_insp = QPushButton("단차 검사")
+        self.btn_insp.setToolTip("단차 검사 노드가 설치한 블록 윗면을 눌러 높이를 잽니다 (대기·정지·완료 상태에서만)")
+        self.btn_insp.clicked.connect(self.request_inspect)
+        gl.addWidget(self.btn_insp, 3, 0, 1, 3)
+        self.btn_joint = QPushButton("관절 조작")      # 2026-12-14: J1~J6 슬라이더 창
+        self.btn_joint.setToolTip("J1~J6 각도를 슬라이더로 조작하는 창을 엽니다 (관리자, 대기·정지·완료 상태에서만)")
+        self.btn_joint.clicked.connect(self.open_joint)
+        gl.addWidget(self.btn_joint, 4, 0, 1, 3)
+        v.addWidget(g4)
+        v.addStretch(1)
+        for w in (g0, g, g3, g4):
+            w.setFixedWidth(250)
+        return v
+
+    def build_center(self):
+        self.tabs = QTabWidget()
+        self.tabs.setFont(QFont(FONT, 11))
+
+        # ① 적재대
+        w = QWidget(); l = QVBoxLayout(w)
+        self.stock_view = DualView(StockView(), lambda: (RealStock3D or Stock3D)())
+        l.addWidget(self.stock_view, 1)
+        self.lbl_stock = QLabel("-"); self.lbl_stock.setFont(QFont(FONT, 12, QFont.Bold))
+        l.addWidget(self.lbl_stock)
+        self.tabs.addTab(w, "① 적재대")
+
+        # ② 평탄화
+        w = QWidget(); l = QVBoxLayout(w)
+        # 12-15 사용자: 위 절반 = 기존 그림, 아래 절반 = 2D 자갈 단면 / 3D 등고선 높이 지도 (등각 시점)
+        self.flat_view = DualView(FlatPanel2D(FlatView()), lambda: FlatPanel3D())
+        l.addWidget(self.flat_view, 1)
+        self.tabs.addTab(w, "② 평탄화")
+
+        # ③ 설치
+        w = QWidget(); l = QVBoxLayout(w)
+        self.place_view = DualView(GridView("시공 계획을 적용하세요"), lambda: (RealPlace3D or Place3D)("시공 계획을 적용하세요"))
+        l.addWidget(self.place_view, 1)
+        l.addWidget(self.legend([(CELL_COLOR[k], t) for k, t in [
+            (P.CELL_WAIT, "대기"), (P.CELL_DOING, "작업 중"), (P.CELL_DONE, "완료"),
+            (P.CELL_FAIL, "실패"), (P.CELL_SKIP, "건너뜀")]]))
+        self.progress = QProgressBar(); self.progress.setFormat("%v / %m 칸  (%p%)")
+        l.addWidget(self.progress)
+        self.lbl_place = QLabel("-")
+        l.addWidget(self.lbl_place)
+        self.tabs.addTab(w, "③ 설치")
+
+        # ④ 단차
+        w = QWidget(); l = QVBoxLayout(w)
+        self.insp_view = DualView(InspectPanel2D(GridView("설치 후 검사합니다")), lambda: (RealInspect3D or Inspect3D)("설치 후 검사합니다"))
+        l.addWidget(self.insp_view, 1)
+        l.addWidget(self.legend([(GRAY, "미검사"), (GREEN, "합격"), (RED, "불합격"), (ACCEPT_C, "통과(작업자)"),
+                                 (MEASFAIL_C, "측정 실패"), (DARK, "미설치")]))
+        self.lbl_insp = QLabel("-"); self.lbl_insp.setFont(QFont(FONT, 12, QFont.Bold))
+        l.addWidget(self.lbl_insp)
+        # 12-23 chan (노션 H-3 작업자 요청 전달 / P-2 재측정 분기): 고른 칸만 다시 검사
+        hl = QHBoxLayout()
+        self.btn_reinsp_fail = QPushButton("불합격·측정 실패 칸 재검사")
+        self.btn_reinsp_fail.clicked.connect(lambda: self.request_reinspect(None))
+        self.ed_reinsp = QLineEdit(); self.ed_reinsp.setPlaceholderText("칸 번호 (예: 3, 7, 15)")
+        self.btn_reinsp_sel = QPushButton("입력한 칸 재검사")
+        self.btn_reinsp_sel.clicked.connect(lambda: self.request_reinspect(self.ed_reinsp.text()))
+        for w_ in (self.btn_reinsp_fail, self.ed_reinsp, self.btn_reinsp_sel):
+            hl.addWidget(w_)
+        l.addLayout(hl)
+        # 12-23 chan (노션 H-4 검사와 보수 전후 비교): 칸별 회차 이력과 최종 판정
+        self.tbl_hist = QTableWidget(0, 2)
+        self.tbl_hist.setHorizontalHeaderLabels(["칸", "최종"])
+        self.tbl_hist.verticalHeader().setVisible(False)
+        self.tbl_hist.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.tbl_hist.setMaximumHeight(170)
+        self.tbl_hist.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        l.addWidget(QLabel("검사 회차별 이력 (전후 비교)"))
+        l.addWidget(self.tbl_hist)
+        self.tabs.addTab(w, "④ 단차 검사")
+        return self.tabs
+
+    def build_right(self):
+        v = QVBoxLayout()
+        g3 = QGroupBox("알람")                       # 가장 중요하므로 맨 위
+        self.alarm_box = QVBoxLayout(g3)
+        self.lbl_alarm = QLabel("알람 없음")
+        self.lbl_alarm.setWordWrap(True)
+        self.lbl_alarm.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+        self.lbl_alarm.setFixedHeight(140)              # 12-14 사용자: 글자가 너무 작음 → 9 → 12pt, 제목 14pt 굵게
+        self.lbl_alarm.setFont(QFont(FONT, 12))
+        self.lbl_alarm.setTextFormat(Qt.RichText)
+        self.alarm_box.addWidget(self.lbl_alarm)
+        self.alarm_btns = QHBoxLayout()
+        self.alarm_box.addLayout(self.alarm_btns)
+        g3.setMinimumHeight(210)
+        v.addWidget(g3)
+
+        g = QGroupBox("로봇 상태")
+        f = QFormLayout(g)
+        self.lbl_robot, self.lbl_action, self.lbl_height = QLabel("-"), QLabel("-"), QLabel("-")
+        self.lbl_action.setWordWrap(True)
+        self.lbl_joint = QLabel("-"); self.lbl_joint.setFont(QFont("Monospace", 9))   # J1~J3 / J4~J6 두 줄
+        f.addRow("로봇", self.lbl_robot)
+        f.addRow("현재 동작", self.lbl_action)
+        # 12-23 chan (노션 H-2 진행 상황과 불량 위치 표시): 지금 무엇을 기다리는지, 문제 칸이 어디인지
+        self.lbl_wait, self.lbl_problem = QLabel("-"), QLabel("-")
+        for w_ in (self.lbl_wait, self.lbl_problem):
+            w_.setWordWrap(True)
+        f.addRow("대기 사유", self.lbl_wait)
+        f.addRow("문제 칸", self.lbl_problem)
+        f.addRow("툴 높이", self.lbl_height)
+        f.addRow("관절 (°)", self.lbl_joint)
+        self.lbl_grip = QLabel("-")
+        f.addRow("그리퍼·속도", self.lbl_grip)
+        v.addWidget(g)
+
+        # 힘 (2026-12-14): 안전 감시가 20 Hz 로 읽는 두산 툴 힘을 상시 그린다. 값 = |F - 기준값| (축별로 뺀 뒤 크기).
+        #   기준값(영점) = 아무것도 안 누를 때의 힘 (툴·쥔 물건 무게, 센서 치우침). 잡는 때: 처음 값을 받을 때,
+        #   공정 단계가 바뀔 때 (쥔 물건이 바뀜), [영점] 버튼. 두산 패키지가 없으면 예전처럼 작업 노드가 보내는 접촉 힘.
+        g2 = QGroupBox("힘 (상시 측정, 기준값 뺀 값)")
+        l2 = QVBoxLayout(g2)
+        self.graph = ForceGraph()
+        l2.addWidget(self.graph)
+        h2 = QHBoxLayout()
+        self.lbl_force = QLabel("-")
+        h2.addWidget(self.lbl_force, 1)
+        self.btn_fzero = QPushButton("영점")
+        self.btn_fzero.setToolTip("지금 힘을 기준값으로 (아무것도 누르지 않을 때 누르세요)")
+        self.btn_fzero.clicked.connect(lambda: self.force_rezero("작업자 [영점]"))
+        h2.addWidget(self.btn_fzero)
+        l2.addLayout(h2)
+        v.addWidget(g2)
+        self.force_zero, self.force_seen, self.force_zero_why = None, 0.0, "처음 값"
+
+        g4 = QGroupBox("안전 감시 (두산 충돌 판정 전에 먼저 정지)")
+        gl = QGridLayout(g4)
+        self.chk_guard = QCheckBox("감시")
+        self.chk_guard.setChecked(True)
+        self.chk_guard.toggled.connect(self.guard_enable)
+        self.sp_gforce = self.dspin(5, 300, self.node.guard.force_stop, " N")
+        self.sp_gtorque = self.dspin(1, 200, self.node.guard.torque_stop, " Nm")
+        self.sp_gforce.valueChanged.connect(lambda x: setattr(self.node.guard, "force_stop", x))
+        self.sp_gtorque.valueChanged.connect(lambda x: setattr(self.node.guard, "torque_stop", x))
+        self.lbl_guard = QLabel("-")
+        self.lbl_gval = QLabel("-")
+        self.lbl_gval.setFont(QFont("Monospace", 9))
+        self.btn_rearm = QPushButton("재무장")
+        self.btn_rearm.clicked.connect(self.guard_rearm)
+        self.btn_safe_reset = QPushButton("안전 정지 해제")
+        self.btn_safe_reset.clicked.connect(self.guard_safe_reset)
+        gl.addWidget(self.chk_guard, 0, 0)
+        gl.addWidget(self.lbl_guard, 0, 1, 1, 3)
+        gl.addWidget(QLabel("툴 힘 정지"), 1, 0)
+        gl.addWidget(self.sp_gforce, 1, 1)
+        gl.addWidget(QLabel("외력 정지"), 1, 2)
+        gl.addWidget(self.sp_gtorque, 1, 3)
+        gl.addWidget(self.lbl_gval, 2, 0, 1, 4)
+        gl.addWidget(self.btn_rearm, 3, 0, 1, 2)
+        gl.addWidget(self.btn_safe_reset, 3, 2, 1, 2)
+        v.addWidget(g4)
+
+        v.addStretch(1)
+        for w in (g, g2, g3, g4):
+            w.setFixedWidth(340)
+        return v
+
+    def build_log(self):
+        g = QGroupBox("로그")
+        v = QVBoxLayout(g)
+        h = QHBoxLayout()
+        h.addWidget(QLabel("표시"))
+        self.cb_level = QComboBox()
+        self.cb_level.addItems(["전체", "WARN 이상", "ERROR만"])
+        self.cb_level.currentIndexChanged.connect(self.redraw_log)
+        h.addWidget(self.cb_level)
+        h.addStretch(1)
+        v.addLayout(h)
+        self.txt_log = QTextEdit()
+        self.txt_log.setReadOnly(True)
+        self.txt_log.setFixedHeight(44)   # 12-15 96 → 44: 창 최소 높이가 화면보다 커서 최대화가 안 됐음 (사용자 "로그 크기를 줄여"). 64 로는 실제 창 최소 1012 > 쓸 수 있는 1011 이라 여전히 안 됨
+        v.addWidget(self.txt_log)
+        self.logs = []
+        return g
+
+    # 작은 도우미
+    def spin(self, lo, hi, val):
+        s = QSpinBox(); s.setRange(lo, hi); s.setValue(val)
+        return s
+
+    def dspin(self, lo, hi, val, suffix, step=1.0):
+        s = QDoubleSpinBox(); s.setRange(lo, hi); s.setValue(val); s.setSuffix(suffix); s.setSingleStep(step)
+        return s
+
+    def legend(self, items):
+        w = QWidget(); h = QHBoxLayout(w); h.setContentsMargins(0, 0, 0, 0)
+        for color, text in items:
+            l = QLabel(f"  {text}  ")
+            l.setStyleSheet(f"background: {color}; border-radius: 4px;")
+            h.addWidget(l)
+        h.addStretch(1)
+        return w
+
+    def big_button(self, text, color, slot):
+        b = QPushButton(text)
+        b.setMinimumHeight(40)
+        b.setFont(QFont(FONT, 13, QFont.Bold))
+        b.setStyleSheet(f"QPushButton {{ background: {color}; color: white; border-radius: 8px; }}"
+                        "QPushButton:disabled { background: #d5d8dc; color: #909497; }")
+        b.clicked.connect(slot)
+        return b
+
+    # ---------------------------------------------------------------- 동작
+    def request_stock(self):
+        if not self.require("재고 측정"):
+            return
+        s = self.node.status
+        need = s["stock"]["need"] if s and s.get("plan") else 0
+        if self.stock_alive():
+            self.node.request_stock(need)                   # 재고 측정 노드(paving_stock)
+        else:
+            self.node.send("control", command="stock_measure")   # 없으면 작업 노드가 직접 잼
+        self.tabs.setCurrentIndex(0)
+        self.log("INFO", "[사용자] 재고 측정 요청" + (f" (필요 {need}개)" if need else ""))
+
+    def request_inspect(self):
+        """[단차 검사]. 12-18: 설치 구역 콤보의 인도를 검사 (예전엔 area 를 안 보내 항상 위쪽 인도).
+        양쪽이면 위쪽 → 아래쪽 순서로, 위쪽이 끝난 뒤 아래쪽 요청을 보냄 (검사 노드는 검사 중 요청을 무시)."""
+        if not self.require("단차 검사"):
+            return
+        m = self.node.insp_meas or {}
+        if m.get("state") in ("measuring", "deciding") or self.insp_queue:
+            self.log("WARN", "단차 검사 중이라 요청하지 않음 (끝난 뒤 다시 누르세요)")
+            return
+        s = self.node.status
+        plan = s["plan"] if s and s.get("plan") else {}
+        tol = plan.get("tol")
+        # 12-23 chan (A6): 작업 노드에 적용된 계획의 구역이 먼저 (콤보만 바꾸고 [계획 적용]을 안 했으면 설치 정보가 없는 인도를 굴렸음)
+        area = plan.get("area") or self.cb_area.currentData() or "upper"
+        if self.cb_area.currentData() and self.cb_area.currentData() != area:
+            self.log("WARN", f"설치 구역 칸이 {P.AREAS.get(self.cb_area.currentData())} 이지만 적용된 계획은 "
+                             f"{P.AREAS.get(area, area)} → 계획대로 검사 (바꾸려면 [계획 적용] 먼저)")
+        areas = P.plan_areas({"area": area})
+        rc = plan["rows"] * plan["cols"] if plan.get("rows") and plan.get("cols") else 12
+        self.insp_queue = [(a, k * rc, k < len(areas) - 1, None) for k, a in enumerate(areas)]
+        self.insp_started = False
+        self.insp_manual = True                              # 12-23 chan (P-2): 끝나면 불합격 칸 조치를 물음
+        self.insp_local = None                               # 12-23 chan (A5): 새 검사 → 화면용 결과 모음도 새로
+        self.send_next_inspect(tol)
+        self.tabs.setCurrentIndex(3)
+        self.log("INFO", f"[사용자] 단차 검사 요청: {P.AREAS.get(area, area)}" + (f" (허용 ±{tol:.1f} mm)" if tol else ""))
+
+    def send_next_inspect(self, tol=None):
+        if not self.insp_queue:
+            return
+        area, offset, keep, cells = self.insp_queue.pop(0)
+        if tol is None:
+            plan = (self.node.status or {}).get("plan") or {}
+            tol = plan.get("tol")
+        self.insp_tol, self.insp_started = tol, False
+        self.node.request_inspect(tol, area, offset, keep, cells)
+        self.log("INFO", f"단차 검사 시작 요청: {P.AREAS.get(area, area)}"
+                 + (f" 칸 {', '.join(str(c + offset) for c in cells)}" if cells else ""))
+
+    def inspect_queue_tick(self):
+        """양쪽 인도: 앞 인도 검사가 끝나면(done) 다음 인도 요청."""
+        self.record_inspect_history()
+        if not self.insp_queue:
+            st = (self.node.insp_meas or {}).get("state")
+            if getattr(self, "insp_manual", False) and st == "done" and self.insp_started:
+                self.insp_manual = False                 # 12-23 chan (P-2): HMI 가 맡긴 검사가 다 끝남 → 다음 조치 묻기
+                if not (self.node.insp_meas or {}).get("error"):
+                    self.offer_reinspect()
+            elif st in ("measuring", "deciding"):
+                self.insp_started = True
+            return
+        st = (self.node.insp_meas or {}).get("state")
+        if st in ("measuring", "deciding"):
+            self.insp_started = True
+        elif st == "done" and self.insp_started:
+            if (self.node.insp_meas or {}).get("error"):
+                # 12-23 chan (A4): 앞 인도가 실패로 끝났으면 다음 인도로 안 감 (롤러를 쥔 채일 수 있음. 작업 노드 흐름과 같게)
+                self.insp_queue = []
+                msg = (self.node.insp_meas or {}).get("msg") or "단차 검사 실패"
+                self.log("ERROR", f"단차 검사 실패 → 다음 인도 검사 안 함: {msg}")
+                self.popup("insp_fail", QMessageBox.Warning, "단차 검사 실패",
+                           f"<b>{msg}</b><br><br>다음 인도는 검사하지 않았습니다.<br>롤러를 쥐고 있는지 확인하세요.",
+                           [("④ 탭 보기", lambda: self.tabs.setCurrentIndex(3)),
+                            ("불합격·실패 칸 재검사", lambda: self.request_reinspect(None)), ("닫기", None)])
+                return
+            self.send_next_inspect(self.insp_tol)
+
+    def inspect_alive(self):
+        return time.time() - self.node.insp_time < P.INSPECT_LINK_TIMEOUT
+
+    def inspect_active(self):
+        """검사 노드 결과가 있으면 그 dict (seq 0 이고 대기면 None)."""
+        m = self.node.insp_meas
+        if not m or (m.get("seq", 0) == 0 and m.get("state") == "idle"):
+            return None
+        return m
+
+    def inspect_ask_alarm(self):
+        """검사 노드 질문(ask) → 알람 패널 형식. 답은 /paving/inspect_decision 으로 보낸다."""
+        m = self.inspect_active()
+        a = m.get("ask") if m and self.inspect_alive() else None
+        if not a:
+            return None
+        return {"id": a["id"], "code": a["code"], "msg": "[단차 검사] " + a["msg"], "actions": a.get("actions", []),
+                "cell": a.get("cell"), "value": a.get("value"), "limit": a.get("limit"), "unit": a.get("unit") or "",
+                "source": "inspect"}
+
+    def answer(self, alarm, name):
+        """알람 버튼: 작업 노드 알람이면 /paving/cmd, 단차 검사 질문이면 /paving/inspect_decision."""
+        if alarm and alarm.get("source") == "inspect":
+            if name != "stop" and not self.require("단차 검사 선택", admin=False):
+                return
+            self.node.send_inspect_decision(alarm["id"], alarm.get("cell"), name)
+            self.log("WARN", f"[사용자] 단차 검사 {alarm.get('cell')}번 칸: {P.ACTIONS.get(name, name)}")
+        else:
+            self.cmd("action", "WARN", f"알람 처리: {P.ACTIONS.get(name, name)}", name=name)
+
+    def stock_alive(self):
+        return time.time() - self.node.stock_time < P.STOCK_LINK_TIMEOUT
+
+    def allowed(self, cmd, name=None):
+        """이 명령을 지금 로그인한 역할로 보낼 수 있나. 비상정지·정지는 항상."""
+        if cmd in ("estop", "stop") or (cmd == "action" and name == "stop"):
+            return True
+        if self.role == "admin":
+            return True
+        return self.role == "operator" and cmd in OPERATOR_CMDS
+
+    def require(self, what, admin=True):
+        """권한이 있으면 True. 없으면 로그만 남기고 False."""
+        ok = self.role == "admin" or (not admin and self.role == "operator")
+        if not ok:
+            self.log("WARN", f"권한 없음: {what} ({'관리자' if admin else '작업자 이상'} 로그인 필요)")
+        return ok
+
+    def open_joint(self):
+        if not self.require("관절 조작"):
+            return
+        if getattr(self, "joint_dlg", None) is None:
+            self.joint_dlg = JointDialog(self)
+        self.joint_dlg.refresh(force=True)
+        self.joint_dlg.show(); self.joint_dlg.raise_()
+
+    def cmd(self, cmd, level, text, **kw):
+        if cmd in ("estop", "stop") or (cmd == "action" and kw.get("name") == "stop"):
+            self.insp_queue = []                             # 12-18: 멈추면 남은 인도 검사 요청도 버림
+            self.node.cancel_helpers(estop=cmd == "estop")   # 12-23 chan: 검사·재고 노드도 멈춤
+        if not self.allowed(cmd, kw.get("name")):
+            self.log("WARN", f"권한 없음: {text} ({'로그인 필요' if not self.role else '관리자만'})")
+            return
+        g = self.node.guard
+        if cmd == "action" and kw.get("name") != "stop" and g.is_fault():
+            self.log("WARN", "로봇이 안전 정지 상태입니다. 먼저 [안전 정지 해제]를 하세요")
+            if getattr(self, "cur_alarm", None):
+                self.popup_alarm(self.cur_alarm)
+            return
+        if cmd in ("action", "start", "resume") and g.tripped:
+            g.rearm()                                       # 사용자가 처리했으면 감시 다시 켜기
+            self.log("INFO", "안전 감시 재무장")
+        self.node.send(cmd, **kw)
+        self.log(level, f"[사용자] {text}")
+
+    def plan_values(self):
+        return dict(area=self.cb_area.currentData(), rows=self.sp_rows.value(), cols=self.sp_cols.value(),
+                    pattern=self.cb_pattern.currentData(), passes=self.sp_passes.value(),
+                    flat_force=FLAT_FORCE_FIXED, tol=self.sp_tol.value(), flat_mode=self.cb_flat_mode.currentData())
+
+    def update_need(self, *_):
+        kw = self.plan_values()
+        n = P.plan_cells(kw)
+        why = P.check_plan(kw)
+        self.lbl_need.setText(f"= {n}개" + (f" ⚠최대{P.MAX_CELLS}" if why else ""))
+        self.lbl_need.setToolTip(why or "필요 블록 수")
+        self.lbl_need.setStyleSheet("color: #c0392b; font-weight: bold;" if why else "font-weight: bold;")
+
+    FLAT_SIG = ("tool", "mode", "phase", "step", "pass_done", "progress", "before_sd", "after_sd")
+
+    def reset_flat_view(self):
+        """12-15 사용자 "정지하고 계획 적용하면 다 초기화": HMI 가 모아 둔 평탄화 그림(잰 점·쓸기·깎임)을 비움.
+        작업 노드 flat 상태는 마지막 값이 남아 있으므로, 그 값이 바뀔 때(새 평탄화 시작)까지 빈 그림."""
+        nd = self.node
+        self.probe_rec = ProbeRecorder()
+        nd.flat_surf, nd.flat_plan = [], None
+        f = (nd.status or {}).get("flat") or {}
+        self.flat_hold = tuple(f.get(k) for k in self.FLAT_SIG)
+
+    def apply_plan(self):
+        """[계획 적용]. 12-23 chan (H-1): 먼저 배치안 미리보기 창에서 확인. 취소하면 False."""
+        kw = self.plan_values()
+        s = self.node.status or {}
+        summary = (f"<b>{P.AREAS[kw['area']]} · {P.plan_cells(kw)}칸</b> ({kw['rows']}줄 x {kw['cols']}칸, "
+                   f"{P.PATTERNS[kw['pattern']]})<br>평탄화 "
+                   + (f"고속 {kw['passes']}회" if kw["flat_mode"] == "fast" else "정밀") + " + 다지기 · 단차 허용 "
+                   f"±{kw['tol']:.1f} mm")
+        warn = ("정지·완료 상태라 적용하면 처음부터 다시 합니다 (지금까지의 진행 기록·이어서 하기 파일이 지워짐)"
+                if s.get("state") in (P.STOPPED, P.DONE) else "")
+        if PlanPreviewDialog(self, kw, summary, warn).exec_() != QDialog.Accepted:
+            self.log("INFO", "[사용자] 배치안 미리보기에서 취소 (계획 안 보냄)")
+            return False
+        self.reset_flat_view()
+        self.insp_hist, self.insp_rounds = {}, {}           # 12-23 chan (H-4): 새 계획 → 검사 이력도 새로
+        self.cmd("plan", "INFO", f"계획 적용: {P.AREAS[kw['area']]} {kw['rows']}x{kw['cols']} "
+                 f"({P.plan_cells(kw)}칸) {P.PATTERNS[kw['pattern']]}, "
+                 + (f"평탄화 고속 {kw['passes']}회" if kw["flat_mode"] == "fast" else "평탄화 정밀")
+                 + " + 다지기"                 # 12-16 사용자 "다지기 그냥 평탄화에 무조건 포함", 고속·정밀 모두
+                 + f", 단차 ±{kw['tol']:.1f}mm", **kw)
+        return True
+
+    def start_clicked(self):
+        """[시작]. 12-14: 설치 구역 콤보만 바꾸고 [계획 적용]을 안 누르면 작업 노드는 예전 구역으로 했음
+        (아래쪽 인도를 골랐는데 위쪽 인도를 평탄화). 콤보가 작업 노드 계획과 다르면 계획을 먼저 보낸다
+        (같은 토픽이라 작업 노드는 계획 → 시작 순서로 받음)."""
+        s = self.node.status or {}
+        plan = s.get("plan") or {}
+        # 12-23 chan (사용자 "모든 공정에서 중단 발생하면 재개할 수 있게 하고 초기화 할건지도 물어보게"):
+        #   정지(또는 작업 노드를 다시 켜서 기록을 불러온) 상태에서 [시작] → 이어서 할지 처음부터 할지 묻는다
+        r = s.get("resume") or {}
+        if s.get("state") == P.STOPPED and plan and isinstance(r.get("stage"), int) and 0 <= r["stage"] < len(P.STAGES):
+            where = f"{r['stage'] + 1}. {P.STAGES[r['stage']]}" + (f" {r['cell']}번 칸" if r.get("cell") else "")
+            done = (s.get("place") or {}).get("cells") or []
+            self.popup("resume", QMessageBox.Question, "중단된 작업",
+                       f"<b>중단된 작업이 있습니다</b><br>이어서 할 곳: <b>{where}</b>부터"
+                       f"<br>놓은 블록: {sum(1 for c in done if c == P.CELL_DONE)} / {len(done)}개<br><br>"
+                       "[이어서 하기] = 끝낸 공정·칸은 건너뜀<br>"
+                       "[처음부터 (초기화)] = 진행 기록을 지우고 같은 계획으로 ① 적재대 확인부터",
+                       [("이어서 하기", lambda: self.cmd("start", "INFO", f"이어서 하기 ({where}부터)")),
+                        ("처음부터 (초기화)", self.restart_fresh), ("취소", None)])
+            return
+        if self.cb_area.currentData() != plan.get("area"):
+            if not self.apply_plan():               # 12-23 chan: 미리보기에서 취소하면 시작도 안 함
+                return
+        self.cmd("start", "INFO", "자동 시공 시작")
+
+    def resume_clicked(self):
+        """[재개]. 12-23 chan (사용자 "시작 버튼만 불 들어오는거 그냥 재개도 불 들어오게"): 일시정지면 재개,
+        정지(이어서 할 곳이 있음)면 묻지 않고 바로 이어서 하기 ([시작]은 이어서/처음부터를 물음)."""
+        s = self.node.status or {}
+        if s.get("state") == P.STOPPED:
+            r = s.get("resume") or {}
+            where = (f"{r['stage'] + 1}. {P.STAGES[r['stage']]}" + (f" {r['cell']}번 칸" if r.get("cell") else "")
+                     if isinstance(r.get("stage"), int) and 0 <= r["stage"] < len(P.STAGES) else "멈춘 곳")
+            self.close_popup("resume")
+            self.cmd("start", "INFO", f"이어서 하기 ({where}부터)")
+        else:
+            self.cmd("resume", "INFO", "재개")
+
+    def restart_fresh(self):
+        """중단 팝업 [처음부터 (초기화)]: 작업 노드의 지금 계획을 다시 보내 초기화(진행 기록 파일도 지움) 후 시작."""
+        plan = dict((self.node.status or {}).get("plan") or {})
+        if not plan:
+            return
+        self.reset_flat_view()
+        self.insp_hist, self.insp_rounds = {}, {}
+        self.cmd("plan", "WARN", "[사용자] 처음부터 다시 (진행 기록 초기화)", **plan)
+        QTimer.singleShot(1500, self._start_if_reset)
+
+    def _start_if_reset(self):
+        """초기화가 받아들여졌을 때만 시작 (블록을 들고 있거나 밀기 중이면 작업 노드가 초기화를 거부함)."""
+        s = self.node.status or {}
+        if s.get("resume") or any(s.get("stage_st") or []):
+            self.log("WARN", "초기화가 안 됨 (블록을 들고 있거나 밀기 중). 작업 노드 메시지 확인 후 [시작] = 이어서")
+            self.popup("resume", QMessageBox.Warning, "초기화 안 됨",
+                       "블록을 들고 있거나 밀기 중이라 처음부터 할 수 없습니다.<br>이어서 하거나, 블록을 정리한 뒤 다시 시도하세요.",
+                       [("이어서 하기", self.resume_clicked), ("닫기", None)])
+            return
+        self.cmd("start", "INFO", "자동 시공 시작 (처음부터)")
+
+    def send_speed(self):
+        v = self.sl_speed.value()
+        self.cmd("control", "INFO", f"속도 {v}%", command="set_speed", value=float(v))
+
+    def log(self, level, text):
+        self.logs.append((level, time.strftime("%H:%M:%S"), text))
+        self.node.log_pub.publish(String(data=json.dumps({"level": level, "text": text, "user": self.node.user},
+                                                         ensure_ascii=False)))    # DB 에도 남김 (2026-12-14)
+        self.redraw_log()
+
+    def redraw_log(self):
+        allowed = [("INFO", "WARN", "ERROR"), ("WARN", "ERROR"), ("ERROR",)][self.cb_level.currentIndex()]
+        color = {"INFO": "#17202a", "WARN": "#b9770e", "ERROR": "#c0392b"}
+        html = [f'<span style="color:{color[l]}">{t} [{l}] {m}</span>'
+                for l, t, m in self.logs[-300:] if l in allowed]
+        self.txt_log.setHtml("<br>".join(html))
+        self.txt_log.verticalScrollBar().setValue(self.txt_log.verticalScrollBar().maximum())
+
+    def fill_plan_form(self, plan):
+        """작업 노드가 이미 가진 계획으로 계획 칸을 채움 (HMI 를 켠 뒤 처음 한 번, 12-15).
+        사용자 12-15 "HMI 문제 찾아": 시공 중에 HMI 를 다시 켜면 계획 칸이 기본값(고속 등)으로 보여서 실제 계획(정밀)과 달랐음."""
+        for cb, key in ((self.cb_area, "area"), (self.cb_pattern, "pattern"), (self.cb_flat_mode, "flat_mode")):
+            i = cb.findData(plan.get(key))
+            if i >= 0:
+                cb.setCurrentIndex(i)
+        for sp, key in ((self.sp_rows, "rows"), (self.sp_cols, "cols"), (self.sp_passes, "passes"), (self.sp_tol, "tol")):
+            if plan.get(key) is not None:
+                sp.setValue(plan[key])
+        self.apply_role()
+
+    def changed(self, key, value):
+        if self.last.get(key) != value:
+            self.last[key] = value
+            return True
+        return False
+
+    # ---------------------------------------------------------------- 갱신
+    def refresh(self):
+        self.inspect_queue_tick()
+        now = time.time()
+        task_ok = now - self.node.status_time < LINK_TIMEOUT
+        robot_ok = now - self.node.joint_time < LINK_TIMEOUT
+        self.led_task.set(task_ok)
+        self.led_robot.set(robot_ok)
+        jd = self.node.joint_deg
+        self.lbl_joint.setText("\n".join("  ".join(f"J{i + 1} {jd[i]:6.1f}" for i in range(k, k + 3)) for k in (0, 3))
+                               if jd and robot_ok else "수신 없음")
+
+        s = self.node.status if task_ok else None
+        # 12-15 실측 힘 3~4 N 이 계속 뜸: 기준값을 단계 시작 때만 잡아 그 뒤 쥔 스크래퍼·블록 무게가 힘으로 보였음
+        #   → 쥔 것이 바뀔 때(스크래퍼 집음·반납, 그리퍼 닫힘·열림) 기준값 다시
+        if s:
+            held = (str((s.get("flat") or {}).get("tool")), bool(s.get("gripper_closed")))
+            if self.changed("held_obj", held) and self.last.get("held_init"):
+                self.force_rezero(f"쥔 것 바뀜: 스크래퍼 {held[0]}, 그리퍼 {'닫힘' if held[1] else '열림'}")
+            self.last["held_init"] = True
+        if s and s.get("plan") and not getattr(self, "_form_synced", False):
+            self.fill_plan_form(s["plan"])
+            self._form_synced = True
+        self.update_buttons(s)
+        self.update_stock(s)                 # 재고 측정 노드 결과는 작업 노드 없이도 보여 줌
+        self.update_inspect(s)               # 단차 검사 노드 결과도 작업 노드 없이 보여 줌
+        if not s:
+            self.update_alarm(self.inspect_ask_alarm())
+            self.lbl_state.setText("작업 노드 연결 없음")
+            self.lbl_state.setStyleSheet("color: white; background: #7f8c8d; border-radius: 8px; padding: 6px;")
+            if self.changed("link", False) and "state" in self.last:
+                self.log("ERROR", "작업 노드와 연결이 끊겼습니다")
+                self.close_popup("alarm")
+                self.popup("link", QMessageBox.Warning, "통신 끊김",
+                           "작업 노드와 연결이 끊겼습니다.\n작업 노드가 켜져 있는지, 같은 네트워크 설정인지 확인하세요."
+                           "\n(다시 연결되면 이 창은 저절로 닫힘)",
+                           [("로그 보기", lambda: self.cb_level.setCurrentIndex(1)), ("닫기", None)])
+            return
+        if self.changed("link", True):
+            self.close_popup("link")
+
+        state = s["state"]
+        self.update_wait(s)                              # 12-23 chan (H-2)
+        st3 = (s.get("stage_st") or [0] * 4)[3] == P.S_DONE
+        if self.changed("stage4_done", st3) and st3 and self.last.get("stage4_init"):
+            self.offer_reinspect()                       # 12-23 chan (P-2): 작업 흐름의 ④ 가 끝남 → 다음 조치
+        self.last["stage4_init"] = True
+        self.lbl_state.setText(P.STATE_TEXT.get(state, state))
+        fg = "#17202a" if state == P.IDLE else "white"
+        self.lbl_state.setStyleSheet(f"color: {fg}; background: {STATE_COLOR.get(state, '#7f8c8d')};"
+                                     " border-radius: 8px; padding: 6px;")
+        ce = s.get("config_error")
+        if self.changed("config_error", ce) and ce:
+            self.log("ERROR", f"[E13 CONFIG_INVALID] {ce}")
+            self.popup("config", QMessageBox.Critical, "설정 파일 오류 (E13)",
+                       f"<b>작업 노드 설정 파일 오류</b><br>{ce}<br><br>"
+                       "계획 적용·기준 측정·시작을 받지 않습니다.<br>파일을 고친 뒤 작업 노드를 다시 실행하세요.",
+                       [("닫기 (고친 뒤 저절로 사라짐)", None)])
+        elif not ce:
+            self.close_popup("config")
+        pr = s.get("plan_result")
+        if pr and self.changed("plan_result", json.dumps(pr, sort_keys=True)):
+            if pr["accepted"]:
+                self.log("INFO", pr["msg"])
+            else:
+                self.log("ERROR", pr["msg"])
+                self.popup("plan", QMessageBox.Warning, "계획 오류",
+                           f"<b>계획을 적용하지 않았습니다</b><br>{pr['msg']}<br><br>값을 고친 뒤 다시 [계획 적용]을 누르세요.",
+                           [("계획 칸 고치기", lambda: self.cb_area.setFocus()), ("닫기", None)])
+        # 12-14: 작업 노드가 쓰는 설치 구역(launch area:= 또는 계획 적용 결과)을 콤보에 맞춤
+        area = (s.get("plan") or {}).get("area")
+        if area in P.AREAS and self.changed("plan_area", area):
+            i = self.cb_area.findData(area)
+            if i >= 0 and i != self.cb_area.currentIndex():
+                self.cb_area.setCurrentIndex(i)
+        prev_state = self.last.get("state")
+        if self.changed("state", state):
+            self.log("ERROR" if state == P.ESTOP else "INFO", f"상태: {P.STATE_TEXT.get(state, state)}")
+            # 12-14: HMI 를 켰을 때 이미 완료 상태면 팝업 안 띄움 (작업 중 → 완료로 바뀔 때만)
+            if state == P.DONE and prev_state is not None:
+                self.popup_done(s)
+        if self.changed("action", s["action"]) and s["action"]:
+            self.log("WARN" if s["action"].startswith("[E") else "INFO", s["action"])
+
+        self.update_stages(s)
+        self.update_flat(s)
+        self.update_place(s)
+        self.update_robot(s)
+        self.update_alarm(s["alarm"] or self.inspect_ask_alarm())   # 작업 노드 알람이 먼저
+
+    def update_stages(self, s):
+        # 공정별 진행도 % (2026-12-14, chan): 단계 칸 글자 뒤에 붙임. 계산은 protocol.stage_progress (웹과 같음)
+        pct = P.stage_progress(s, self.node.insp_meas)
+        for i, l in enumerate(self.stage_lbls[:4]):
+            bg, fg = STAGE_STYLE[s["stage_st"][i]]
+            l.setStyleSheet(f"background: {bg}; color: {fg}; border-radius: 8px;")
+            l.setText(f"{'①②③④'[i]} {P.STAGES[i]}  {pct[i]}%")
+        done = s["state"] == P.DONE
+        bg, fg = STAGE_STYLE[P.S_DONE if done else P.S_WAIT]
+        self.stage_lbls[4].setStyleSheet(f"background: {'#1e8449' if done else bg}; "
+                                         f"color: {'white' if done else fg}; border-radius: 8px;")
+        if self.changed("stage", s["stage"]) and s["stage"] >= 0:
+            self.force_rezero(f"단계 시작: {P.STAGES[s['stage']]}")   # 쥔 물건이 바뀌므로 힘 기준값 다시 잡음
+            self.tabs.setCurrentIndex(s["stage"])          # 진행 중인 단계 탭으로 자동 전환
+            self.log("INFO", f"단계 시작: {P.STAGES[s['stage']]}")
+
+    def stock_measured_view(self, s):
+        """재고 측정 노드 결과가 있으면 그것을 적재대 그림 형식으로 바꿔 준다 (없으면 None)."""
+        m = self.node.stock_meas
+        if not m or (m.get("seq", 0) == 0 and m.get("state") != "measuring"):
+            return None
+        need = s["stock"]["need"] if s and s.get("plan") else m.get("need", 0)
+        cur = m.get("current", -1)
+        if self.changed("stock_seq_state", (m.get("seq"), m.get("state"))):
+            if m.get("state") == "measuring":
+                self.log("INFO", "재고 측정 중")
+            elif m.get("state") == "done":
+                txt = " · ".join(f"{i + 1}번 {'실패' if f else f'{c}개'}"
+                                 for i, (c, f) in enumerate(zip(m["counts"], m["failed"])))
+                bad = any(m["failed"]) or (need and m["total"] < need)
+                self.log("WARN" if bad else "INFO", f"재고 측정 결과: {txt} · 합계 {m['total']}개"
+                         + (f" / 필요 {need}개" if need else ""))
+                for i, r in enumerate(m.get("reasons") or []):
+                    if m["failed"][i] and r:
+                        self.log("WARN", f"기둥 {i + 1} 측정 실패: {r}")
+        if self.changed("stock_cur", (m.get("seq"), cur)) and cur >= 0:
+            self.log("INFO", f"기둥 {cur + 1} 측정 중")
+        return {"rows": m.get("rows", 2), "cols": m.get("cols", 2), "counts": m["counts"], "heights": m["heights"],
+                "failed": m["failed"], "current": cur, "need": need, "max_stack": m.get("max_stack", 3),
+                "next": None, "measuring": m.get("state") == "measuring", "source": "재고 측정"}
+
+    def update_stock(self, s):
+        st = self.stock_measured_view(s) or (s["stock"] if s else None)
+        if st is None:
+            self.stock_view.set_data([], -1, 3)
+            self.lbl_stock.setText("작업 노드·재고 측정 노드 없음")
+            self.lbl_stock.setStyleSheet("color: #7f8c8d;")
+            return
+        failed = st.get("failed") or [False] * len(st["counts"])
+        self.stock_view.set_data(list(zip(st["counts"], st["heights"], failed)), st["current"],
+                                 st.get("max_stack", 3), st.get("next"))
+        measured = [c for c in st["counts"] if c is not None]
+        have = sum(measured)
+        if measured:
+            # 2026-12-13: 설치 중에는 집을수록 적재대가 줄어들므로 '필요' = 아직 놓을 칸 (대기 + 실패).
+            #             전에는 처음 12개와 비교해서 설치 중에 '부족'이 잘못 떴다.
+            need = st["need"]
+            pl = (s or {}).get("place") or {}
+            cells = pl.get("cells") or []
+            if any(c != P.CELL_WAIT for c in cells):
+                need = sum(1 for c in cells if c in (P.CELL_WAIT, P.CELL_FAIL))
+                if pl.get("phase") == "집기":     # 작업 중 칸인데 아직 못 집음 → 그 칸도 필요 (12-13 수정: 11개가 10개로 보였음)
+                    need += sum(1 for c in cells if c == P.CELL_DOING)
+            st = dict(st, need=need)
+            short = have < st["need"]
+            nf = sum(1 for x in failed if x)
+            src = f"[{st['source']}] " if st.get("source") else ""
+            if st.get("need"):
+                head = f"{src}적재대 블록 {have}개 / 필요 {st['need']}개" + ("  ⚠ 부족" if short else "")
+            else:
+                head = f"{src}적재대 블록 {have}개"
+                short = False
+            self.lbl_stock.setText(head + (f"  (측정 실패 {nf}개 기둥은 세지 않음)" if nf else "")
+                                   + ("  · 측정 중…" if st.get("measuring") else ""))
+            self.lbl_stock.setStyleSheet("color: #c0392b;" if short else "color: #1e8449;")
+        elif st.get("measuring"):
+            self.lbl_stock.setText(f"[{st.get('source', '측정')}] 측정 중…")
+            self.lbl_stock.setStyleSheet("color: #1b4f72;")
+        else:
+            self.lbl_stock.setText(f"필요 블록 {st['need']}개 (측정 전)")
+            self.lbl_stock.setStyleSheet("")
+
+    def update_flat(self, s):
+        f, plan = s["flat"], s["plan"]
+        hold = getattr(self, "flat_hold", None)          # 계획 적용 뒤 새 평탄화 전 = 빈 그림 (reset_flat_view)
+        if hold is not None:
+            if tuple(f.get(k) for k in self.FLAT_SIG) == hold:
+                f = dict(f, pass_done=0, progress=0.0, mode=None, phase=None, step=None, before_sd=None, predict_sd=None, after_sd=None)
+            else:
+                self.flat_hold = None
+        ratio = plan["rows"] / plan["cols"] * 0.6 if plan else 0.75
+        if plan:
+            self.flat_view.set_extra(rows=plan["rows"], cols=plan["cols"],      # 3D: 시공 구역 크기·인도 (V2)
+                                     sides=P.plan_areas(plan))
+        # 날 위치 (12-15): 관절값이 살아 있으면 관절값 → 순기구학으로 날 끝 (가상 로봇·실기 같음). 없으면 None
+        nd = self.node
+        blade = blade_from_joints(nd.joint_deg) if nd.joint_deg and time.time() - nd.joint_time < LINK_TIMEOUT else None
+        # 12-16 chan: 다지기 띠 (2D). 상태 = 다짐판 노드가 직접 보낸 값, 없으면 작업 노드가 옮겨 담은 flat.tamp. 판 위치 = 같은 TCP 순기구학
+        tst = nd.tamp_st or f.get("tamp") or {}
+        self.flat_view.view2d.set_tamp(tst, blade)
+        v3 = getattr(self.flat_view, "view3d", None)            # 3D 는 처음 열 때 만들어짐
+        if v3 is not None and hasattr(v3, "set_tamp"):
+            v3.set_tamp(tst, blade)
+        if f.get("tool") not in ("집는 중", "집음", "사용 중", "반납 중"):   # 12-15: 스크래퍼를 안 쥐었으면 날 안 그림 (적재대 재기 때 날이 나오던 것)
+            blade = None
+        precise = f.get("mode") == "precise"                                   # 12-15: 정밀 모드면 위 칸 그림 = 단계·σ
+        self.flat_view.view2d.legacy.set_precise(f if precise else None)
+        passes = (f["passes"] or 1) if precise else f["passes"]                # 3D 는 정밀 재기·계획 중에도 빈 화면이 안 되게
+        # 12-15: 평탄화 노드가 잰 점 토픽을 안 보내면(scraper_node) 관절값으로 만든 점 (sand_view.ProbeRecorder)
+        if not hasattr(self, "probe_rec"):
+            self.probe_rec = ProbeRecorder()
+        while nd.flat_logs:                                  # 12-15: 노드가 잰 값 (근사보다 먼저)
+            self.probe_rec.on_log(nd.flat_logs.popleft())
+        rec = self.probe_rec.update(f, blade, s.get("action", ""))
+        runs = nd.flat_surf or rec
+        fplan = nd.flat_plan or self.probe_rec.plan     # 12-15 실측: 쓸기 계획 토픽이 없으면 상태 글로 만든 쓸기 (실시간 깎임)
+        side = "lower" if ("아래쪽" in s.get("action", "") or (plan and P.plan_areas(plan) == ["lower"])) else "upper"
+        for v in (getattr(self.flat_view, "view3d", None),):         # 12-15 실측 "위쪽인데 아래쪽에 맵": 지금 인도
+            top = getattr(getattr(v, "top", None), "side", None) if v else None
+            if top is not None:
+                v.top.side = side
+        self.flat_view.set_data(runs, fplan, blade,                                 # 자갈 단면·높이 지도
+                                (passes, f["pass_done"], f["progress"], f["tool"], ratio))         # 예전 회차 그림 값
+
+    def update_place(self, s):
+        plan, pl = s["plan"], s["place"]
+        if not plan:
+            self.place_view.set_data(0, 0, [])
+            return
+        rows, cols = plan["rows"], plan["cols"]
+        areas = [P.AREAS[a] for a in P.plan_areas(plan)]
+        no = {idx: n + 1 for n, idx in enumerate(P.plan_order(plan))}
+        cells = [(CELL_COLOR[c], str(no[i])) for i, c in enumerate(pl["cells"])]
+        self.place_view.set_extra(states=pl["cells"], phase=pl["phase"])      # 3D: 칸 상태·지금 동작 (V2)
+        self.place_view.set_data(rows, cols, cells, pl["current"], plan["pattern"] == "running", areas)
+        self.progress.setMaximum(max(P.plan_cells(plan), 1))
+        self.progress.setValue(s["ok"] + s["skip"])
+        cur = f"{no[pl['current']]}번 칸 · {pl['phase']}" if pl["current"] in no else "-"
+        self.lbl_place.setText(f"현재: {cur}     완료 {s['ok']}   실패 {s['fail']}   건너뜀 {s['skip']}")
+
+    INSP_STATE = {"idle": "요청 대기", "measuring": "측정 중", "deciding": "작업자 선택 대기", "done": "검사 끝"}
+
+    def update_inspect(self, s):
+        """④ 단차 맵. 단차 검사 노드(/paving/inspect_result) 결과가 있으면 그것, 없으면 작업 노드 상태."""
+        m = self.inspect_active()
+        plan = s["plan"] if s else None
+        if m:
+            rows, cols, n_areas = m["rows"], m["cols"], 1
+            dzs, judges, cur, skip = m["dz"], m["judge"], m.get("current", -1), [False] * (m["rows"] * m["cols"])
+            tol = m.get("tol") or (plan["tol"] if plan else None)
+            areas = [P.AREAS[m["area"]]] if m.get("area") in P.AREAS else None   # 12-14: 검사 중인 인도
+            shift = bool(plan and plan["pattern"] == "running")
+            self.log_inspect(m)
+            # 12-16 사용자 "번호를 1~24로 ... 앞에 블록 놓는것처럼": 양쪽 인도면 작업 노드가 모은 24칸에 지금 인도 값을 얹어 같이 보여 줌
+            i0, side = 0, m.get("area") or "upper"
+            if plan and (plan["rows"], plan["cols"]) == (rows, cols) and side in P.plan_areas(plan):
+                n_areas, rc, ins = len(P.plan_areas(plan)), rows * cols, self.merge_inspect(s, plan, side, m)
+                i0 = P.plan_areas(plan).index(side) * rc
+                if len(ins["dz"]) == n_areas * rc:
+                    dzs = ins["dz"][:i0] + list(dzs) + ins["dz"][i0 + rc:]
+                    judges = ins["judge"][:i0] + list(judges) + ins["judge"][i0 + rc:]
+                    skip = [c != P.CELL_DONE and not i0 <= i < i0 + rc for i, c in enumerate(s["place"]["cells"])]
+                    cur = cur + i0 if cur >= 0 else -1
+                    areas = [P.AREAS[a] for a in P.plan_areas(plan)]
+                else:
+                    n_areas, i0 = 1, 0
+        elif plan:
+            rows, cols, n_areas = plan["rows"], plan["cols"], len(P.plan_areas(plan))
+            ins = s["inspect"]
+            dzs, judges, cur, tol = ins["dz"], ins["judge"], ins["current"], plan["tol"]
+            skip = [c != P.CELL_DONE for c in s["place"]["cells"]]   # 12-15: 안 놓인 칸(대기·실패·건너뜀)은 3D 에 블록 없음 (전엔 설치 전에도 블록이 보였음)
+            areas, shift = [P.AREAS[a] for a in P.plan_areas(plan)], plan["pattern"] == "running"
+        else:
+            self.insp_view.set_data(0, 0, [])
+            self.insp_view.view2d.set_roller(None, 0, 0, [])
+            self.lbl_insp.setText("단차 검사 노드·작업 노드 없음" if not self.inspect_alive() else "-")
+            self.lbl_insp.setStyleSheet("color: #7f8c8d;")
+            return
+        no = {idx: k + 1 for k, idx in enumerate(P.install_order(rows, cols, n_areas))}   # 칸 번호 = 설치 번호
+        cells = []
+        for i, (dz, j) in enumerate(zip(dzs, judges)):
+            head = f"{no.get(i, '?')}번"
+            if j == P.J_NOT_INST or (j == P.J_NONE and skip[i]):
+                cells.append((DARK, f"{head}\n미설치"))
+            elif j == P.J_MEAS_FAIL:
+                cells.append((MEASFAIL_C, f"{head}\n측정 실패"))
+            elif j == P.J_ACCEPT:
+                cells.append((ACCEPT_C, f"{head}\n통과" + (f" {dz:+.2f}" if dz is not None else "")))
+            else:
+                cells.append((JUDGE_COLOR.get(j, GRAY), f"{head}\n" + ("-" if dz is None else f"{dz:+.2f}")))
+        # 12-16: 롤러 굴린 높이 선·기준 (검사 노드 roller, ref_z) → 3D 블록 위 선, 2D 아래 롤러 단면
+        self.insp_view.set_extra(dz=dzs, judges=judges, tol=tol, skip=skip,
+                                 roller=(m or {}).get("roller"), ref_z=(m or {}).get("ref_z"))    # 3D: 단차 막대 높이·색 (V2)
+        self.insp_view.set_data(rows, cols, cells, cur, shift, areas)
+        self.insp_view.view2d.set_roller(dict(m, tol=tol) if m else None, rows, cols,
+                                         [t for _, t in (cells[i0:i0 + rows * cols] if m else cells)],      # 단면은 지금 인도만
+                                         (m or {}).get("area") or "upper", shift)
+        vals = [abs(d) for d in dzs if d is not None]
+        judged = [j for j in judges if j != P.J_NONE]
+        src = ""
+        if m:
+            st = m.get("state", "")
+            src = (f"[검사 노드 · {self.INSP_STATE.get(st, st)}"
+                   + ("" if self.inspect_alive() else " · 연결 끊김") + "] ")
+        tol_txt = f"허용 ±{tol:.1f} mm" if tol else "허용값 -"
+        if vals or judged:
+            cnt = {k: sum(1 for j in judged if j == k) for k in P.JUDGE_TEXT}
+            self.lbl_insp.setText(f"{src}합격 {cnt[P.J_PASS]} · 불합격 {cnt[P.J_FAIL]} · 통과(작업자) {cnt[P.J_ACCEPT]}"
+                                  f" · 측정 실패 {cnt[P.J_MEAS_FAIL]} · 미설치 {cnt[P.J_NOT_INST]}"
+                                  + (f" · 최대 단차 {max(vals):.2f} mm ({tol_txt})" if vals else ""))
+        else:
+            self.lbl_insp.setText(f"{src}단차 {tol_txt} (설치한 블록 윗면을 눌러 높이 측정)")
+        bad = bool(m) and (m.get("state") == "deciding" or not self.inspect_alive())
+        self.lbl_insp.setStyleSheet("color: #c0392b;" if bad else "")
+
+    # ---------------------------------------------------------------- 12-23 chan: 노션 H-2·H-3·H-4·P-2
+    def plan_geom(self):
+        """적용된 계획의 (줄, 칸, 인도 목록, 인도 하나 칸 수). 없으면 None."""
+        plan = (self.node.status or {}).get("plan") if time.time() - self.node.status_time < LINK_TIMEOUT else None
+        if not plan:
+            return None
+        return plan["rows"], plan["cols"], P.plan_areas(plan), plan["rows"] * plan["cols"]
+
+    def merged_judges(self):
+        """화면 번호(1부터) → (dz, 판정). 작업 노드 결과 + HMI 가 모은 검사 노드 결과 (merge_inspect 와 같은 규칙)."""
+        g, s = self.plan_geom(), self.node.status
+        if not g or not s:
+            return {}
+        rows, cols, areas, rc = g
+        n = len(areas) * rc
+        ins = s.get("inspect") or {}
+        dz, jd = list(ins.get("dz") or []), list(ins.get("judge") or [])
+        if len(jd) != n:
+            return {}
+        loc = getattr(self, "insp_local", None)
+        if loc and loc["key"] == (tuple(areas), rc):
+            for i in range(n):
+                if jd[i] == P.J_NONE and loc["judge"][i] != P.J_NONE:
+                    dz[i], jd[i] = loc["dz"][i], loc["judge"][i]
+        order = P.install_order(rows, cols, len(areas))
+        return {k + 1: (dz[idx], jd[idx]) for k, idx in enumerate(order)}
+
+    def problem_cells(self):
+        """H-2: 문제 칸 목록 {'불합격': [(번호, dz)], '측정 실패': [...], '설치 실패': [...]}."""
+        out = {"불합격": [], "측정 실패": [], "설치 실패": []}
+        for no, (dz, j) in sorted(self.merged_judges().items()):
+            if j == P.J_FAIL:
+                out["불합격"].append((no, dz))
+            elif j == P.J_MEAS_FAIL:
+                out["측정 실패"].append((no, dz))
+        g, s = self.plan_geom(), self.node.status
+        if g and s:
+            rows, cols, areas, rc = g
+            cells = (s.get("place") or {}).get("cells") or []
+            for k, idx in enumerate(P.install_order(rows, cols, len(areas))):
+                if idx < len(cells) and cells[idx] in (P.CELL_FAIL, P.CELL_SKIP):
+                    out["설치 실패"].append((k + 1, None))
+        return out
+
+    def update_wait(self, s):
+        """H-2: 대기 사유와 문제 칸."""
+        st, al = s["state"], s.get("alarm") or {}
+        m = self.node.insp_meas if self.inspect_alive() else None
+        ask = (m or {}).get("ask")
+        if ask and (m or {}).get("state") == "deciding":
+            why = f"검사 작업자 선택 대기 ({ask.get('cell')}번 칸: {ask.get('msg', '')})"
+        elif st == P.PAUSED:
+            why = ("HMI 연결이 끊겨 일시정지됨 (E14). [재개]를 누르면 이어서" if al.get("code") == "HMI_LINK"
+                   else "일시정지: [재개]를 기다림")
+        elif st == P.ALARM:
+            why = f"알람 {P.ALARM_E.get(al.get('code'), al.get('code', ''))}: 알람 패널에서 처리 방법 선택을 기다림"
+        elif st == P.ESTOP:
+            why = "비상정지: TP 비상정지를 풀고 [비상정지 해제]"
+        elif st == P.STOPPED:
+            r = s.get("resume") or {}
+            where = (f" ({r['stage'] + 1}. {P.STAGES[r['stage']]}" + (f" {r['cell']}번 칸" if r.get("cell") else "") + "부터)"
+                     if isinstance(r.get("stage"), int) and 0 <= r["stage"] < len(P.STAGES) else "")
+            why = "정지: [시작] = 이어서 하기" + where + ", [계획 적용] = 처음부터"
+        elif st == P.READY:
+            why = "[시작]을 기다림"
+        elif st == P.IDLE:
+            why = "[계획 적용]을 기다림"
+        elif st == P.DONE:
+            why = "완료"
+        elif s.get("manual"):
+            why = s["manual"]
+        else:
+            why = "- (진행 중)"
+        self.lbl_wait.setText(why)
+        pc = self.problem_cells()
+        parts = []
+        for k, v in pc.items():
+            if v:
+                parts.append(f"{k} " + ", ".join(f"{no}번" + (f"({dz:+.2f})" if dz is not None else "") for no, dz in v))
+        self.lbl_problem.setText(" / ".join(parts) if parts else "없음")
+        self.lbl_problem.setStyleSheet("color: #c0392b;" if parts else "")
+
+    def record_inspect_history(self):
+        """H-4: 검사 노드가 한 인도를 끝낼 때마다(seq 새로) 칸별 결과를 회차로 모음."""
+        m = self.node.insp_meas or {}
+        if m.get("state") != "done" or not m.get("seq") or m.get("seq") == getattr(self, "_hist_seq", None):
+            return
+        self._hist_seq = m["seq"]
+        if not hasattr(self, "insp_hist"):
+            self.insp_hist, self.insp_rounds = {}, {}
+        area = m.get("area") or "upper"
+        rnd = self.insp_rounds.get(area, 0) + 1
+        self.insp_rounds[area] = rnd
+        got = 0
+        for idx, (dz, j) in enumerate(zip(m.get("dz") or [], m.get("judge") or [])):
+            if j != P.J_NONE:
+                self.insp_hist.setdefault((area, idx), []).append((rnd, dz, j))
+                got += 1
+        if got:
+            self.log("INFO", f"단차 검사 {P.AREAS.get(area, area)} {rnd}회차 결과 {got}칸 기록 (④ 탭 이력)")
+        self.refresh_hist_table()
+
+    def refresh_hist_table(self):
+        hist = getattr(self, "insp_hist", {})
+        g = self.plan_geom()
+        areas = g[2] if g else ["upper", "lower"]
+        rows_ = []
+        for (area, idx), recs in hist.items():
+            m = self.node.insp_meas or {}
+            r, c = m.get("rows") or (g[0] if g else 4), m.get("cols") or (g[1] if g else 3)
+            order = P.install_order(r, c)
+            no = (order.index(idx) + 1 if idx in order else idx + 1) + (areas.index(area) * r * c if area in areas else 0)
+            rows_.append((no, recs))
+        rows_.sort()
+        nr = max((rec[0] for _, recs in rows_ for rec in recs), default=0)
+        self.tbl_hist.setColumnCount(nr + 2)
+        self.tbl_hist.setHorizontalHeaderLabels(["칸"] + [f"{k}회" for k in range(1, nr + 1)] + ["최종"])
+        self.tbl_hist.clearContents()                     # 예전 회차 칸이 남지 않게
+        self.tbl_hist.setRowCount(len(rows_))
+        txt = lambda dz, j: (("-" if dz is None else f"{dz:+.2f}") + " " + P.JUDGE_TEXT.get(j, ""))  # noqa: E731
+        for row, (no, recs) in enumerate(rows_):
+            self.tbl_hist.setItem(row, 0, QTableWidgetItem(f"{no}번"))
+            for rnd, dz, j in recs:
+                it = QTableWidgetItem(txt(dz, j))
+                it.setBackground(QColor(JUDGE_COLOR.get(j, GRAY)))
+                self.tbl_hist.setItem(row, rnd, it)
+            _, dz, j = recs[-1]
+            it = QTableWidgetItem(txt(dz, j))
+            it.setBackground(QColor(JUDGE_COLOR.get(j, GRAY)))
+            self.tbl_hist.setItem(row, nr + 1, it)
+
+    def offer_reinspect(self):
+        """P-2 재측정·보수·완료 분기: 검사가 끝났을 때 불합격·측정 실패 칸이 있으면 다음 조치를 묻는다.
+        (부분 보수 07 은 아직 로봇이 안 함 → 작업자가 고친 뒤 그 칸만 재검사)"""
+        pc = self.problem_cells()
+        bad = pc["불합격"] + pc["측정 실패"]
+        if not bad:
+            self.log("INFO", "단차 검사: 불합격·측정 실패 칸 없음 → 완료")
+            return
+        nos = ", ".join(f"{no}번" for no, _ in bad)
+        self.log("WARN", f"단차 검사 끝: 다시 볼 칸 {nos}")
+        self.popup("reinsp", QMessageBox.Question, "검사 결과: 다시 볼 칸 있음 (P-2)",
+                   f"<b>불합격 {len(pc['불합격'])}칸 · 측정 실패 {len(pc['측정 실패'])}칸</b><br>{nos}<br><br>"
+                   "블록을 보수(눌러 넣기·재설치)한 뒤 그 칸만 다시 검사하거나, 이대로 끝낼 수 있습니다.",
+                   [("그 칸만 재검사", lambda: self.request_reinspect(None)), ("이대로 끝", None)])
+
+    def request_reinspect(self, text):
+        """H-3 작업자 요청: 고른 칸만 재검사. text None 이면 불합격·측정 실패 칸. 번호 = 화면 번호(양쪽이면 1~24)."""
+        if not self.require("재검사"):
+            return
+        s, m = self.node.status, self.node.insp_meas or {}
+        if not self.inspect_alive():
+            self.log("WARN", "재검사: 단차 검사 노드 없음")
+            return
+        if m.get("state") in ("measuring", "deciding") or self.insp_queue:
+            self.log("WARN", "재검사: 검사 중이라 요청하지 않음")
+            return
+        if s and s.get("state") not in P.MANUAL_STATES:
+            self.log("WARN", "재검사는 대기·정지·완료 상태에서만 됩니다")
+            return
+        g = self.plan_geom()
+        if not g:
+            self.log("WARN", "재검사: 적용된 계획이 없음")
+            return
+        rows, cols, areas, rc = g
+        if text is None:
+            pc = self.problem_cells()
+            nos = sorted(no for no, _ in pc["불합격"] + pc["측정 실패"])
+        else:
+            try:
+                nos = sorted({int(t) for t in text.replace(" ", "").split(",") if t})
+            except ValueError:
+                self.log("WARN", f"재검사: 칸 번호를 못 읽음 '{text}' (예: 3, 7, 15)")
+                return
+        nos = [n for n in nos if 1 <= n <= rc * len(areas)]
+        if not nos:
+            self.log("INFO", "재검사할 칸이 없음")
+            return
+        by_area = {}
+        for n in nos:
+            k = (n - 1) // rc
+            by_area.setdefault(k, []).append(n - k * rc)          # 인도 안 설치번호 (검사 노드 cell_id)
+        ks = sorted(by_area)
+        self.insp_queue = [(areas[k], k * rc, j < len(ks) - 1, by_area[k]) for j, k in enumerate(ks)]
+        self.insp_started, self.insp_manual = False, True
+        self.send_next_inspect(None)
+        self.tabs.setCurrentIndex(3)
+        self.log("INFO", f"[사용자] 재검사 요청: {', '.join(f'{n}번' for n in nos)}")
+
+    def merge_inspect(self, s, plan, side, m):
+        """12-23 chan (HMI 버그 A5): 양쪽 인도 결과 모음. 작업 노드는 자기가 맡긴 검사만 모아서, HMI [단차 검사]로
+        양쪽을 재면 아래쪽을 재는 동안·끝난 뒤 위쪽 결과가 화면(2D·3D)에서 사라졌음 → 검사 노드 결과를 인도마다 여기에도 모음."""
+        areas, rc = P.plan_areas(plan), plan["rows"] * plan["cols"]
+        n = len(areas) * rc
+        key = (tuple(areas), rc)
+        loc = getattr(self, "insp_local", None)
+        if not loc or loc["key"] != key:
+            loc = self.insp_local = {"key": key, "dz": [None] * n, "judge": [P.J_NONE] * n}
+        if side in areas and len(m.get("dz") or []) == rc:
+            i0 = areas.index(side) * rc
+            loc["dz"][i0:i0 + rc] = m["dz"]
+            loc["judge"][i0:i0 + rc] = m["judge"]
+        ins = s["inspect"]
+        if len(ins["dz"]) != n:
+            return ins
+        use = [ins["judge"][i] == P.J_NONE and loc["judge"][i] != P.J_NONE for i in range(n)]
+        return {"dz": [loc["dz"][i] if u else ins["dz"][i] for i, u in enumerate(use)],
+                "judge": [loc["judge"][i] if u else ins["judge"][i] for i, u in enumerate(use)],
+                "current": ins.get("current", -1)}
+
+    def inspect_notes(self, m):
+        """검사 노드 칸별 메모. 두드려 넣기를 미리 계산해서 못 한다고 본 칸, 두드려도 실패한 칸은 팝업으로 알린다.
+        (paving_inspect inspector._repress: fixable() 가 아니면 '꺼진 블록은 repress 불가', INSERT_FAIL 등)"""
+        notes, sts = m.get("notes") or [], m.get("status") or []
+        no = {idx: k + 1 + m.get("no_offset", 0) for k, idx in enumerate(P.install_order(m["rows"], m["cols"]))}
+        for i, note in enumerate(notes):
+            if not note or not self.changed(f"insp_note_{i}", (m.get("seq"), note)):
+                continue
+            st = sts[i] if i < len(sts) else None
+            cell = no.get(i, "?")
+            if st == "PASS":
+                self.log("INFO", f"단차 검사 {cell}번 칸: {note}")
+                continue
+            if "repress 불가" in note:
+                title, head = "두드려 넣기 불가", f"{cell}번 칸은 두드려서 고칠 수 없습니다"
+            elif st == "INSERT_FAIL":
+                title, head = "두드려 넣기 실패", f"{cell}번 칸을 두드려 넣지 못했습니다"
+            else:
+                title, head = "단차 검사 알림", f"{cell}번 칸"
+            self.log("WARN", f"[단차 검사] {head}: {note}")
+            self.popup(f"insp_note_{i}", QMessageBox.Warning, f"{title} ({cell}번 칸)",
+                       f"<b>{head}</b><br>{note}<br><br>검사는 다음 칸으로 계속합니다.<br>"
+                       "검사가 끝나면 이 칸의 블록을 빼고 다시 설치(재설치)하거나, 상태를 확인하세요.")
+
+    def log_inspect(self, m):
+        """검사 노드 상태가 바뀔 때 로그."""
+        if self.changed("insp_seq_state", (m.get("seq"), m.get("state"))):
+            st = m.get("state")
+            if st == "measuring":
+                self.log("INFO", "단차 검사 시작")
+            elif st == "done":
+                sm = m.get("summary")
+                self.log("INFO", "단차 검사 끝" + (f": {sm}" if isinstance(sm, str) else "")
+                         + (f" (CSV {m['csv']})" if m.get("csv") else ""))
+        cur = m.get("current", -1)
+        if self.changed("insp_cur", (m.get("seq"), cur)) and cur is not None and cur >= 0 and m.get("state") == "measuring":
+            no = {idx: k + 1 for k, idx in enumerate(P.install_order(m["rows"], m["cols"]))}
+            self.log("INFO", f"단차 검사: {no.get(cur, 0) + m.get('no_offset', 0)}번 칸 측정 중")
+        self.inspect_notes(m)
+        if self.changed("insp_link", self.inspect_alive()) and not self.inspect_alive():
+            self.log("WARN", "단차 검사 노드 소식이 끊겼습니다")
+
+    def update_robot(self, s):
+        self.lbl_robot.setText(s["robot_state"])
+        self.lbl_action.setText(s["action"] or "-")
+        self.lbl_height.setText(f"바닥 위 {s['height']:.1f} mm")
+        g, sp = s.get("gripper_closed"), s.get("speed_pct")
+        self.lbl_grip.setText(("-" if g is None else ("닫힘 (잡음)" if g else "열림"))
+                              + ("" if sp is None else f"   ·   속도 {sp:.0f} %"))
+        if sp is not None and not self.sl_speed.isSliderDown() and self.changed("speed_pct", sp):
+            self.sl_speed.blockSignals(True)
+            self.sl_speed.setValue(int(sp))
+            self.lbl_speed.setText(f"{int(sp)} %")
+            self.sl_speed.blockSignals(False)
+        # 힘 모니터 (2026-12-14): 단계마다 바뀌던 작업 노드 값 대신 고정선 경고 8 N / 위험 9 N (protocol)
+        g = self.node.guard
+        if g.available:      # 12-16 사용자 "실시간으로 띄우고 늦게 들어온 값은 버리자": 두산 힘만 그림 (update_force_live).
+            return           #   전엔 두산 값이 1 s 끊기면 작업 노드 접촉 힘으로 바꿔 그려서, DB 힘이 멈춰도 화면은 움직였음
+        # 두산 힘 값이 안 들어오면 (패키지 없음·서비스 없음) 예전처럼 작업 노드가 보내는 접촉 힘을 그림
+        f, lim, warn = s["force"], P.FORCE_DANGER_N, P.FORCE_WARN_N
+        self.lbl_force.setText(f"현재 {f:.1f} N  /  경고 {warn:.1f} N  /  위험 {lim:.1f} N")
+        self.lbl_force.setStyleSheet("color: #b9770e; font-weight: bold;" if warn <= f < lim
+                                     else "color: #c0392b; font-weight: bold;" if f >= lim else "")
+        if self.changed("force_warn_on", f >= warn) and f >= warn:
+            self.log("WARN", f"힘 경고: {f:.1f} N (경고선 {warn:.1f} N, 위험선 {lim:.1f} N)")
+        self.graph.add(f, lim, warn)
+
+    def update_alarm(self, alarm):
+        self.cur_alarm = alarm
+        key = json.dumps(alarm, sort_keys=True) if alarm else None
+        if key == self.alarm_key:
+            return
+        self.alarm_key = key
+        while self.alarm_btns.count():                    # 선택 버튼 다시 만들기
+            w = self.alarm_btns.takeAt(0).widget()
+            if w:
+                w.deleteLater()
+        if not alarm:
+            self.lbl_alarm.setText("알람 없음")
+            self.lbl_alarm.setStyleSheet("color: #1e8449; padding: 6px;")
+            self.close_popup("alarm")                      # 처리되면 팝업 자동 닫기
+            return
+        self.popup_alarm(alarm)
+        self.lbl_alarm.setText(f"<span style='font-size:14pt; font-weight:bold'>{html.escape(alarm_title(alarm))}</span>"
+                               f"<br>{html.escape(alarm['msg'])}")
+        self.lbl_alarm.setStyleSheet("background: #fadbd8; color: #922b21; padding: 6px; border-radius: 6px;")
+        self.log("ERROR", f"알람 {alarm_title(alarm)} {alarm['msg']}")
+        for name in alarm.get("actions", []):
+            b = QPushButton(P.ACTIONS.get(name, name))
+            b.setObjectName(f"act_{name}")
+            b.setMinimumHeight(40)
+            b.setFont(QFont(FONT, 11, QFont.Bold))
+            b.setStyleSheet("QPushButton { background: #fdebd0; border: 1px solid #e67e22; border-radius: 6px; }")
+            b.setEnabled(name == "stop" or self.role is not None)      # 로그인 전에는 정지만
+            b.clicked.connect(lambda _, n=name, a=alarm: self.answer(a, n))
+            self.alarm_btns.addWidget(b)
+
+    # ---------------------------------------------------------------- 안전 감시
+    def dsr_tick(self):
+        """두산 컨트롤러 오류(E08)와 연결 끊김(E09). 운전 중이면 작업 노드가 알람으로 멈춘다."""
+        while self.node.dsr_events:
+            kind, m = self.node.dsr_events.pop(0)
+            if kind == "error":
+                level = DSR_LEVEL.get(m.level, "ERROR")
+                detail = " / ".join(x for x in (m.msg1, m.msg2, m.msg3) if x)
+                text = f"{DSR_GROUP.get(m.group, m.group)} 코드 {m.code}" + (f": {detail}" if detail else "")
+                self.log(level, f"[E08 두산 {level}] {text}")
+                if m.level < 3:
+                    continue
+                self.node.send("robot_error", msg=text)
+                if "fault" not in self.popups:
+                    self.popup("dsr_error", QMessageBox.Critical, "두산 로봇 오류 (E08)",
+                               f"<b>두산 컨트롤러 오류</b><br>{text}<br><br>"
+                               "TP 화면에서 오류 내용을 확인하고 원인을 없앤 뒤 진행하세요.",
+                               [("작업 정지", lambda: self.cmd("stop", "WARN", "두산 오류로 작업 정지")), ("닫기", None)])
+            else:
+                self.log("ERROR", "[E09] 로봇 연결이 끊겼습니다 (두산 컨트롤러)")
+                self.node.send("robot_disconnected", msg="컨트롤러 연결 끊김")
+                self.popup("dsr_link", QMessageBox.Critical, "로봇 연결 끊김 (E09)",
+                           "<b>로봇 컨트롤러와 연결이 끊겼습니다</b><br>"
+                           "이더넷 케이블과 컨트롤러 전원을 확인하고 bringup 을 다시 실행하세요.<br>"
+                           "다시 연결되기 전에는 [재시도]하지 마세요.",
+                           [("작업 정지", lambda: self.cmd("stop", "WARN", "로봇 연결 끊김으로 작업 정지")), ("닫기", None)])
+
+    # ---------------------------------------------------------------- 종료 (2026-12-14)
+    def closeEvent(self, event):
+        """창을 닫으면 확인 → 로봇이 일하는 중이면 먼저 멈춤 → HMI 종료.
+        launch(block_place_hmi)로 띄웠으면 HMI 가 끝날 때 launch 가 다른 노드(작업·평탄화·검사·DB·웹)도 모두 끈다."""
+        s = self.node.status
+        busy = bool(s) and s.get("state") in (P.RUNNING, P.PAUSED, P.ALARM, P.CALIB)
+        ans = QMessageBox.question(
+            self, "HMI 종료",
+            "HMI를 끄면 같이 띄운 노드(작업·평탄화·검사·DB 기록·웹)가 모두 꺼집니다."
+            + ("\n\n지금 작업 중입니다. 로봇을 먼저 멈춘 뒤 끕니다." if busy else "") + "\n\n끌까요?",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+        if ans != QMessageBox.Yes:
+            event.ignore()
+            return
+        if busy:
+            self.node.send("stop")                                   # 작업 노드: 하던 일 멈춤
+            sent = self.node.guard.stop_robot()                      # 두산: 지금 동작 급정지
+            self.log("WARN", "HMI 종료: 작업 정지 요청" + (" + 로봇 급정지" if sent else " (급정지 서비스 없음)"))
+        self.log("INFO", f"HMI 종료 ({self.node.user or '로그인 안 함'})")
+        self.node.send("hmi_exit")                                   # 기록용
+        t0 = time.time()
+        while time.time() - t0 < 0.5:                                # 위 메시지가 나가도록 잠깐 돌림
+            exe = getattr(self.node, "exe", None)                   # 12-23 chan: main 의 executor 로 (노드는 executor 하나에만)
+            exe.spin_once(timeout_sec=0.05) if exe else rclpy.spin_once(self.node, timeout_sec=0.05)
+        event.accept()
+        QApplication.instance().quit()
+
+    # ---------------------------------------------------------------- 로그인 (2026-12-14)
+    def login_toggle(self):
+        if self.role:
+            self.set_user(None, None)
+        else:
+            self.login_dialog()
+
+    def login_dialog(self):
+        dlg = LoginDialog(self)
+        if dlg.exec_() == QDialog.Accepted:
+            self.set_user(dlg.user, dlg.role)
+
+    def set_user(self, user, role):
+        prev = self.node.user
+        self.role, self.node.user = role, user
+        if user:
+            self.lbl_user.setText(f"{user} ({auth.ROLE_TEXT[role]})")
+            self.lbl_user.setStyleSheet("color: #1b4f72;" if role == "admin" else "color: #1e8449;")
+            self.btn_login.setText("로그아웃")
+            self.log("INFO", f"로그인: {user} ({auth.ROLE_TEXT[role]})")
+            self.node.send("login", role=role)                 # 기록용 (작업 노드는 무시)
+        else:
+            self.lbl_user.setText("로그인 안 됨")
+            self.lbl_user.setStyleSheet("color: #7f8c8d;")
+            self.btn_login.setText("로그인")
+            self.log("INFO", f"로그아웃: {prev}")
+            self.node.send("logout", user=prev)
+        self.apply_role()
+
+    def apply_role(self):
+        """역할에 따라 상태와 상관없는 위젯을 잠근다 (상태에 따라 바뀌는 버튼은 update_buttons)."""
+        adm = self.role == "admin"
+        for w in (self.cb_area, self.sp_rows, self.sp_cols, self.cb_pattern, self.cb_flat_mode, self.sp_passes, self.sp_tol,
+                  self.chk_guard, self.sp_gforce, self.sp_gtorque):
+            w.setEnabled(adm)
+        self.sp_passes.setEnabled(adm and self.cb_flat_mode.currentData() == "fast")   # 정밀은 횟수 안 씀 (12-15)
+        self.btn_fzero.setEnabled(self.role is not None)
+        self.alarm_key = None                                  # 알람 버튼을 새 권한으로 다시 만듦
+
+    def force_rezero(self, why):
+        """다음에 받는 힘 값을 기준값으로 잡게 한다."""
+        self.force_zero, self.force_zero_why = None, why
+
+    def update_force_live(self):
+        """상시 힘 (2026-12-14): 새 두산 툴 힘이 들어올 때마다 |F - 기준값| 을 그래프·글자에 표시.
+        표시선은 경고 8 N / 위험 9 N (protocol). 이 값으로 로봇을 멈추지는 않는다 (안전 감시는 기준값 없이 40 N)."""
+        g = self.node.guard
+        # 12-15 실측 "측정 안 할 때 0 으로": 동기 이동 중엔 두산 힘 값이 안 와서(값 없음) 마지막 값(3~4 N)이 계속 떠 있었음
+        #   → 값이 0.3 s 넘게 안 오면 0 N 과 "값 지연" 으로 표시 (멈춘 값을 힘으로 보이지 않게)
+        if g.available and getattr(self, "_force_on", False) and g.force_stale():
+            self.force_rel = None
+            if self.changed("force_stale_lbl", True):
+                self.lbl_force.setText(f"현재 0.0 N (값 지연: 이동 중 측정 안 됨)  /  경고 {P.FORCE_WARN_N:.1f} N  /  위험 {P.FORCE_DANGER_N:.1f} N")
+                self.lbl_force.setStyleSheet("color: #7f8c8d;")
+                self.changed("force_warn_on", False)
+            now = time.time()
+            if now - getattr(self, "_t_stale_graph", 0.0) >= 0.1:
+                self._t_stale_graph = now
+                self.graph.add(0.0, P.FORCE_DANGER_N, P.FORCE_WARN_N)
+            return
+        if not g.available or g.force_vec is None or g.t_force <= self.force_seen:
+            return
+        self.changed("force_stale_lbl", False)
+        self.force_seen = g.t_force
+        if self.force_zero is None:
+            self.force_zero = list(g.force_vec)
+            self.log("INFO", f"힘 기준값 잡음 ({self.force_zero_why}): Fx {self.force_zero[0]:+.1f} "
+                             f"Fy {self.force_zero[1]:+.1f} Fz {self.force_zero[2]:+.1f} N")
+        f = math.sqrt(sum((a - b) ** 2 for a, b in zip(g.force_vec, self.force_zero))) + g.test_force
+        self.force_rel = f
+        lim, warn = P.FORCE_DANGER_N, P.FORCE_WARN_N
+        self.lbl_force.setText(f"현재 {f:.1f} N  /  경고 {warn:.1f} N  /  위험 {lim:.1f} N")
+        self.lbl_force.setStyleSheet("color: #b9770e; font-weight: bold;" if warn <= f < lim
+                                     else "color: #c0392b; font-weight: bold;" if f >= lim else "")
+        if self.changed("force_warn_on", f >= warn) and f >= warn:
+            self.log("WARN", f"힘 경고: {f:.1f} N (경고선 {warn:.1f} N, 위험선 {lim:.1f} N)")
+        self.graph.add(f, lim, warn)
+
+    def robot_busy(self):
+        """12-23 chan (HMI 버그 A3·B2·B4): 힘 감시를 켤 때. 예전엔 작업 노드 RUNNING·CALIB 일 때만 켜서
+        일시정지 뒤 끝까지 가는 동작, 수동 조작(홈·관절·재고 측정), HMI [단차 검사]·[재고 측정] 동안 툴 힘·외력 정지가 없었음.
+        로봇이 움직임(두산 MOVING)도 보고, 꺼질 때는 3 s 늦게 (동작 사이 잠깐 멈춤에 껐다 켰다 하지 않게)."""
+        s = self.node.status if time.time() - self.node.status_time < LINK_TIMEOUT else None
+        im = self.node.insp_meas if self.inspect_alive() else None
+        sm = self.node.stock_meas if self.stock_alive() else None
+        busy = (self.working()
+                or bool(s and (s.get("state") == P.PAUSED or s.get("manual")))
+                or bool(im and (im.get("state") in ("measuring", "deciding") or (im.get("roller") or {}).get("held")))
+                or bool(sm and sm.get("state") == "measuring")
+                or self.node.guard.state == 2)                 # 2 = MOVING (guard.ROBOT_STATE)
+        now = time.time()
+        if busy:
+            self._busy_t = now
+        return now - getattr(self, "_busy_t", 0.0) < 3.0
+
+    def working(self):
+        """작업 노드가 작업 중(RUNNING·CALIB)이고 연결돼 있음."""
+        s = self.node.status
+        return bool(s) and s.get("state") in (P.RUNNING, P.CALIB) and time.time() - self.node.status_time < LINK_TIMEOUT
+
+    def force_idle(self):
+        """작업 중이 아닐 때 힘 표시: 0 N (두산 힘 값을 읽지 않음, 2026-12-14)."""
+        self.force_rel = None
+        if self.changed("force_idle_lbl", True):
+            self.lbl_force.setText(f"현재 0.0 N (로봇이 움직일 때만 측정)  /  경고 {P.FORCE_WARN_N:.1f} N  /  위험 {P.FORCE_DANGER_N:.1f} N")
+            self.lbl_force.setStyleSheet("color: #7f8c8d;")
+            self.changed("force_warn_on", False)
+        now = time.time()
+        if now - getattr(self, "_t_idle_graph", 0.0) >= 0.1:
+            self._t_idle_graph = now
+            self.graph.add(0.0, P.FORCE_DANGER_N, P.FORCE_WARN_N)
+
+    def guard_tick(self):
+        self.dsr_tick()
+        g = self.node.guard
+        # 툴 힘·관절 외력은 작업 중일 때만 읽음 (2026-12-14: 두산 컨트롤러 요청 줄이기). 로봇 상태는 항상 읽음
+        on = self.robot_busy()       # 12-23 chan (A3·B2·B4): 작업 중만이 아니라 로봇이 움직일 수 있는 동안 모두
+        self._force_on = on
+        if self.changed("force_on", on):
+            g.set_force_on(on)
+            self.changed("force_idle_lbl", False)
+            if on:
+                self.force_rezero("작업 시작 (힘 측정 켬)")
+            self.log("INFO", "힘 측정 켬 (작업 중)" if on else "힘 측정 끔 (작업 중 아님, 0 N 표시)")
+        ts = getattr(self.node, "tamp_st", None) or {}     # 12-16: 다짐판 누르는 중이면 정지 기준 60 N (guard.TAMP_PRESS_FORCE_STOP)
+        pressing = ts.get("state") == "running" and ts.get("phase") == "press"
+        if self.changed("tamp_pressing", pressing):
+            g.pressing = pressing
+            self.log("INFO", "다짐판 누르기: 힘 정지 기준 60 N" if pressing else f"힘 정지 기준 {g.force_stop:.0f} N")
+        g.poll()
+        if g.available and not on:
+            self.force_idle()
+        self.update_force_live()
+        self.publish_monitor()      # 12-14 수정: 아래 처리가 publish_monitor 안(10 Hz, 값 없으면 건너뜀)에 잘못 들어가 있었음
+        while g.events:
+            kind, info = g.events.pop(0)
+            if kind == "trip":
+                text = (f"{info['reason']} {info['value']:.1f} {info['unit']} > 정지 {info['limit']:.0f} {info['unit']}")
+                self.log("ERROR", f"[사전 정지] {text}" + ("" if info["sent"] else " (정지 서비스 없음!)"))
+                self.node.send("guard_stop", msg=text)      # 작업 노드: 하던 일을 멈추고 알람
+                self.insp_queue = []                         # 12-23 chan (A2·B1): 검사·재고 노드도 그 자리에서 멈춤
+                self.node.cancel_helpers(estop=True)
+                if not (self.node.status and self.node.status.get("state") in (P.RUNNING, P.CALIB)):
+                    self.popup("guard", QMessageBox.Warning, "사전 정지",
+                               f"<b>사전 정지</b><br>{text}<br><br>두산 충돌 판정 전에 UI 가 로봇을 멈췄습니다."
+                               "<br>원인을 확인한 뒤 [재무장]하세요.",
+                               [("재무장", self.guard_rearm), ("닫기", None)])
+            elif kind == "fault":
+                self.log("ERROR", f"[두산 안전 정지] 로봇 상태 {info}")
+                self.node.send("robot_fault", msg=f"로봇 상태 {info}")
+                self.insp_queue = []
+                self.node.cancel_helpers(estop=True)         # 12-23 chan
+                self.popup("fault", QMessageBox.Critical, "두산 안전 정지",
+                           f"<b>로봇이 안전 정지했습니다 ({info})</b><br>두산 컨트롤러가 멈춘 상태입니다."
+                           "<br>원인(충돌·걸림)을 없앤 뒤 [안전 정지 해제]를 누르세요.",
+                           [("안전 정지 해제", self.guard_safe_reset), ("닫기", None)])
+            elif kind == "fault_clear":
+                self.log("INFO", f"두산 안전 정지 해제됨 → {info}")
+                self.close_popup("fault")
+                if getattr(self, "cur_alarm", None):
+                    self.popup_alarm(self.cur_alarm)         # 이제 재시도/정지 선택
+            elif kind == "lost":                             # 12-16: 두산 답이 1 s 넘게 없어 다시 요청 (1·10·100·1000번째만)
+                self.log("WARN", f"[감시] {info}")
+        ok = g.available and g.connected()
+        # 12-15: 실제 노드는 동기 이동이라 늦음↔정상이 몇 초마다 바뀌어 로그가 이 경고로 덮였음(가상 시험 20분에 191번) → 1분에 한 번만
+        if self.changed("force_stale", g.force_stale()) and g.force_stale() and time.time() - getattr(self, "_stale_t", 0.0) > 60.0:
+            self._stale_t = time.time()
+            self.log("WARN", "힘/외력 값이 늦게 들어옵니다 (동기 이동 중?). 이동 중 힘 감시가 안 됩니다 (1분에 한 번만 알림)")
+        if not g.available:
+            txt, css = "두산 패키지 없음", "color: #7f8c8d;"
+        elif not g.enabled:
+            txt, css = "감시 꺼짐", "color: #b9770e; font-weight: bold;"
+        elif g.is_fault():
+            txt, css = f"두산 안전 정지 ({g.state_text()})", "color: white; background: #c0392b; padding: 2px;"
+        elif g.tripped:
+            txt, css = "사전 정지함 (재무장 필요)", "color: white; background: #e67e22; padding: 2px;"
+        elif g.force_stale():
+            txt, css = "힘 값 지연: 이동 중 힘 감시 안 됨", "color: white; background: #d4ac0d; padding: 2px;"
+        elif ok:
+            txt, css = f"감시 중 · {g.state_text()}", "color: #1e8449; font-weight: bold;"
+        else:
+            txt, css = "로봇 응답 없음", "color: #7f8c8d;"
+        self.lbl_guard.setText(txt)
+        self.lbl_guard.setStyleSheet(css)
+        lines = [f"툴 힘 {g.force:5.1f} N   최대 외력 J{g.torque_joint + 1} {g.torque:5.1f} Nm"
+                 if ok and g.force is not None and g.torque is not None else "툴 힘 / 외력: 값 없음"]
+        am, vm = g.angle_margin(), g.vel_max()
+        if am and vm and self.node.joint_time > time.time() - LINK_TIMEOUT:
+            lines.append(f"각도 여유 J{am[0] + 1} {am[1]:5.1f}°   속도 J{vm[0] + 1} {vm[1]:5.1f}/{vm[2]:.0f} °/s")
+        else:
+            lines.append("관절 각도 / 속도: 값 없음")
+        self.lbl_gval.setText("\n".join(lines))
+        self.lbl_gval.setStyleSheet("color: #b9770e;" if am and am[1] < 0 else "")
+        self.btn_rearm.setEnabled(bool(g.tripped) and self.role == "admin")       # 관리자만 (2026-12-14)
+        self.btn_safe_reset.setEnabled(g.is_fault() and self.role in ("operator", "admin"))   # 작업자도 (12-14 변경)
+
+    def publish_monitor(self):
+        """DB 기록용 로봇 값 10 Hz (2026-12-14, 성능 지표): 툴 힘(축별·크기·기준값 뺀 값), 관절 외력, 관절 토크 센서, TCP."""
+        g = self.node.guard
+        now = time.time()
+        if not g.available or now - getattr(self, "_t_mon", 0.0) < 0.1 or now - g.t_data > 1.0:
+            return
+        self._t_mon = now
+        fresh = g.force_fresh()        # 12-16 (힘로그_2026-12-16): 멈춘 값을 DB 에 계속 쌓지 않음 → 1 s 넘은 힘은 비움(None)
+        self.node.mon_pub.publish(String(data=json.dumps({
+            "force_vec": g.force_vec if fresh else None, "force": g.force if fresh else None,
+            "force_rel": getattr(self, "force_rel", None) if fresh else None,
+            "ext_torque": g.ext_torque, "jts": g.jts, "tcp": g.tcp, "robot_state": g.state})))
+
+    def guard_enable(self, on):
+        if not on and self.role != "admin":             # 관리자만 끔 (위젯도 잠기지만 한 번 더 막음)
+            self.chk_guard.blockSignals(True); self.chk_guard.setChecked(True); self.chk_guard.blockSignals(False)
+            self.require("안전 감시 끄기")
+            return
+        self.node.guard.enabled = on
+        self.log("WARN" if not on else "INFO", "안전 감시 " + ("켬" if on else "끔"))
+
+    def guard_rearm(self):
+        if not self.require("재무장"):
+            return
+        self.node.guard.rearm()
+        self.close_popup("guard")
+        self.log("INFO", "[사용자] 안전 감시 재무장")
+
+    def guard_safe_reset(self):
+        if not self.require("안전 정지 해제", admin=False):     # 작업자도 누를 수 있음 (2026-12-14 팀 결정)
+            return
+        if self.node.guard.safe_reset():
+            self.log("WARN", "[사용자] 두산 안전 정지 해제 요청")
+        else:
+            self.log("WARN", "안전 정지 해제 불가 (안전 정지 상태가 아니거나 서비스 없음)")
+
+    # ---------------------------------------------------------------- 팝업
+    def popup(self, kind, icon, title, text, buttons=(("닫기", None),)):
+        """화면을 막지 않는 팝업 (항상 위). buttons = [(글자, 누르면 실행할 함수 또는 None)]"""
+        self.close_popup(kind)
+        box = QMessageBox(self)
+        box.setWindowModality(Qt.NonModal)
+        box.setWindowFlags(box.windowFlags() | Qt.WindowStaysOnTopHint)
+        box.setIcon(icon)
+        box.setWindowTitle(title)
+        box.setText(text)
+        box.setFont(QFont(FONT, 12))
+        box.setStyleSheet("QPushButton { min-width: 110px; min-height: 36px; font-weight: bold; }")
+        actions = {}
+        for label, fn in buttons:
+            b = box.addButton(label, QMessageBox.AcceptRole)
+            b.setObjectName(f"pop_{kind}_{label}")
+            actions[b] = fn
+            if fn is None:
+                # 12-14: 그냥 닫는 버튼이 있으면 창의 X·Esc 로도 닫히게 (없으면 QMessageBox 가 X 를 무시해서
+                # "시공 완료" 창이 안 닫혔음). 고르기 전에는 진행 안 하는 알람 팝업(닫는 버튼 없음)은 그대로
+                box.setEscapeButton(b)
+        box.buttonClicked.connect(lambda b: actions.get(b) and actions[b]())
+        box.finished.connect(lambda _: self.popups.get(kind) is box and self.popups.pop(kind))
+        self.popups[kind] = box
+        box.show()
+        return box
+
+    def close_popup(self, kind):
+        # QMessageBox 는 Esc 버튼이 없으면 close() 를 무시해서 창이 쌓였다 (2026-12-13 수정) → done() 으로 닫는다
+        box = self.popups.pop(kind, None)
+        if box:
+            box.done(0)
+            box.deleteLater()
+
+    def popup_alarm(self, alarm):
+        if alarm["code"] == "ROBOT_FAULT" and self.node.guard.is_fault():
+            return              # 먼저 [안전 정지 해제] 팝업. 해제되면 이 알람 팝업을 띄운다
+        if alarm["code"] == "E-STOP":
+            self.popup("alarm", QMessageBox.Critical, "비상정지",
+                       f"<b>비상정지</b><br>{alarm['msg']}",
+                       [("비상정지 해제", lambda: self.cmd("reset", "WARN", "비상정지 해제")), ("닫기", None)])
+            return
+        btns = [(P.ACTIONS.get(n, n), (lambda n=n: self.answer(alarm, n))) for n in alarm.get("actions", [])]
+        self.popup("alarm", QMessageBox.Critical, f"알람 {alarm['code']}",
+                   f"<b>{alarm_title(alarm)}</b><br>{alarm['msg']}<br><br>처리 방법을 선택하세요. "
+                   "고를 때까지 다음 동작은 하지 않습니다.",
+                   btns or [("작업 정지", lambda: self.cmd("stop", "WARN", f"알람 {alarm['code']}: 작업 정지")), ("닫기", None)])
+
+    def popup_done(self, s):
+        dz = [abs(d) for d in s["inspect"]["dz"] if d is not None]
+        judge = s["inspect"]["judge"]
+        cnt = {k: sum(1 for j in judge if j == k) for k in P.JUDGE_TEXT}
+        text = (f"<b>시공 완료</b><br><br>설치 {s['ok']}개 · 건너뜀 {s['skip']}개 · 실패 시도 {s['fail']}회<br>"
+                f"단차: 합격 {cnt[P.J_PASS]} · 통과(작업자) {cnt[P.J_ACCEPT]} · 측정 실패 {cnt[P.J_MEAS_FAIL]}"
+                f" · 미설치 {cnt[P.J_NOT_INST]}"
+                + (f"<br>최대 단차 {max(dz):.2f} mm" if dz else "")
+                + "<br><br>결과는 웹 대시보드에서 CSV 로 받을 수 있습니다")
+        bad = self.problem_cells() if hasattr(self, "lbl_problem") else {}
+        btns = [("④ 단차 결과 보기", lambda: self.tabs.setCurrentIndex(3))]
+        if bad.get("불합격") or bad.get("측정 실패"):
+            btns.append(("불합격·실패 칸 재검사", lambda: self.request_reinspect(None)))
+        self.popup("done", QMessageBox.Information, "시공 완료", text, btns + [("닫기", None)])   # 12-23 chan: 확인만 있던 것
+
+    def update_buttons(self, s):
+        state = s["state"] if s else None
+        ready = bool(s and s["plan"] and s["calib"])
+        idle_like = state in (P.IDLE, P.READY, P.STOPPED, P.DONE)
+        en = {
+            self.btn_plan: idle_like,
+            self.btn_start: state in (P.READY, P.STOPPED) and ready,
+            self.btn_pause: state == P.RUNNING,
+            self.btn_resume: state == P.PAUSED or (state == P.STOPPED and ready and bool(s.get("resume"))),   # 12-23 chan
+            # 12-23 chan (B3): 수동 조작·HMI [단차 검사]·[재고 측정] 중에도 [정지] (예전엔 꺼져 있어 비상정지밖에 없었음)
+            self.btn_stop: state in (P.RUNNING, P.PAUSED, P.ALARM, P.CALIB) or bool(s and s.get("manual"))
+                           or bool(self.insp_queue)
+                           or (self.inspect_alive() and (self.node.insp_meas or {}).get("state") in ("measuring", "deciding"))
+                           or (self.stock_alive() and (self.node.stock_meas or {}).get("state") == "measuring"),
+            self.btn_reset: state == P.ESTOP,
+            self.btn_home: state in P.MANUAL_STATES,
+            self.btn_joint: state in P.MANUAL_STATES,
+            self.btn_gopen: state in P.MANUAL_STATES,
+            self.btn_gclose: state in P.MANUAL_STATES,
+            self.btn_insp: self.inspect_alive() and (self.node.insp_meas or {}).get("state") not in ("measuring", "deciding")
+                           and (s is None or state in P.MANUAL_STATES),
+            self.btn_stock: ((self.stock_alive() and (self.node.stock_meas or {}).get("state") != "measuring")
+                             or (not self.stock_alive() and s is not None))
+                            and (s is None or state in P.MANUAL_STATES),
+            self.sl_speed: bool(s) and state != P.ESTOP,
+        }
+        if s and s.get("config_error"):                  # E13: 계획·보정·시작 잠금
+            for b in (self.btn_plan, self.btn_start):
+                en[b] = False
+        # 로그인 권한 (2026-12-14): 운전 버튼은 작업자 이상, 계획·수동은 관리자. 정지는 항상
+        op, adm = self.role in ("operator", "admin"), self.role == "admin"
+        for b in (self.btn_start, self.btn_pause, self.btn_resume, self.btn_reset):
+            en[b] = en[b] and op
+        for b in (self.btn_plan, self.btn_home, self.btn_gopen, self.btn_gclose, self.btn_insp, self.btn_stock,
+                  self.sl_speed, self.btn_joint):
+            en[b] = en[b] and adm
+        en[self.btn_reinsp_fail] = en[self.btn_insp]         # 12-23 chan (H-3): 재검사도 [단차 검사]와 같은 조건
+        en[self.btn_reinsp_sel] = en[self.btn_insp]
+        for b, e in en.items():
+            b.setEnabled(e)
+        if not s:
+            hint = "작업 노드를 기다리는 중"
+        elif s.get("config_error"):
+            hint = "[E13] 설정 파일 오류: 파일을 고친 뒤 작업 노드를 다시 실행하세요"
+        elif not s["plan"]:
+            hint = "① 시공 계획을 적용하세요"
+        else:
+            hint = P.STATE_HINT.get(state, "")
+            rp = s.get("resume")
+            if state == P.STOPPED and rp:
+                hint += f"\n→ 이어서: {P.STAGES[rp['stage']]}" + (f" {rp['cell']}번 칸부터" if rp.get("cell") else "")
+        self.lbl_hint.setText(hint)
+
+    def find_action_button(self, name):
+        return self.findChild(QPushButton, f"act_{name}")
+
+
+def main(args=None):
+    rclpy.init(args=args)
+    node = HmiNode()
+    app = QApplication(sys.argv)
+    signal.signal(signal.SIGINT, lambda *_: app.quit())    # 터미널 Ctrl+C 로 종료
+    win = MainWindow(node)
+    win.show()
+    win.apply_role()                                        # 로그인 전: 비상정지·정지만
+    QTimer.singleShot(300, win.login_dialog)                # 켜자마자 로그인 창 (취소하면 보기만)
+
+    # 12-23 chan (사용자 "왜 자꾸 작업노드가 뒤졌다고 뜸?"): 예전엔 10 ms 마다 spin_once 한 번 = 콜백 하나만 처리.
+    #   joint_states 만 100 Hz 라 CPU 가 바빠 타이머가 늦으면 받은 메시지가 밀려서, 작업 노드는 0.1 s 마다 상태를 보내는데도
+    #   /paving/status 처리가 1 s(LINK_TIMEOUT) 넘게 늦어 "작업 노드와 연결이 끊겼습니다"가 1~3 s 마다 떴음 (가상, load 24).
+    #   → 틱마다 최대 50개 또는 30 ms 까지 처리
+    exe = rclpy.executors.SingleThreadedExecutor()
+    exe.add_node(node)
+    node.exe = exe
+
+    def drain():
+        t_end = time.monotonic() + 0.03
+        for _ in range(50):                     # spin_once(0) 은 처리할 게 없으면 바로 돌아옴
+            exe.spin_once(timeout_sec=0.0)
+            if time.monotonic() > t_end:
+                break
+
+    spin = QTimer()
+    spin.timeout.connect(drain)
+    spin.start(10)
+
+    code = app.exec_()
+    spin.stop()
+    node.destroy_node()
+    if rclpy.ok():
+        rclpy.shutdown()
+    sys.exit(code)
+
+
+if __name__ == "__main__":
+    main()

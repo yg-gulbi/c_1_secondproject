@@ -1,0 +1,54 @@
+# paving_stock · 자재 수량 확인 (02)
+
+[ws_cobot2](../README.md) · [자재·포설 설계](../../docs/parts/pick-place/placement.md)
+
+손목에 단 RealSense D435의 **깊이 영상만으로** 블록 기둥의 층 수를 셉니다. 학습 모델은 쓰지 않습니다. 블록 불량 판정(객체 검출)은 이 패키지의 범위가 아닙니다.
+
+## 구성
+
+| 파일 | 용도 | 입력 → 출력 |
+| --- | --- | --- |
+| `paving_stock/stack_count.py` | 맵 없이 깊이 사진 한 장에서 기둥을 찾아 개수 계산 | 깊이(mm), K, 선택: 카메라 자세 → 기둥별 개수·윗면 높이·BASE 좌표·신뢰도 |
+| `paving_stock/stock_depth.py` | 칸 위치를 아는 적재대에서 촬영 자세 한 곳으로 4칸 계산, D435 토픽 수신 | 기준 파일 `~/c1_logs/stock_depth.json` + 깊이 → 칸별 개수 |
+| `config/T_gripper2camera.npy` | TCP → 카메라 변환 4x4 [mm] | 교육 과정 손목 장착 값을 그대로 사용 |
+| `test/` | 합성 깊이 영상 시험 9개 | `pytest` |
+
+## 알고리즘 (`stack_count.py`)
+
+| 단계 | 처리 | 기준값 |
+| --- | --- | --- |
+| 1 바닥 평면 | 깊이 점을 역투영해 RANSAC 평면 → SVD 재적합 | 200회, 허용 3 mm, 최대 6,000점 |
+| 2 높이 지도 | 픽셀마다 바닥 평면에서 카메라 쪽 거리 | |
+| 3 솟은 덩어리 | 높이 > 0.4층 → 닫기·열기 → 8방향 연결 요소 | 블록 1층 15 mm |
+| 4 계층 분할 | 실제 크기로 분류. 넓은 판(받침판)은 그 면을 새 바닥으로 삼아 안에서 다시 탐색 | 잡티 < 35 mm, 기둥 35~250 mm, 최대 3단 |
+| 5 윗면 | 가장자리를 깎고 윗면 근처 점만 RANSAC 평면 | 허용 2 mm, 최대 800점 |
+| 6 개수 | 중심 광선과 윗면 교점 → 올라선 면까지 거리 ÷ 15 mm 반올림 | |
+| 7 신뢰도 | 하나라도 벗어나면 `ok=False`와 이유 | 평면 일치 60 %, 정수 오차 0.3층, 기울기 6° |
+
+세는 값은 **층 수**입니다. 한 층에 블록을 여러 개 나란히 두면 블록 수와 다릅니다. 붙어 있는 기둥은 한 덩어리로 묶일 수 있습니다.
+
+## 실행
+
+```bash
+colcon build --packages-select paving_stock && source install/setup.bash
+ros2 run paving_stock stack_count depth.png --K 615 615 320 240 --color color.jpg --out result.png
+#   --meta meta.json 에 "K", "T_base_cam" 이 있으면 BASE 좌표까지 출력
+```
+
+칸 위치를 아는 적재대에서 기준을 찍을 때는 bringup과 realsense를 켠 뒤 실행합니다. 로봇이 촬영 자세로 움직입니다.
+
+```bash
+ros2 launch realsense2_camera rs_launch.py align_depth.enable:=true
+ros2 run paving_stock stock_depth_calib --ros-args -p counts:="[6,6,6,6]"
+```
+
+## 검증
+
+| 시험 | 조건 | 결과 |
+| --- | --- | --- |
+| `test_stack_count.py` | 받침판(20 mm) 위 4기둥 6·3·1·4층 + 작업대 위 1기둥 2층, 카메라 5° 기울임·20° 회전, 잡음 0.7 mm, 구멍 3 % | 개수 모두 일치, 위치 오차 약 2 mm, 계산 약 0.3 s |
+| 〃 | 층 경계(3층 + 7 mm) | `ok=False`, 이유 "층" |
+| `test_stock_depth.py` | 칸 4개, 0~6층 조합, 기울기 12°, 구멍 90 % | 개수 일치, 애매·기울기·구멍은 재확인 |
+| 가짜 카메라 토픽 | 합성 깊이를 30 Hz로 발행 | 수신부터 판정까지 약 1 s |
+
+실제 D435 영상, hand-eye 정확도, 블록 표면의 깊이 결손은 아직 확인하지 않았습니다.

@@ -39,7 +39,7 @@
 
 ## 참조
 
-[프로젝트로 돌아가기](../README.md) · [실행 전 안내](../READ_BEFORE_RUN.md) · [개발 기록 원칙](development-evidence.md) · [main 변경 내역](branches/main.md)
+[프로젝트로 돌아가기](../README.md) · [실행 전 안내](../READ_BEFORE_RUN.md) · [개발 기록 원칙](development-evidence.md) · [main 변경 내역](branches/main.md) · [CHAN 변경 내역](branches/CHAN.md)
 
 ## FAQ
 

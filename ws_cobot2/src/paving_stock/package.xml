@@ -1,0 +1,16 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>paving_stock</name>
+  <version>0.0.1</version>
+  <description>C-1 2차 자재 수량 확인: D435 깊이 영상으로 블록 기둥을 찾아 층 높이로 개수를 센다 (규칙 기반)</description>
+  <maintainer email="team@example.com">C-1</maintainer>
+  <license>MIT</license>
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>python3-numpy</exec_depend>
+  <exec_depend>python3-opencv</exec_depend>
+  <exec_depend>dsr_common2</exec_depend>
+  <export><build_type>ament_python</build_type></export>
+</package>

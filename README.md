@@ -70,7 +70,7 @@ xdg-open docs/parts/system/concept.html
 | 위치 | 담당 범위 | 현재 상태 |
 | --- | --- | --- |
 | [docs](docs/README.md) | 시스템·평탄화·포설·검사·작업자 화면 | 설계, 인터랙티브 자료, 1차 데이터 분석 |
-| [ws_cobot2](ws_cobot2/README.md) · [ws_dsr](ws_dsr/src/) | 2차 ROS 2 패키지와 외부 로봇 드라이버 | 폴더 준비, 소스 미포함 |
+| [ws_cobot2](ws_cobot2/README.md) · [ws_dsr](ws_dsr/src/) | 2차 ROS 2 패키지와 외부 로봇 드라이버 | 작업자 화면·자재 수량 확인 패키지 (CHAN), 드라이버 미포함 |
 | [frontend](frontend/README.md) · [backend](backend/README.md) | 작업자 화면, 공정 이력과 검사 결과 | 역할과 시험 사례 정리 |
 | [docker](docker/README.md) | 서비스 실행 환경 | 구성 범위 검토 |
 | [hardware/cad](hardware/cad/) · [sim_local](sim_local/) | 기구 도면과 로컬 시뮬레이션 | 폴더 준비 |

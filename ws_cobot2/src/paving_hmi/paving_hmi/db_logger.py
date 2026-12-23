@@ -1,0 +1,372 @@
+"""보도블럭 시공 DB 기록 노드 (SQLite).
+
+HMI·작업 노드와 독립적으로 토픽만 듣고 기록한다 → 실물/가상 어느 쪽이든 그대로 동작.
+  구독: /paving/status (작업 상태), /paving/cmd (작업자 명령), /dsr01/joint_states (관절)
+        2026-12-14 추가 (성능 지표용으로 진행 로그 전부):
+        /paving/robot_monitor (HMI 가 10 Hz 로 읽는 툴 힘·관절 외력·관절 토크 센서·TCP), /paving/hmi_log (HMI 로그),
+        /rosout (모든 노드 로그: 작업·평탄화·검사·재고), /paving/flat_status, /paving/inspect_result (검사 결과 전체)
+
+테이블
+  runs          시공 1회 (시작·종료 시각, 계획, 보정값, 결과 수)
+  events        운행 로그 (상태 변경, 단계, 동작, 알람, 작업자 명령, 통신)
+  alarms        알람 이력 (발생·해제 시각, 코드, 내용, 작업자 선택)
+  robot_samples 로봇 데이터 주기 저장 (시공 중): 관절 각도 j1~6 [°], 관절 속도 jv1~6 [°/s], 작업 노드 접촉 힘 force_n,
+                툴 높이, 상태, 단계 / 2026-12-14 추가: 툴 힘 fx fy fz·크기 tool_force·기준값 뺀 force_rel [N],
+                관절 외력 tq1~6 [Nm], 관절 토크 센서 jts1~6 [Nm], TCP x y z [mm] rx ry rz [°], 공정별 진행도 p1~p4 [%],
+                두산 로봇 상태 robot_state  (HMI 가 꺼져 있으면 2026-12-14 추가 칸은 비어 있음)
+  block_results 칸별 결과 (설치 상태, 단차, 판정)
+  cycle_times   걸린 시간 (2026-12-14): kind=stage 단계별, kind=cell 칸별 설치 (시작·끝·초) → 사이클 타임 지표
+  events 의 kind (2026-12-14 추가): hmi (HMI 로그), node (모든 노드 로그, message 앞에 [노드 이름]),
+                flat (평탄화 상태), inspect (검사 끝 결과 JSON)
+
+파라미터
+  db_path     : DB 파일 (기본 ~/ws_cobot_pjt/paving_logs/paving.db)
+  sample_hz   : robot_samples 저장 주기 (기본 10 Hz, 2026-12-14: 5 → 10)
+예전 DB 파일은 켜질 때 빠진 칸·표를 더한다 (기존 기록은 그대로).
+"""
+import json
+import math
+import os
+import sqlite3
+import time
+from datetime import datetime
+
+import rclpy
+from rclpy.node import Node
+from rcl_interfaces.msg import Log
+from rclpy.qos import DurabilityPolicy, QoSProfile
+from sensor_msgs.msg import JointState
+from std_msgs.msg import String
+
+from paving_hmi import protocol as P
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  started_at TEXT, ended_at TEXT, result TEXT,
+  plan TEXT, calib TEXT, ok INTEGER, fail INTEGER, skip INTEGER, duration_s REAL
+);
+CREATE TABLE IF NOT EXISTS events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts TEXT, run_id INTEGER, level TEXT, kind TEXT, message TEXT
+);
+CREATE TABLE IF NOT EXISTS alarms (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id INTEGER, raised_at TEXT, cleared_at TEXT, code TEXT, message TEXT, action TEXT, stage TEXT
+);
+CREATE TABLE IF NOT EXISTS robot_samples (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts TEXT, run_id INTEGER, state TEXT, stage TEXT,
+  j1 REAL, j2 REAL, j3 REAL, j4 REAL, j5 REAL, j6 REAL,
+  force_n REAL, height_mm REAL
+);
+CREATE TABLE IF NOT EXISTS block_results (
+  run_id INTEGER, cell INTEGER, install_no INTEGER, state TEXT, dz_mm REAL, judge TEXT, updated_at TEXT,
+  PRIMARY KEY (run_id, cell)
+);
+CREATE TABLE IF NOT EXISTS cycle_times (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id INTEGER, kind TEXT, name TEXT, started_at TEXT, ended_at TEXT, duration_s REAL
+);
+CREATE INDEX IF NOT EXISTS idx_events_run ON events(run_id);
+CREATE INDEX IF NOT EXISTS idx_samples_run ON robot_samples(run_id);
+"""
+
+CELL_TEXT = {P.CELL_WAIT: "대기", P.CELL_DOING: "작업 중", P.CELL_DONE: "완료", P.CELL_FAIL: "실패", P.CELL_SKIP: "건너뜀"}
+JUDGE_TEXT = {**P.JUDGE_TEXT, P.J_NONE: ""}
+# robot_samples 에 2026-12-14 더한 칸 (예전 DB 에는 ALTER TABLE 로 더함)
+NEW_SAMPLE_COLS = (["robot_state INTEGER"] + [f"jv{i} REAL" for i in range(1, 7)]
+                   + ["fx REAL", "fy REAL", "fz REAL", "tool_force REAL", "force_rel REAL"]
+                   + [f"tq{i} REAL" for i in range(1, 7)] + [f"jts{i} REAL" for i in range(1, 7)]
+                   + ["x REAL", "y REAL", "z REAL", "rx REAL", "ry REAL", "rz REAL"]
+                   + [f"p{i} INTEGER" for i in range(1, 5)])
+SAMPLE_COLS = (["ts", "run_id", "state", "stage", "j1", "j2", "j3", "j4", "j5", "j6", "force_n", "height_mm"]
+               + [c.split()[0] for c in NEW_SAMPLE_COLS])
+MONITOR_STALE = 1.0      # HMI 로봇 값이 이 시간보다 오래되면 비워 둠 [s]
+LINK_TIMEOUT = 1.0
+
+
+def now():
+    return datetime.now().isoformat(timespec="milliseconds")
+
+
+class DbLogger(Node):
+    def __init__(self):
+        super().__init__("paving_db_logger")
+        default = os.path.expanduser("~/ws_cobot_pjt/paving_logs/paving.db")
+        self.db_path = os.path.expanduser(self.declare_parameter("db_path", default).value)
+        self.sample_period = 1.0 / float(self.declare_parameter("sample_hz", 10.0).value)
+        os.makedirs(os.path.dirname(self.db_path), exist_ok=True)
+        self.db = sqlite3.connect(self.db_path)
+        self.db.executescript(SCHEMA)
+        have = {r[1] for r in self.db.execute("PRAGMA table_info(robot_samples)")}
+        for col in NEW_SAMPLE_COLS:                       # 예전 DB: 빠진 칸 더하기
+            if col.split()[0] not in have:
+                self.db.execute(f"ALTER TABLE robot_samples ADD COLUMN {col}")
+        self.db.commit()
+
+        self.status = None
+        self.prev = None
+        self.status_time = 0.0
+        self.link_ok = False
+        self.joints = None
+        self.run_id = None
+        self.run_t0 = 0.0
+        self.alarm_row = None
+        self.last_action_cmd = None
+        self.blocks = {}
+        self.jvel = None
+        self.mon, self.mon_time = None, 0.0           # HMI 로봇 값 (2026-12-14)
+        self.insp, self.flat_state = None, None
+        self.cyc = {}                                 # 진행 중인 걸린 시간 줄: kind → (row id, 시작 monotonic)
+
+        self.create_subscription(String, P.STATUS_TOPIC, self.on_status, 10)
+        self.create_subscription(String, P.MONITOR_TOPIC, self.on_monitor, 10)
+        self.create_subscription(String, P.HMI_LOG_TOPIC, self.on_hmi_log, 100)
+        self.create_subscription(Log, "/rosout", self.on_rosout, 200)
+        latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        self.create_subscription(String, P.INSPECT_TOPIC, self.on_inspect, latched)
+        self.create_subscription(String, "/paving/flat_status", self.on_flat, latched)
+        self.create_subscription(String, P.CMD_TOPIC, self.on_cmd, 10)
+        self.create_subscription(JointState, P.JOINT_TOPIC, self.on_joint, 10)
+        self.create_timer(self.sample_period, self.sample)
+        self.create_timer(1.0, self.check_link)
+        self.create_timer(2.0, self.db.commit)
+        self.get_logger().info(f"DB 기록 시작: {self.db_path} (로봇 데이터 {1 / self.sample_period:.0f} Hz)")
+        self.event("INFO", "system", "DB 기록 노드 시작")
+
+    # ------------------------------------------------------------------ 기록 도우미
+    def event(self, level, kind, msg):
+        self.db.execute("INSERT INTO events (ts, run_id, level, kind, message) VALUES (?,?,?,?,?)",
+                        (now(), self.run_id, level, kind, msg))
+
+    def start_run(self, s):
+        self.db.execute("INSERT INTO runs (started_at, plan, calib) VALUES (?,?,?)",
+                        (now(), json.dumps(s.get("plan"), ensure_ascii=False),
+                         json.dumps(s.get("calib"), ensure_ascii=False)))
+        self.run_id = self.db.execute("SELECT last_insert_rowid()").fetchone()[0]
+        self.run_t0 = time.time()
+        self.blocks = {}
+        self.event("INFO", "run", f"시공 #{self.run_id} 시작")
+        self.db.commit()
+
+    def end_run(self, result, s):
+        if self.run_id is None:
+            return
+        self.cycle("cell", None)
+        self.cycle("stage", None)
+        self.db.execute("UPDATE runs SET ended_at=?, result=?, ok=?, fail=?, skip=?, duration_s=? WHERE id=?",
+                        (now(), result, s.get("ok"), s.get("fail"), s.get("skip"),
+                         round(time.time() - self.run_t0, 1), self.run_id))
+        self.event("INFO", "run", f"시공 #{self.run_id} 종료: {result} (완료 {s.get('ok')}, 건너뜀 {s.get('skip')})")
+        self.db.commit()
+        self.run_id = None
+
+    # ------------------------------------------------------------------ 구독
+    def on_joint(self, msg):
+        if len(msg.position) >= 6:
+            self.joints = [round(math.degrees(p), 3) for p in msg.position[:6]]
+        if len(msg.velocity) >= 6:
+            self.jvel = [round(math.degrees(v), 3) for v in msg.velocity[:6]]
+
+    # 2026-12-14: 성능 지표용 기록 ------------------------------------------------
+    def on_monitor(self, msg):
+        try:
+            self.mon, self.mon_time = json.loads(msg.data), time.time()
+        except json.JSONDecodeError:
+            pass
+
+    def on_hmi_log(self, msg):
+        try:
+            m = json.loads(msg.data)
+        except json.JSONDecodeError:
+            return
+        who = f"[{m['user']}] " if m.get("user") else ""
+        self.event(m.get("level", "INFO"), "hmi", who + m.get("text", ""))
+
+    LOG_LEVEL = {10: "DEBUG", 20: "INFO", 30: "WARN", 40: "ERROR", 50: "FATAL"}
+
+    def on_rosout(self, m):
+        if m.name.endswith("paving_db_logger") or m.level < 20:      # 자기 로그·DEBUG 는 뺌
+            return
+        self.event(self.LOG_LEVEL.get(m.level, str(m.level)), "node", f"[{m.name}] {m.msg}")
+
+    def on_flat(self, msg):
+        try:
+            m = json.loads(msg.data)
+        except json.JSONDecodeError:
+            return
+        key = (m.get("state"), m.get("pass_done"), m.get("tool"))
+        if key != self.flat_state:
+            self.flat_state = key
+            self.event("INFO", "flat", f"평탄화 {m.get('state')} · {m.get('pass_done')}/{m.get('passes')}회 · "
+                                       f"스크래퍼 {m.get('tool')} · {m.get('msg', '')}")
+
+    def on_inspect(self, msg):
+        try:
+            m = json.loads(msg.data)
+        except json.JSONDecodeError:
+            return
+        key = (m.get("seq"), m.get("state"))
+        if key == self.insp or not m.get("seq"):
+            return
+        self.insp = key
+        if m.get("state") == "done":                  # 검사 끝: 칸별 단차·판정·사유·기울기·메모 전체
+            keep = {k: m.get(k) for k in ("dz", "judge", "status", "reasons", "tilt", "notes", "actions",
+                                           "ref_z", "tol", "summary", "csv", "rows", "cols")}
+            self.event("INFO", "inspect", json.dumps(keep, ensure_ascii=False))
+        else:
+            self.event("INFO", "inspect", f"검사 {m.get('state')}: {m.get('msg', '')}")
+
+    def cycle(self, kind, name):
+        """걸린 시간: kind 의 앞 줄을 닫고 (name 이 있으면) 새 줄을 연다."""
+        prev = self.cyc.pop(kind, None)
+        if prev:
+            self.db.execute("UPDATE cycle_times SET ended_at=?, duration_s=? WHERE id=?",
+                            (now(), round(time.monotonic() - prev[1], 2), prev[0]))
+        if name is not None and self.run_id is not None:
+            cur = self.db.execute("INSERT INTO cycle_times (run_id, kind, name, started_at) VALUES (?,?,?,?)",
+                                  (self.run_id, kind, name, now()))
+            self.cyc[kind] = (cur.lastrowid, time.monotonic())
+
+    def on_cmd(self, msg):
+        try:
+            c = json.loads(msg.data)
+        except json.JSONDecodeError:
+            return
+        cmd = c.get("cmd")
+        if cmd == "heartbeat":      # HMI 연결 신호 (1초마다) 는 명령이 아님 → 기록 안 함 (2026-12-14: 이벤트의 대부분을 차지했음)
+            return
+        if cmd == "action":
+            self.last_action_cmd = c.get("name")
+            text = f"알람 처리: {P.ACTIONS.get(c.get('name'), c.get('name'))}"
+        elif cmd == "plan":
+            text = "계획 적용: " + json.dumps({k: v for k, v in c.items() if k != "cmd"}, ensure_ascii=False)
+        elif cmd == "hmi_exit":
+            text = "HMI 종료"
+        elif cmd in ("login", "logout"):    # HMI 로그인 기록 (2026-12-14)
+            role = {"admin": "관리자", "operator": "작업자"}.get(c.get("role"), c.get("role"))
+            text = f"{'로그인' if cmd == 'login' else '로그아웃'}" + (f" ({role})" if role else "")
+        else:
+            text = cmd
+        who = f"[작업자 {c['user']}]" if c.get("user") else "[작업자]"     # 로그인한 사용자 (2026-12-14)
+        self.event("WARN" if cmd in ("estop", "stop") else "INFO", "command", f"{who} {text}")
+
+    def on_status(self, msg):
+        try:
+            s = json.loads(msg.data)
+        except json.JSONDecodeError:
+            return
+        self.status, self.status_time = s, time.time()
+        p = self.prev or {}
+        st, pst = s["state"], p.get("state")
+
+        # 시공 1회의 시작과 끝
+        if st == P.RUNNING and (pst == P.READY or self.run_id is None):
+            self.start_run(s)                           # 기록 노드가 중간에 켜진 경우도 새 시공으로 기록
+        if st == P.DONE and pst != P.DONE:
+            self.end_run("완료", s)
+        if st in (P.IDLE, P.READY) and pst in (P.STOPPED, P.DONE, P.ALARM) and self.run_id is not None:
+            self.end_run("중단 (새 계획)", p)
+
+        if st != pst:
+            self.event("ERROR" if st == P.ESTOP else "INFO", "state", f"상태: {P.STATE_TEXT.get(st, st)}")
+        if s["stage"] != p.get("stage") and s["stage"] >= 0:
+            self.event("INFO", "stage", f"단계 시작: {P.STAGES[s['stage']]}")
+            self.cycle("stage", P.STAGES[s["stage"]])
+            self.cycle("cell", None)
+        cur = (s.get("place") or {}).get("current", -1)        # ③ 칸별 설치 시간
+        if s["stage"] == 2 and cur != (p.get("place") or {}).get("current", -1):
+            order = {idx: n + 1 for n, idx in enumerate(P.plan_order(s["plan"]))} if s.get("plan") else {}
+            self.cycle("cell", f"{order.get(cur, cur)}번 칸" if cur is not None and cur >= 0 else None)
+        if s["action"] and s["action"] != p.get("action"):
+            self.event("INFO", "action", s["action"])
+
+        # 알람 발생 / 해제
+        alarm, palarm = s.get("alarm"), p.get("alarm")
+        if alarm and alarm != palarm:
+            if self.alarm_row:
+                self.clear_alarm()
+            stage = P.STAGES[s["stage"]] if 0 <= s["stage"] < 4 else ""
+            cur = self.db.execute(
+                "INSERT INTO alarms (run_id, raised_at, code, message, stage) VALUES (?,?,?,?,?)",
+                (self.run_id, now(), alarm["code"], alarm["msg"], stage))
+            self.alarm_row = cur.lastrowid
+            self.last_action_cmd = None
+            self.event("ERROR", "alarm", f"[{alarm['code']}] {alarm['msg']}")
+            self.db.commit()
+        elif not alarm and palarm and self.alarm_row:
+            self.clear_alarm()
+
+        self.update_blocks(s)
+        self.prev = s
+
+    def clear_alarm(self):
+        action = self.last_action_cmd or ("reset" if self.prev and self.prev.get("state") == P.ESTOP else "")
+        self.db.execute("UPDATE alarms SET cleared_at=?, action=? WHERE id=?",
+                        (now(), {"reset": "비상정지 해제"}.get(action, P.ACTIONS.get(action, action)), self.alarm_row))
+        self.alarm_row = None
+
+    def update_blocks(self, s):
+        if self.run_id is None or not s.get("plan"):
+            return
+        order = {idx: n + 1 for n, idx in enumerate(P.plan_order(s["plan"]))}
+        cells, dz, judge = s["place"]["cells"], s["inspect"]["dz"], s["inspect"]["judge"]
+        for i, c in enumerate(cells):
+            key = (c, dz[i], judge[i])
+            if c == P.CELL_WAIT and dz[i] is None or self.blocks.get(i) == key:
+                continue
+            self.blocks[i] = key
+            self.db.execute(
+                "INSERT INTO block_results (run_id, cell, install_no, state, dz_mm, judge, updated_at) "
+                "VALUES (?,?,?,?,?,?,?) ON CONFLICT(run_id, cell) DO UPDATE SET "
+                "state=excluded.state, dz_mm=excluded.dz_mm, judge=excluded.judge, updated_at=excluded.updated_at",
+                (self.run_id, i, order.get(i), CELL_TEXT.get(c, str(c)), dz[i], JUDGE_TEXT.get(judge[i], ""), now()))
+
+    # ------------------------------------------------------------------ 주기 작업
+    def sample(self):
+        s = self.status if time.time() - self.status_time < LINK_TIMEOUT else None
+        if not s and not self.joints:
+            return
+        if s and s["state"] in (P.IDLE, P.READY, P.DONE) and self.run_id is None:
+            return                                      # 작업이 없을 때는 저장하지 않음
+        j = self.joints or [None] * 6
+        stage = P.STAGES[s["stage"]] if s and 0 <= s["stage"] < 4 else ""
+        m = self.mon if time.time() - self.mon_time < MONITOR_STALE else {}
+        six = lambda v: list(v[:6]) if v and len(v) >= 6 else [None] * 6          # noqa: E731
+        fv = m.get("force_vec") if m.get("force_vec") and len(m["force_vec"]) >= 3 else [None] * 3
+        row = ([now(), self.run_id, s["state"] if s else "", stage, *j,
+                s["force"] if s else None, s["height"] if s else None, m.get("robot_state"), *six(self.jvel),
+                *fv[:3], m.get("force"), m.get("force_rel"), *six(m.get("ext_torque")), *six(m.get("jts")),
+                *six(m.get("tcp")), *(P.stage_progress(s, None) if s else [None] * 4)])
+        self.db.execute(f"INSERT INTO robot_samples ({', '.join(SAMPLE_COLS)}) VALUES ({','.join('?' * len(SAMPLE_COLS))})",
+                        row)
+
+    def check_link(self):
+        ok = time.time() - self.status_time < LINK_TIMEOUT
+        if ok != self.link_ok:
+            self.event("INFO" if ok else "ERROR", "link", "작업 노드 연결됨" if ok else "작업 노드 연결 끊김")
+            self.link_ok = ok
+
+    def close(self):
+        self.event("INFO", "system", "DB 기록 노드 종료")
+        self.db.commit()
+        self.db.close()
+
+
+def main(args=None):
+    rclpy.init(args=args)
+    node = DbLogger()
+    try:
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        node.close()
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+
+
+if __name__ == "__main__":
+    main()
