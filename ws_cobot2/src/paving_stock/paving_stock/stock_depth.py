@@ -257,7 +257,7 @@ def plate_z(P, valid, slot_xy, expect=RACK_BASE_Z):
 
 
 def find_top_block(bgr, depth, K, T, slot_xy, P=None):
-    """칸 하나의 맨 위 블록 (rack-vision.md 3). 못 찾으면 None. 깊이만 씀 (bgr 안 씀).
+    """칸 하나의 맨 위 블록 (rack-vision.md 3). 못 찾으면 None. bgr 이 None 이면 밝기 거르기 없이.
     12-23 chan (사용자 "빨강 비율로 계측하는 부분은 제외"): 빨강 비율(red) 계산·기록 뺌. 불량은 YOLO/RGB 모듈(defect.py)이 포설 때 판정."""
     import cv2
     P = points_in_base(depth, K, T) if P is None else P
@@ -269,8 +269,11 @@ def find_top_block(bgr, depth, K, T, slot_xy, P=None):
     top = np.percentile(z, 97)
     top = float(np.median(z[abs(z - top) < 5]))                                   # 윗면 높이
     m = near & (abs(P[..., 2] - top) < 6)
-    # 12-23 chan (사용자 "순수 개수 측정을 하려는 거잖아"): 색(밝기·빨강)으로 거르던 것 뺌. 윗면 = 같은 높이(±6 mm)인 점만.
-    #   bgr 인자는 호출 호환용으로만 남김 (안 씀)
+    if bgr is not None:
+        # 검은 바닥이 아닌 곳 (461ce7f 그대로). 12-23 chan (사용자 "461ce7f 에서 빨강 비율만 빼면 되잖아"):
+        #   빨강 조건(a > 145)·빨강 비율 기록은 뺌. 알려진 위험: 불량 블록의 어두운 빨간 띠(L 약 82)가 빠져 블록이 토막 날 수 있음
+        lab = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB)
+        m &= lab[..., 0] > 90
     m = m.astype(np.uint8)
     m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((7, 7)))
     m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((9, 9)))
