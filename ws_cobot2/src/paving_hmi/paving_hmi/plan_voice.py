@@ -34,7 +34,7 @@ PROMPT = """
 
 <예시>
 - 입력: "양쪽 다 하고 위쪽은 패턴 1 아래쪽은 패턴 3"  출력: area=both upper=1 lower=3
-- 입력: "아래쪽만 패턴 2로"  출력: area=lower lower=2
+- 입력: "아래쪽만 패턴 3으로"  출력: area=lower lower=3
 - 입력: "고속으로 네 번 밀어"  출력: flat=fast passes=4
 - 입력: "단차는 1.5까지 봐줘"  출력: tol=1.5
 - 입력: "평탄화는 빼고 설치랑 검사만"  출력: steps=0011
@@ -46,8 +46,8 @@ PROMPT = """
 """
 
 _ALLOWED = {
-    "area": {"both", "upper", "lower"}, "upper": {"1", "2", "3"}, "lower": {"1", "2", "3"},
-    "pattern": {"1", "2", "3"}, "flat": {"precise", "fast"}, "do": {"apply", "cancel"},
+    "area": {"both", "upper", "lower"}, "upper": {"1", "3"}, "lower": {"1", "3"},     # 12-23: 패턴 2 뺌
+    "pattern": {"1", "3"}, "flat": {"precise", "fast"}, "do": {"apply", "cancel"},
 }
 
 
@@ -97,11 +97,11 @@ def rule_keywords(text):
         kw["area"] = "lower"
     for side, key in (("위쪽", "upper"), ("아래쪽", "lower")):
         n = _num_after(t, side + r"(?:인도)?(?:은|는)?패턴")
-        if n in (1, 2, 3):
+        if n in (1, 3):                  # 12-23: 패턴 2 뺌
             kw[key] = str(int(n))
     if "upper" not in kw and "lower" not in kw:
         n = _num_after(t, "패턴")
-        if n in (1, 2, 3):
+        if n in (1, 3):                  # 12-23: 패턴 2 뺌
             kw["pattern"] = str(int(n))
     if "정밀" in t:
         kw["flat"] = "precise"

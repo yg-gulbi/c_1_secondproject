@@ -19,7 +19,7 @@ def test_patterns_fit_12():
 
 def test_counts():
     assert PT.count(PT.PATTERNS["1"][1]) == (12, 6, 6)
-    assert PT.count(PT.PATTERNS["2"][1]) == (12, 0, 12)
+    assert "2" not in PT.PATTERNS            # 12-23 사용자 "2번 패턴 삭제"
     assert PT.count(PT.PATTERNS["3"][1]) == (12, 6, 6)
 
 
@@ -46,7 +46,8 @@ def test_voice_parse():
     assert stt.parse("정지")[0] == "stop"
     assert stt.parse("시작해 줘")[0] == "start"
     assert stt.parse("재고 측정")[0] == "stock"
-    assert stt.parse("위쪽 패턴 2") == ("pattern", {"id": "2", "area": "upper"})
+    assert stt.parse("위쪽 패턴 3") == ("pattern", {"id": "3", "area": "upper"})
+    assert stt.parse("위쪽 패턴 2")[0] is None
     assert stt.parse("아래쪽 패턴 삼") == ("pattern", {"id": "3", "area": "lower"})
     assert stt.parse("패턴 하나") == ("pattern", {"id": "1", "area": None})
     assert stt.parse("평탄화만 해")[0] == "run_flat"

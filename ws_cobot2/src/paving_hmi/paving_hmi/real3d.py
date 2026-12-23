@@ -351,13 +351,23 @@ if V3.HAVE_3D:
 
         def __init__(self, empty_text):
             super().__init__(empty_text)
-            self.key, self.cells_it, self.pos = None, [], []
+            self.key, self.cells_it, self.pos, self.blocks = None, [], [], None
             self.rows = self.cols = 0
             self.current, self.labels_text = -1, []
             self.set_message(empty_text)
 
+        def _size(self, i):
+            """칸 i 블록 크기 (로봇 X, 로봇 Y). 12-23 chan: 패턴 세로(V) 블록은 긴 변이 로봇 Y."""
+            b = self.blocks[i] if self.blocks and i < len(self.blocks) else None
+            return (BLOCK[1], BLOCK[0]) if b and b.get("dir") == "V" else (BLOCK[0], BLOCK[1])
+
         def _layout(self, rows, cols, sides, shift):
-            key = (rows, cols, sides, shift)
+            # 12-23 chan (사용자 "패턴마다 HMI 에도 반영… 2D 3D 전부"): 계획에 패턴이 있으면 칸 자리·방향 = pattern.layout
+            #   (protocol.plan_blocks, BASE mm, paving_task 가 놓는 자리와 같은 규칙). 없으면 예전 격자 (cell_xy)
+            blocks = self.extra.get("blocks")
+            n = rows * cols * len(sides)
+            self.blocks = blocks if blocks and len(blocks) == n and all(blocks) else None
+            key = (rows, cols, sides, shift, tuple((b["x"], b["y"], b["dir"]) for b in self.blocks) if self.blocks else None)
             if key == self.key:
                 return False
             self.key = key
@@ -370,11 +380,16 @@ if V3.HAVE_3D:
                     for c in range(cols):
                         # 12-15 사용자 "RViz 는 로봇 기준 1 2 3 인데 HMI 는 3 2 1": HMI 칸 c 를 그대로 rokey 칸 c 자리에 놨었음 →
                         #   RViz(sim_local/world.hmi_index_to_n)와 같게 HMI 칸 (r, c) = 설치 순서 r*cols + (cols−1−c) 자리
-                        x, y = cell_xy(side, r, cols - 1 - c, shift, cols)
+                        i = len(self.pos)
+                        if self.blocks:
+                            x, y = self.blocks[i]["x"], self.blocks[i]["y"]
+                        else:
+                            x, y = cell_xy(side, r, cols - 1 - c, shift, cols)
                         self.pos.append((x, y))
                         it = {"pad": self.mesh(V3.C_SLOT), "block": self.mesh(V3.C_BLOCK), "halo": self.glow(),
                               "label": self.textr(8), "h": 0.0, "drop": 0.0}
-                        self.putr(it["pad"], x, y, self.STOP - 0.3, BLOCK[0] + 2, BLOCK[1] + 2, 0.9)
+                        lx, ly = self._size(i)
+                        self.putr(it["pad"], x, y, self.STOP - 0.3, lx + 2, ly + 2, 0.9)
                         it["items"] = [it["pad"], it["label"], it["block"], it["halo"]]
                         self.cells_it.append(it)
             return True
@@ -448,13 +463,15 @@ if V3.HAVE_3D:
                 it["pad"].setColor(pad)
                 if it["h"] > 0.02:
                     it["block"].show()
-                    self.putr(it["block"], x, y, self.STOP + it["drop"], BLOCK[0], BLOCK[1], BLOCK[2] * it["h"])
+                    lx, ly = self._size(i)
+                    self.putr(it["block"], x, y, self.STOP + it["drop"], lx, ly, BLOCK[2] * it["h"])
                 else:
                     it["block"].hide()
                 if s == P_.CELL_DOING:
                     it["halo"].show()
                     it["halo"].setColor((1.0, 0.69, 0.25, self.pulse(4.0)))
-                    self.putr(it["halo"], x, y, self.STOP, BLOCK[0] + 6, BLOCK[1] + 6, 6)
+                    lx, ly = self._size(i)
+                    self.putr(it["halo"], x, y, self.STOP, lx + 6, ly + 6, 6)
                 else:
                     it["halo"].hide()
                 col = V3.T_ON if (it["h"] > 0.5 or s == P_.CELL_DOING) else (V3.T_DIM if s == P_.CELL_SKIP else V3.T_MAIN)
@@ -483,7 +500,8 @@ if V3.HAVE_3D:
                 self.fly_pos[0] = V3.approach(self.fly_pos[0], tgt[0], dt, 4.0)
                 self.fly_pos[1] = V3.approach(self.fly_pos[1], tgt[1], dt, 4.0)
             self.fly.show()
-            self.putr(self.fly, self.fly_pos[0], self.fly_pos[1], self.fly_pos[2], BLOCK[0], BLOCK[1], BLOCK[2])
+            lx, ly = self._size(self.current) if self.fly_pos[2] < hi - 20 else (BLOCK[0], BLOCK[1])
+            self.putr(self.fly, self.fly_pos[0], self.fly_pos[1], self.fly_pos[2], lx, ly, BLOCK[2])
 
     class RealInspect3D(RealGrid3D):
         """④ 단차 (view3d.Inspect3D 와 같은 set_extra(dz, judges, tol, skip)). 블록 윗면 = 벽 윗면 + 단차 × EXAG."""
@@ -574,11 +592,13 @@ if V3.HAVE_3D:
                 else:
                     it["block"].show()
                     it["block"].setColor(col)
-                    self.putr(it["block"], x, y, self.STOP, BLOCK[0], BLOCK[1], it["h"])
+                    lx, ly = self._size(i)                   # 12-23 chan: 패턴 세로 블록
+                    self.putr(it["block"], x, y, self.STOP, lx, ly, it["h"])
                 if i == self.current:
                     it["halo"].show()
                     it["halo"].setColor((0.24, 0.65, 1.0, self.pulse(4.0)))
-                    self.putr(it["halo"], x, y, self.STOP, BLOCK[0] + 6, BLOCK[1] + 6, it["h"] + 4)
+                    lx, ly = self._size(i)
+                    self.putr(it["halo"], x, y, self.STOP, lx + 6, ly + 6, it["h"] + 4)
                 else:
                     it["halo"].hide()
                 it["label"].setData(pos=self.w(x - 20, y + 4, self.STOP + (0 if empty else it["h"]) + 2),

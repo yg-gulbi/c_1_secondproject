@@ -72,6 +72,8 @@ class MapView(QWidget):
         self.setMinimumSize(360, 240)              # 작은 창에서도 아래 표·설명과 안 겹치게
         self.blocks, self.areas, self.sel, self.on_pick = {}, [], None, None
         self.slack = {}
+        self.fill = {}           # 12-23 chan: (인도, 번호) → 블록 색 (HMI 설치 탭이 칸 상태로 칠함). 없으면 가로·세로 색
+        self.legend = True
 
     def set_plan(self, areas, blocks, sel=None, slack=None):
         self.areas, self.blocks, self.sel = areas, blocks, sel
@@ -164,8 +166,8 @@ class MapView(QWidget):
             for b in bs:
                 poly = QPolygonF([self._pt(x, y, xf) for x, y, _ in PT.corners(b)])
                 sel = self.sel == (area, b["order"])
-                qp.setPen(QPen(self.BLUE if sel else QColor("#7a5a35"), 2.5 if sel else 1))
-                qp.setBrush(self.HB if b["dir"] == "H" else self.VB)
+                qp.setPen(QPen(self.BLUE if sel else QColor("#7a5a35"), 3.5 if sel else 1))
+                qp.setBrush(self.fill.get((area, b["order"])) or (self.HB if b["dir"] == "H" else self.VB))
                 qp.drawPolygon(poly)
                 c = poly.boundingRect().center()
                 r = max(6.0, min(9.0, 9 * s))
@@ -186,6 +188,9 @@ class MapView(QWidget):
                 qp.drawText(QRectF(gap.right() + 16, gap.top(), 70, gap.height()), Qt.AlignLeft | Qt.AlignVCenter,
                             f"여유\n{left:.1f} mm")
         # 범례
+        if not self.legend:
+            qp.end()
+            return
         lx, ly = frame.left() + 12, frame.bottom() - 22
         for i, (fill, txt) in enumerate(((self.HB, "가로 (긴 변이 인도 방향)"), (self.VB, "세로"))):
             qp.setPen(QPen(QColor("#7a5a35"), 1)); qp.setBrush(fill)
@@ -408,7 +413,7 @@ class PlanEditor(QDialog):
         row2.addWidget(b, 1)
         self.btn_mic = QPushButton()                    # 오른쪽 아래. 창이 떠 있는 동안 HMI 마이크 대신 (같은 Listener)
         set_mic_button(self.btn_mic)
-        self.btn_mic.setToolTip("음성: '위쪽 패턴 2', '아래쪽 패턴 3', '패턴 1' (켜진 인도 모두)")
+        self.btn_mic.setToolTip("음성: '위쪽 패턴 1', '아래쪽 패턴 3', '패턴 1' (켜진 인도 모두)")
         self.btn_mic.setVisible(mic is not None)
         if mic:
             self.btn_mic.clicked.connect(mic)
@@ -518,7 +523,7 @@ class PlanEditor(QDialog):
         return " / ".join(done) if done else "바꾼 것 없음"
 
     def voice_pattern(self, area, pid):
-        """음성 '위쪽 패턴 2' → 그 인도 패턴을 바꿈. area None 이면 켜진 인도 모두. 결과 문구를 돌려줌."""
+        """음성 '위쪽 패턴 3' → 그 인도 패턴을 바꿈. area None 이면 켜진 인도 모두. 결과 문구를 돌려줌."""
         targets = [area] if area else self.areas()
         targets = [a for a in targets if a in self.areas()]
         if not targets:
