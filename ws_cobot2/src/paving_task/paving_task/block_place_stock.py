@@ -13,7 +13,7 @@
       끝까지 내려갔다 5 mm 올라와 잡기 -> 잰 윗면에서 바로 그 깊이로 / 걸리면 힘으로 방향을 짐작해 5 mm 옮기기 -> 사진을 다시 찍어 새 위치로
       쥔 채·옆에서 +Y 밀기, 기울여서 벽 찾기 -> 잰 벽 위치로 계산한 자리에 바로
   - 놓는 방법 (사용자 결정): 앞 블록에서 3 mm 떨어진 곳에 자갈 위 약 9 mm 까지 내림 -> 쥔 채 제자리로 옮겨 붙임 -> 놓음 -> 누름.
-    -p place_tilt:=true 면 붙인 뒤 1차처럼 기울여 뒤쪽 모서리가 자갈에 닿으면 놓음 (느려서 기본은 끔)
+    놓기: 붙인 뒤 1차처럼 앞을 들어 기울이고, 뒤쪽 모서리가 자갈에 닿으면 놓음 (끝줄 제외). -p place_tilt:=false 면 기울이지 않고 자갈 바로 위에서 놓음
     1차처럼 멀리 놓고 뒤에서 -X 로 밀지 않음. 닿는 동작은 모두 1차의 순응 제어 + 접촉 감지
   - 뺀 것: 기본으로 꺼져 있던 시험 동작 두 가지 (떨어뜨리기, 누른 채 끌기)
 
@@ -365,7 +365,7 @@ def main(args=None):
     use_hmi = bool(node.declare_parameter("hmi", True).value)
     wait_hmi = bool(node.declare_parameter("wait_hmi", True).value)
     use_flat = bool(node.declare_parameter("flat", False).value)        # false: ② 평탄화 건너뜀
-    place_tilt = bool(node.declare_parameter("place_tilt", False).value)     # true: 기울여서 바닥에 닿으면 놓기 (기본: 카메라로 잰 자갈 바로 위에서 놓기)
+    place_tilt = bool(node.declare_parameter("place_tilt", True).value)     # 기울여서 바닥에 닿으면 놓기. false: 카메라로 잰 자갈 바로 위에서 놓기
     old_way = tilt_test = bool(node.declare_parameter("old_way", False).value)  # true: 1차처럼 기울이고 옆으로도 밂
     tamp_only = bool(node.declare_parameter("tamp_only", False).value)  # true: [시작]을 누르면 다지기만 (launch tamp_only:=true)
     use_inspect = bool(node.declare_parameter("inspect", False).value)  # false: ④ 단차 검사 건너뜀

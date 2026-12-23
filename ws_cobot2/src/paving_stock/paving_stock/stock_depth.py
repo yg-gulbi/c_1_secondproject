@@ -222,6 +222,7 @@ RACK_BASE_Z = 11.0             # 적재판 BASE Z (카메라로 잰 값. 1차 -3
 BLOCK_LEN, BLOCK_WID = (70.0, 79.0), (22.0, 28.5)
 TOP_TOL_MM = 6.0               # 윗면 Z 가 적재판 + 15 x 개수에서 이만큼 넘게 벗어나면 집지 않음
 PLATE_TOL_MM = 4.0             # 이번에 잰 적재판이 11.0 에서 이만큼 넘게 다르면 hand-eye 어긋남 경고
+DARK_L = (90, 110, 130)        # 이보다 어두우면 (LAB L) 바닥·옆면으로 보고 뺌. 크기가 맞을 때까지 차례로
 PICK_DX = -1.7                 # 집는 위치 X 보정 (첫 블록 놓고 잰 오차 1회)
 
 
@@ -257,12 +258,19 @@ def plate_z(P, valid, slot_xy, expect=RACK_BASE_Z):
 
 
 def find_top_block(bgr, depth, K, T, slot_xy, P=None):
-    """칸 하나의 맨 위 블록 (rack-vision.md 3). 못 찾으면 None.
-    12-23 chan (사용자 "빨강으로 검출한 게 좀 그래서"): 컬러를 안 쓰고 깊이만으로 찾음. 수량은 깊이로만 (12-23 결정).
-      - 적재판은 윗면보다 15 mm 이상 낮아 높이 범위(±6 mm)에서 빠지고, 검은 판은 깊이 0 이라 처음부터 빠짐
-      - 블록 가장자리의 중간 깊이 값(윗면과 바닥 사이로 튀는 점)은 주변 3x3 중앙값과 3 mm 넘게 다르면 버림
-    12-23 사용자(적재대 수량 담당): "빨간 거 검출로 측정하는 게 말이 안 됨, 순수 뎁스로" → 컬러는 전혀 안 씀.
-      bgr 는 예전 호출 모양을 맞추려고 받기만 함. red 는 항상 None (불량은 YOLO 로, 포설 중 상시 검출)."""
+    """칸 하나의 맨 위 블록 (rack-vision.md 3). 못 찾으면 None. bgr 이 None 이면 색 거르기·빨강 비율 없이.
+    12-23 jhk: 깊이만 쓰면 블록 옆면·가장자리까지 윗면으로 잡혀 폭이 37 mm 로 나와 (실제 25) 4칸 중 3칸을 못 셌음 → 색 거르기를 되돌림.
+      그래도 크기가 안 맞으면 (비스듬히 보여 옆면이 섞임) 더 어두운 곳까지 빼고 다시 잼."""
+    b = None
+    for dark in DARK_L if bgr is not None else DARK_L[:1]:
+        r = _top_block(bgr, depth, K, T, slot_xy, P, dark)
+        if r and BLOCK_LEN[0] <= r["length"] <= BLOCK_LEN[1] and BLOCK_WID[0] <= r["width"] <= BLOCK_WID[1]:
+            return r
+        b = b or r
+    return b
+
+
+def _top_block(bgr, depth, K, T, slot_xy, P, dark):
     import cv2
     P = points_in_base(depth, K, T) if P is None else P
     near = (depth > 0) & (abs(P[..., 0] - slot_xy[0]) < 26) & (abs(P[..., 1] - slot_xy[1]) < 52)
@@ -274,7 +282,13 @@ def find_top_block(bgr, depth, K, T, slot_xy, P=None):
     top = float(np.median(z[abs(z - top) < 5]))                                   # 윗면 높이
     d32 = np.asarray(depth, np.float32)
     smooth = abs(d32 - cv2.medianBlur(d32, 3)) < 3.0                              # 가장자리 튀는 점 빼기
-    m = (near & smooth & (abs(P[..., 2] - top) < 6)).astype(np.uint8)
+    m = near & smooth & (abs(P[..., 2] - top) < 6)
+    lab = None
+    if bgr is not None:
+        lab = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB)
+        # 검은 바닥이 아닌 곳. 불량 블록의 빨간 띠는 어두워서(L 약 82) 빠지면 블록이 토막 남 → 빨간색은 밝기와 상관없이 포함
+        m &= (lab[..., 0] > dark) | (lab[..., 1] > 145)
+    m = m.astype(np.uint8)
     m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((7, 7)))
     m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((9, 9)))
     contours = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]
@@ -287,11 +301,14 @@ def find_top_block(bgr, depth, K, T, slot_xy, P=None):
     if np.linalg.norm(a) < np.linalg.norm(b):
         a, b = b, a
     x, y = q.mean(0)
+    red = None
+    if lab is not None and (m > 0).any():
+        red = float((lab[..., 1][m > 0] > 145).mean())
     M = cv2.moments(big)
     uv = (M["m10"] / M["m00"], M["m01"] / M["m00"]) if M["m00"] else tuple(box.mean(0))
     return {"x": float(x), "y": float(y), "top_z": top, "uv": [float(uv[0]), float(uv[1])],
             "angle": float(np.degrees(np.arctan2(a[1], a[0])) % 180),             # 긴 변과 BASE X 사이 각
-            "length": float(np.linalg.norm(a)), "width": float(np.linalg.norm(b)), "red": None}
+            "length": float(np.linalg.norm(a)), "width": float(np.linalg.norm(b)), "red": red}
 
 
 def measure_rack(frames, color, K, tcp, T_tc, block_h=15.0, max_stack=6, slots=None, base_z=RACK_BASE_Z):

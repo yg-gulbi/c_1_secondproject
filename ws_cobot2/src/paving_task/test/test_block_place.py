@@ -412,15 +412,15 @@ def test_measured_droop_still_works(monkeypatch, pid):
 def test_lays_block_down_tilted(monkeypatch, pid):
     """마지막 줄만 빼고 기울여서, 바닥에 닿은 뒤, 앞 손끝이 앞 블록 위에 있을 때 놓음."""
     w = World(droop=9.6)                                        # 강성 2000 에서 2.4 mm (실측)
-    no_hmi(monkeypatch, w, pattern=pid, area="lower", place_tilt=True)
+    no_hmi(monkeypatch, w, pattern=pid, area="lower")
     check(w, "lower", PL.CODES[pid], 1.6)
     assert len(w.tilted) == 9       # 끝줄 가로 3장은 기울이지 않음
     assert all(clear > 1.5 and up < 1.5 for _, clear, up in w.tilted), w.tilted
 
 
-def test_no_tilt_by_default(monkeypatch):
+def test_tilt_can_be_turned_off(monkeypatch):
     w = World()
-    no_hmi(monkeypatch, w, pattern="1", area="lower")
+    no_hmi(monkeypatch, w, pattern="1", area="lower", place_tilt=False)
     check(w, "lower", PL.CODES["1"], 1.6)
     assert not w.tilted
 

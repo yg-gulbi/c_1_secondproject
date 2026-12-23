@@ -348,12 +348,12 @@ class RealRobot:
 
     def scan(self):
         from paving_stock.stock_depth import RACK_CAPTURE, measure_rack
-        from paving_task.eyes import check_defects
+        from paving_task.eyes import red_defect
         self.go(RACK_CAPTURE, 250)
         depths, bgr, tcp = self.grab()
         K = self.K
         K = (K[0, 0], K[1, 1], K[0, 2], K[1, 2])
-        return check_defects(measure_rack(depths, bgr, K, tcp, self.g2c)[0], bgr, K, tcp, self.g2c)
+        return [red_defect(r) for r in measure_rack(depths, bgr, K, tcp, self.g2c)[0]]
 
     def view(self, area="upper"):
         self.go([*PL.BEDS[area]["view"], Z_HIGH, *VIEW_ORI], 250)

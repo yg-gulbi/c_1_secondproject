@@ -90,8 +90,8 @@ def test_pause_holds_and_stop_ends():
 
 @pytest.mark.parametrize("red_l", [60, 82, 120])
 def test_dark_red_band_still_counts_as_one_defective_block(red_l):
-    """불량 블록 1개: 빨간 띠가 어두워도 75 mm 블록 하나로 잼 (12-23 chan: 순수 깊이 → 색과 상관없음).
-    불량은 paving_stock.defect (RGB) 로 판정해 안 집음."""
+    """불량 블록 1개: 빨간 띠가 어두워도 75 mm 블록 하나로 재고,
+    불량으로 판정해 안 집음."""
     import cv2
     import numpy as np
     from paving_stock.stock_depth import measure_rack
@@ -112,13 +112,9 @@ def test_dark_red_band_still_counts_as_one_defective_block(red_l):
     K = (f, f, 320.0, 240.0)
     r = measure_rack([depth], cv2.cvtColor(lab, cv2.COLOR_LAB2BGR), K, tcp, np.eye(4), slots={4: (229.0, 40.0)})[0]
     assert r[0]["ok"] and r[0]["count"] == 1 and 70 <= r[0]["length"] <= 79, r[0]
-    from paving_task.eyes import check_defects, judge
-    s, best = SQ.judge(check_defects(r, cv2.cvtColor(lab, cv2.COLOR_LAB2BGR), K, tcp, np.eye(4)))
-    assert not judge(s[0])["usable"]
-    lab[lab[..., 1] > 145] = (200, 128, 128)                   # 빨간 띠가 없으면 정상
-    ok = check_defects(r, cv2.cvtColor(lab, cv2.COLOR_LAB2BGR), K, tcp, np.eye(4))[0]
-    assert ok["defect"] is False and judge(ok)["usable"] and not judge(dict(ok, defect=None))["usable"]
-    assert s[0]["defect"] and best is None
+    from paving_task.eyes import judge, red_defect
+    s, best = SQ.judge([red_defect(r[0])])
+    assert s[0]["defect"] and best is None and not judge(s[0])["usable"]
 
 
 def test_lower_and_both_areas():

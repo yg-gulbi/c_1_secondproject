@@ -16,17 +16,18 @@ class EyeError(Exception):
     """작업자가 봐야 하는 문제."""
 
 
-def check_defects(slots, bgr, K, tcp, g2c):
-    """칸마다 맨 위 블록이 불량인지 (CHAN paving_stock.defect, 윗면의 빨간 비율). 개수와 위치는 깊이로만 잰 값 그대로."""
-    from paving_stock.defect import make
-    from paving_stock.stock_depth import posx_to_T
-    det, T = make("rgb"), posx_to_T(tcp) @ g2c
-    return [dict(r, defect=det.check(bgr, r, K, T)["defect"] if r["count"] and r.get("x") is not None else None) for r in slots]
+RED = 0.15                      # 윗면의 빨간 비율이 이보다 크면 불량
+
+
+def red_defect(r):
+    """측정값의 빨간 비율로 불량 여부를 더함. 색을 못 봤으면 None."""
+    red = r.get("red")
+    return dict(r, defect=None if red is None else red > RED)
 
 
 def judge(r):
-    """칸 하나를 집어도 되는지 더함. 불량인지 못 봤으면(None) 집지 않음."""
-    return dict(r, usable=bool(r["ok"] and r["count"] and r.get("pick") and r.get("defect") is False))
+    """칸 하나를 집어도 되는지 더함. 불량이면 집지 않음."""
+    return dict(r, usable=bool(r["ok"] and r["count"] and r.get("pick") and r.get("defect") is not True))
 
 
 class Eyes:
@@ -132,7 +133,7 @@ class Eyes:
         slots, info = measure_rack(frames, bgr, K, tcp, self.g2c)
         if info.get("handeye_warn"):
             self.log.warn(info["handeye_warn"])
-        return [judge(r) for r in check_defects(slots, bgr, K, tcp, self.g2c)]
+        return [judge(red_defect(r)) for r in slots]
 
     def bed(self, area, code, tcp):
         """인도 하나: (잰 위치, 앞에서부터 이미 놓인 블록 수). 믿을 수 없으면 EyeError."""
