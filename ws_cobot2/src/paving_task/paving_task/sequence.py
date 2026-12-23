@@ -1,0 +1,146 @@
+"""블록 설치 순서 (로봇과 분리). 한 개마다: 적재대 촬영(갯수·불량) -> 얕게 집기 -> 자리 위에서 놓기 -> 누르기.
+
+높이는 모두 TCP 228 mm 기준이며 2026-12-23 실제로 12개를 놓을 때 쓴 값이다.
+세로(V)는 이 방법으로 3개를 놓았다. 가로(H)는 옆 자리에 내려놓는 방법으로 9개를 놓았고, 이 방법은 처음이다.
+"""
+from paving_task.plan import YAW
+
+K_TOP = 2.77                    # 다문 손끝이 윗면에 닿을 때 TCP Z - 윗면 Z (카메라)
+THICK = 15.0
+DEPTH = {"V": 6.0, "H": 20.3}   # 윗면에 닿는 높이에서 더 내려가는 깊이. 두 경우 모두 손끝은 윗면 아래 약 4 mm
+OPEN = {"V": 45, "H": 95}       # 집기 전 벌리는 폭 [mm]
+AFTER = {"V": 40, "H": 85}      # 놓을 때 벌리는 폭
+HELD = {"V": (21, 29), "H": (71, 78)}
+RELEASE = 32.5                  # 놓을 때 블록 밑면 Z (자갈 24, 옆 블록 윗면 39~41)
+TOP = 39.0                      # 다 내려갔을 때 윗면 Z
+Z_HIGH, Z_FAR, X_FAR = 275.0, 140.0, 560.0     # 먼 쪽은 높으면 팔이 다 펴짐
+RED = 0.15
+# 속도 [mm/s]. 블록 근처에서 힘을 재며 내려갈 때만 느리게
+FAST, CARRY, DOWN, NEAR = 250, 180, 150, 60     # 빈손 이동, 블록 들고 이동, 바로 위까지 내려가기, 블록 옆에서 오르내리기
+V_PICK, V_PLACE, V_PRESS = 15, 8, 8             # 집으러, 놓으러, 누르러 내려가기. 힘 값이 0.1 s 마다만 바뀌므로
+                                                # 닿은 뒤 더 가는 거리는 약 속도 x 0.13 s (2 mm, 1 mm)
+HIGH = 5.0                      # 다 누른 뒤 윗면이 이만큼 넘게 높으면 덜 들어간 것 (정상 37.5~41.9 mm)
+
+
+class Alarm(Exception):
+    """작업자가 봐야 하는 문제. actions: stop 말고 고를 수 있는 것 (정지는 항상 가능)."""
+    def __init__(self, code, msg, actions=(), **kw):
+        super().__init__(msg)
+        self.code, self.msg, self.actions, self.kw = code, msg, list(actions), kw
+
+
+def travel_z(x):
+    return Z_HIGH if x < X_FAR else Z_FAR
+
+
+def closing(angle):
+    """그리퍼가 닫히는 축의 각 (BASE X 기준) -> -90~90."""
+    return (angle + 90) % 180 - 90
+
+
+def judge(slots):
+    """측정값에 불량(빨간색)을 더함. 반환 (칸 목록, 집을 칸 또는 None)."""
+    out = []
+    for r in slots:
+        red = r.get("red")
+        r = dict(r, defect=None if red is None else red > RED)
+        r["usable"] = bool(r["ok"] and r["count"] and r.get("pick") and r["defect"] is False)
+        out.append(r)
+    good = [r for r in out if r["usable"]]
+    return out, (max(good, key=lambda r: (r["count"], -r["slot"])) if good else None)
+
+
+def scan(bot):
+    slots, best = judge(bot.scan())
+    bot.report_stock(slots)
+    return slots, best
+
+
+def pick(bot, slot, d):
+    """집어서 이동 높이까지 올림. 반환: 놓을 때 TCP Z - 블록 밑면 Z."""
+    x, y, z, a = slot["pick"]
+    rot, top = closing(a - 90 if d == "V" else a), z + K_TOP
+    bot.grip_start(OPEN[d])
+    bot.go((x, y, Z_HIGH, rot), FAST)
+    w = bot.grip(OPEN[d])
+    if abs(w - OPEN[d]) > 9:
+        raise Alarm("GRIP_FAIL", f"그리퍼가 {OPEN[d]} mm로 벌어지지 않음 ({w:.0f} mm)", ["retry"])
+    bot.go((x, y, top + 6, rot), DOWN)
+    if bot.lower((x, y, top - DEPTH[d], rot), limit=5, v=V_PICK):
+        bot.go((x, y, Z_HIGH, rot), 40)
+        raise Alarm("GRIP_FAIL", f"{slot['slot']}번 칸: 집으러 내려가다 닿음", ["retry"])
+    w = bot.grip("close")
+    lo, hi = HELD[d]
+    if not lo < w < hi:
+        bot.grip(OPEN[d])
+        bot.go((x, y, Z_HIGH, rot), 40)
+        raise Alarm("GRIP_FAIL", f"{slot['slot']}번 칸: 집기 실패 (폭 {w:.1f} mm)", ["retry"])
+    bot.go((x, y, top + 12, rot), NEAR)
+    bot.go((x, y, Z_HIGH, rot), CARRY)
+    held(bot, d)
+    return THICK + K_TOP - DEPTH[d]
+
+
+def held(bot, d):
+    lo, hi = HELD[d]
+    if not lo < bot.width() < hi:
+        raise Alarm("GRIP_FAIL", "옮기는 중 블록을 떨어뜨림. 떨어진 블록을 치운 뒤 [정지]하고 다시 시작하세요")
+
+
+def place(bot, b, off):
+    d, x0, y, zt = b["dir"], b["x"], b["y"], travel_z(b["x"])
+    rot, z = YAW, RELEASE + off
+    bot.go((x0, y, zt, rot), CARRY)
+    held(bot, d)
+    y0 = y
+    for dx, dy in [(0.0, 0.0), (0.7, 0.0), (-0.7, 0.0)] + ([(0.0, 0.7), (0.0, -0.7)] if d == "V" else []):
+        x, y = x0 + dx, y0 + dy
+        bot.go((x, y, z + 12, rot), DOWN)
+        if not bot.lower((x, y, z, rot), limit=4, v=V_PLACE):
+            break
+        bot.go((x, y, z + 12, rot), NEAR)
+    else:
+        raise Alarm("INSERT_FAIL", "여러 번 모두 걸려서 블록을 든 채 멈춤. [정지] 후 그리퍼를 열어 블록을 빼 주세요")
+    bot.grip(AFTER[d])
+    bot.go((x, y, z + 22, rot), NEAR)
+    bot.phase("누르기")
+    w = bot.grip("close")
+    if w > 5:
+        raise Alarm("GRIP_FAIL", f"그리퍼가 다물어지지 않음 ({w:.1f} mm)")
+    up = RELEASE + THICK + K_TOP + 5
+    high = 0.0
+    for k in (0, 22, -22):
+        p = (x + (k if d == "H" else 0), y + (k if d == "V" else 0))
+        bot.go((*p, up, rot), NEAR)
+        bot.lower((*p, TOP + K_TOP - 1, rot), limit=12, v=V_PRESS)
+        high = max(high, bot.height() - K_TOP) if k else 0.0      # 양 끝을 누른 뒤의 윗면 높이
+        bot.go((*p, up, rot), NEAR)
+    bot.go((x, y, zt, rot), FAST)
+    if high > TOP + HIGH:
+        raise Alarm("INSERT_FAIL", f"블록이 덜 들어감 (윗면 {high:.0f} mm, 정상 {TOP:.0f}). 벽에 걸렸을 수 있음. "
+                    "[정지] 후 그 블록을 빼고 다시 누르면 이 블록부터 놓음")
+
+
+def install(bot, blocks, done):
+    """blocks 를 차례로 놓음. done: 끝난 순서 번호 집합."""
+    todo = [(k, b) for k, b in enumerate(blocks) if k not in done]
+    if not todo:
+        return
+    bot.prepare([b for _, b in todo])
+    for k, b in todo:
+        while True:
+            bot.phase("집기", k)
+            try:
+                _, best = scan(bot)
+                if best is None:
+                    raise Alarm("NO_STOCK", "집을 수 있는 정상 블록이 없음. 불량을 치우거나 블록을 채운 뒤 [보충 후 재개]", ["refill"])
+                off = pick(bot, best, b["dir"])
+                break
+            except Alarm as e:
+                if not e.actions:
+                    raise
+                bot.ask(e)                       # 작업자가 고를 때까지 기다림. 정지하면 여기서 빠져나감
+        bot.phase("내려놓기", k)
+        place(bot, b, off)
+        bot.placed(k)
+    bot.finish()

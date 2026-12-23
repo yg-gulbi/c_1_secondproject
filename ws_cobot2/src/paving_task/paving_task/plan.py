@@ -1,0 +1,144 @@
+"""HMI 계획 -> 블록 자리 (ROS 의존 없음, BASE mm·도)."""
+import math
+
+import numpy as np
+
+CODES = {"1": "HHHVVVHHHVVV", "2": "V" * 12, "3": "VVVHHHHHHVVV"}      # HMI 패턴 번호 (jhk B, C, D)
+L, W = 75.0, 24.0
+GAP, MIN_GAP = 0.9, 0.3       # 블록 사이 틈. 길이가 모자라면 X 방향 틈을 고르게 줄임
+YAW = 1.2                       # 위쪽 인도가 BASE X 와 이루는 각 (2026-12-23 측정)
+# 인도마다: x 안쪽 벽 X, mid 폭의 가운데 선이 지나는 점, view 맵을 찍는 TCP X·Y. 아래쪽은 2026-12-23 사진 2장으로 자갈 높이에서 잼
+BEDS = {"upper": {"x": (355.0, 655.5), "mid": (417.8, 154.2), "view": (539.0, 73.0)},
+        "lower": {"x": (357.5, 658.9), "mid": (510.0, -115.9), "view": (539.0, -206.0)}}
+NAMES = {"upper": "위쪽 인도", "lower": "아래쪽 인도"}
+HALF_WIDTH = 38.9               # 아래쪽 인도 폭의 절반
+
+
+def areas(plan):
+    a = plan.get("area", "upper")
+    return ["upper", "lower"] if a == "both" else [a]
+
+
+def cell_order(rows, cols, n_areas=1):
+    """놓는 순서 -> HMI 칸 번호 (paving_hmi protocol.install_order 와 같음)."""
+    return [a * rows * cols + r * cols + c for a in range(n_areas) for r in range(rows) for c in range(cols - 1, -1, -1)]
+
+
+def pattern_code(plan, area="upper"):
+    """계획에서 그 인도의 코드. 받을 수 없으면 ValueError(이유)."""
+    if area not in BEDS:
+        raise ValueError(f"모르는 설치 구역입니다 ({area})")
+    p = (plan.get("patterns") or {}).get(area) or {"id": plan.get("pattern")}
+    code = CODES.get(str(p.get("id"))) or p.get("code") or ""
+    n = plan.get("rows", 4) * plan.get("cols", 3)
+    if len(code) != n:
+        raise ValueError(f"{NAMES[area]} 패턴 블록 수가 {len(code)}개입니다 ({n}개여야 함)")
+    layout(code, area)
+    return code
+
+
+def layout(code, area="upper", bed_x=None):
+    """[{"x", "y", "angle", "dir", "area", "unit"}] 로봇 쪽부터. unit: 세로 1장 또는 가로 3장 묶음 번호."""
+    bed_x, mid = bed_x or BEDS[area]["x"], BEDS[area]["mid"]
+    if "H" in code.replace("HHH", "") or set(code) - {"V", "H"}:
+        raise ValueError("패턴은 V 와 HHH 의 조합이어야 합니다")
+    n_v, n_h = code.count("V"), code.count("H") // 3
+    gap = min(GAP, (bed_x[1] - bed_x[0] - n_v * W - n_h * L) / (n_v + n_h + 1))
+    if gap < MIN_GAP:
+        raise ValueError(f"인도 길이가 모자랍니다 (블록 {n_v * W + n_h * L:.0f} mm, 인도 {bed_x[1] - bed_x[0]:.1f} mm)")
+    t, x, i, out = math.radians(YAW), bed_x[0] + gap, 0, []
+
+    def add(cx, off, d):
+        y = mid[1] + (cx - mid[0]) * math.tan(t)
+        out.append({"x": cx - off * math.sin(t), "y": y + off * math.cos(t), "angle": YAW + (90 if d == "V" else 0), "dir": d,
+                    "area": area, "unit": unit})
+
+    unit = 0
+    while i < len(code):
+        if code[i] == "V":
+            add(x + W / 2, 0.0, "V")
+            x, i = x + W + gap, i + 1
+        else:
+            for k in (1, 0, -1):
+                add(x + L / 2, k * (W + GAP), "H")
+            x, i = x + L + gap, i + 3
+        unit += 1
+    return out
+
+
+def occupied(P, valid, b, gravel):
+    """그 자리에 이미 블록이 있으면 True, 깊이가 모자라면 None. P: 화소마다 BASE 좌표 (H, W, 3)."""
+    dx, dy = P[..., 0] - b["x"], P[..., 1] - b["y"]
+    a = math.radians(b["angle"])
+    u, v = dx * math.cos(a) + dy * math.sin(a), -dx * math.sin(a) + dy * math.cos(a)
+    z = P[..., 2][valid & (abs(u) < L / 2 - 6) & (abs(v) < W / 2 - 5)]
+    return None if len(z) < 100 else bool((z > gravel + 8).mean() > 0.15)
+
+
+def measure_bed_x(bgr, K, T, gravel):
+    """인도 양 끝 벽의 안쪽 X. 벽과 자갈이 만나는 선을 자갈 높이에서 잰다 (벽 윗면에서 재면 4~5 mm 좁게 나옴)."""
+    import cv2
+    lab = cv2.GaussianBlur(cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB), (5, 5), 0)
+
+    def edge(xs, y):
+        q = []
+        for k in range(-3, 4):
+            c = (np.stack([xs, np.full(len(xs), y + k), np.full(len(xs), gravel)], 1) - T[:3, 3]) @ T[:3, :3]
+            m = [(K[i, i] * c[:, i] / c[:, 2] + K[i, 2]).astype(np.float32)[None] for i in (0, 1)]
+            q.append(cv2.remap(lab, m[0], m[1], 1)[0][:, 2].astype(float))
+        q = np.median(q, 0)
+        if np.percentile(q, 92) - np.median(q[:20]) < 25:       # 벽과 자갈의 색 차이가 없음 (블록이 놓였거나 가림)
+            return np.nan
+        return xs[np.nonzero(q > (np.median(q[:20]) + np.percentile(q, 92)) / 2)[0][0]]
+
+    a = [edge(np.arange(340, 375, .25), y) for y in (170, 160, 150, 140, 135)]
+    b = [edge(np.arange(670, 640, -.25), y) for y in (188, 182, 176, 170, 164)]
+    if np.isnan(a).sum() > 2 or np.isnan(b).sum() > 2:
+        return None
+    return float(np.nanmedian(a)), float(np.nanmedian(b))
+
+
+def measure_lower(bgr, K, T, gravel):
+    """아래쪽 인도: ((왼쪽 X, 오른쪽 X), +Y 벽 [(x, y)], -Y 벽 [(x, y)]). 벽마다 색이 달라서 벽 색 -> 자갈 색의 중간을 찾고,
+    자갈과 비슷한 노란 벽(색 차이 60 미만)은 버린다. 못 찾으면 None."""
+    import cv2
+    lab = cv2.GaussianBlur(cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB), (5, 5), 0)
+
+    def edge(ax, across, along):
+        q = []
+        for k in range(-4, 5):
+            P = np.full((len(ax), 3), float(gravel))
+            P[:, along], P[:, 1 - along] = ax, across + k
+            c = (P - T[:3, 3]) @ T[:3, :3]
+            m = [(K[i, i] * c[:, i] / c[:, 2] + K[i, 2]).astype(np.float32)[None] for i in (0, 1)]
+            q.append(cv2.remap(lab, m[0], m[1], 1)[0].astype(float))
+        q = np.median(q, 0)
+        a, w = np.median(q[:16], 0), np.median(q[-40:], 0) - np.median(q[:16], 0)
+        if np.linalg.norm(w) < 60:
+            return None
+        return float(ax[np.nonzero((q - a) @ w / (w @ w) > .5)[0][0]])
+
+    t, mid = math.tan(math.radians(YAW)), BEDS["lower"]["mid"]
+    left = [e + (y - mid[1]) * t for y in (-148, -150, -152) if (e := edge(np.arange(347, 372, .25), y, 0))]
+    right = [e + (y - mid[1]) * t for y in (-88, -97, -110, -125, -135, -145) if (e := edge(np.arange(674, 648, -.25), y, 0))]
+    hi = [(x, e) for x in range(370, 650, 10) if (e := edge(np.arange(-66, -92, -.25), x, 1))]
+    lo = [(x, e) for x in range(370, 650, 10) if (e := edge(np.arange(-167, -143, .25), x, 1))]
+    if len(left) < 2 or len(right) < 3 or len(hi) < 6 or len(lo) < 6:
+        return None
+    return (float(np.median(left)), float(np.percentile(right, 20))), hi, lo
+
+
+def center_lower(blocks, hi, lo):
+    """폭이 좁아서(약 77 mm) 자리마다 양쪽 벽의 가운데로 Y 를 맞춤 (최대 1.5 mm). 반환: 벽이 기준선에서 벗어난 정도 [mm]."""
+    t, mid = math.tan(math.radians(YAW)), BEDS["lower"]["mid"]
+    line = lambda x: mid[1] + (x - mid[0]) * t
+    for u in {b["unit"] for b in blocks}:
+        g = [b for b in blocks if b["unit"] == u]
+        xc, half = sum(b["x"] for b in g) / len(g), (W if g[0]["dir"] == "V" else L) / 2 + 8
+        a = [y - line(x) for x, y in hi if abs(x - xc) < half]
+        c = [y - line(x) for x, y in lo if abs(x - xc) < half]
+        if a and c:
+            for b in g:
+                b["y"] += float(np.clip((min(a) + max(c)) / 2, -1.5, 1.5))
+    return max(abs(float(np.median([y - line(x) for x, y in hi])) - HALF_WIDTH),
+               abs(float(np.median([y - line(x) for x, y in lo])) + HALF_WIDTH))

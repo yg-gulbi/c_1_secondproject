@@ -1,0 +1,19 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>paving_vision</name>
+  <version>0.0.1</version>
+  <description>RealSense 영상으로 블록의 BASE 좌표와 각도를 구한다</description>
+  <maintainer email="team@example.com">C-1</maintainer>
+  <license>MIT</license>
+  <exec_depend>paving_stock</exec_depend>
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>std_srvs</exec_depend>
+  <exec_depend>cv_bridge</exec_depend>
+  <exec_depend>dsr_msgs2</exec_depend>
+  <exec_depend>python3-numpy</exec_depend>
+  <exec_depend>python3-scipy</exec_depend>
+  <exec_depend>python3-opencv</exec_depend>
+  <test_depend>python3-pytest</test_depend>
+  <export><build_type>ament_python</build_type></export>
+</package>

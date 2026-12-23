@@ -1,0 +1,17 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>paving_task</name>
+  <version>0.0.1</version>
+  <description>HMI의 [블록 설치] 명령을 받아 비전으로 블록을 놓는 작업 노드</description>
+  <maintainer email="team@example.com">C-1</maintainer>
+  <license>MIT</license>
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>cv_bridge</exec_depend>
+  <exec_depend>dsr_msgs2</exec_depend>
+  <exec_depend>onrobot_rg_msgs</exec_depend>
+  <exec_depend>paving_stock</exec_depend>
+  <exec_depend>paving_vision</exec_depend>
+  <export><build_type>ament_python</build_type></export>
+</package>
