@@ -52,3 +52,14 @@ def test_voice_parse():
     assert stt.parse("평탄화만 해")[0] == "run_flat"
     assert stt.parse("블록 설치")[0] == "run_place"
     assert stt.parse("안녕하세요")[0] is None
+
+
+def test_plan_voice_keywords():
+    """12-23 chan: 시공 계획 음성 키워드 (LLM 출력 검사 + 낱말 방식). 네트워크 안 씀."""
+    from paving_hmi import plan_voice as V
+    kw = V.parse_keywords("area=both upper=1 lower=3 passes=4 tol=1.5 steps=0011 do=apply upper=7 bad=1 steps=0000")
+    assert kw == {"area": "both", "upper": "1", "lower": "3", "passes": 4, "tol": 1.5,
+                  "steps": [False, False, True, True], "do": "apply"}
+    assert V.rule_keywords("양쪽 다 하고 위쪽은 패턴 1 아래쪽은 패턴 3") == {"area": "both", "upper": "1", "lower": "3"}
+    assert V.rule_keywords("고속으로 네 번") == {"flat": "fast", "passes": 4}
+    assert V.rule_keywords("이대로 취소") == {"do": "cancel"}

@@ -31,6 +31,7 @@ import json
 import math
 import signal
 import sys
+import threading
 import time
 from collections import deque
 
@@ -56,6 +57,7 @@ from PyQt5.QtWidgets import (
 from paving_hmi import protocol as P
 from paving_hmi import stt as STT
 from paving_hmi import tts as TTS
+from paving_hmi import plan_voice as PV
 from paving_hmi.plan_editor import PlanEditor, set_mic_button
 FLAT_FORCE_FIXED = 20.0   # 평탄화 힘 (화면에서 없앰, 작업 노드 plan 형식 호환용)
 from paving_hmi.guard import Guard
@@ -1278,6 +1280,7 @@ class MainWindow(QMainWindow):
         self.chk_tts.toggled.connect(lambda on: setattr(self.tts, "enabled", on))
         self.statusBar().addPermanentWidget(self.chk_tts)
         self.tts_prev = None
+        self.plan_kw = PV.PlanKeyword(TTS.api_key())     # 12-23 chan: 시공 계획 창 음성 → 키워드 (수업 예시 방식)
         self.stt_timer = QTimer(self)
         self.stt_timer.timeout.connect(self.stt_poll)
         self.stt_timer.start(100)
@@ -1299,7 +1302,14 @@ class MainWindow(QMainWindow):
                 self.plan_dlg.set_mic_state(rec, busy)
         while self.stt_q:
             kind, val = self.stt_q.popleft()
-            if kind == "error":
+            if kind == "plan":                          # 12-23 chan: 키워드 뽑기 끝 (뒤 스레드) → 창에 반영
+                text, kw, how = val
+                if self.plan_dlg is None:
+                    continue
+                res = self.plan_dlg.voice_plan(kw) if kw else "알아들은 키워드 없음"
+                self.lbl_stt.setText(f"'{text}' → {res}")
+                self.log("INFO", f"[음성 계획] '{text}' → {kw} ({how}) → {res}")
+            elif kind == "error":
                 self.lbl_stt.setText(val.splitlines()[0])
                 self.log("WARN", f"[음성] {val}")
             else:
@@ -1313,6 +1323,12 @@ class MainWindow(QMainWindow):
                 "gripper_close": self.btn_gclose}
 
     def handle_voice(self, text):
+        if self.plan_dlg is not None and self.plan_dlg.isVisible():
+            # 12-23 chan: 시공 계획 창이 떠 있으면 말 전체를 계획 키워드로 (LLM 은 느려서 뒤 스레드)
+            self.lbl_stt.setText(f"'{text}' → 계획 키워드 찾는 중...")
+            threading.Thread(target=lambda: self.stt_q.append(("plan", (text, *self.plan_kw.extract(text)))),
+                             daemon=True).start()
+            return
         key, args = STT.parse(text)
         if key is None:
             self.lbl_stt.setText(f"'{text}' → 알아들은 명령 없음")

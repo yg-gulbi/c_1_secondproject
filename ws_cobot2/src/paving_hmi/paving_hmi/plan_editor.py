@@ -479,6 +479,44 @@ class PlanEditor(QDialog):
     def set_mic_state(self, rec, busy):
         set_mic_button(self.btn_mic, rec, busy)
 
+    def voice_plan(self, kw):
+        """12-23 chan: 음성 키워드(plan_voice) 를 창에 반영. 바꾼 것 설명을 돌려줌. do=apply 는 문제 없을 때만 적용."""
+        done = []
+        if "area" in kw:
+            self.cb_area.setCurrentIndex(self.cb_area.findData(kw["area"]))
+            done.append(P.AREAS[kw["area"]])
+        for a in ("upper", "lower"):
+            if a in kw:
+                self.box[a].set(kw[a])
+                done.append(f"{AREA_TEXT[a]} {PT.PATTERNS[kw[a]][0]}")
+        if "pattern" in kw:
+            done.append(self.voice_pattern(None, kw["pattern"]))
+        if "flat" in kw:
+            self.cb_flat.setCurrentIndex(self.cb_flat.findData(kw["flat"]))
+            done.append(P.FLAT_MODES[kw["flat"]])
+        if "passes" in kw:
+            self.sp_passes.setValue(kw["passes"])
+            done.append(f"평탄화 {kw['passes']}회")
+        if "tol" in kw:
+            self.sp_tol.setValue(kw["tol"])
+            done.append(f"단차 ±{kw['tol']} mm")
+        if "steps" in kw:
+            for c, on in zip(self.chk, kw["steps"]):
+                c.setChecked(on)
+            done.append("공정 " + ", ".join(t for t, on in zip(STEP_TEXT, kw["steps"]) if on))
+        self.refresh()
+        if kw.get("do") == "cancel":
+            self.reject()
+            done.append("취소")
+        elif kw.get("do") == "apply":
+            bad = self.problem()
+            if bad:
+                done.append("적용 못 함: " + bad[0])
+            else:
+                self.accept()
+                done.append("적용")
+        return " / ".join(done) if done else "바꾼 것 없음"
+
     def voice_pattern(self, area, pid):
         """음성 '위쪽 패턴 2' → 그 인도 패턴을 바꿈. area None 이면 켜진 인도 모두. 결과 문구를 돌려줌."""
         targets = [area] if area else self.areas()

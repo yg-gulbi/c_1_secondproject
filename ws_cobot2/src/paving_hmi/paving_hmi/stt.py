@@ -74,6 +74,10 @@ def engine_name():
             return "vosk"
     except ImportError:
         pass
+    # 12-23 chan: 이 PC 엔진이 없으면 수업 예시처럼 OpenAI whisper-1 (키는 tts.api_key 와 같은 .env). 소리가 외부로 나감
+    from paving_hmi.tts import api_key
+    if api_key():
+        return "openai"
     return None
 
 
@@ -129,6 +133,19 @@ class Listener:
             self.rec = self.busy = False
 
     def _transcribe(self, eng, audio):
+        if eng == "openai":
+            import io
+            import wave
+            from openai import OpenAI
+            from paving_hmi.tts import api_key
+            buf = io.BytesIO()
+            with wave.open(buf, "wb") as w:
+                w.setnchannels(1); w.setsampwidth(2); w.setframerate(RATE); w.writeframes(audio.tobytes())
+            buf.name = "voice.wav"
+            buf.seek(0)
+            return OpenAI(api_key=api_key(), timeout=20).audio.transcriptions.create(
+                model="whisper-1", file=buf, language="ko",
+                prompt="시공 계획 양쪽 위쪽 아래쪽 패턴 정밀 고속 평탄화 단차 적용 취소").text.strip()
         if eng == "faster-whisper":
             from faster_whisper import WhisperModel
             if self._model is None:
