@@ -18,7 +18,7 @@
 
 | 파트 | 읽을 자료 | 핵심 질문 |
 | --- | --- | --- |
-| 시스템 | [공정 비교](parts/system/concept.html) · [운영 순서](parts/system/operations.md) | 어느 시점에 작업자의 판단이 필요한가? |
+| 시스템 | [공정 비교](parts/system/concept.html) · [운영 순서](parts/system/operations.md) · [TCP 228 mm 전환](parts/system/tcp-228.md) | 어느 시점에 작업자의 판단이 필요한가? |
 | 평탄화 | [요구사항](parts/flatten/requirements.md) · [1차 코드와 변경 후보](parts/flatten/architecture.md) · [검토 이력](parts/flatten/decisions.md) | 깊이 영상이 가려지면 어느 지점을 다시 측정하는가? |
 | 자재·포설 | [블록 공급과 배치](parts/pick-place/placement.md) | 재고가 불확실하거나 블록이 어긋나면 언제 멈추는가? |
 | 품질 검사 | [검사와 보수](parts/inspect/repair.md) | 측정 불확실과 실제 결함을 어떻게 구분하는가? |
