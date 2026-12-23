@@ -47,7 +47,8 @@ def test_voice_parse():
     assert stt.parse("정지")[0] == "stop"
     assert stt.parse("시작해 줘")[0] == "start"
     assert stt.parse("재고 측정")[0] == "stock"
-    assert stt.parse("위쪽 패턴 2") == ("pattern", {"id": "2", "area": "upper"})
+    assert stt.parse("위쪽 패턴 3") == ("pattern", {"id": "3", "area": "upper"})
+    assert stt.parse("위쪽 패턴 2")[0] is None
     assert stt.parse("아래쪽 패턴 삼") == ("pattern", {"id": "3", "area": "lower"})
     assert stt.parse("패턴 하나") == ("pattern", {"id": "1", "area": None})
     assert stt.parse("평탄화만 해")[0] == "run_flat"

@@ -72,6 +72,8 @@ class MapView(QWidget):
         self.setMinimumSize(360, 240)              # 작은 창에서도 아래 표·설명과 안 겹치게
         self.blocks, self.areas, self.sel, self.on_pick = {}, [], None, None
         self.slack = {}
+        self.fill = {}           # 12-23 chan: (인도, 번호) → 블록 색 (HMI 설치 탭이 칸 상태로 칠함). 없으면 가로·세로 색
+        self.legend = True
 
     def set_plan(self, areas, blocks, sel=None, slack=None):
         self.areas, self.blocks, self.sel = areas, blocks, sel
@@ -164,8 +166,8 @@ class MapView(QWidget):
             for b in bs:
                 poly = QPolygonF([self._pt(x, y, xf) for x, y, _ in PT.corners(b)])
                 sel = self.sel == (area, b["order"])
-                qp.setPen(QPen(self.BLUE if sel else QColor("#7a5a35"), 2.5 if sel else 1))
-                qp.setBrush(self.HB if b["dir"] == "H" else self.VB)
+                qp.setPen(QPen(self.BLUE if sel else QColor("#7a5a35"), 3.5 if sel else 1))
+                qp.setBrush(self.fill.get((area, b["order"])) or (self.HB if b["dir"] == "H" else self.VB))
                 qp.drawPolygon(poly)
                 c = poly.boundingRect().center()
                 r = max(6.0, min(9.0, 9 * s))
@@ -186,6 +188,9 @@ class MapView(QWidget):
                 qp.drawText(QRectF(gap.right() + 16, gap.top(), 70, gap.height()), Qt.AlignLeft | Qt.AlignVCenter,
                             f"여유\n{left:.1f} mm")
         # 범례
+        if not self.legend:
+            qp.end()
+            return
         lx, ly = frame.left() + 12, frame.bottom() - 22
         for i, (fill, txt) in enumerate(((self.HB, "가로 (긴 변이 인도 방향)"), (self.VB, "세로"))):
             qp.setPen(QPen(QColor("#7a5a35"), 1)); qp.setBrush(fill)

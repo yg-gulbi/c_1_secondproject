@@ -51,14 +51,14 @@ from PyQt5.QtGui import QColor, QFont, QPainter, QPen
 from PyQt5.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QGridLayout,
     QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMessageBox, QProgressBar, QPushButton, QSpinBox, QTabWidget, QTextEdit,
-    QSlider, QVBoxLayout, QWidget, QTableWidget, QTableWidgetItem, QHeaderView,
+    QSlider, QVBoxLayout, QWidget, QTableWidget, QTableWidgetItem, QHeaderView, QStackedWidget,
 )
 
 from paving_hmi import protocol as P
 from paving_hmi import stt as STT
 from paving_hmi import tts as TTS
 from paving_hmi import plan_voice as PV
-from paving_hmi.plan_editor import PlanEditor, set_mic_button
+from paving_hmi.plan_editor import MapView, PlanEditor, set_mic_button
 FLAT_FORCE_FIXED = 20.0   # 평탄화 힘 (화면에서 없앰, 작업 노드 plan 형식 호환용)
 from paving_hmi.guard import Guard
 from paving_hmi import auth
@@ -326,6 +326,38 @@ class GridView(QWidget):
                     p.drawRoundedRect(QRectF(x, y, w, h), 5, 5)
                     p.setPen(QColor("#17202a"))
                     p.drawText(QRectF(x, y, w, h), Qt.AlignCenter | Qt.TextWordWrap, text)
+
+
+class PatternGrid(QStackedWidget):
+    """③ 설치 2D (12-23 chan, 사용자 "패턴마다 HMI 에도 반영해야 하는 거 아냐? 배치도처럼, 2D 3D 전부").
+    계획에 패턴이 있으면 시공 계획 창과 같은 배치도(plan_editor.MapView, BASE mm 그대로)에 블록을 패턴대로 그리고 칸 상태 색을 칠함.
+    패턴이 없으면(예전 계획) 예전 칸 격자(GridView). set_data 모양은 GridView 와 같음, 블록 자리는 set_extra(blocks=...)."""
+
+    def __init__(self, empty_text):
+        super().__init__()
+        self.grid, self.map = GridView(empty_text), MapView()
+        self.map.legend = False
+        self.addWidget(self.grid)
+        self.addWidget(self.map)
+        self.blocks = None
+
+    def set_extra(self, blocks=None, **_):
+        self.blocks = blocks
+
+    def set_data(self, rows, cols, cells, current=-1, shift=False, areas=None):
+        self.grid.set_data(rows, cols, cells, current, shift, areas)
+        b = self.blocks
+        if not b or len(cells) < len(b) or any(x is None for x in b):
+            self.setCurrentWidget(self.grid)
+            return
+        by = {}
+        for x in b:
+            by.setdefault(x["area"], []).append(dict(x, order=x["no"]))
+        fill = {(x["area"], x["no"]): QColor(cells[i][0]) for i, x in enumerate(b)}
+        sel = (b[current]["area"], b[current]["no"]) if 0 <= current < len(b) else None
+        self.map.fill = fill
+        self.map.set_plan(list(by), by, sel)
+        self.setCurrentWidget(self.map)
 
 
 class StockView(QWidget):
@@ -924,7 +956,8 @@ class MainWindow(QMainWindow):
 
         # ③ 설치
         w = QWidget(); l = QVBoxLayout(w)
-        self.place_view = DualView(GridView("시공 계획을 적용하세요"), lambda: (RealPlace3D or Place3D)("시공 계획을 적용하세요"))
+        self.place_view = DualView(PatternGrid("시공 계획을 적용하세요"),       # 12-23 chan: 패턴 배치도
+                                   lambda: (RealPlace3D or Place3D)("시공 계획을 적용하세요"))
         l.addWidget(self.place_view, 1)
         l.addWidget(self.legend([(CELL_COLOR[k], t) for k, t in [
             (P.CELL_WAIT, "대기"), (P.CELL_DOING, "작업 중"), (P.CELL_DONE, "완료"),
@@ -1731,7 +1764,8 @@ class MainWindow(QMainWindow):
         areas = [P.AREAS[a] for a in P.plan_areas(plan)]
         no = {idx: n + 1 for n, idx in enumerate(P.plan_order(plan))}
         cells = [(CELL_COLOR[c], str(no[i])) for i, c in enumerate(pl["cells"])]
-        self.place_view.set_extra(states=pl["cells"], phase=pl["phase"])      # 3D: 칸 상태·지금 동작 (V2)
+        self.place_view.set_extra(states=pl["cells"], phase=pl["phase"],      # 3D: 칸 상태·지금 동작 (V2)
+                                  blocks=P.plan_blocks(plan))                # 12-23 chan: 패턴 자리 (2D 배치도·3D 블록 방향)
         self.place_view.set_data(rows, cols, cells, pl["current"], plan["pattern"] == "running", areas)
         self.progress.setMaximum(max(P.plan_cells(plan), 1))
         self.progress.setValue(s["ok"] + s["skip"])
@@ -1790,7 +1824,8 @@ class MainWindow(QMainWindow):
                 cells.append((JUDGE_COLOR.get(j, GRAY), f"{head}\n" + ("-" if dz is None else f"{dz:+.2f}")))
         # 12-16: 롤러 굴린 높이 선·기준 (검사 노드 roller, ref_z) → 3D 블록 위 선, 2D 아래 롤러 단면
         self.insp_view.set_extra(dz=dzs, judges=judges, tol=tol, skip=skip,
-                                 roller=(m or {}).get("roller"), ref_z=(m or {}).get("ref_z"))    # 3D: 단차 막대 높이·색 (V2)
+                                 roller=(m or {}).get("roller"), ref_z=(m or {}).get("ref_z"),    # 3D: 단차 막대 높이·색 (V2)
+                                 blocks=P.plan_blocks(plan))                 # 12-23 chan: 패턴 자리·방향
         self.insp_view.set_data(rows, cols, cells, cur, shift, areas)
         self.insp_view.view2d.set_roller(dict(m, tol=tol) if m else None, rows, cols,
                                          [t for _, t in (cells[i0:i0 + rows * cols] if m else cells)],      # 단면은 지금 인도만
@@ -2416,7 +2451,9 @@ class MainWindow(QMainWindow):
         """화면을 막지 않는 팝업 (항상 위). buttons = [(글자, 누르면 실행할 함수 또는 None)]"""
         self.close_popup(kind)
         box = QMessageBox(self)
-        box.setWindowModality(Qt.NonModal)
+        # 12-23 chan (사용자 "닫기 눌러도 안 닫히는 게 있음"): 시공 계획 창·로그인 창·확인 창처럼 모달 창이 떠 있을 때
+        #   뜬 팝업은 Qt 가 입력을 막아서 [닫기]가 안 눌렸음 → 그때는 팝업도 모달로 (가장 나중 모달이 입력을 받음)
+        box.setWindowModality(Qt.ApplicationModal if QApplication.activeModalWidget() is not None else Qt.NonModal)
         box.setWindowFlags(box.windowFlags() | Qt.WindowStaysOnTopHint)
         box.setIcon(icon)
         box.setWindowTitle(title)
@@ -2454,10 +2491,13 @@ class MainWindow(QMainWindow):
                        [("비상정지 해제", lambda: self.cmd("reset", "WARN", "비상정지 해제")), ("닫기", None)])
             return
         btns = [(P.ACTIONS.get(n, n), (lambda n=n: self.answer(alarm, n))) for n in alarm.get("actions", [])]
+        # 12-23 chan (사용자 "에러 팝업 안 닫히게 해놓냐"): 선택 버튼만 있으면 X·Esc 로도 안 닫혔음 → [닫기] 추가.
+        #   팝업만 닫히고 알람은 그대로 (메인 화면 알람 칸에 같은 선택 버튼이 남고, 고를 때까지 로봇은 다음 동작 안 함)
         self.popup("alarm", QMessageBox.Critical, f"알람 {alarm['code']}",
                    f"<b>{alarm_title(alarm)}</b><br>{alarm['msg']}<br><br>처리 방법을 선택하세요. "
-                   "고를 때까지 다음 동작은 하지 않습니다.",
-                   btns or [("작업 정지", lambda: self.cmd("stop", "WARN", f"알람 {alarm['code']}: 작업 정지")), ("닫기", None)])
+                   "고를 때까지 다음 동작은 하지 않습니다.<br>(닫아도 화면 위 알람 칸에서 고를 수 있음)",
+                   (btns or [("작업 정지", lambda: self.cmd("stop", "WARN", f"알람 {alarm['code']}: 작업 정지"))])
+                   + [("닫기", None)])
 
     def popup_done(self, s):
         dz = [abs(d) for d in s["inspect"]["dz"] if d is not None]

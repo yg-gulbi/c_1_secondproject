@@ -250,6 +250,34 @@ def plan_order(plan):
     return install_order(plan["rows"], plan["cols"], len(plan_areas(plan))) if plan else []
 
 
+def plan_blocks(plan):
+    """HMI 칸 번호 순서의 블록 자리 [{"x","y","angle","dir","area","no"}] (BASE mm). 패턴이 없거나 틀리면 None.
+    12-23 chan (사용자 "패턴마다 HMI에도 반영해야 하는 거 아냐? 배치도처럼, 2D 3D 전부"): 칸 격자 대신 패턴 배치도로 그리려고.
+    paving_task 와 같은 규칙: 인도마다 pattern.layout(코드) 를 놓는 순서대로 이어 붙이고, k번째로 놓는 블록 = HMI 칸 plan_order[k].
+    no = 놓는 순서 번호 (1부터, 인도 둘이면 이어서)."""
+    if not plan:
+        return None
+    from paving_hmi import pattern as PT
+    pats = plan.get("patterns") or {}
+    seq = []
+    try:
+        for a in plan_areas(plan):
+            p = pats.get(a) or {"id": str(plan.get("pattern"))}
+            code = PT.code_of(str(p.get("id")), p.get("code", ""))
+            if not code:
+                return None
+            seq += [dict(b, area=a) for b in PT.layout(code, a)]
+    except (ValueError, KeyError):
+        return None
+    order = plan_order(plan)
+    if len(seq) != len(order):
+        return None
+    out = [None] * len(order)
+    for k, (i, b) in enumerate(zip(order, seq)):
+        out[i] = dict(b, no=k + 1)
+    return out
+
+
 def stage_progress(s, insp=None):
     """공정별 진행도 [%] x4 (① 적재대 ② 평탄화 ③ 설치 ④ 검사). HMI 단계 칸과 웹 단계 칸이 같이 쓴다.
     추가 (2026-12-14, chan): 단계 칸에 퍼센트를 붙이려고. 작업 노드·검사 노드가 이미 보내는 값만 쓴다 (새 토픽 없음).

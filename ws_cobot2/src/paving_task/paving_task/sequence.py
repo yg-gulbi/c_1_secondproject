@@ -14,7 +14,6 @@ HELD = {"V": (21, 29), "H": (71, 78)}
 RELEASE = 32.5                  # 놓을 때 블록 밑면 Z (자갈 24, 옆 블록 윗면 39~41)
 TOP = 39.0                      # 다 내려갔을 때 윗면 Z
 Z_HIGH, Z_FAR, X_FAR = 275.0, 140.0, 560.0     # 먼 쪽은 높으면 팔이 다 펴짐
-RED = 0.15
 # 속도 [mm/s]. 블록 근처에서 힘을 재며 내려갈 때만 느리게
 FAST, CARRY, DOWN, NEAR = 250, 180, 150, 60     # 빈손 이동, 블록 들고 이동, 바로 위까지 내려가기, 블록 옆에서 오르내리기
 V_PICK, V_PLACE, V_PRESS = 15, 8, 3             # 집으러, 놓으러, 누르러 내려가기. 힘 값이 0.1 s 마다만 바뀌므로
@@ -39,13 +38,17 @@ def closing(angle):
     return (angle + 90) % 180 - 90
 
 
-def judge(slots):
-    """측정값에 불량(빨간색)을 더함. 반환 (칸 목록, 집을 칸 또는 None)."""
+def judge(slots, inspect=None):
+    """집을 칸 고르기. 반환 (칸 목록, 집을 칸 또는 None).
+    12-23 chan (적재대 수량 담당 결정 "빨간 거 검출로 측정하는 게 말이 안 됨, 순수 뎁스로 / 알고리즘으로 짜서 할 거니까"):
+      개수·위치는 paving_stock 순수 깊이 측정. 빨간 비율 판정은 뺌.
+      불량은 따로 짜는 검사 알고리즘(YOLO 등)이 inspect(칸) → True/False/None 으로 주거나, 칸에 "defect" 를 넣어 줌.
+      불량으로 확정된 칸만 안 집음. 검사가 아직 없으면(None) 개수로만 고름."""
     out = []
     for r in slots:
-        red = r.get("red")
-        r = dict(r, defect=None if red is None else red > RED)
-        r["usable"] = bool(r["ok"] and r["count"] and r.get("pick") and r["defect"] is False)
+        d = inspect(r) if inspect else r.get("defect")
+        r = dict(r, defect=d)
+        r["usable"] = bool(r["ok"] and r["count"] and r.get("pick") and d is not True)
         out.append(r)
     good = [r for r in out if r["usable"]]
     return out, (max(good, key=lambda r: (r["count"], -r["slot"])) if good else None)

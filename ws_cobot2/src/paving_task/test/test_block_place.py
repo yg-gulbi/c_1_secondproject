@@ -225,7 +225,7 @@ class World:
         out = []
         for i, n in enumerate(self.counts):
             top = 11.0 + T * n
-            out.append(judge({"slot": i + 1, "count": n, "ok": True, "why": "", "red": .5 if i in self.defects else 0.0,
+            out.append(judge({"slot": i + 1, "count": n, "ok": True, "why": "", "defect": i in self.defects,
                               "pick": [*self.slot_xy(i), top, 90.0] if n else None}))
         return out
 

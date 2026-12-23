@@ -71,7 +71,8 @@ class FakeRobot:
         out = []
         for i, n in enumerate(self.counts):
             x, y = ((280, 152), (280, 40), (229, 152), (229, 40))[i]
-            out.append({"slot": i + 1, "count": n, "ok": True, "why": "", "red": self.red[i], "top_z": 11.0 + THICK * n,
+            out.append({"slot": i + 1, "count": n, "ok": True, "why": "", "defect": self.red[i] >= 0.15,   # 12-23 chan: 모의 불량 칸 (검사 알고리즘 결과 흉내)
+                        "top_z": 11.0 + THICK * n,
                         "pick": [x, y, 11.0 + THICK * n, 90.0] if n else None})
         good = [i for i, n in enumerate(self.counts) if n and self.red[i] < 0.15]
         self.best = max(good, key=lambda i: (self.counts[i], -i)) if good else None
@@ -347,10 +348,12 @@ class RealRobot:
 
     def scan(self):
         from paving_stock.stock_depth import RACK_CAPTURE, measure_rack
+        from paving_task.eyes import check_defects
         self.go(RACK_CAPTURE, 250)
         depths, bgr, tcp = self.grab()
         K = self.K
-        return measure_rack(depths, bgr, (K[0, 0], K[1, 1], K[0, 2], K[1, 2]), tcp, self.g2c)[0]
+        K = (K[0, 0], K[1, 1], K[0, 2], K[1, 2])
+        return check_defects(measure_rack(depths, bgr, K, tcp, self.g2c)[0], bgr, K, tcp, self.g2c)
 
     def view(self, area="upper"):
         self.go([*PL.BEDS[area]["view"], Z_HIGH, *VIEW_ORI], 250)

@@ -1310,8 +1310,10 @@ class DualView(QWidget):
         self.view3d.intro()
 
     def set_extra(self, **kw):
-        """3D 에만 필요한 값 (set_data 보다 먼저 부름)."""
+        """3D 에만 필요한 값 (set_data 보다 먼저 부름). 12-23 chan: 2D 그림도 set_extra 가 있으면 같이 받음 (패턴 자리)."""
         self.extra.update(kw)
+        if hasattr(self.view2d, "set_extra"):
+            self.view2d.set_extra(**kw)
         if self.view3d:
             self.view3d.set_extra(**kw)
 
