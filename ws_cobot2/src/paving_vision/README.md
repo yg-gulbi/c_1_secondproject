@@ -24,6 +24,10 @@ ros2 service call /paving/inspect_rack std_srvs/srv/Trigger
 
 적재대 4칸이 모두 보이는 자세에서 부르면 칸마다 `status`(normal / defective / empty / unknown), `count`(층수), `red`(윗면의 빨간 비율)를 돌려줍니다. 화면 밖이거나 층수·색이 애매하면 정상으로 넘기지 않고 `unknown`으로 둡니다. **맨 위 블록만 보이므로** 갯수를 셀 때 한 번, 한 장 집어 새 블록이 드러날 때마다 다시 불러야 합니다. 칸 좌표는 파라미터 `slots_x`, `slots_y`, `rack_base_z`이며 칸 좌표의 기본값은 1차 코드의 값입니다. `rack_base_z`는 2026-12-23 빈 적재대를 카메라로 잰 BASE 높이 9 mm입니다. TCP가 228 mm가 아니면 측정을 거부합니다. 1차 높이값을 쓰려면 [TCP 228 mm 전환](../../../docs/parts/system/tcp-228.md)을 먼저 보세요. 블록이 쌓인 적재대에서는 아직 확인하지 않았습니다.
 
+## 인도 경계와 블록 자리
+
+`paving_vision/bed.py`는 깊이로 위쪽 인도의 안쪽 경계를 찾고(`find_bed`), 패턴에 맞춰 블록 12개의 자리를 계산합니다(`layout`). 아직 ROS 서비스나 로봇 동작과는 연결하지 않았습니다. [패턴 B·C·D와 확인 범위](../../../docs/parts/pick-place/patterns.md)
+
 ## 범위와 한계
 
 **적용 범위** `locate_blocks`의 검출은 촬영용 노란 판의 색을 기준으로 합니다. 실제 시공 맵은 배경이 달라 그대로 쓸 수 없으며, 맵 영상으로 검출 방식을 바꾸거나 학습해야 합니다.
