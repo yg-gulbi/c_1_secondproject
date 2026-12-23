@@ -208,7 +208,9 @@ class PavingTaskSim(Node):
             self.plan_result = {"accepted": False, "msg": msg, "need": 0}
             self.get_logger().error(msg)
         elif cmd == "plan" and self.state in (P.IDLE, P.READY, P.DONE, P.STOPPED):
-            plan = {k: c.get(k) for k in ("area", "rows", "cols", "pattern", "passes", "flat_force", "tol", "flat_mode")}
+            plan = {k: c.get(k) for k in ("area", "rows", "cols", "pattern", "passes", "flat_force", "tol", "flat_mode",
+                                          "patterns", "steps")}   # 12-23 chan: 시공 계획 창 키
+            plan = {k: v for k, v in plan.items() if v is not None or k in ("area", "flat_mode")}
             plan["area"] = plan["area"] or "upper"
             plan["flat_mode"] = plan["flat_mode"] or "fast"      # 12-15: 평탄화 모드 (없으면 고속)
             why = P.check_plan(plan)
@@ -227,6 +229,11 @@ class PavingTaskSim(Node):
         elif cmd == "start" and self.state in (P.READY, P.STOPPED) and self.plan and self.calib:
             self.state = P.RUNNING
             self.job = self.main_job()
+            self.last_hb = time.time()
+        elif cmd == "run_stage" and self.state in (P.READY, P.STOPPED, P.DONE) and self.plan and self.calib \
+                and c.get("stage") in (0, 1, 2, 3):           # 12-23 chan: 공정 하나만
+            self.state = P.RUNNING
+            self.job = self.one_stage_job(int(c["stage"]))
             self.last_hb = time.time()
         elif cmd == "pause" and self.state == P.RUNNING:
             self.state = P.PAUSED
@@ -518,9 +525,23 @@ class PavingTaskSim(Node):
         if self.stage_st != [P.S_WAIT] * 4:
             self.state = P.STOPPED
 
+    def one_stage_job(self, i):
+        """12-23 chan: [공정 하나만 실행]. 끝나면 준비 상태로 (다른 공정 상태는 그대로)."""
+        fn = [self.stage_stock, self.stage_flat, self.stage_place, self.stage_inspect][i]
+        self.set_stage(i)
+        yield from fn()
+        self.end_stage(i)
+        self.stage = -1
+        self.state = P.READY
+        self.action = f"{P.STAGES[i]} 끝 (하나만 실행)"
+
     def main_job(self):
         stages = [self.stage_stock, self.stage_flat, self.stage_place, self.stage_inspect]
+        steps = (self.plan or {}).get("steps") or [True] * 4     # 12-23 chan: 시공 계획 창에서 끈 공정은 건너뜀
         for i, fn in enumerate(stages):
+            if not steps[i]:
+                self.stage_st[i] = P.S_DONE
+                continue
             if self.stage_st[i] != P.S_DONE:
                 self.set_stage(i)
                 yield from fn()
@@ -690,7 +711,8 @@ class PavingTaskSim(Node):
 
     # ② 바닥 평탄화
     def stage_flat(self):
-        passes, f = self.plan["passes"], self.plan["flat_force"]
+        # 12-23 chan: 로봇 없이 흉내낼 때도 인도마다 passes 회 (상태 passes 가 인도 전체 합이라 맞춤)
+        passes, f = self.plan["passes"] * len(P.plan_areas(self.plan)), self.plan["flat_force"]
         while True:
             self.tool = "집는 중"
             self.action = "평탄화 판 집기"
@@ -890,7 +912,8 @@ class PavingTaskSim(Node):
                       "failed": self.slot_fail, "measuring": self.stock_cur >= 0 and self.stage == 0,
                       "max_stack": self.max_stack or 3, "next": self.next_slot() if self.stage == 2 or   # max_stack: HMI 그림 기준 높이 (더 쌓이면 그림이 그만큼 늘어남)
                       (self.stage_st[1] == P.S_DONE and self.stage_st[2] != P.S_DONE) else None},
-            "flat": dict({"pass_done": self.pass_done, "passes": self.plan["passes"] if self.plan else 0,
+            "flat": dict({"pass_done": self.pass_done,      # 12-23 chan: passes = 인도 전체 합 (scraper_node 와 같게)
+                          "passes": self.plan["passes"] * len(P.plan_areas(self.plan)) if self.plan else 0,
                           "progress": round(self.flat_prog, 3), "tool": self.tool,
                           "mode": (self.plan or {}).get("flat_mode", "fast")},
                          **({k: self.flat_x.get(k) for k in ("passes", "phase", "step", "steps", "before_sd", "predict_sd", "after_sd")}

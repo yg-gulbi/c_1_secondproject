@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | `paving_stock/stack_count.py` | 맵 없이 깊이 사진 한 장에서 기둥을 찾아 개수 계산 | 깊이(mm), K, 선택: 카메라 자세 → 기둥별 개수·윗면 높이·BASE 좌표·신뢰도 |
 | `paving_stock/stock_depth.py` | 칸 위치를 아는 적재대에서 촬영 자세 한 곳으로 4칸 계산, D435 토픽 수신 | 기준 파일 `~/c1_logs/stock_depth.json` + 깊이 → 칸별 개수 |
-| `config/T_gripper2camera.npy` | TCP → 카메라 변환 4x4 [mm] | 교육 과정 손목 장착 값을 그대로 사용 |
+| `config/T_gripper2camera.npy` | TCP → 카메라 변환 4x4 [mm] | jhk `paving_vision` 재보정 값 (TCP `GripperDA_v1` 228 mm, 12-23) |
 | `test/` | 합성 깊이 영상 시험 9개 | `pytest` |
 
 ## 알고리즘 (`stack_count.py`)

@@ -54,6 +54,8 @@ from PyQt5.QtWidgets import (
 )
 
 from paving_hmi import protocol as P
+from paving_hmi import stt as STT
+from paving_hmi.plan_editor import PlanEditor, set_mic_button
 FLAT_FORCE_FIXED = 20.0   # 평탄화 힘 (화면에서 없앰, 작업 노드 plan 형식 호환용)
 from paving_hmi.guard import Guard
 from paving_hmi import auth
@@ -563,35 +565,6 @@ def alarm_title(a):
     return t
 
 
-class PlanPreviewDialog(QDialog):
-    """12-23 chan (노션 H-1 배치안 미리보기): [계획 적용] 전에 놓을 칸·번호·순서를 그림으로 보여 주고 확인을 받는다."""
-
-    def __init__(self, parent, kw, summary, warn=""):
-        super().__init__(parent)
-        self.setWindowTitle("배치안 미리보기 (H-1)")
-        self.resize(560, 520)
-        v = QVBoxLayout(self)
-        lbl = QLabel(summary + (f"<br><b style='color:#c0392b'>{warn}</b>" if warn else ""))
-        lbl.setWordWrap(True); lbl.setTextFormat(Qt.RichText); lbl.setFont(QFont(FONT, 11))
-        v.addWidget(lbl)
-        grid = GridView("배치 없음")
-        areas = P.plan_areas(kw)
-        rows, cols = kw["rows"], kw["cols"]
-        order = P.install_order(rows, cols, len(areas))
-        no = {idx: k + 1 for k, idx in enumerate(order)}
-        cells = [(GRAY, f"{no.get(i, '?')}번") for i in range(rows * cols * len(areas))]
-        grid.set_data(rows, cols, cells, -1, kw.get("pattern") == "running", [P.AREAS[a] for a in areas])
-        v.addWidget(grid, 1)
-        hint = QLabel("번호 = 놓는 순서 (1번부터). 아래가 로봇 쪽")
-        hint.setStyleSheet("color: #5d6d7e;")
-        v.addWidget(hint)
-        bb = QDialogButtonBox()
-        bb.addButton("이 배치로 적용", QDialogButtonBox.AcceptRole)
-        bb.addButton("취소", QDialogButtonBox.RejectRole)
-        bb.accepted.connect(self.accept); bb.rejected.connect(self.reject)
-        v.addWidget(bb)
-
-
 class LoginDialog(QDialog):
     """아이디·비밀번호 로그인 (2026-12-14). 맞으면 self.user, self.role 이 채워진다."""
 
@@ -766,6 +739,8 @@ class MainWindow(QMainWindow):
         mid.addLayout(self.build_right(), 0)
         v.addLayout(mid, 1)
         v.addWidget(self.build_log(), 0)
+        self.plan_dlg = None
+        self.build_mic()
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.refresh)
@@ -832,39 +807,20 @@ class MainWindow(QMainWindow):
         h0.addWidget(self.btn_login)
         v.addWidget(g0)
 
+        # 12-23 chan (사용자 "시공계획 좌상단걸 없애고 버튼으로 눌러서 팝업"): 칸·콤보 대신 요약 + [시공 계획] 버튼 → PlanEditor 창
         g = QGroupBox("시공 계획")
-        f = QFormLayout(g)
-        self.cb_area = QComboBox()
-        for k, t in P.AREAS.items():
-            self.cb_area.addItem(t, k)
-        self.sp_rows = self.spin(1, P.MAX_ROWS, 4)       # 12-14: 기본 4줄 x 3칸 = 실제 작업 노드(jhk 1~3줄 + 4줄, 줄마다 3칸)
-        self.sp_cols = self.spin(1, P.MAX_COLS, 3)
-        self.lbl_need = QLabel("-")
-        for w in (self.cb_area, self.sp_rows, self.sp_cols):
-            (w.currentIndexChanged if isinstance(w, QComboBox) else w.valueChanged).connect(self.update_need)
-        self.cb_pattern = QComboBox()
-        for k, t in P.PATTERNS.items():
-            self.cb_pattern.addItem(t, k)
-        self.sp_passes = self.spin(1, 9, 4)       # 12-13: 3 → 4 (작업 노드 기본값 4회와 맞춤, 1방향 = 1회)
-        # 평탄화 모드 (12-15 사용자): 고속 = 기존 우리 쓸기, 정밀 = 파트1 알고리즘 (jhk scraper_node fast/precise)
-        self.cb_flat_mode = QComboBox()
-        for k, t in P.FLAT_MODES.items():
-            self.cb_flat_mode.addItem(t, k)
-        self.cb_flat_mode.setToolTip("고속: 정해진 높이로 평탄화 횟수만큼 쓸기\n"
-                                     "정밀: 자갈 높이를 재고 → 쓸기 계획 → 쓸기 → 다시 재기 (평탄화 횟수 안 씀)")
-        self.cb_flat_mode.currentIndexChanged.connect(lambda *_: self.apply_role())
-        # 2026-12-13: '평탄화 힘' 칸 없앰 (평탄화 노드가 지금은 동작만, 힘 제어 없음). 메시지 호환용으로 고정값만 보냄
-        self.sp_tol = self.dspin(0.2, 5, 1.0, " mm", 0.1)
-        self.btn_plan = QPushButton("계획 적용")
+        gv = QVBoxLayout(g)
+        self.plan_draft = dict(area="upper", rows=P.PLAN_ROWS, cols=P.PLAN_COLS, pattern="1",
+                               patterns={"upper": {"id": "1", "code": ""}}, passes=4, tol=1.0,
+                               flat_mode="precise", steps=[True] * len(P.STAGES), flat_force=FLAT_FORCE_FIXED)
+        self.lbl_plan = QLabel("-")
+        self.lbl_plan.setWordWrap(True)
+        self.lbl_plan.setTextFormat(Qt.RichText)
+        gv.addWidget(self.lbl_plan)
+        self.btn_plan = QPushButton("시공 계획 짜기 · 적용")
+        self.btn_plan.setMinimumHeight(40)
         self.btn_plan.clicked.connect(self.apply_plan)
-        rc = QWidget(); rl = QHBoxLayout(rc); rl.setContentsMargins(0, 0, 0, 0)
-        rl.addWidget(self.sp_rows); rl.addWidget(QLabel("x")); rl.addWidget(self.sp_cols)
-        rl.addWidget(self.lbl_need, 1)
-        self.sp_rows.setToolTip("줄 (세로, 로봇에서 가까운 줄부터)"); self.sp_cols.setToolTip("칸 (가로)")
-        for label, w in [("설치 구역", self.cb_area), ("줄 x 칸", rc), ("패턴", self.cb_pattern),
-                         ("평탄화 모드", self.cb_flat_mode), ("평탄화 횟수", self.sp_passes), ("단차 허용", self.sp_tol)]:
-            f.addRow(label, w)
-        f.addRow(self.btn_plan)
+        gv.addWidget(self.btn_plan)
         self.update_need()
         v.addWidget(g)
 
@@ -914,19 +870,31 @@ class MainWindow(QMainWindow):
         gl.addWidget(self.btn_home, 1, 0)
         gl.addWidget(self.btn_gopen, 1, 1)
         gl.addWidget(self.btn_gclose, 1, 2)
-        self.btn_stock = QPushButton("재고 측정")
-        self.btn_stock.setToolTip("로봇이 적재대 기둥을 차례로 눌러 블록 개수를 셉니다 (대기·정지·완료 상태에서만)")
-        self.btn_stock.clicked.connect(self.request_stock)
-        gl.addWidget(self.btn_stock, 2, 0, 1, 3)
-        self.btn_insp = QPushButton("단차 검사")
-        self.btn_insp.setToolTip("단차 검사 노드가 설치한 블록 윗면을 눌러 높이를 잽니다 (대기·정지·완료 상태에서만)")
-        self.btn_insp.clicked.connect(self.request_inspect)
-        gl.addWidget(self.btn_insp, 3, 0, 1, 3)
         self.btn_joint = QPushButton("관절 조작")      # 2026-12-14: J1~J6 슬라이더 창
         self.btn_joint.setToolTip("J1~J6 각도를 슬라이더로 조작하는 창을 엽니다 (관리자, 대기·정지·완료 상태에서만)")
         self.btn_joint.clicked.connect(self.open_joint)
-        gl.addWidget(self.btn_joint, 4, 0, 1, 3)
+        gl.addWidget(self.btn_joint, 2, 0, 1, 3)
         v.addWidget(g4)
+
+        # 12-23 chan (사용자 "첫 화면에 각 공정 개별로 돌릴 수 있게 버튼들 추가"): ①~④ 하나씩.
+        #   ① 재고 측정·④ 단차 검사는 기존 버튼 그대로 (각 노드에 요청), ② 평탄화·③ 블록 설치는 작업 노드에 run_stage
+        g5 = QGroupBox("공정 하나만 실행")
+        g5l = QGridLayout(g5)
+        self.btn_stock = QPushButton("① 재고 측정")
+        self.btn_stock.setToolTip("적재대 블록 개수를 셉니다 (대기·정지·완료 상태에서만)")
+        self.btn_stock.clicked.connect(self.request_stock)
+        self.btn_run_flat = QPushButton("② 평탄화")
+        self.btn_run_flat.setToolTip("적용한 계획대로 바닥 평탄화 + 다지기만 합니다 (계획 적용 뒤, 대기·정지·완료 상태)")
+        self.btn_run_flat.clicked.connect(lambda: self.run_stage(1))
+        self.btn_run_place = QPushButton("③ 블록 설치")
+        self.btn_run_place.setToolTip("적용한 계획의 패턴대로 블록 설치만 합니다 (계획 적용 뒤, 대기·정지·완료 상태)")
+        self.btn_run_place.clicked.connect(lambda: self.run_stage(2))
+        self.btn_insp = QPushButton("④ 단차 검사")
+        self.btn_insp.setToolTip("단차 검사 노드가 설치한 블록 윗면을 눌러 높이를 잽니다 (대기·정지·완료 상태에서만)")
+        self.btn_insp.clicked.connect(self.request_inspect)
+        for i, b in enumerate((self.btn_stock, self.btn_run_flat, self.btn_run_place, self.btn_insp)):
+            g5l.addWidget(b, i // 2, i % 2)
+        v.addWidget(g5)
         v.addStretch(1)
         for w in (g0, g, g3, g4):
             w.setFixedWidth(250)
@@ -1137,6 +1105,15 @@ class MainWindow(QMainWindow):
         self.tabs.setCurrentIndex(0)
         self.log("INFO", "[사용자] 재고 측정 요청" + (f" (필요 {need}개)" if need else ""))
 
+    def run_stage(self, i):
+        """12-23 chan: 공정 하나만 (② 평탄화 / ③ 블록 설치). 작업 노드가 /paving/cmd run_stage 로 받음."""
+        if not self.require(f"{P.STAGES[i]}만 실행"):
+            return
+        if not (self.node.status or {}).get("plan"):
+            self.log("WARN", f"{P.STAGES[i]}: 시공 계획을 먼저 적용하세요")
+            return
+        self.cmd("run_stage", "INFO", f"{'①②③④'[i]} {P.STAGES[i]}만 실행", stage=i)
+
     def request_inspect(self):
         """[단차 검사]. 12-18: 설치 구역 콤보의 인도를 검사 (예전엔 area 를 안 보내 항상 위쪽 인도).
         양쪽이면 위쪽 → 아래쪽 순서로, 위쪽이 끝난 뒤 아래쪽 요청을 보냄 (검사 노드는 검사 중 요청을 무시)."""
@@ -1150,10 +1127,7 @@ class MainWindow(QMainWindow):
         plan = s["plan"] if s and s.get("plan") else {}
         tol = plan.get("tol")
         # 12-23 chan (A6): 작업 노드에 적용된 계획의 구역이 먼저 (콤보만 바꾸고 [계획 적용]을 안 했으면 설치 정보가 없는 인도를 굴렸음)
-        area = plan.get("area") or self.cb_area.currentData() or "upper"
-        if self.cb_area.currentData() and self.cb_area.currentData() != area:
-            self.log("WARN", f"설치 구역 칸이 {P.AREAS.get(self.cb_area.currentData())} 이지만 적용된 계획은 "
-                             f"{P.AREAS.get(area, area)} → 계획대로 검사 (바꾸려면 [계획 적용] 먼저)")
+        area = plan.get("area") or self.plan_draft.get("area") or "upper"
         areas = P.plan_areas({"area": area})
         rc = plan["rows"] * plan["cols"] if plan.get("rows") and plan.get("cols") else 12
         self.insp_queue = [(a, k * rc, k < len(areas) - 1, None) for k, a in enumerate(areas)]
@@ -1279,18 +1253,96 @@ class MainWindow(QMainWindow):
         self.node.send(cmd, **kw)
         self.log(level, f"[사용자] {text}")
 
+    # ---- 12-23 chan 음성 명령 (사용자 "우하단에 마이크 버튼 만들어서 stt가능하게") ----
+    def build_mic(self):
+        """오른쪽 아래 마이크 버튼. 말한 명령은 그 버튼을 대신 누름 (꺼진 버튼은 안 누름 → 권한·상태 조건 같음)."""
+        from collections import deque as _dq
+        self.stt_q = _dq()
+        self.stt = STT.Listener(lambda t: self.stt_q.append(("text", t)), lambda m: self.stt_q.append(("error", m)))
+        self.lbl_stt = QLabel("음성 명령: 마이크를 누르고 말한 뒤 다시 누르세요 (예: 시작, 일시정지, 정지, 위쪽 패턴 2)")
+        self.lbl_stt.setStyleSheet("color:#5d6d7e;")
+        self.btn_mic = QPushButton()
+        set_mic_button(self.btn_mic)
+        self.btn_mic.setFixedSize(48, 36)
+        self.btn_mic.clicked.connect(self.mic_clicked)
+        self.statusBar().addPermanentWidget(self.lbl_stt, 1)
+        self.statusBar().addPermanentWidget(self.btn_mic)
+        self.stt_timer = QTimer(self)
+        self.stt_timer.timeout.connect(self.stt_poll)
+        self.stt_timer.start(100)
+
+    def mic_clicked(self):
+        if self.stt.rec:
+            self.stt.toggle()
+            self.lbl_stt.setText("글자로 바꾸는 중...")
+        elif self.stt.toggle():
+            self.lbl_stt.setText(f"듣는 중... (최대 {STT.MAX_SEC:.0f}초, 다 말하면 다시 누르기)")
+
+    def stt_poll(self):
+        rec = self.stt.rec
+        busy = self.stt.busy and not rec
+        if getattr(self, "_mic_look", None) != (rec, busy):          # 바뀔 때만 다시 그림
+            self._mic_look = (rec, busy)
+            set_mic_button(self.btn_mic, rec, busy)
+            if self.plan_dlg is not None:
+                self.plan_dlg.set_mic_state(rec, busy)
+        while self.stt_q:
+            kind, val = self.stt_q.popleft()
+            if kind == "error":
+                self.lbl_stt.setText(val.splitlines()[0])
+                self.log("WARN", f"[음성] {val}")
+            else:
+                self.handle_voice(val)
+
+    def voice_buttons(self):
+        return {"estop": self.btn_estop, "stop": self.btn_stop, "pause": self.btn_pause, "resume": self.btn_resume,
+                "start": self.btn_start, "reset": self.btn_reset, "plan": self.btn_plan, "stock": self.btn_stock,
+                "inspect": self.btn_insp, "home": self.btn_home, "run_flat": self.btn_run_flat,
+                "run_place": self.btn_run_place, "gripper_open": self.btn_gopen,
+                "gripper_close": self.btn_gclose}
+
+    def handle_voice(self, text):
+        key, args = STT.parse(text)
+        if key is None:
+            self.lbl_stt.setText(f"'{text}' → 알아들은 명령 없음")
+            self.log("INFO", f"[음성] '{text}' → 명령 없음")
+            return
+        self.log("INFO", f"[음성] '{text}' → {STT.LABEL[key]}")
+        if key == "pattern":
+            if self.plan_dlg is None:
+                self.lbl_stt.setText(f"'{text}' → 패턴은 시공 계획 창에서 말하세요")
+                return
+            self.lbl_stt.setText(f"'{text}' → {self.plan_dlg.voice_pattern(args.get('area'), args['id'])}")
+            return
+        btn = self.voice_buttons()[key]
+        if not btn.isEnabled():
+            self.lbl_stt.setText(f"'{text}' → {STT.LABEL[key]}: 지금은 할 수 없음 (버튼 꺼짐·권한)")
+            return
+        if key not in STT.IMMEDIATE:      # 잘못 알아들어 로봇이 움직이지 않게 확인 (멈추는 명령은 바로)
+            ans = QMessageBox.question(self, "음성 명령", f"'{text}'\n\n[{STT.LABEL[key]}] 을(를) 실행할까요?",
+                                       QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+            if ans != QMessageBox.Yes:
+                self.lbl_stt.setText(f"'{text}' → 취소")
+                return
+        self.lbl_stt.setText(f"'{text}' → {STT.LABEL[key]}")
+        btn.click()
+
     def plan_values(self):
-        return dict(area=self.cb_area.currentData(), rows=self.sp_rows.value(), cols=self.sp_cols.value(),
-                    pattern=self.cb_pattern.currentData(), passes=self.sp_passes.value(),
-                    flat_force=FLAT_FORCE_FIXED, tol=self.sp_tol.value(), flat_mode=self.cb_flat_mode.currentData())
+        return dict(self.plan_draft)
 
     def update_need(self, *_):
-        kw = self.plan_values()
-        n = P.plan_cells(kw)
-        why = P.check_plan(kw)
-        self.lbl_need.setText(f"= {n}개" + (f" ⚠최대{P.MAX_CELLS}" if why else ""))
-        self.lbl_need.setToolTip(why or "필요 블록 수")
-        self.lbl_need.setStyleSheet("color: #c0392b; font-weight: bold;" if why else "font-weight: bold;")
+        """12-23 chan: 계획 요약 (인도별 패턴·블록 수, 평탄화)."""
+        from paving_hmi import pattern as PT
+        kw = self.plan_draft
+        rows = []
+        for a in P.plan_areas(kw):
+            p = (kw.get("patterns") or {}).get(a) or {"id": kw.get("pattern")}
+            code = PT.code_of(p.get("id"), p.get("code", ""))
+            n, nh, nv = PT.count(code)
+            rows.append(f"{P.AREAS[a]} <b>{P.PATTERNS.get(p.get('id'), p.get('id'))}</b> {n}장")
+        flat = (f"고속 {kw['passes']}회" if kw.get("flat_mode") == "fast" else "정밀") + " + 다지기"
+        self.lbl_plan.setText("<br>".join(rows) + f"<br>평탄화 {flat}<br>단차 ±{kw.get('tol', 1.0):.1f} mm")
+        self.lbl_plan.setMinimumHeight(self.lbl_plan.sizeHint().height())
 
     FLAT_SIG = ("tool", "mode", "phase", "step", "pass_done", "progress", "before_sd", "after_sd")
 
@@ -1304,24 +1356,27 @@ class MainWindow(QMainWindow):
         self.flat_hold = tuple(f.get(k) for k in self.FLAT_SIG)
 
     def apply_plan(self):
-        """[계획 적용]. 12-23 chan (H-1): 먼저 배치안 미리보기 창에서 확인. 취소하면 False."""
-        kw = self.plan_values()
+        """[시공 계획 짜기 · 적용]. 12-23 chan: 시공 계획 창(PlanEditor)에서 패턴·공정을 정하고 [이 계획 적용]. 취소하면 False."""
         s = self.node.status or {}
-        summary = (f"<b>{P.AREAS[kw['area']]} · {P.plan_cells(kw)}칸</b> ({kw['rows']}줄 x {kw['cols']}칸, "
-                   f"{P.PATTERNS[kw['pattern']]})<br>평탄화 "
-                   + (f"고속 {kw['passes']}회" if kw["flat_mode"] == "fast" else "정밀") + " + 다지기 · 단차 허용 "
-                   f"±{kw['tol']:.1f} mm")
         warn = ("정지·완료 상태라 적용하면 처음부터 다시 합니다 (지금까지의 진행 기록·이어서 하기 파일이 지워짐)"
                 if s.get("state") in (P.STOPPED, P.DONE) else "")
-        if PlanPreviewDialog(self, kw, summary, warn).exec_() != QDialog.Accepted:
-            self.log("INFO", "[사용자] 배치안 미리보기에서 취소 (계획 안 보냄)")
+        dlg = PlanEditor(self, self.plan_draft, warn, mic=self.mic_clicked)
+        self.plan_dlg = dlg
+        ok = dlg.exec_() == QDialog.Accepted
+        self.plan_dlg = None
+        if not ok:
+            self.log("INFO", "[사용자] 시공 계획 창 취소 (계획 안 보냄)")
             return False
+        kw = dlg.values()
+        kw["flat_force"] = FLAT_FORCE_FIXED
+        self.plan_draft = dict(kw)
+        self.update_need()
         self.reset_flat_view()
         self.insp_hist, self.insp_rounds = {}, {}           # 12-23 chan (H-4): 새 계획 → 검사 이력도 새로
-        self.cmd("plan", "INFO", f"계획 적용: {P.AREAS[kw['area']]} {kw['rows']}x{kw['cols']} "
-                 f"({P.plan_cells(kw)}칸) {P.PATTERNS[kw['pattern']]}, "
+        pats = ", ".join(f"{P.AREAS[a]} {P.PATTERNS[p['id']]}" for a, p in kw["patterns"].items())
+        self.cmd("plan", "INFO", f"계획 적용: {P.AREAS[kw['area']]} ({pats}), "
                  + (f"평탄화 고속 {kw['passes']}회" if kw["flat_mode"] == "fast" else "평탄화 정밀")
-                 + " + 다지기"                 # 12-16 사용자 "다지기 그냥 평탄화에 무조건 포함", 고속·정밀 모두
+                 + " + 다지기"                 # 12-16 사용자 "다지기 그냥 평탄화에 무조건 포함", 12-23 "탬핑은 기존 그대로"
                  + f", 단차 ±{kw['tol']:.1f}mm", **kw)
         return True
 
@@ -1345,7 +1400,7 @@ class MainWindow(QMainWindow):
                        [("이어서 하기", lambda: self.cmd("start", "INFO", f"이어서 하기 ({where}부터)")),
                         ("처음부터 (초기화)", self.restart_fresh), ("취소", None)])
             return
-        if self.cb_area.currentData() != plan.get("area"):
+        if not plan:                                # 12-23 chan: 계획이 없으면 시공 계획 창부터
             if not self.apply_plan():               # 12-23 chan: 미리보기에서 취소하면 시작도 안 함
                 return
         self.cmd("start", "INFO", "자동 시공 시작")
@@ -1403,17 +1458,11 @@ class MainWindow(QMainWindow):
         self.txt_log.verticalScrollBar().setValue(self.txt_log.verticalScrollBar().maximum())
 
     def fill_plan_form(self, plan):
-        """작업 노드가 이미 가진 계획으로 계획 칸을 채움 (HMI 를 켠 뒤 처음 한 번, 12-15).
-        사용자 12-15 "HMI 문제 찾아": 시공 중에 HMI 를 다시 켜면 계획 칸이 기본값(고속 등)으로 보여서 실제 계획(정밀)과 달랐음."""
-        for cb, key in ((self.cb_area, "area"), (self.cb_pattern, "pattern"), (self.cb_flat_mode, "flat_mode")):
-            i = cb.findData(plan.get(key))
-            if i >= 0:
-                cb.setCurrentIndex(i)
-        for sp, key in ((self.sp_rows, "rows"), (self.sp_cols, "cols"), (self.sp_passes, "passes"), (self.sp_tol, "tol")):
-            if plan.get(key) is not None:
-                sp.setValue(plan[key])
+        """작업 노드가 이미 가진 계획으로 계획 요약을 채움 (HMI 를 켠 뒤 처음 한 번, 12-15).
+        12-23 chan: 콤보 대신 plan_draft (시공 계획 창이 이 값으로 열림)."""
+        self.plan_draft.update({k: v for k, v in plan.items() if v is not None})
+        self.update_need()
         self.apply_role()
-
     def changed(self, key, value):
         if self.last.get(key) != value:
             self.last[key] = value
@@ -1488,13 +1537,12 @@ class MainWindow(QMainWindow):
                 self.log("ERROR", pr["msg"])
                 self.popup("plan", QMessageBox.Warning, "계획 오류",
                            f"<b>계획을 적용하지 않았습니다</b><br>{pr['msg']}<br><br>값을 고친 뒤 다시 [계획 적용]을 누르세요.",
-                           [("계획 칸 고치기", lambda: self.cb_area.setFocus()), ("닫기", None)])
+                           [("시공 계획 다시 짜기", self.apply_plan), ("닫기", None)])
         # 12-14: 작업 노드가 쓰는 설치 구역(launch area:= 또는 계획 적용 결과)을 콤보에 맞춤
         area = (s.get("plan") or {}).get("area")
         if area in P.AREAS and self.changed("plan_area", area):
-            i = self.cb_area.findData(area)
-            if i >= 0 and i != self.cb_area.currentIndex():
-                self.cb_area.setCurrentIndex(i)
+            self.plan_draft["area"] = area
+            self.update_need()
         prev_state = self.last.get("state")
         if self.changed("state", state):
             self.log("ERROR" if state == P.ESTOP else "INFO", f"상태: {P.STATE_TEXT.get(state, state)}")
@@ -1512,6 +1560,10 @@ class MainWindow(QMainWindow):
 
     def update_stages(self, s):
         # 공정별 진행도 % (2026-12-14, chan): 단계 칸 글자 뒤에 붙임. 계산은 protocol.stage_progress (웹과 같음)
+        # 12-23 chan: 평탄화 노드가 보내는 지금 인도(area)를 넣어 양쪽 인도 진행률을 이어서 계산
+        fs = self.node.flat_st if time.time() - self.node.flat_st_time < 3.0 else {}
+        if fs.get("area") and s.get("flat") is not None and not s["flat"].get("area"):
+            s = dict(s, flat=dict(s["flat"], area=fs["area"]))
         pct = P.stage_progress(s, self.node.insp_meas)
         for i, l in enumerate(self.stage_lbls[:4]):
             bg, fg = STAGE_STYLE[s["stage_st"][i]]
@@ -2060,6 +2112,13 @@ class MainWindow(QMainWindow):
                            [("작업 정지", lambda: self.cmd("stop", "WARN", "로봇 연결 끊김으로 작업 정지")), ("닫기", None)])
 
     # ---------------------------------------------------------------- 종료 (2026-12-14)
+    def keyPressEvent(self, e):
+        """12-23 chan (사용자 "전체화면 최적화"): F11 = 전체화면 켜기·끄기."""
+        if e.key() == Qt.Key_F11:
+            self.setWindowState(self.windowState() ^ Qt.WindowFullScreen)
+            return
+        super().keyPressEvent(e)
+
     def closeEvent(self, event):
         """창을 닫으면 확인 → 로봇이 일하는 중이면 먼저 멈춤 → HMI 종료.
         launch(block_place_hmi)로 띄웠으면 HMI 가 끝날 때 launch 가 다른 노드(작업·평탄화·검사·DB·웹)도 모두 끈다."""
@@ -2118,10 +2177,8 @@ class MainWindow(QMainWindow):
     def apply_role(self):
         """역할에 따라 상태와 상관없는 위젯을 잠근다 (상태에 따라 바뀌는 버튼은 update_buttons)."""
         adm = self.role == "admin"
-        for w in (self.cb_area, self.sp_rows, self.sp_cols, self.cb_pattern, self.cb_flat_mode, self.sp_passes, self.sp_tol,
-                  self.chk_guard, self.sp_gforce, self.sp_gtorque):
+        for w in (self.chk_guard, self.sp_gforce, self.sp_gtorque):
             w.setEnabled(adm)
-        self.sp_passes.setEnabled(adm and self.cb_flat_mode.currentData() == "fast")   # 정밀은 횟수 안 씀 (12-15)
         self.btn_fzero.setEnabled(self.role is not None)
         self.alarm_key = None                                  # 알람 버튼을 새 권한으로 다시 만듦
 
@@ -2400,6 +2457,11 @@ class MainWindow(QMainWindow):
             self.btn_joint: state in P.MANUAL_STATES,
             self.btn_gopen: state in P.MANUAL_STATES,
             self.btn_gclose: state in P.MANUAL_STATES,
+            # 12-23 chan: 공정 하나만 실행 (② ③). 계획이 있고 대기·정지·완료일 때
+            self.btn_run_flat: bool(s and s.get("plan") and s.get("calib")) and state in (P.READY, P.STOPPED, P.DONE)
+                               and not s.get("manual"),
+            self.btn_run_place: bool(s and s.get("plan") and s.get("calib")) and state in (P.READY, P.STOPPED, P.DONE)
+                                and not s.get("manual"),
             self.btn_insp: self.inspect_alive() and (self.node.insp_meas or {}).get("state") not in ("measuring", "deciding")
                            and (s is None or state in P.MANUAL_STATES),
             self.btn_stock: ((self.stock_alive() and (self.node.stock_meas or {}).get("state") != "measuring")
@@ -2415,6 +2477,7 @@ class MainWindow(QMainWindow):
         for b in (self.btn_start, self.btn_pause, self.btn_resume, self.btn_reset):
             en[b] = en[b] and op
         for b in (self.btn_plan, self.btn_home, self.btn_gopen, self.btn_gclose, self.btn_insp, self.btn_stock,
+                  self.btn_run_flat, self.btn_run_place,
                   self.sl_speed, self.btn_joint):
             en[b] = en[b] and adm
         en[self.btn_reinsp_fail] = en[self.btn_insp]         # 12-23 chan (H-3): 재검사도 [단차 검사]와 같은 조건
@@ -2444,7 +2507,7 @@ def main(args=None):
     app = QApplication(sys.argv)
     signal.signal(signal.SIGINT, lambda *_: app.quit())    # 터미널 Ctrl+C 로 종료
     win = MainWindow(node)
-    win.show()
+    win.show()                                              # 12-23 chan: 일반 창으로 시작, 최대화·F11 전체화면 가능
     win.apply_role()                                        # 로그인 전: 비상정지·정지만
     QTimer.singleShot(300, win.login_dialog)                # 켜자마자 로그인 창 (취소하면 보기만)
 

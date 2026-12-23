@@ -1,0 +1,54 @@
+"""12-23 chan: 패턴 1·2·3 자리 계산, 계획 검사, 음성 명령 해석 (ROS·마이크 없이)."""
+from paving_hmi import pattern as PT
+from paving_hmi import protocol as P
+from paving_hmi import stt
+
+
+def test_patterns_fit_12():
+    for pid, (_, code, _) in PT.PATTERNS.items():
+        for area in ("upper", "lower"):
+            left, why = PT.check(code, area)
+            assert why is None and left > 0, (pid, area, why)
+            bs = PT.layout(code, area)
+            assert len(bs) == 12 and [b["order"] for b in bs] == list(range(1, 13))
+            x0, x1, y0, y1 = PT.BEDS[area]
+            for b in bs:                          # 블록 꼭짓점이 인도 안
+                for x, y, _ in PT.corners(b):
+                    assert x0 - 1e-6 <= x <= x1 + 1e-6 and y0 - 1e-6 <= y <= y1 + 1e-6
+
+
+def test_counts():
+    assert PT.count(PT.PATTERNS["1"][1]) == (12, 6, 6)
+    assert PT.count(PT.PATTERNS["2"][1]) == (12, 0, 12)
+    assert PT.count(PT.PATTERNS["3"][1]) == (12, 6, 6)
+
+
+def test_custom_rules():
+    assert PT.check("VVV")[1]                     # 12장 아님
+    assert PT.check("VVHVVVVVVVVV")[1]            # H 는 3장 묶음만
+    assert PT.check("HHH" * 4)[1] is None         # 4 묶음 = 12장, 길이는 빠듯 (1.2 mm)
+
+
+def test_check_plan():
+    base = dict(area="both", rows=4, cols=3, pattern="1", passes=4, flat_force=20.0, tol=1.0, flat_mode="precise",
+                steps=[True] * 4,
+                patterns={"upper": {"id": "1", "code": ""}, "lower": {"id": "custom", "code": "V" * 12}})
+    assert P.check_plan(base) is None
+    assert P.check_plan({**base, "steps": [False] * 4})
+    assert P.check_plan({**base, "patterns": {"upper": {"id": "1"}, "lower": {"id": "custom", "code": "VVV"}}})
+    assert P.check_plan({**base, "pattern": "grid"})
+
+
+def test_voice_parse():
+    assert stt.parse("일시 정지")[0] == "pause"
+    assert stt.parse("비상 정지 해제")[0] == "reset"
+    assert stt.parse("비상정지!")[0] == "estop"
+    assert stt.parse("정지")[0] == "stop"
+    assert stt.parse("시작해 줘")[0] == "start"
+    assert stt.parse("재고 측정")[0] == "stock"
+    assert stt.parse("위쪽 패턴 2") == ("pattern", {"id": "2", "area": "upper"})
+    assert stt.parse("아래쪽 패턴 삼") == ("pattern", {"id": "3", "area": "lower"})
+    assert stt.parse("패턴 하나") == ("pattern", {"id": "1", "area": None})
+    assert stt.parse("평탄화만 해")[0] == "run_flat"
+    assert stt.parse("블록 설치")[0] == "run_place"
+    assert stt.parse("안녕하세요")[0] is None

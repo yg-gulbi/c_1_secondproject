@@ -7,6 +7,13 @@ HMI 는 화면만 담당하고, 실제 로봇 노드든 가상 검증 노드(tas
   {"cmd": "plan", "area": "upper"|"lower"|"both", "rows": 3, "cols": 4, "pattern": "grid",
    "passes": 4, "flat_force": 20.0, "tol": 1.0,        시공 계획 (flat_force 는 고정값, 화면에 없음)
    "flat_mode": "fast"|"precise"}                        평탄화 모드 (12-15, 없으면 fast). precise 는 passes 를 안 씀
+   12-23 chan (2차, 시공 계획 창 plan_editor.py) 추가 키:
+   "pattern": "1"|"2"|"3"|"custom"                        첫 인도의 패턴 (1=B, 2=C, 3=D, jhk patterns.md)
+   "patterns": {"upper": {"id", "code"}, "lower": ...}   인도별 패턴. code = V(세로 1장)·HHH(가로 3장) 문자열, 12장
+   "blocks": {"upper": [{"x","y","angle","dir","order"}]} 인도 경계 기준 계획 자리 (BASE mm·도). 놓기 직전 깊이로 다시 맞춤
+   "steps": [bool x4]                                    ①~④ 공정을 할지 (끈 단계는 건너뜀)
+   rows x cols 는 4 x 3 (= 12장) 고정, 기존 칸 그림·검사 번호 호환용
+  {"cmd": "run_stage", "stage": 0~3}                    12-23 chan: 공정 하나만 실행 (계획 적용 뒤, 대기·정지·완료 상태)
   {"cmd": "calibrate"}                                   기준 높이 측정 (바닥 Z, 블록 두께)
   {"cmd": "start" | "pause" | "resume" | "stop" | "estop" | "reset"}
   {"cmd": "action", "name": "<ACTIONS 의 키>"}           알람에 대한 선택
@@ -114,7 +121,9 @@ J_NONE, J_PASS, J_FAIL, J_ACCEPT = 0, 1, 2, 3
 
 PLACE_PHASES = ["집기", "이동", "내려놓기", "누르기"]
 
-PATTERNS = {"grid": "일자 (격자)", "running": "지그재그 (엇갈림)"}
+# 12-23 chan: 2차 패턴 1·2·3 (jhk B·C·D) + 사용자 정의. 코드·자리 계산은 pattern.py
+PATTERNS = {"1": "패턴 1 (B)", "2": "패턴 2 (C)", "3": "패턴 3 (D)", "custom": "사용자 정의"}
+PLAN_ROWS, PLAN_COLS = 4, 3                    # 인도 한 곳 12장 (칸 그림 호환)
 
 # 평탄화 모드 (12-15, jhk 3aacb78 scraper_node fast/precise). HMI 계획 칸에서 고름
 #   fast    = 고속: 기존 우리 쓸기 (정해진 높이로 passes 회)
@@ -172,6 +181,9 @@ HEARTBEAT_SEC = 1.0          # HMI → 작업 노드 연결 신호 주기
 HEARTBEAT_TIMEOUT = 3.0      # 이 시간 동안 신호가 없으면 작업 노드가 일시정지 (E14)
 
 
+AREA_KEY = {"위쪽 인도": "upper", "아래쪽 인도": "lower", "위쪽": "upper", "아래쪽": "lower"}   # 노드가 한글로 보낼 때
+
+
 def plan_areas(plan):
     """계획의 인도 목록. 설치는 로봇에서 먼 위쪽 인도부터."""
     a = (plan or {}).get("area", "upper")
@@ -201,6 +213,20 @@ def check_plan(plan):
         return "평탄화 횟수·힘 또는 단차 허용값이 범위를 벗어났습니다"
     if plan.get("flat_mode", "fast") not in FLAT_MODES:
         return "평탄화 모드가 올바르지 않습니다 (고속 또는 정밀)"
+    # 12-23 chan: 시공 계획 창 추가 키 (없으면 예전 계획으로 봄)
+    st = plan.get("steps")
+    if st is not None and (not isinstance(st, list) or len(st) != len(STAGES) or not any(st)):
+        return "공정 단계는 4개 중 하나 이상 켜야 합니다"
+    if plan.get("patterns") is not None:
+        from paving_hmi import pattern as PT
+        for a in plan_areas(plan):
+            p = (plan["patterns"] or {}).get(a) or {}
+            code = PT.code_of(p.get("id"), p.get("code", ""))
+            if p.get("id") not in PATTERNS:
+                return f"{AREAS[a]} 패턴이 올바르지 않습니다"
+            why = PT.check(code, a)[1]
+            if why:
+                return f"{AREAS[a]} 패턴: {why}"
     return None
 
 
@@ -274,13 +300,24 @@ def _stage_ratio(i, s, insp):
         return sum(1 for v in m if v) / len(m)
     if i == 1:
         f = s["flat"]
+        # 12-23 chan (사용자 "양쪽 인도면 한쪽 다하면 100% 됐다가 반대쪽 가면 줄어드는 것"): 정밀 모드는 인도마다
+        #   재기→계획→쓸기→다시 재기를 0 부터 다시 함 → 지금 인도 순번(k)으로 전체에 맞춤: (k + 이번 인도 비율) / 인도 수.
+        #   고속(scraper_node passes = 인도 전체 합, pass_done 누적)과 다지기(tamp_serve progress = 자리 x 인도 전체)는 이미 전체 기준
+        areas = plan_areas(s.get("plan"))
+        n = len(areas)
+
+        def whole(area, r):
+            a = AREA_KEY.get(area, area)
+            return (areas.index(a) + min(max(r, 0.0), 1.0)) / n if n > 1 and a in areas else r
         if f.get("mode") == "precise":
-            r = precise_ratio(f)
+            r = whole(f.get("area"), precise_ratio(f))
         else:
             r = (f["pass_done"] + (f.get("progress") or 0.0)) / max(f["passes"], 1)
         t = f.get("tamp") or {}
         # 12-16 chan: 다지기 무조건 (고속·정밀 모두) → 긁기 0~80 %, 다지기 80~100 % (자리 수 기준)
-        return 0.8 + 0.2 * float(t.get("progress") or 0.0) if t.get("state") in ("running", "done") else 0.8 * min(r, 1.0)
+        if t.get("state") in ("running", "done"):
+            return 0.8 + 0.2 * float(t.get("progress") or 0.0)
+        return 0.8 * min(r, 1.0)
     n = plan_cells(s.get("plan"))
     if i == 2:
         cur = 0.0
