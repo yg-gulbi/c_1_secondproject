@@ -55,6 +55,7 @@ from PyQt5.QtWidgets import (
 
 from paving_hmi import protocol as P
 from paving_hmi import stt as STT
+from paving_hmi import tts as TTS
 from paving_hmi.plan_editor import PlanEditor, set_mic_button
 FLAT_FORCE_FIXED = 20.0   # 평탄화 힘 (화면에서 없앰, 작업 노드 plan 형식 호환용)
 from paving_hmi.guard import Guard
@@ -1267,6 +1268,16 @@ class MainWindow(QMainWindow):
         self.btn_mic.clicked.connect(self.mic_clicked)
         self.statusBar().addPermanentWidget(self.lbl_stt, 1)
         self.statusBar().addPermanentWidget(self.btn_mic)
+        # 12-23 chan H-5: 공정 끝·완료·알람을 음성 안내 (tts.py). 키 없으면 꺼진 채로 기록만
+        self.tts = TTS.Speaker(on_error=lambda m: self.stt_q.append(("error", m)))
+        self.chk_tts = QCheckBox("음성 안내")
+        self.chk_tts.setChecked(self.tts.enabled)
+        self.chk_tts.setEnabled(self.tts.key is not None)
+        self.chk_tts.setToolTip("공정이 끝날 때 결과를 소리로 알림 (OpenAI TTS, 기록 ~/c1_logs/tts)" if self.tts.key
+                                else "OPENAI_API_KEY 없음 (ws_cobot2/.env)")
+        self.chk_tts.toggled.connect(lambda on: setattr(self.tts, "enabled", on))
+        self.statusBar().addPermanentWidget(self.chk_tts)
+        self.tts_prev = None
         self.stt_timer = QTimer(self)
         self.stt_timer.timeout.connect(self.stt_poll)
         self.stt_timer.start(100)
@@ -1565,6 +1576,15 @@ class MainWindow(QMainWindow):
         if fs.get("area") and s.get("flat") is not None and not s["flat"].get("area"):
             s = dict(s, flat=dict(s["flat"], area=fs["area"]))
         pct = P.stage_progress(s, self.node.insp_meas)
+        prev, self.tts_prev = self.tts_prev, (list(s["stage_st"]), s["state"])
+        if prev is not None:                       # 12-23 chan H-5: 바뀐 순간에만 안내
+            for i in range(4):
+                if s["stage_st"][i] == P.S_DONE and prev[0][i] != P.S_DONE:
+                    self.tts.say(TTS.stage_done_text(i, s))
+                elif s["stage_st"][i] == P.S_ALARM and prev[0][i] != P.S_ALARM:
+                    self.tts.say(f"{P.STAGES[i]} 중 알람입니다. 화면을 확인해 주세요.")
+            if s["state"] == P.DONE and prev[1] != P.DONE:
+                self.tts.say("모든 공정이 끝났습니다.")
         for i, l in enumerate(self.stage_lbls[:4]):
             bg, fg = STAGE_STYLE[s["stage_st"][i]]
             l.setStyleSheet(f"background: {bg}; color: {fg}; border-radius: 8px;")
