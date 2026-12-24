@@ -13,7 +13,7 @@
       끝까지 내려갔다 5 mm 올라와 잡기 -> 잰 윗면에서 바로 그 깊이로 / 걸리면 힘으로 방향을 짐작해 5 mm 옮기기 -> 사진을 다시 찍어 새 위치로
       쥔 채·옆에서 +Y 밀기, 기울여서 벽 찾기 -> 잰 벽 위치로 계산한 자리에 바로
   - 놓는 방법 (사용자 결정): 앞 블록에서 3 mm 떨어진 곳에 자갈 위 약 9 mm 까지 내림 -> 쥔 채 제자리로 옮겨 붙임 -> 놓음 -> 누름.
-    놓기: 붙인 뒤 1차처럼 앞을 들어 기울이고, 뒤쪽 모서리가 자갈에 닿으면 놓음 (끝줄 제외). -p place_tilt:=false 면 기울이지 않고 자갈 바로 위에서 놓음
+    놓기: 붙인 뒤 1차처럼 앞을 들어 기울이고, 뒤쪽 모서리가 자갈에 닿으면 놓음 (가로만, 끝줄 제외). 세로는 기울이지 않고 자갈 바로 위에서 놓음. -p place_tilt:=false 면 기울이지 않고 자갈 바로 위에서 놓음
     1차처럼 멀리 놓고 뒤에서 -X 로 밀지 않음. 닿는 동작은 모두 1차의 순응 제어 + 접촉 감지
   - 패턴 2 (가로 12장): 틈이 거의 없어 1~3줄은 한 장마다 뒤에서 -X 로 밀어 붙이고, 마지막 줄은 1차처럼 끝 벽 뒤에서 밀어 넣음
   - 집기 확인 (05-1): 잡은 폭을 본 뒤, 든 채로 적재대를 다시 찍어 한 장만 줄었을 때 놓으러 감 (-p pick_check:=false 면 폭만 봄)
@@ -272,8 +272,8 @@ BLOCK_HALF_X = 37.5
 TIP_HALF_X = 12.5          # -X 로 밀 때 손끝(TCP)에서 블록 뒷면까지 (1차 PRESS_FROM_HIT_X 50 - 37.5)
 W_HALF = CL.HALF           # 블록 반 길이 (X 방향): H 37.5, V 12
 RELEASE_DZ = 9.3           # 놓을 때 블록 밑면 = 자갈 + 이 값 (2026-12-23 실제로 12개 놓은 높이 32.5). 옆 블록 윗면보다 약 6 mm 아래
-PLACE_TILT = {"H": 12.0, "V": 20.0}  # 놓을 때 앞(-X)을 드는 각도 [deg]. 바닥까지 내리면 앞 손끝(블록 윗면 아래 약 4 mm)이 앞 블록 윗면보다
-                           # 낮아져 부딪히므로 듦. V 는 폭이 24 mm 라 12 도로는 여유가 거의 없음 (20 도에서 계산상 약 2.5 mm)
+PLACE_TILT = 12.0          # 가로 블록만 (세로는 기울이지 않음: 2026-12-24 사용자). 놓을 때 앞(-X)을 드는 각도 [deg]. 바닥까지 내리면 앞 손끝(블록 윗면 아래 약 4 mm)이 앞 블록 윗면보다
+                           # 낮아져 부딪히므로 듦
 PLACE_TILT_GAP = 0.5       # 기울이기 전에 앞 블록에서 떼는 거리 = 눕고 난 뒤 틈 [mm]
 PLACE_TILT_MIN = 1.0       # 뒤쪽 모서리를 잰 자갈보다 이만큼 아래까지만 내림 (앞 손끝이 앞 블록에 안 닿게) [mm]
 PLACE_TILT_VEL = 10.0      # [mm/s]
@@ -381,7 +381,7 @@ def main(args=None):
     use_hmi = bool(node.declare_parameter("hmi", True).value)
     wait_hmi = bool(node.declare_parameter("wait_hmi", True).value)
     use_flat = bool(node.declare_parameter("flat", False).value)        # false: ② 평탄화 건너뜀
-    place_tilt = bool(node.declare_parameter("place_tilt", True).value)     # 기울여서 바닥에 닿으면 놓기. false: 카메라로 잰 자갈 바로 위에서 놓기
+    place_tilt = bool(node.declare_parameter("place_tilt", True).value)     # 가로 블록을 기울여서 바닥에 닿으면 놓기. false: 카메라로 잰 자갈 바로 위에서 놓기
     pick_check = bool(node.declare_parameter("pick_check", True).value)     # 집은 뒤 사진을 다시 찍어 한 장 줄었는지 확인 (05-1)
     old_way = tilt_test = bool(node.declare_parameter("old_way", False).value)  # true: 1차처럼 기울이고 옆으로도 밂
     tamp_only = bool(node.declare_parameter("tamp_only", False).value)  # true: [시작]을 누르면 다지기만 (launch tamp_only:=true)
@@ -1131,7 +1131,7 @@ def main(args=None):
                     px, py, pz = get_current_posx(ref=DR_BASE)[0][:3]
                     log.info(f"  {tag}: 계산한 자리에서 X {px - x0:+.2f}, Y {py - y0:+.2f} mm, 블록 밑면 자갈 위 {pz - z + RELEASE_DZ:.1f} mm 에 놓음")
                     check_held(d)
-                    if place_tilt and not job["last"]:          # 마지막 줄은 뒤쪽 손가락이 끝 벽에 닿으므로 기울이지 않음 (1차 4줄과 같음)
+                    if place_tilt and d == "H" and not job["last"]:     # 세로는 바로 위에서 놓음. 마지막 줄은 뒤쪽 손가락이 끝 벽에 닿으므로 기울이지 않음 (1차 4줄과 같음)
                         return lay_down(job, px, py)
                     release(AFTER[d])
                     prog["holding"], prog["grip_up"] = False, 0.0
@@ -1146,7 +1146,7 @@ def main(args=None):
     def lay_down(job, x, y):
         """붙인 자리 (x, y) 에서 앞을 들어 기울이고, 뒤쪽 모서리가 자갈에 닿을 때까지 내려 놓음. 반환: 눕고 난 뒤 블록 가운데 (X, Y)."""
         d, tag = job["dir"], job["tag"]
-        deg, half = PLACE_TILT[d], W_HALF[d]
+        deg, half = PLACE_TILT, W_HALF[d]
         b = (grip_depth - prog["grip_up"]) - K_TOP - BLOCK_H    # 쥔 손(TCP) 기준 블록 바닥 높이
         t = math.radians(deg)
         flat_x = x + PLACE_TILT_GAP
