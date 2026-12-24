@@ -1,0 +1,158 @@
+[
+ {
+  "name": "1_length",
+  "dig": 2.7,
+  "error_expected": 1.68,
+  "error_fitted": 1.34,
+  "error_unchanged": 3.59,
+  "volume_change_mL": -9.1,
+  "force_change_max_N": 7.7,
+  "height_offset_untouched_mm": 0.11,
+  "ahead_mL": {
+   "real": 0.6,
+   "fitted": 1.9,
+   "expected": 0.1
+  },
+  "ahead_distance_mm": {
+   "real": 9.3,
+   "fitted": 6.0
+  },
+  "left_mL": {
+   "real": -8.0,
+   "fitted": -0.7
+  },
+  "right_mL": {
+   "real": 0.3,
+   "fitted": 0.0
+  },
+  "left_is": "u -0.49 v +0.87",
+  "passed": true,
+  "flat": [
+   [
+    2.33,
+    5.41
+   ],
+   [
+    0.85,
+    3.83
+   ]
+  ]
+ },
+ {
+  "name": "2_diagonal",
+  "dig": 2.2,
+  "error_expected": 1.37,
+  "error_fitted": 1.74,
+  "error_unchanged": 1.48,
+  "volume_change_mL": 0.6,
+  "force_change_max_N": 4.9,
+  "height_offset_untouched_mm": 0.13,
+  "ahead_mL": {
+   "real": 2.0,
+   "fitted": 2.0,
+   "expected": 0.8
+  },
+  "ahead_distance_mm": {
+   "real": 13.0,
+   "fitted": 6.0
+  },
+  "left_mL": {
+   "real": -0.2,
+   "fitted": 0.0
+  },
+  "right_mL": {
+   "real": 0.1,
+   "fitted": -0.1
+  },
+  "left_is": "u +1.00 v +0.00",
+  "passed": false,
+  "flat": [
+   [
+    0.86,
+    3.84
+   ],
+   [
+    0.91,
+    3.8
+   ]
+  ]
+ },
+ {
+  "name": "3_diagonal_retest",
+  "dig": 2.6,
+  "error_expected": 1.41,
+  "error_fitted": 1.3,
+  "error_unchanged": 2.2,
+  "volume_change_mL": 0.9,
+  "force_change_max_N": 5.3,
+  "height_offset_untouched_mm": 0.13,
+  "ahead_mL": {
+   "real": 4.2,
+   "fitted": 3.0,
+   "expected": 0.7
+  },
+  "ahead_distance_mm": {
+   "real": 10.6,
+   "fitted": 6.0
+  },
+  "left_mL": {
+   "real": -1.4,
+   "fitted": -0.6
+  },
+  "right_mL": {
+   "real": -0.3,
+   "fitted": 0.1
+  },
+  "left_is": "u -0.81 v +0.59",
+  "passed": true,
+  "flat": [
+   [
+    0.94,
+    3.78
+   ],
+   [
+    1.02,
+    3.92
+   ]
+  ]
+ },
+ {
+  "name": "4_width",
+  "dig": 3.0,
+  "error_expected": 1.68,
+  "error_fitted": 0.8,
+  "error_unchanged": 2.52,
+  "volume_change_mL": -0.3,
+  "force_change_max_N": 5.0,
+  "height_offset_untouched_mm": 0.12,
+  "ahead_mL": {
+   "real": 2.0,
+   "fitted": 1.5,
+   "expected": 0.0
+  },
+  "ahead_distance_mm": {
+   "real": 8.9,
+   "fitted": 5.4
+  },
+  "left_mL": {
+   "real": -0.1,
+   "fitted": 0.2
+  },
+  "right_mL": {
+   "real": 0.0,
+   "fitted": 0.0
+  },
+  "left_is": "u +1.00 v -0.04",
+  "passed": true,
+  "flat": [
+   [
+    1.04,
+    3.85
+   ],
+   [
+    1.0,
+    3.56
+   ]
+  ]
+ }
+]

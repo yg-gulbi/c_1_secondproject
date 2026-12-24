@@ -52,6 +52,8 @@ class OneStroke(Node):
         self.way = WAYS[self.declare_parameter("way", "").value]
         self.robot = self.declare_parameter("robot", "/dsr01/dsr_controller2").value
         hand = self.declare_parameter("gripper", "/onrobot").value
+        self.pick_pose = [float(v) for v in self.declare_parameter("pick", PICK).value]      # 받침이 1차 자리에서 옮겨졌을 때만 준다
+        self.side = [float(v) for v in self.declare_parameter("blade_side", [0.0, 0.0]).value]    # 쥔 날끝이 기준점에서 벗어난 양 (공구 x, y mm)
         self.out = os.path.join(os.path.expanduser(self.declare_parameter("out", "~/c1_logs/one_stroke").value),
                                 datetime.now().strftime("%Y%m%d_%H%M%S_%f"))
         os.makedirs(self.out)
@@ -156,13 +158,12 @@ class OneStroke(Node):
         self.move(self.dock(30), 10)
         self.move(self.dock(70), 50)
 
-    @staticmethod
-    def dock(up):
-        return [*PICK[:2], PICK[2] + up, *PICK[3:]]
+    def dock(self, up):
+        return [*self.pick_pose[:2], self.pick_pose[2] + up, *self.pick_pose[3:]]
 
     def sweep(self, act, area):
         self.stage = "쓸기"
-        a, b = gripper.from_stroke(act, area)
+        a, b = gripper.from_stroke(act, area, side=self.side)
         self.go([*a[:2], a[2] + 45 - act[5], *a[3:]])        # 날끝이 벽보다 약 13 mm 위
         time.sleep(0.3)
         rest, end = [], time.monotonic() + 0.5               # 로봇의 힘 값은 0.1 초마다 바뀐다 (jhk 실측)
@@ -231,8 +232,10 @@ class OneStroke(Node):
             if bad:
                 raise RuntimeError(why)
         expect = bed.push(act).z
-        poses = gripper.from_stroke(act, area)
-        self.save("plan", {"act": act.tolist(), "gripper_poses": poses, "push_mL": push, "lowest_blade": low}, area, act, before=before, expect=expect)
+        if np.abs(self.side).max() > 10:
+            raise RuntimeError(f"날끝이 {self.side} mm 벗어남. 10 mm 를 넘으면 다시 쥘 것")
+        poses = gripper.from_stroke(act, area, side=self.side)
+        self.save("plan", {"act": act.tolist(), "gripper_poses": poses, "blade_side": self.side, "push_mL": push, "lowest_blade": low}, area, act, before=before, expect=expect)
         self.log(f"쓸기 {np.round(act, 1).tolist()} 미는 양 {push:.1f} mL, 그리퍼 {np.round(poses, 1).tolist()}")
         if not go:
             return self.log(f"로봇은 움직이지 않음. {self.out}/plan.png 를 확인한 뒤 움직이려면: -p act:=\"{[round(float(v), 4) for v in act]}\"")

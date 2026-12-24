@@ -1,0 +1,1552 @@
+[2026-12-24 10:13:19] $ ls -la ~ ~/c_1_flatten ~/c1_logs; ls /opt/ros; echo DOMAIN=$ROS_DOMAIN_ID RMW=$RMW_IMPLEMENTATION
+[2026-12-24 10:13:19] (출력 63줄 뺌: PC 개인 정보)
+[2026-12-24 10:13:19] exit=0
+[2026-12-24 10:13:19] $ find ~ -maxdepth 5 -name .git -not -path "*/.cache/*" 2>/dev/null | while read g; do d=$(dirname $g); echo "$d | $(git -C $d remote get-url origin 2>/dev/null) | $(git -C $d branch --show-current)"; done
+[2026-12-24 10:13:19] (출력 4줄 뺌: PC 개인 정보)
+[2026-12-24 10:13:19] exit=0
+[2026-12-24 10:13:19] $ find ~ /opt/ros -type d \( -name dsr_msgs2 -o -name onrobot_rg_msgs \) -path "*share*" -not -path "*/build/*" 2>/dev/null | head -20
+[2026-12-24 10:13:19] ~/cobot2_ws/install/dsr_msgs2/share/dsr_msgs2
+[2026-12-24 10:13:19] ~/cobot2_ws/install/onrobot_rg_msgs/share/onrobot_rg_msgs
+[2026-12-24 10:13:19] exit=0
+[2026-12-24 10:13:20] $ ps -eo pid,lstart,args | grep -Ei "ros|dsr|doosan|onrobot|realsense|hmi|paving|block" | grep -v grep | cut -c1-260
+[2026-12-24 10:13:20] (출력 32줄 뺌: PC 개인 정보)
+[2026-12-24 10:13:20] exit=0
+[2026-12-24 10:13:20] $ ip -br addr; ip route
+[2026-12-24 10:13:20] (출력 10줄 뺌: PC 개인 정보)
+[2026-12-24 10:13:20] exit=0
+[2026-12-24 10:13:20] $ grep -nEi "alias|function|ros|domain|source" ~/.bashrc ~/.bash_aliases 2>/dev/null | grep -viE "token|key|passw|secret"
+[2026-12-24 10:13:20] (출력 25줄 뺌: PC 개인 정보)
+[2026-12-24 10:13:20] exit=0
+[2026-12-24 10:13:20] $ lsusb | grep -i intel
+[2026-12-24 10:13:20] Bus 001 Device 005: ID 8087:0033 Intel Corp. AX211 Bluetooth
+[2026-12-24 10:13:20] Bus 002 Device 005: ID 8086:0b3a Intel Corp. Intel(R) RealSense(TM) Depth Camera 435i
+[2026-12-24 10:13:20] exit=0
+[2026-12-24 10:13:26] $ ping -D -i 0.5 -w 600 <로봇 주소> > ~/c1_logs/session_prep/ping_10min.txt; tail -3 ~/c1_logs/session_prep/ping_10min.txt; awk "/icmp_seq/{split(\$0,a,\"icmp_seq=\");split(a[2],b,\" \");if(p&&b[1]!=p+1)print \"gap\",p,b[1];p=b[1]}" ~/c1_logs/session_prep/ping_10min.txt
+[2026-12-24 10:13:26] $ cd ~/c_1_secondproject && git status -sb && git stash list && git worktree list && git log --oneline -3 && git branch -a
+[2026-12-24 10:13:26] (출력 18줄 뺌: PC 개인 정보)
+[2026-12-24 10:13:26] exit=0
+[2026-12-24 10:13:26] $ timeout 20 git ls-remote git@github.com:yg-gulbi/c_1_secondproject.git flatten-log jhk; timeout 20 git ls-remote https://github.com/yg-gulbi/c_1_secondproject.git flatten-log jhk
+[2026-12-24 10:13:26] ssh_askpass: exec(/usr/bin/ssh-askpass): No such file or directory
+[2026-12-24 10:13:26] Host key verification failed.
+[2026-12-24 10:13:26] fatal: Could not read from remote repository.
+[2026-12-24 10:13:26] 
+[2026-12-24 10:13:26] Please make sure you have the correct access rights
+[2026-12-24 10:13:26] and the repository exists.
+[2026-12-24 10:13:27] db870fc27c15383250c50d13ec4c45aa10c3c9d4	refs/heads/flatten-log
+[2026-12-24 10:13:27] 8d554c68fa8719bef5812e09a4b2a8556f05f1e0	refs/heads/jhk
+[2026-12-24 10:13:27] exit=0
+[2026-12-24 10:13:31] $ cd ~/c_1_flatten && git clone -q https://github.com/yg-gulbi/c_1_secondproject.git && cd c_1_secondproject && git fetch origin && git switch flatten-log && git log --oneline -3 && git status -sb && ls ws_cobot2/src ws_cobot2/src/paving_flatten ws_cobot2/src/paving_flatten/*
+[2026-12-24 10:13:35] Switched to a new branch 'flatten-log'
+[2026-12-24 10:13:35] branch 'flatten-log' set up to track 'origin/flatten-log'.
+[2026-12-24 10:13:35] db870fc docs: 평탄화 실행 로그 추가
+[2026-12-24 10:13:35] 41968b9 feat: 카메라 높이 지도와 쓸기 시뮬레이션으로 자갈 평탄화 추가
+[2026-12-24 10:13:35] 7c46563 docs: 공정도를 MUST 31건 기준 7개 탭으로 교체
+[2026-12-24 10:13:35] ## flatten-log...origin/flatten-log
+[2026-12-24 10:13:35] ws_cobot2/src/paving_flatten/package.xml
+[2026-12-24 10:13:35] ws_cobot2/src/paving_flatten/setup.cfg
+[2026-12-24 10:13:35] ws_cobot2/src/paving_flatten/setup.py
+[2026-12-24 10:13:35] 
+[2026-12-24 10:13:35] ws_cobot2/src:
+[2026-12-24 10:13:35] paving_flatten
+[2026-12-24 10:13:35] 
+[2026-12-24 10:13:35] ws_cobot2/src/paving_flatten:
+[2026-12-24 10:13:35] config
+[2026-12-24 10:13:35] package.xml
+[2026-12-24 10:13:35] paving_flatten
+[2026-12-24 10:13:35] resource
+[2026-12-24 10:13:35] setup.cfg
+[2026-12-24 10:13:35] setup.py
+[2026-12-24 10:13:35] test
+[2026-12-24 10:13:35] 
+[2026-12-24 10:13:35] ws_cobot2/src/paving_flatten/config:
+[2026-12-24 10:13:35] bed_lower.json
+[2026-12-24 10:13:35] site.json
+[2026-12-24 10:13:35] 
+[2026-12-24 10:13:35] ws_cobot2/src/paving_flatten/paving_flatten:
+[2026-12-24 10:13:35] evaluate.py
+[2026-12-24 10:13:35] gripper.py
+[2026-12-24 10:13:35] height_map_node.py
+[2026-12-24 10:13:35] height_map.py
+[2026-12-24 10:13:35] __init__.py
+[2026-12-24 10:13:35] planner.py
+[2026-12-24 10:13:35] sand_sim.py
+[2026-12-24 10:13:35] site.py
+[2026-12-24 10:13:35] stroke_node.py
+[2026-12-24 10:13:35] 
+[2026-12-24 10:13:35] ws_cobot2/src/paving_flatten/resource:
+[2026-12-24 10:13:35] paving_flatten
+[2026-12-24 10:13:35] 
+[2026-12-24 10:13:35] ws_cobot2/src/paving_flatten/test:
+[2026-12-24 10:13:35] test_gripper.py
+[2026-12-24 10:13:35] test_height_map_node.py
+[2026-12-24 10:13:35] test_height_map.py
+[2026-12-24 10:13:35] test_sand_sim.py
+[2026-12-24 10:13:35] test_stroke_node.py
+[2026-12-24 10:13:35] world.py
+[2026-12-24 10:13:35] exit=0
+[2026-12-24 10:13:43] $ source ~/cobot2_ws/install/setup.bash && cd ~/c_1_flatten/c_1_secondproject/ws_cobot2 && colcon build --packages-select paving_flatten && source install/setup.bash && ros2 pkg executables paving_flatten && git status -sb
+[2026-12-24 10:13:43] Starting >>> paving_flatten
+[2026-12-24 10:13:44] Finished <<< paving_flatten [0.86s]
+[2026-12-24 10:13:44] 
+[2026-12-24 10:13:44] Summary: 1 package finished [0.96s]
+[2026-12-24 10:13:45] paving_flatten height_map
+[2026-12-24 10:13:45] paving_flatten one_stroke
+[2026-12-24 10:13:45] ## flatten-log...origin/flatten-log
+[2026-12-24 10:13:45] exit=0
+[2026-12-24 10:13:45] $ ls -l ~/c1_logs/T_gripper2camera.npy 2>&1; cd ~/c_1_flatten/c_1_secondproject && if [ -e ~/c1_logs/T_gripper2camera.npy ]; then echo EXISTS_NOT_OVERWRITTEN; else git show origin/jhk:ws_cobot2/src/paving_vision/config/T_gripper2camera.npy > ~/c1_logs/T_gripper2camera.npy; fi; sha256sum ~/c1_logs/T_gripper2camera.npy; python3 -c "import numpy as n,os;print(n.load(os.path.expanduser(\"~/c1_logs/T_gripper2camera.npy\")))"
+[2026-12-24 10:13:45] ls: cannot access '~/c1_logs/T_gripper2camera.npy': No such file or directory
+[2026-12-24 10:13:45] a6cd780222106d78362e1463d522f14aada801053219cf58d55ad373a9d09454  ~/c1_logs/T_gripper2camera.npy
+[2026-12-24 10:13:45] [[-9.99549155e-01  2.99914734e-02 -1.41326009e-03  3.11652079e+01]
+[2026-12-24 10:13:45]  [-3.00033119e-02 -9.99506795e-01  9.27189720e-03  7.84845312e+01]
+[2026-12-24 10:13:45]  [-1.13448521e-03  9.31011950e-03  9.99956016e-01 -2.06820534e+02]
+[2026-12-24 10:13:45]  [ 0.00000000e+00  0.00000000e+00  0.00000000e+00  1.00000000e+00]]
+[2026-12-24 10:13:45] exit=0
+[2026-12-24 10:13:46] $ source ~/cobot2_ws/install/setup.bash; ros2 node list; echo ---; ros2 service list | grep -E "dsr_controller2|onrobot" | grep -E "get_|state|onrobot|check"; echo ---; ros2 topic list
+[2026-12-24 10:13:46] /OnRobotRGControllerServer
+[2026-12-24 10:13:46] /camera
+[2026-12-24 10:13:46] /dsr01/controller_manager
+[2026-12-24 10:13:46] /dsr01/dsr_controller2
+[2026-12-24 10:13:46] /dsr01/joint_state_broadcaster
+[2026-12-24 10:13:46] /dsr01/m0609
+[2026-12-24 10:13:46] /gripper_joint_state_publisher
+[2026-12-24 10:13:46] /joint_state_publisher
+[2026-12-24 10:13:46] /robot_state_publisher
+[2026-12-24 10:13:46] /rviz2
+[2026-12-24 10:13:46] /transform_listener_impl_59db749f8db0
+[2026-12-24 10:13:46] ---
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/aux_control/get_control_mode
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/aux_control/get_control_space
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/aux_control/get_current_posj
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/aux_control/get_current_posx
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/aux_control/get_current_rotm
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/aux_control/get_current_solution_space
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/aux_control/get_current_tool_flange_posx
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/aux_control/get_current_velj
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/aux_control/get_current_velx
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/aux_control/get_desired_posj
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/aux_control/get_desired_posx
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/aux_control/get_desired_velj
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/aux_control/get_desired_velx
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/aux_control/get_external_torque
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/aux_control/get_joint_torque
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/aux_control/get_orientation_error
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/aux_control/get_robot_link_info
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/aux_control/get_solution_space
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/aux_control/get_tool_force
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/drl/get_drl_state
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/force/check_force_condition
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/force/check_orientation_condition1
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/force/check_orientation_condition2
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/force/check_position_condition
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/force/get_user_cart_coord
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/force/get_workpiece_weight
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/get_logger_levels
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/get_parameter_types
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/get_parameters
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/get_type_description
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/io/get_ctrl_box_analog_input
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/io/get_ctrl_box_digital_input
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/io/get_ctrl_box_digital_output
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/io/get_tool_digital_input
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/io/get_tool_digital_output
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/modbus/get_modbus_input
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/motion/check_motion
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/plc/get_input_register_bit
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/plc/get_input_register_float
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/plc/get_input_register_int
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/plc/get_output_register_bit
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/plc/get_output_register_float
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/plc/get_output_register_int
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/realtime/get_rt_control_input_data_list
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/realtime/get_rt_control_input_version_list
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/realtime/get_rt_control_output_data_list
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/realtime/get_rt_control_output_version_list
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/system/get_current_pose
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/system/get_last_alarm
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/system/get_robot_mode
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/system/get_robot_speed_mode
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/system/get_robot_state
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/system/get_robot_system
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/tcp/get_current_tcp
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/tool/get_current_tool
+[2026-12-24 10:13:47] /onrobot/pose
+[2026-12-24 10:13:47] /onrobot/restartPower
+[2026-12-24 10:13:47] /onrobot/sendCommand
+[2026-12-24 10:13:47] ---
+[2026-12-24 10:13:47] /camera/aligned_depth_to_color/camera_info
+[2026-12-24 10:13:47] /camera/aligned_depth_to_color/image_raw
+[2026-12-24 10:13:47] /camera/aligned_depth_to_color/image_raw/compressed
+[2026-12-24 10:13:47] /camera/aligned_depth_to_color/image_raw/compressedDepth
+[2026-12-24 10:13:47] /camera/aligned_depth_to_color/image_raw/theora
+[2026-12-24 10:13:47] /camera/aligned_depth_to_color/image_raw/zstd
+[2026-12-24 10:13:47] /camera/color/camera_info
+[2026-12-24 10:13:47] /camera/color/image_raw
+[2026-12-24 10:13:47] /camera/color/image_raw/compressed
+[2026-12-24 10:13:47] /camera/color/image_raw/compressedDepth
+[2026-12-24 10:13:47] /camera/color/image_raw/theora
+[2026-12-24 10:13:47] /camera/color/image_raw/zstd
+[2026-12-24 10:13:47] /camera/color/metadata
+[2026-12-24 10:13:47] /camera/depth/camera_info
+[2026-12-24 10:13:47] /camera/depth/color/points
+[2026-12-24 10:13:47] /camera/depth/image_rect_raw
+[2026-12-24 10:13:47] /camera/depth/image_rect_raw/compressed
+[2026-12-24 10:13:47] /camera/depth/image_rect_raw/compressedDepth
+[2026-12-24 10:13:47] /camera/depth/image_rect_raw/theora
+[2026-12-24 10:13:47] /camera/depth/image_rect_raw/zstd
+[2026-12-24 10:13:47] /camera/depth/metadata
+[2026-12-24 10:13:47] /camera/extrinsics/depth_to_color
+[2026-12-24 10:13:47] /camera/rgbd
+[2026-12-24 10:13:47] /clicked_point
+[2026-12-24 10:13:47] /diagnostics
+[2026-12-24 10:13:47] /dsr01/controller_manager/activity
+[2026-12-24 10:13:47] /dsr01/controller_manager/introspection_data/full
+[2026-12-24 10:13:47] /dsr01/controller_manager/introspection_data/names
+[2026-12-24 10:13:47] /dsr01/controller_manager/introspection_data/values
+[2026-12-24 10:13:47] /dsr01/controller_manager/statistics/full
+[2026-12-24 10:13:47] /dsr01/controller_manager/statistics/names
+[2026-12-24 10:13:47] /dsr01/controller_manager/statistics/values
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/alter_motion_stream
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/servoj_rt_stream
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/servoj_stream
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/servol_rt_stream
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/servol_stream
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/speedj_rt_stream
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/speedj_stream
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/speedl_rt_stream
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/speedl_stream
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/torque_rt_stream
+[2026-12-24 10:13:47] /dsr01/dsr_controller2/transition_event
+[2026-12-24 10:13:47] /dsr01/dynamic_joint_states
+[2026-12-24 10:13:47] /dsr01/error
+[2026-12-24 10:13:47] /dsr01/joint_state_broadcaster/transition_event
+[2026-12-24 10:13:47] /dsr01/joint_states
+[2026-12-24 10:13:47] /dsr01/robot_disconnection
+[2026-12-24 10:13:47] /gripper_joint_states
+[2026-12-24 10:13:47] /initialpose
+[2026-12-24 10:13:47] /joint_states
+[2026-12-24 10:13:47] /move_base_simple/goal
+[2026-12-24 10:13:47] /onrobot_joint_states
+[2026-12-24 10:13:47] /parameter_events
+[2026-12-24 10:13:47] /robot_description
+[2026-12-24 10:13:47] /rosout
+[2026-12-24 10:13:47] /tf
+[2026-12-24 10:13:47] /tf_static
+[2026-12-24 10:13:47] exit=0
+[2026-12-24 10:14:03] $ source ~/cobot2_ws/install/setup.bash; source ~/c_1_flatten/c_1_secondproject/ws_cobot2/install/setup.bash; ls ~/cobot2_ws/install/dsr_msgs2/share/dsr_msgs2/srv/system 2>/dev/null | head -0; python3 ~/c1_logs/session_prep/query.py; for t in /onrobot_joint_states /camera/depth/color/points; do ros2 topic info $t; done
+[2026-12-24 10:14:14] tcp/get_current_tcp: 4 ms -> dsr_msgs2.srv.GetCurrentTcp_Response(info='GripperDA_v1', success=True)
+[2026-12-24 10:14:14] tool/get_current_tool: 1 ms -> dsr_msgs2.srv.GetCurrentTool_Response(info='Tool Weight', success=True)
+[2026-12-24 10:14:14] system/get_robot_mode: 1 ms -> dsr_msgs2.srv.GetRobotMode_Response(robot_mode=1, success=True)
+[2026-12-24 10:14:14] system/get_robot_state: 0 ms -> dsr_msgs2.srv.GetRobotState_Response(robot_state=1, success=True)
+[2026-12-24 10:14:14] system/get_robot_system: 0 ms -> dsr_msgs2.srv.GetRobotSystem_Response(robot_system=0, success=True)
+[2026-12-24 10:14:14] system/get_robot_speed_mode: 0 ms -> dsr_msgs2.srv.GetRobotSpeedMode_Response(speed_mode=0, success=True)
+[2026-12-24 10:14:14] system/get_last_alarm: 1 ms -> dsr_msgs2.srv.GetLastAlarm_Response(log_alarm=dsr_msgs2.msg.LogAlarm(level=0, group=0, index=0, param=['', '', '']), success=True)
+[2026-12-24 10:14:14] motion/check_motion: 2 ms -> dsr_msgs2.srv.CheckMotion_Response(status=0, success=True)
+[2026-12-24 10:14:14] aux_control/get_current_posj: 0 ms -> dsr_msgs2.srv.GetCurrentPosj_Response(pos=array([-6.80921040e-03, -1.98312439e-02,  9.00023651e+01,  1.77099183e-02,
+[2026-12-24 10:14:14]         9.00055847e+01,  5.47698233e-03]), success=True)
+[2026-12-24 10:14:14] aux_control/get_current_posx: 2 ms -> dsr_msgs2.srv.GetCurrentPosx_Response(task_pos_info=[std_msgs.msg.Float64MultiArray(layout=std_msgs.msg.MultiArrayLayout(dim=[], data_offset=0), data=[367.41448974609375, 3.1421620845794678, 195.54266357421875, 72.58147430419922, 179.9596710205078, 73.10215759277344, 2.0])], success=True)
+[2026-12-24 10:14:14] aux_control/get_current_tool_flange_posx: 0 ms -> dsr_msgs2.srv.GetCurrentToolFlangePosx_Response(pos=array([367.36645508,   2.98904729, 423.54260254,  72.5814743 ,
+[2026-12-24 10:14:14]        179.95967102,  73.10215759]), success=True)
+[2026-12-24 10:14:14] aux_control/get_tool_force: 0 ms -> dsr_msgs2.srv.GetToolForce_Response(tool_force=array([  1.98677659,  -0.24503502, -10.82003307,  -0.28144202,
+[2026-12-24 10:14:14]          0.78694999,  -0.41173989]), success=True)
+[2026-12-24 10:14:14] TCP posx [367.41   3.14 195.54  72.58 179.96  73.1 ] flange [367.37   2.99 423.54  72.58 179.96  73.1 ]
+[2026-12-24 10:14:14] flange->TCP distance mm 228.0 | diff from 228 model mm 0.0
+[2026-12-24 10:14:14] hand messages 501 rate Hz 49.98 max gap s 0.024
+[2026-12-24 10:14:14] cloud messages 299 rate Hz 29.89 max gap s 0.064
+[2026-12-24 10:14:14] points per cloud 196004
+[2026-12-24 10:14:14] gripper joint -0.34374461969568776 -0.34374461969568776 width mm min/max 98.1 98.1
+[2026-12-24 10:14:14] saved view.png rgb8 (720, 1280, 3)
+[2026-12-24 10:14:14] Type: sensor_msgs/msg/JointState
+[2026-12-24 10:14:14] Publisher count: 1
+[2026-12-24 10:14:14] Subscription count: 1
+[2026-12-24 10:14:15] Type: sensor_msgs/msg/PointCloud2
+[2026-12-24 10:14:15] Publisher count: 1
+[2026-12-24 10:14:15] Subscription count: 1
+[2026-12-24 10:14:15] exit=0
+[2026-12-24 10:14:23] $ ethtool -i enp4s0 | head -3; cat /sys/class/net/enp4s0/speed; echo carrier_changes $(cat /sys/class/net/enp4s0/carrier_changes); journalctl -k -b --no-pager 2>/dev/null | grep -E "enp4s0|<랜 어댑터>" | tail -8; ss -tnp 2>/dev/null | grep <로봇 망>.; ip neigh show dev enp4s0; tail -2 ~/c1_logs/session_prep/ping_10min.txt; date; grep -rn "ROBOT_SYSTEM_\(REAL\|VIRTUAL\)" ~/cobot2_ws/src/doosan-robot2 --include=*.h --include=*.py --include=*.srv | head -5; cat ~/cobot2_ws/src/doosan-robot2/dsr_msgs2/srv/system/GetRobotSystem.srv
+[2026-12-24 10:14:23] (출력 23줄 뺌: PC 개인 정보)
+[2026-12-24 10:14:23] exit=1
+[2026-12-24 10:14:34] $ source ~/cobot2_ws/install/setup.bash; source ~/c_1_flatten/c_1_secondproject/ws_cobot2/install/setup.bash; python3 ~/c1_logs/session_prep/project.py
+[2026-12-24 10:14:35] [[909.51611328   0.         654.05310059]
+[2026-12-24 10:14:35]  [  0.         908.81945801 367.82113647]
+[2026-12-24 10:14:35]  [  0.           0.           1.        ]]
+[2026-12-24 10:14:35] camera at base [336.9  81.8 402.4]
+[2026-12-24 10:14:35] upper [[693, 297], [1435, 268], [1426, 74], [685, 102]]
+[2026-12-24 10:14:35] lower [[728, 966], [1474, 922], [1461, 725], [716, 769]]
+[2026-12-24 10:14:35] scraper dock px [1299, 1144]
+[2026-12-24 10:14:35] exit=0
+[2026-12-24 10:14:42] $ cat ~/.config/cyclonedds/cyclonedds.xml; echo; echo LOCALHOST=$ROS_LOCALHOST_ONLY RANGE=$ROS_AUTOMATIC_DISCOVERY_RANGE; source ~/cobot2_ws/install/setup.bash; for s in motion/move_line motion/move_joint; do ros2 service info /dsr01/dsr_controller2/$s; done; ros2 service info /onrobot/sendCommand; ps -eo pid,args | grep -Ei "block_place|paving|hmi|uvicorn|streamlit|flask|rqt|ros2 (run|launch)" | grep -v grep | cut -c1-160; cd ~/c_1_secondproject && git status -s; cd ~/c_1_flatten/c_1_secondproject && git status -sb
+[2026-12-24 10:14:42] <?xml version="1.0" encoding="UTF-8"?>
+[2026-12-24 10:14:42] <CycloneDDS xmlns="https://cdds.io/config">
+[2026-12-24 10:14:42]   <Domain id="any">
+[2026-12-24 10:14:42]     <General>
+[2026-12-24 10:14:42]       <Interfaces>
+[2026-12-24 10:14:42]       </Interfaces>
+[2026-12-24 10:14:42]       <AllowMulticast>spdp</AllowMulticast>
+[2026-12-24 10:14:42]     </General>
+[2026-12-24 10:14:42]     <Discovery>
+[2026-12-24 10:14:42]       <ParticipantIndex>auto</ParticipantIndex>
+[2026-12-24 10:14:42]       <MaxAutoParticipantIndex>100</MaxAutoParticipantIndex>
+[2026-12-24 10:14:42]       </Peers>
+[2026-12-24 10:14:42]     </Discovery>
+[2026-12-24 10:14:42]   </Domain>
+[2026-12-24 10:14:42] </CycloneDDS>
+[2026-12-24 10:14:42] 
+[2026-12-24 10:14:42] LOCALHOST= RANGE=SUBNET
+[2026-12-24 10:14:43] Type: dsr_msgs2/srv/MoveLine
+[2026-12-24 10:14:43] Clients count: 0
+[2026-12-24 10:14:43] Services count: 1
+[2026-12-24 10:14:43] Type: dsr_msgs2/srv/MoveJoint
+[2026-12-24 10:14:43] Clients count: 0
+[2026-12-24 10:14:43] Services count: 1
+[2026-12-24 10:14:44] Type: onrobot_rg_msgs/srv/SetCommand
+[2026-12-24 10:14:44] Clients count: 0
+[2026-12-24 10:14:44] Services count: 1
+[2026-12-24 10:14:44]    5803 /usr/bin/python3 /opt/ros/jazzy/bin/ros2 launch m0609_rg2_bringup bringup.launch.py mode:=real host:=<로봇 주소> camera:=true
+[2026-12-24 10:14:44] ## flatten-log...origin/flatten-log
+[2026-12-24 10:14:44] exit=0
+[2026-12-24 10:14:49] $ date; f=~/c1_logs/session_prep/ping_10min.txt; head -2 $f | tail -1; tail -1 $f; grep -c icmp_seq $f; awk "/icmp_seq=/{split(\$0,a,\"icmp_seq=\");split(a[2],b,\" \");if(p&&b[1]!=p+1){print \"gap\",p,b[1];g++}p=b[1]; split(\$0,t,\"time=\"); if(t[2]+0>m)m=t[2]+0}END{print \"gaps\",g+0,\"max ms\",m}" $f; cat /sys/class/net/enp4s0/carrier_changes; pgrep -af "ping -D"
+[2026-12-24 10:14:49] Thu Dec 24 10:14:49 AM KST 2026
+[2026-12-24 10:14:49] [1798074806.165904] 64 bytes from <로봇 주소>: icmp_seq=1 ttl=64 time=0.129 ms
+[2026-12-24 10:14:49] [1798074889.230512] 64 bytes from <로봇 주소>: icmp_seq=166 ttl=64 time=0.123 ms
+[2026-12-24 10:14:49] 166
+[2026-12-24 10:14:49] gaps 0 max ms 0.374
+[2026-12-24 10:14:49] 1
+[2026-12-24 10:14:49] exit=0
+[2026-12-24 10:15:54] $ echo "USER confirmed the 5 visual checks (reply: yes, it is like that)"; source ~/cobot2_ws/install/setup.bash; ros2 interface show dsr_msgs2/srv/Fkin; python3 ~/c1_logs/session_prep/path.py; ros2 service info /dsr01/dsr_controller2/motion/move_joint; date; f=~/c1_logs/session_prep/ping_10min.txt; tail -3 $f; grep -c icmp_seq= $f; cat /sys/class/net/enp4s0/carrier_changes
+[2026-12-24 10:15:54] USER confirmed the 5 visual checks (reply: yes, it is like that)
+[2026-12-24 10:15:55] #____________________________________________________________________________________________
+[2026-12-24 10:15:55] # fkin
+[2026-12-24 10:15:55] #____________________________________________________________________________________________
+[2026-12-24 10:15:55] 
+[2026-12-24 10:15:55] float64[6] pos               # joint pos(posj)
+[2026-12-24 10:15:55] int8       ref     #= 0      # DR_BASE(0), DR_WORLD(2)
+[2026-12-24 10:15:55]                              # <ref is only available in M2.40 or later>
+[2026-12-24 10:15:55] ---
+[2026-12-24 10:15:55] float64[6] conv_posx         # task pos(posx)
+[2026-12-24 10:15:55] bool       success
+[2026-12-24 10:15:56] tcp GripperDA_v1 mode 1 state 1 motion 0
+[2026-12-24 10:15:56] now joints [-7.0000e-03 -2.0000e-02  9.0002e+01  1.8000e-02  9.0006e+01  5.0000e-03] max joint travel deg 63.1
+[2026-12-24 10:15:56] start [367.4   3.1 195.5  72.6 180.   73.1]
+[2026-12-24 10:15:56] end [ 539.  -206.   274.7  148.2  179.9  148.7]
+[2026-12-24 10:15:56] lowest TCP z 195.5
+[2026-12-24 10:15:56] path xyz [[367.0, 3.0, 196.0], [400.0, -16.0, 215.0], [429.0, -37.0, 232.0], [456.0, -61.0, 246.0], [480.0, -87.0, 257.0], [501.0, -115.0, 266.0], [518.0, -145.0, 272.0], [530.0, -175.0, 274.0], [539.0, -206.0, 275.0]]
+[2026-12-24 10:15:56] Type: dsr_msgs2/srv/MoveJoint
+[2026-12-24 10:15:56] Clients count: 0
+[2026-12-24 10:15:56] Services count: 1
+[2026-12-24 10:15:56] Thu Dec 24 10:15:56 AM KST 2026
+[2026-12-24 10:15:56] [1798074955.190580] 64 bytes from <로봇 주소>: icmp_seq=297 ttl=64 time=0.118 ms
+[2026-12-24 10:15:56] [1798074955.691082] 64 bytes from <로봇 주소>: icmp_seq=298 ttl=64 time=0.266 ms
+[2026-12-24 10:15:56] [1798074956.190725] 64 bytes from <로봇 주소>: icmp_seq=299 ttl=64 time=0.107 ms
+[2026-12-24 10:15:56] 299
+[2026-12-24 10:15:56] 1
+[2026-12-24 10:15:56] exit=0
+[2026-12-24 10:16:57] $ echo "USER approved: speed ratio 100 + one move_joint to photo pose, after LAN test passes; hand on e-stop: yes"; date; f=~/c1_logs/session_prep/ping_10min.txt; tail -4 $f; awk "/icmp_seq=/{split(\$0,a,\"icmp_seq=\");split(a[2],b,\" \");if(p&&b[1]!=p+1){print \"gap\",p,b[1];g++}p=b[1];n++}END{print \"replies\",n,\"gaps\",g+0}" $f; cat /sys/class/net/enp4s0/carrier_changes; pgrep -x ping
+[2026-12-24 10:16:57] USER approved: speed ratio 100 + one move_joint to photo pose, after LAN test passes; hand on e-stop: yes
+[2026-12-24 10:16:57] Thu Dec 24 10:16:57 AM KST 2026
+[2026-12-24 10:16:57] [1798075016.102501] 64 bytes from <로봇 주소>: icmp_seq=418 ttl=64 time=0.129 ms
+[2026-12-24 10:16:57] [1798075016.606640] 64 bytes from <로봇 주소>: icmp_seq=419 ttl=64 time=0.127 ms
+[2026-12-24 10:16:57] [1798075017.110697] 64 bytes from <로봇 주소>: icmp_seq=420 ttl=64 time=0.115 ms
+[2026-12-24 10:16:57] [1798075017.614548] 64 bytes from <로봇 주소>: icmp_seq=421 ttl=64 time=0.145 ms
+[2026-12-24 10:16:57] replies 421 gaps 0
+[2026-12-24 10:16:57] 1
+[2026-12-24 10:16:57] 13961
+[2026-12-24 10:16:57] exit=0
+[2026-12-24 10:18:02] $ date; f=~/c1_logs/session_prep/ping_10min.txt; tail -4 $f; awk "/icmp_seq=/{split(\$0,a,\"icmp_seq=\");split(a[2],b,\" \");if(p&&b[1]!=p+1){print \"gap\",p,b[1];g++}p=b[1];n++}END{print \"replies\",n,\"gaps\",g+0}" $f; echo carrier $(cat /sys/class/net/enp4s0/carrier_changes); pgrep -x ping || echo ping_finished; source ~/cobot2_ws/install/setup.bash; python3 ~/c1_logs/session_prep/path.py; ros2 service info /dsr01/dsr_controller2/motion/move_joint
+[2026-12-24 10:18:02] Thu Dec 24 10:18:02 AM KST 2026
+[2026-12-24 10:18:02] [1798075081.014671] 64 bytes from <로봇 주소>: icmp_seq=547 ttl=64 time=0.166 ms
+[2026-12-24 10:18:02] [1798075081.518833] 64 bytes from <로봇 주소>: icmp_seq=548 ttl=64 time=0.207 ms
+[2026-12-24 10:18:02] [1798075082.022671] 64 bytes from <로봇 주소>: icmp_seq=549 ttl=64 time=0.180 ms
+[2026-12-24 10:18:02] [1798075082.526691] 64 bytes from <로봇 주소>: icmp_seq=550 ttl=64 time=0.144 ms
+[2026-12-24 10:18:02] replies 550 gaps 0
+[2026-12-24 10:18:02] carrier 1
+[2026-12-24 10:18:02] 13961
+[2026-12-24 10:18:07] no service tcp/get_current_tcp
+[2026-12-24 10:18:08] Unknown service '/dsr01/dsr_controller2/motion/move_joint'
+[2026-12-24 10:18:08] exit=1
+[2026-12-24 10:18:12] $ date; ps -eo pid,lstart,args | grep -E "ros2 launch|ros2_control_node|OnRobotRG|realsense2_camera_node|ros2-daemon|rviz2" | grep -v grep | cut -c1-170; ip -br addr show wlo1; ip -br addr show enp4s0; ss -tnp | grep "<로봇 망>."; for i in <주소> <주소>; do ping -c 2 -W 1 $i | tail -2; done; source ~/cobot2_ws/install/setup.bash; ros2 node list --no-daemon --spin-time 5; journalctl -b --no-pager --since "10:15" | grep -iE "wlo1|segfault|oom|killed|enp4s0" | tail -15; d=$(ls -td ~/.ros/log/*/ | head -1); echo $d; ls -lt ~/.ros/log | head -5; tail -30 $d/launch.log
+[2026-12-24 10:18:12] Thu Dec 24 10:18:12 AM KST 2026
+[2026-12-24 10:18:12]    7589 Thu Dec 24 09:36:11 2026 /usr/bin/python3 -c from ros2cli.daemon.daemonize import main; main() --name ros2-daemon --ros-domain-id 10 --rmw-implementation rmw_cycl
+[2026-12-24 10:18:15] 2 packets transmitted, 0 received, 100% packet loss, time 1001ms
+[2026-12-24 10:18:15] 
+[2026-12-24 10:18:16] 2 packets transmitted, 2 received, 0% packet loss, time 1001ms
+[2026-12-24 10:18:16] rtt min/avg/max/mdev = 4.459/4.974/5.490/0.515 ms
+[2026-12-24 10:18:21] /OnRobotRGControllerServer
+[2026-12-24 10:18:21] /camera
+[2026-12-24 10:18:21] /dsr01/controller_manager
+[2026-12-24 10:18:21] /dsr01/m0609
+[2026-12-24 10:18:21] /dsr01/spawner_joint_state_broadcaster
+[2026-12-24 10:18:21] /gripper_joint_state_publisher
+[2026-12-24 10:18:21] /joint_state_publisher
+[2026-12-24 10:18:21] /robot_state_publisher
+[2026-12-24 10:18:21] /rviz2
+[2026-12-24 10:18:21] /transform_listener_impl_628191059310
+[2026-12-24 10:18:21] total 14492
+[2026-12-24 10:18:21] 1798075099.1720212 [ros2_control_node-1] [INFO] [1798075099.171766221] [dsr_hw_interface2]: mode : real
+[2026-12-24 10:18:21] 1798075099.1720653 [ros2_control_node-1] [INFO] [1798075099.171769308] [dsr_hw_interface2]: update_rate : 100
+[2026-12-24 10:18:21] 1798075099.1720970 [ros2_control_node-1] [INFO] [1798075099.171780435] [dsr_hw_interface2]: port : 12345
+[2026-12-24 10:18:21] 1798075099.1721237 [ros2_control_node-1] [INFO] [1798075099.171782904] [dsr_hw_interface2]: rt_host : <주소>
+[2026-12-24 10:18:21] 1798075099.1721513 [ros2_control_node-1] [INFO] [1798075099.171785135] [dsr_hw_interface2]: host : <로봇 주소>
+[2026-12-24 10:18:21] 1798075099.1723711 [ros2_control_node-1] [INFO] [1798075099.171830253] [dsr_hw_interface2]: [on_init] Hardware name : m0609, type : system, plugin name : dsr_hardware2/DRHWInterface
+[2026-12-24 10:18:21] 1798075099.1724179 [ros2_control_node-1] [INFO] [1798075099.171891454] [dsr_hw_interface2]: _______________________________________________
+[2026-12-24 10:18:21] 1798075099.1724448 [ros2_control_node-1] 
+[2026-12-24 10:18:21] 1798075099.1724687 [ros2_control_node-1] [INFO] [1798075099.171893298] [dsr_hw_interface2]:     INITAILIZE
+[2026-12-24 10:18:21] 1798075099.1724916 [ros2_control_node-1] [INFO] [1798075099.171894601] [dsr_hw_interface2]: _______________________________________________
+[2026-12-24 10:18:21] 1798075099.1725135 [ros2_control_node-1] 
+[2026-12-24 10:18:21] 1798075099.2749424 [ros2_control_node-1] [INFO] [1798075099.274741796] [dsr_hw_interface2]: Connected to DRCF
+[2026-12-24 10:18:21] 1798075099.2750468 [ros2_control_node-1] [INFO] [1798075099.274784010] [dsr_hw_interface2]: INITIAL MANAGE_ACCESS_CONTROL_FORCE_REQUEST called
+[2026-12-24 10:18:21] 1798075099.2761312 [ros2_control_node-1] [INFO] [1798075099.276024831] [dsr_hw_interface2]: AUTHORITY : MONITORING_ACCESS_CONTROL_GRANT
+[2026-12-24 10:18:21] 1798075099.2761829 [ros2_control_node-1] [INFO] [1798075099.276037667] [dsr_hw_interface2]: INITIAL AUTHORITY GRANTED !!!
+[2026-12-24 10:18:21] 1798075099.2763364 [ros2_control_node-1] [INFO] [1798075099.276275222] [dsr_hw_interface2]: ROBOT_STATE : STATE_SAFE_OFF
+[2026-12-24 10:18:21] 1798075099.3107615 [rviz2-8] [INFO] [1798075099.310539859] [rviz2]: Stereo is NOT SUPPORTED
+[2026-12-24 10:18:21] 1798075099.3110390 [rviz2-8] [INFO] [1798075099.310659309] [rviz2]: OpenGl version: 4.6 (GLSL 4.6)
+[2026-12-24 10:18:21] 1798075099.3264415 [rviz2-8] [INFO] [1798075099.326274160] [rviz2]: Stereo is NOT SUPPORTED
+[2026-12-24 10:18:21] 1798075099.3721755 [rviz2-8] [INFO] [1798075099.371993376] [rviz2]: Subscribing to: /camera/depth/color/points
+[2026-12-24 10:18:21] 1798075099.3722937 [rviz2-8] 
+[2026-12-24 10:18:21] 1798075099.3725591 [rviz2-8] [INFO] [1798075099.372407626] [rviz2]: Subscribing to: /camera/depth/color/points
+[2026-12-24 10:18:21] 1798075099.3726254 [rviz2-8] 
+[2026-12-24 10:18:21] 1798075099.3958549 [spawner-2] [INFO] [1798075099.395736329] [dsr01.spawner_joint_state_broadcaster]: waiting for service /dsr01/controller_manager/list_controllers to become available...
+[2026-12-24 10:18:21] 1798075099.4030378 [joint_state_publisher-5] [INFO] [1798075099.402858127] [joint_state_publisher]: Waiting for robot_description to be published on the robot_description topic...
+[2026-12-24 10:18:21] 1798075099.4115434 [rviz2-8] [INFO] [1798075099.411380163] [rviz2]: Stereo is NOT SUPPORTED
+[2026-12-24 10:18:21] 1798075099.4146411 [joint_state_publisher-5] [INFO] [1798075099.414532924] [joint_state_publisher]: Got description, configuring robot
+[2026-12-24 10:18:21] 1798075099.4312592 [rviz2-8] [INFO] [1798075099.431040748] [rviz2]: Stereo is NOT SUPPORTED
+[2026-12-24 10:18:21] 1798075100.6663892 [ros2_control_node-1] [INFO] [1798075100.666169397] [dsr_hw_interface2]: INITIAL CONTROL_SERVO_ON called
+[2026-12-24 10:18:21] 1798075101.6866839 [ros2_control_node-1] [INFO] [1798075101.686458251] [dsr_hw_interface2]: INITIAL CONTROL_SERVO_ON called
+[2026-12-24 10:18:21] exit=0
+[2026-12-24 10:18:33] $ echo "USER: I turned the driver off myself"; date; ps -eo pid,ppid,lstart,args | grep -E "ros2 launch|ros2_control_node|realsense2_camera_node" | grep -v grep | cut -c1-190; source ~/cobot2_ws/install/setup.bash; source ~/c_1_flatten/c_1_secondproject/ws_cobot2/install/setup.bash; timeout 60 python3 ~/c1_logs/session_prep/query.py; tail -15 ~/.ros/log/2026-12-24-10-18-18-964621-<PC>-15122/launch.log | cut -c1-220; f=~/c1_logs/session_prep/ping_10min.txt; tail -1 $f; grep -c icmp_seq= $f
+[2026-12-24 10:18:33] USER: I turned the driver off myself
+[2026-12-24 10:18:33] Thu Dec 24 10:18:33 AM KST 2026
+[2026-12-24 10:18:33]   15122    5469 Thu Dec 24 10:18:18 2026 /usr/bin/python3 /opt/ros/jazzy/bin/ros2 launch m0609_rg2_bringup bringup.launch.py mode:=real host:=<로봇 주소> camera:=true
+[2026-12-24 10:18:33]   15126   15122 Thu Dec 24 10:18:19 2026 /opt/ros/jazzy/lib/controller_manager/ros2_control_node --ros-args -r __ns:=/dsr01 --params-file /tmp/launch_params_6z0umkqe --params-file /tmp/launc
+[2026-12-24 10:18:33]   15132   15122 Thu Dec 24 10:18:19 2026 /opt/ros/jazzy/lib/realsense2_camera/realsense2_camera_node --ros-args -r __node:=camera -r __ns:=/ --params-file /tmp/launch_params_ojkfhkpz
+[2026-12-24 10:18:45] tcp/get_current_tcp: 1 ms -> dsr_msgs2.srv.GetCurrentTcp_Response(info='GripperDA_v1', success=True)
+[2026-12-24 10:18:45] tool/get_current_tool: 0 ms -> dsr_msgs2.srv.GetCurrentTool_Response(info='Tool Weight', success=True)
+[2026-12-24 10:18:45] system/get_robot_mode: 0 ms -> dsr_msgs2.srv.GetRobotMode_Response(robot_mode=1, success=True)
+[2026-12-24 10:18:45] system/get_robot_state: 0 ms -> dsr_msgs2.srv.GetRobotState_Response(robot_state=1, success=True)
+[2026-12-24 10:18:45] system/get_robot_system: 0 ms -> dsr_msgs2.srv.GetRobotSystem_Response(robot_system=0, success=True)
+[2026-12-24 10:18:45] system/get_robot_speed_mode: 0 ms -> dsr_msgs2.srv.GetRobotSpeedMode_Response(speed_mode=0, success=True)
+[2026-12-24 10:18:45] system/get_last_alarm: 1 ms -> dsr_msgs2.srv.GetLastAlarm_Response(log_alarm=dsr_msgs2.msg.LogAlarm(level=0, group=0, index=0, param=['', '', '']), success=True)
+[2026-12-24 10:18:45] motion/check_motion: 3 ms -> dsr_msgs2.srv.CheckMotion_Response(status=0, success=True)
+[2026-12-24 10:18:45] aux_control/get_current_posj: 0 ms -> dsr_msgs2.srv.GetCurrentPosj_Response(pos=array([-6.80921040e-03, -6.67223800e-03,  9.00234375e+01,  1.66738089e-02,
+[2026-12-24 10:18:45]         9.00057297e+01,  5.47699211e-03]), success=True)
+[2026-12-24 10:18:45] aux_control/get_current_posx: 2 ms -> dsr_msgs2.srv.GetCurrentPosx_Response(task_pos_info=[std_msgs.msg.Float64MultiArray(layout=std_msgs.msg.MultiArrayLayout(dim=[], data_offset=0), data=[367.2987060546875, 3.137026071548462, 195.3227081298828, 120.67536163330078, 179.9562530517578, 121.196044921875, 2.0])], success=True)
+[2026-12-24 10:18:45] aux_control/get_current_tool_flange_posx: 1 ms -> dsr_msgs2.srv.GetCurrentToolFlangePosx_Response(pos=array([367.38751221,   2.98729753, 423.32263184, 120.67536163,
+[2026-12-24 10:18:45]        179.95625305, 121.19604492]), success=True)
+[2026-12-24 10:18:45] aux_control/get_tool_force: 0 ms -> dsr_msgs2.srv.GetToolForce_Response(tool_force=array([  1.86134815,  -0.17509246, -10.66164017,  -0.29188141,
+[2026-12-24 10:18:45]          0.75956047,  -0.43400827]), success=True)
+[2026-12-24 10:18:45] TCP posx [367.3    3.14 195.32 120.68 179.96 121.2 ] flange [367.39   2.99 423.32 120.68 179.96 121.2 ]
+[2026-12-24 10:18:45] flange->TCP distance mm 228.0 | diff from 228 model mm 0.0
+[2026-12-24 10:18:45] hand messages 501 rate Hz 49.97 max gap s 0.023
+[2026-12-24 10:18:45] cloud messages 300 rate Hz 29.99 max gap s 0.035
+[2026-12-24 10:18:45] points per cloud 196152
+[2026-12-24 10:18:45] gripper joint -0.34374461969568776 -0.34154125071948044 width mm min/max 98.0 98.1
+[2026-12-24 10:18:45] saved view.png rgb8 (720, 1280, 3)
+[2026-12-24 10:18:45] 1798075103.4084406 [ros2_control_node-1] Depreciated API.. deleted soon.
+[2026-12-24 10:18:45] 1798075103.4084849 [ros2_control_node-1]  Please use 'set_on_monitoring_ctrl_io_ex'.
+[2026-12-24 10:18:45] 1798075103.4106135 [ros2_control_node-1] [INFO] [1798075103.410510147] [dsr01.controller_manager]: Activating controllers: [ dsr_controller2 ]
+[2026-12-24 10:18:45] 1798075103.4198306 [ros2_control_node-1] [INFO] [1798075103.419717665] [dsr01.dsr_controller2]: Service prefix: dsr_controller2/
+[2026-12-24 10:18:45] 1798075103.4971757 [ros2_control_node-1] [INFO] [1798075103.496983901] [dsr01.controller_manager]: Successfully switched controllers!
+[2026-12-24 10:18:45] 1798075103.4972975 [ros2_control_node-1] [WARN] [1798075103.496991802] [dsr01.controller_manager]: Overrun might occur, Total time : 77332.948 us (Expected < 10000.000 us) --> Read time : 3.644 us, Update time : 77318.59
+[2026-12-24 10:18:45] 1798075103.4974904 [ros2_control_node-1] [WARN] [1798075103.497026820] [dsr01.controller_manager]: Overrun detected! The controller manager missed its desired rate of 100 Hz. The loop took 77.426193 ms (missed cycles : 8
+[2026-12-24 10:18:45] 1798075103.4997468 [ros2_control_node-1] [WARN] [1798075103.499670198] [dsr_hw_interface2]: [REAL] Skip dt=0.079999 (expected=0.010000, allowed=[0.003000, 0.015000])
+[2026-12-24 10:18:45] 1798075103.5005474 [spawner-9] [INFO] [1798075103.500481018] [dsr01.spawner_dsr_controller2]: Configured and activated dsr_controller2
+[2026-12-24 10:18:45] 1798075103.6835046 [INFO] [spawner-9]: process has finished cleanly [pid 15596]
+[2026-12-24 10:18:45] 1798075114.5982187 [ros2_control_node-1] [INFO] [1798075114.598052709] [dsr_controller2]: get_robot_mode_cb() called and calling Drfl->get_robot_mode()
+[2026-12-24 10:18:45] 1798075114.5988016 [ros2_control_node-1] [INFO] [1798075114.598693066] [dsr_controller2]: get_robot_state_cb() called and calling Drfl->get_robot_state()
+[2026-12-24 10:18:45] 1798075114.5996161 [ros2_control_node-1] [INFO] [1798075114.599525121] [dsr_controller2]: get_robot_system_cb() called and calling Drfl->get_robot_system()
+[2026-12-24 10:18:45] 1798075114.6003993 [ros2_control_node-1] [INFO] [1798075114.600294003] [dsr_controller2]: get_robot_speed_mode_cb() called and calling Drfl->get_robot_speed_mode()
+[2026-12-24 10:18:45] 1798075114.6041615 [ros2_control_node-1] [INFO] [1798075114.603985331] [dsr_controller2]: get_last_alarm_cb() called and calling Drfl->get_last_alarm()
+[2026-12-24 10:18:45] [1798075124.798488] 64 bytes from <로봇 주소>: icmp_seq=634 ttl=64 time=0.117 ms
+[2026-12-24 10:18:45] 634
+[2026-12-24 10:18:45] exit=0
+[2026-12-24 10:20:28] $ echo "USER: proceed (hand on e-stop, move before LAN test ends)"; f=~/c1_logs/session_prep/ping_10min.txt; tail -1 $f; g=$(awk "/icmp_seq=/{split(\$0,a,\"icmp_seq=\");split(a[2],b,\" \");if(p&&b[1]!=p+1)g++;p=b[1]}END{print g+0}" $f); echo gaps $g; [ "$g" = 0 ] || { echo "LAN gap, not moving"; exit 1; }; source ~/cobot2_ws/install/setup.bash; python3 -u ~/c1_logs/session_prep/move_view.py
+[2026-12-24 10:20:28] USER: proceed (hand on e-stop, move before LAN test ends)
+[2026-12-24 10:20:28] [1798075228.024020] 64 bytes from <로봇 주소>: icmp_seq=839 ttl=64 time=0.263 ms
+[2026-12-24 10:20:28] gaps 0
+[2026-12-24 10:20:28] pre tcp GripperDA_v1 mode 1 state 1 motion 0 joints [-7.0000e-03 -7.0000e-03  9.0023e+01  1.7000e-02  9.0006e+01  5.0000e-03]
+[2026-12-24 10:20:28] speed ratio set to 100
+[2026-12-24 10:20:28] move_joint accepted
+[2026-12-24 10:20:29] t=0.4 state=1 busy=2 xyz=[368.0, 2.8, 195.8] joint_left=63.05
+[2026-12-24 10:20:29] t=0.7 state=1 busy=2 xyz=[374.0, -0.4, 199.6] joint_left=62.02
+[2026-12-24 10:20:29] t=1.0 state=1 busy=2 xyz=[385.0, -6.6, 206.3] joint_left=59.70
+[2026-12-24 10:20:30] t=1.3 state=1 busy=2 xyz=[397.5, -14.1, 213.8] joint_left=56.71
+[2026-12-24 10:20:30] t=1.6 state=1 busy=2 xyz=[409.3, -22.0, 220.6] joint_left=52.71
+[2026-12-24 10:20:30] t=1.9 state=1 busy=2 xyz=[420.8, -30.3, 227.0] joint_left=49.72
+[2026-12-24 10:20:30] t=2.2 state=1 busy=2 xyz=[431.8, -39.0, 233.1] joint_left=46.72
+[2026-12-24 10:20:31] t=2.5 state=1 busy=2 xyz=[442.6, -48.0, 238.9] joint_left=43.72
+[2026-12-24 10:20:31] t=2.8 state=1 busy=2 xyz=[452.8, -57.4, 244.1] joint_left=40.72
+[2026-12-24 10:20:31] t=3.1 state=1 busy=2 xyz=[462.6, -67.2, 249.0] joint_left=37.72
+[2026-12-24 10:20:32] t=3.4 state=1 busy=2 xyz=[472.0, -77.3, 253.4] joint_left=34.72
+[2026-12-24 10:20:32] t=3.7 state=1 busy=2 xyz=[480.8, -87.7, 257.4] joint_left=31.72
+[2026-12-24 10:20:32] t=4.0 state=1 busy=2 xyz=[489.1, -98.3, 261.0] joint_left=28.72
+[2026-12-24 10:20:33] t=4.3 state=1 busy=2 xyz=[496.9, -109.2, 264.3] joint_left=25.72
+[2026-12-24 10:20:33] t=4.6 state=1 busy=2 xyz=[504.1, -120.3, 267.0] joint_left=22.72
+[2026-12-24 10:20:33] t=4.9 state=1 busy=2 xyz=[510.7, -131.6, 269.3] joint_left=19.72
+[2026-12-24 10:20:34] t=5.3 state=1 busy=2 xyz=[516.8, -143.2, 271.2] joint_left=16.72
+[2026-12-24 10:20:34] t=5.6 state=1 busy=2 xyz=[522.3, -154.8, 272.8] joint_left=13.72
+[2026-12-24 10:20:34] t=5.9 state=1 busy=2 xyz=[527.2, -166.6, 273.9] joint_left=10.72
+[2026-12-24 10:20:34] t=6.2 state=1 busy=2 xyz=[531.5, -178.5, 274.6] joint_left=7.71
+[2026-12-24 10:20:35] t=6.5 state=1 busy=2 xyz=[535.2, -190.4, 274.9] joint_left=4.72
+[2026-12-24 10:20:35] t=6.8 state=1 busy=2 xyz=[537.8, -200.5, 274.8] joint_left=1.99
+[2026-12-24 10:20:35] t=7.1 state=1 busy=2 xyz=[538.9, -205.4, 274.7] joint_left=0.38
+[2026-12-24 10:20:36] t=7.4 state=1 busy=2 xyz=[539.0, -206.1, 274.7] joint_left=0.00
+[2026-12-24 10:20:36] t=7.7 state=1 busy=0 xyz=[539.0, -206.1, 274.7] joint_left=0.01
+[2026-12-24 10:20:37] ARRIVED [539.01, -206.07, 274.67, 148.25, 179.94, 148.77] joints [-21.39, 37.01, 26.919, 0.307, 116.135, -21.147] state 1
+[2026-12-24 10:20:37] exit=0
+[2026-12-24 10:20:44] $ source ~/cobot2_ws/install/setup.bash; source install/setup.bash; python3 ~/c1_logs/session_prep/query.py | tail -9
+for i in 1 2 3; do echo "== run $i $(date +%T)"; ros2 run paving_flatten one_stroke --ros-args -p area:=lower -p bed:=$PWD/src/paving_flatten/config/bed_lower.json -p handeye:=$HOME/c1_logs/T_gripper2camera.npy -p way:=length || { echo "run $i stopped"; break; }; done; ls -d ~/c1_logs/one_stroke/*; tail -1 ~/c1_logs/session_prep/ping_10min.txt
+[2026-12-24 10:20:55] aux_control/get_tool_force: 0 ms -> dsr_msgs2.srv.GetToolForce_Response(tool_force=array([  0.86134237,  -0.87850773, -12.12438297,  -0.92988122,
+[2026-12-24 10:20:55]         -1.35264504,  -0.52494502]), success=True)
+[2026-12-24 10:20:55] TCP posx [ 539.   -206.02  274.71  148.2   179.94  148.71] flange [ 539.21 -206.15  502.71  148.2   179.94  148.71]
+[2026-12-24 10:20:55] flange->TCP distance mm 228.0 | diff from 228 model mm 0.0
+[2026-12-24 10:20:55] hand messages 501 rate Hz 50.0 max gap s 0.023
+[2026-12-24 10:20:55] cloud messages 300 rate Hz 29.99 max gap s 0.039
+[2026-12-24 10:20:55] points per cloud 205833
+[2026-12-24 10:20:55] gripper joint -0.34374461969568776 -0.34154125071948044 width mm min/max 98.0 98.1
+[2026-12-24 10:20:55] saved view.png rgb8 (720, 1280, 3)
+[2026-12-24 10:20:55] == run 1 10:20:55
+[2026-12-24 10:20:56] [INFO] [1798075256.006544526] [one_stroke]: TCP 'GripperDA_v1' 기준 228 mm 와 차이 0.00 mm, 모드 1, 상태 1, 그리퍼 폭 98.09999999999998, 자세 [539.0, -206.0, 274.7, 148.2, 179.9, 148.7]
+[2026-12-24 10:20:56] [INFO] [1798075256.015714011] [height_map]: 시작 topic=/camera/depth/color/points frames=10 그리퍼 자세=[538.9971361104689, -206.0179188889694, 274.7031126034286, 148.23252868652344, 179.93646240234375, 148.74441528320312] (로봇에서 읽음) handeye=~/c1_logs/T_gripper2camera.npy z_max=45.0
+[2026-12-24 10:20:56] [INFO] [1798075256.016151275] [height_map]: 구역 lower 위치=카메라 측정 Area(length=304.79, width=80.21, center=(509.63, -116.12), yaw=1.1)
+[2026-12-24 10:20:57] [INFO] [1798075257.137257336] [height_map]: 완료 유효=True 확인=100.0% 계획가능=True  벽이 네모에서 옮겨진 양 [0.4, 0.1, -2.0] mm 저장=~/c1_logs/one_stroke/20261224_102055_973912/before
+[2026-12-24 10:20:57] [INFO] [1798075257.153627847] [one_stroke]: 중단 RuntimeError: 벽이 bed 파일의 자리와 [0.4, 0.1, -2.0] mm 다름 (u, 로봇 쪽 v, 먼 쪽 v. 1.5 mm 까지). before/map.png 에서 벽을 확인하고 bed 를 ~/c1_logs/one_stroke/20261224_102055_973912/bed_found.json 으로 바꿔 다시 실행할 것
+[2026-12-24 10:20:57] [INFO] [1798075257.154032210] [one_stroke]: 종료 code=1 저장=~/c1_logs/one_stroke/20261224_102055_973912
+[2026-12-24 10:20:57] [ros2run]: Process exited with failure 1
+[2026-12-24 10:20:57] run 1 stopped
+[2026-12-24 10:20:57] ~/c1_logs/one_stroke/20261224_102055_973912
+[2026-12-24 10:20:57] [1798075257.194507] 64 bytes from <로봇 주소>: icmp_seq=897 ttl=64 time=0.118 ms
+[2026-12-24 10:20:57] exit=0
+[2026-12-24 10:21:02] $ cat bed_found.json; cat ~/c_1_flatten/c_1_secondproject/ws_cobot2/src/paving_flatten/config/bed_lower.json
+[2026-12-24 10:21:02] {
+[2026-12-24 10:21:02]  "x0": 357.7006551780397,
+[2026-12-24 10:21:02]  "x1": 662.4906551780397,
+[2026-12-24 10:21:02]  "y0": -157.19066049482268,
+[2026-12-24 10:21:02]  "y1": -76.98066049482267,
+[2026-12-24 10:21:02]  "yaw": 0.23632618097675784
+[2026-12-24 10:21:02] }{
+[2026-12-24 10:21:02]  "x0": 357.235,
+[2026-12-24 10:21:02]  "x1": 662.025,
+[2026-12-24 10:21:02]  "y0": -156.225,
+[2026-12-24 10:21:02]  "y1": -76.01500000000001,
+[2026-12-24 10:21:02]  "yaw": 1.1,
+[2026-12-24 10:21:02]  "note": "2026-12-23 20:47 카메라 영상에서 읽은 아래쪽 인도. 인도를 옮기면 다시 재야 함"
+[2026-12-24 10:21:02] exit=0
+[2026-12-24 10:21:21] $ source ~/cobot2_ws/install/setup.bash; source ~/c_1_flatten/c_1_secondproject/ws_cobot2/install/setup.bash; python3 ~/c1_logs/session_prep/overlay.py
+[2026-12-24 10:21:22] saved bed_lower.json wall shift mm (u, near v, far v) [ 0.45  0.1  -2.05]
+[2026-12-24 10:21:22] new bed_found.json wall shift mm (u, near v, far v) [-0.2   0.21 -0.31]
+[2026-12-24 10:21:22] gravel mean 22.53 block-width (mean,max) deviation mm [0.86, 4.06] cell range 1-99% [20.4 27.6]
+[2026-12-24 10:21:22] mean by length sixths [-1.0, -0.6, -0.3, -0.0, -0.1, 2.0]
+[2026-12-24 10:21:23] exit=0
+[2026-12-24 10:23:26] --- <로봇 주소> ping statistics ---
+[2026-12-24 10:23:26] 1192 packets transmitted, 1192 received, 0% packet loss, time 599583ms
+[2026-12-24 10:23:26] rtt min/avg/max/mdev = 0.097/0.150/0.520/0.064 ms
+[2026-12-24 10:23:26] exit=0
+[2026-12-24 10:23:59] $ echo "USER: sidewalk was crooked, I fixed it, check again"; source ~/cobot2_ws/install/setup.bash; source install/setup.bash; cp ~/c1_logs/session_prep/view.png ~/c1_logs/session_prep/view_before_fix.png; python3 ~/c1_logs/session_prep/query.py | tail -8; ros2 run paving_flatten one_stroke --ros-args -p area:=lower -p bed:=$PWD/src/paving_flatten/config/bed_lower.json -p handeye:=$HOME/c1_logs/T_gripper2camera.npy -p way:=length; O=$(ls -td ~/c1_logs/one_stroke/*/ | head -1); echo $O; ls $O $O/before; cat $O/bed_found.json 2>/dev/null; cat $O/plan.json 2>/dev/null
+sed -e "s#^O=.*##" -e "s#O=os.path.expanduser(\"[^\"]*\")#O=\"$O\"#" -e "s#bed_compare_#bed_fixed_#g" ~/c1_logs/session_prep/overlay.py > ~/c1_logs/session_prep/overlay_fixed.py
+[ -e $O/bed_found.json ] || cp src/paving_flatten/config/bed_lower.json ~/c1_logs/session_prep/same_bed.json
+[ -e $O/bed_found.json ] || sed -i "s#open(O+\"bed_found.json\")#open(D+\"same_bed.json\")#" ~/c1_logs/session_prep/overlay_fixed.py
+python3 ~/c1_logs/session_prep/overlay_fixed.py
+[2026-12-24 10:23:59] USER: sidewalk was crooked, I fixed it, check again
+[2026-12-24 10:24:10]         -1.35264266,  -0.52076709]), success=True)
+[2026-12-24 10:24:10] TCP posx [ 539.   -206.02  274.7   148.21  179.94  148.72] flange [ 539.21 -206.15  502.7   148.21  179.94  148.72]
+[2026-12-24 10:24:10] flange->TCP distance mm 228.0 | diff from 228 model mm 0.0
+[2026-12-24 10:24:10] hand messages 500 rate Hz 49.99 max gap s 0.023
+[2026-12-24 10:24:10] cloud messages 300 rate Hz 29.99 max gap s 0.043
+[2026-12-24 10:24:10] points per cloud 206745
+[2026-12-24 10:24:10] gripper joint -0.34374461969568776 -0.34154125071948044 width mm min/max 98.0 98.1
+[2026-12-24 10:24:10] saved view.png rgb8 (720, 1280, 3)
+[2026-12-24 10:24:11] [INFO] [1798075451.265426868] [one_stroke]: TCP 'GripperDA_v1' 기준 228 mm 와 차이 0.00 mm, 모드 1, 상태 1, 그리퍼 폭 98.09999999999998, 자세 [539.0, -206.0, 274.7, 148.2, 179.9, 148.7]
+[2026-12-24 10:24:11] [INFO] [1798075451.271597369] [height_map]: 시작 topic=/camera/depth/color/points frames=10 그리퍼 자세=[538.998317567997, -206.01943173551413, 274.7031729660441, 148.2088623046875, 179.93661499023438, 148.72085571289062] (로봇에서 읽음) handeye=~/c1_logs/T_gripper2camera.npy z_max=45.0
+[2026-12-24 10:24:11] [INFO] [1798075451.272147159] [height_map]: 구역 lower 위치=카메라 측정 Area(length=304.79, width=80.21, center=(509.63, -116.12), yaw=1.1)
+[2026-12-24 10:24:12] [INFO] [1798075452.375242619] [height_map]: 완료 유효=True 확인=100.0% 계획가능=True  벽이 네모에서 옮겨진 양 [-0.7, -2.3, -5.3] mm 저장=~/c1_logs/one_stroke/20261224_102411_235706/before
+[2026-12-24 10:24:12] [INFO] [1798075452.392615020] [one_stroke]: 중단 RuntimeError: 벽이 bed 파일의 자리와 [-0.7, -2.3, -5.3] mm 다름 (u, 로봇 쪽 v, 먼 쪽 v. 1.5 mm 까지). before/map.png 에서 벽을 확인하고 bed 를 ~/c1_logs/one_stroke/20261224_102411_235706/bed_found.json 으로 바꿔 다시 실행할 것
+[2026-12-24 10:24:12] [INFO] [1798075452.392987003] [one_stroke]: 종료 code=1 저장=~/c1_logs/one_stroke/20261224_102411_235706
+[2026-12-24 10:24:12] [ros2run]: Process exited with failure 1
+[2026-12-24 10:24:12] ~/c1_logs/one_stroke/20261224_102411_235706/
+[2026-12-24 10:24:12] ~/c1_logs/one_stroke/20261224_102411_235706/:
+[2026-12-24 10:24:12] bed_found.json
+[2026-12-24 10:24:12] before
+[2026-12-24 10:24:12] robot.csv
+[2026-12-24 10:24:12] run.log
+[2026-12-24 10:24:12] 
+[2026-12-24 10:24:12] ~/c1_logs/one_stroke/20261224_102411_235706//before:
+[2026-12-24 10:24:12] map.npz
+[2026-12-24 10:24:12] map.png
+[2026-12-24 10:24:12] raw.npz
+[2026-12-24 10:24:12] result.json
+[2026-12-24 10:24:12] run.log
+[2026-12-24 10:24:12] {
+[2026-12-24 10:24:12]  "x0": 356.5835383071633,
+[2026-12-24 10:24:12]  "x1": 661.3735383071632,
+[2026-12-24 10:24:12]  "y0": -160.04030698465021,
+[2026-12-24 10:24:12]  "y1": -79.83030698465024,
+[2026-12-24 10:24:12]  "yaw": -0.1080816907401827
+[2026-12-24 10:24:13] }saved bed_lower.json wall shift mm (u, near v, far v) [-0.72 -2.3  -5.3 ]
+[2026-12-24 10:24:13] new bed_found.json wall shift mm (u, near v, far v) [ 0.14  0.36 -2.26]
+[2026-12-24 10:24:13] gravel mean 22.55 block-width (mean,max) deviation mm [0.86, 3.93] cell range 1-99% [20.4 27.8]
+[2026-12-24 10:24:13] mean by length sixths [-1.0, -0.8, -0.3, 0.1, -0.2, 2.2]
+[2026-12-24 10:24:13] exit=0
+[2026-12-24 10:24:32] $ source ~/cobot2_ws/install/setup.bash; source install/setup.bash; python3 ~/c1_logs/session_prep/dock.py
+[2026-12-24 10:24:34] before_fix PICK px at z=10,60,100: [[787.0, 556.0], [803.0, 577.0], [818.0, 598.0]]
+[2026-12-24 10:24:34]   px (600, 480) -> base xy at z=60 [ 481.9 -174.2]
+[2026-12-24 10:24:34]   px (800, 480) -> base xy at z=60 [ 574.5 -177.8]
+[2026-12-24 10:24:34]   px (800, 640) -> base xy at z=60 [ 571.5 -251.7]
+[2026-12-24 10:24:34]   fit 0 center [ 509.63 -116.12] yaw 1.1 shift [ 0.45  0.1  -2.05]
+[2026-12-24 10:24:34]   fit 1 center [ 510.1  -117.09] yaw 0.24 shift [-0.2   0.21 -0.31]
+[2026-12-24 10:24:34]   fit 2 center [ 509.89 -117.13] yaw 0.03 shift [0.19 0.01 0.03]
+[2026-12-24 10:24:34]   fit 3 center [ 510.08 -117.11] yaw 0.04 shift [-0.11 -0.01 -0.03]
+[2026-12-24 10:24:34]   fit 4 center [ 509.97 -117.13] yaw 0.03 shift [0.02 0.   0.02]
+[2026-12-24 10:24:34] after_fix PICK px at z=10,60,100: [[787.0, 556.0], [803.0, 577.0], [818.0, 598.0]]
+[2026-12-24 10:24:34]   px (600, 480) -> base xy at z=60 [ 481.9 -174.2]
+[2026-12-24 10:24:34]   px (800, 480) -> base xy at z=60 [ 574.5 -177.8]
+[2026-12-24 10:24:34]   px (800, 640) -> base xy at z=60 [ 571.5 -251.7]
+[2026-12-24 10:24:34]   fit 0 center [ 509.63 -116.12] yaw 1.1 shift [-0.72 -2.3  -5.3 ]
+[2026-12-24 10:24:34]   fit 1 center [ 508.98 -119.94] yaw -0.11 shift [ 0.14  0.36 -2.26]
+[2026-12-24 10:24:34]   fit 2 center [ 509.12 -120.89] yaw -1.16 shift [-0.    0.42  0.02]
+[2026-12-24 10:24:34]   fit 3 center [ 509.12 -120.67] yaw -1.32 shift [ 0.   -0.19  0.1 ]
+[2026-12-24 10:24:34]   fit 4 center [ 509.12 -120.71] yaw -1.2 shift [0.01 0.01 0.  ]
+[2026-12-24 10:24:34] exit=0
+[2026-12-24 10:29:05] $ echo "USER: done, check"; source ~/cobot2_ws/install/setup.bash; source install/setup.bash; python3 ~/c1_logs/session_prep/query.py | tail -8; ros2 run paving_flatten one_stroke --ros-args -p area:=lower -p bed:=$PWD/src/paving_flatten/config/bed_lower.json -p handeye:=$HOME/c1_logs/T_gripper2camera.npy -p way:=length; O=$(ls -td ~/c1_logs/one_stroke/*/ | head -1); ls $O; python3 ~/c1_logs/session_prep/check_fix.py $O
+[2026-12-24 10:29:05] USER: done, check
+[2026-12-24 10:29:16]         -1.35264516,  -0.51659101]), success=True)
+[2026-12-24 10:29:16] TCP posx [ 539.   -206.02  274.7   148.21  179.94  148.72] flange [ 539.21 -206.15  502.7   148.21  179.94  148.72]
+[2026-12-24 10:29:16] flange->TCP distance mm 228.0 | diff from 228 model mm 0.0
+[2026-12-24 10:29:16] hand messages 500 rate Hz 49.99 max gap s 0.024
+[2026-12-24 10:29:16] cloud messages 299 rate Hz 29.99 max gap s 0.042
+[2026-12-24 10:29:16] points per cloud 205783
+[2026-12-24 10:29:16] gripper joint -0.34374461969568776 -0.34154125071948044 width mm min/max 98.0 98.1
+[2026-12-24 10:29:16] saved view.png rgb8 (720, 1280, 3)
+[2026-12-24 10:29:17] [INFO] [1798075757.560278612] [one_stroke]: TCP 'GripperDA_v1' 기준 228 mm 와 차이 0.00 mm, 모드 1, 상태 1, 그리퍼 폭 98.09999999999998, 자세 [539.0, -206.0, 274.7, 148.2, 179.9, 148.7]
+[2026-12-24 10:29:17] [INFO] [1798075757.566944152] [height_map]: 시작 topic=/camera/depth/color/points frames=10 그리퍼 자세=[538.998317567997, -206.01943173551413, 274.7031729660441, 148.2088623046875, 179.93661499023438, 148.72085571289062] (로봇에서 읽음) handeye=~/c1_logs/T_gripper2camera.npy z_max=45.0
+[2026-12-24 10:29:17] [INFO] [1798075757.567417673] [height_map]: 구역 lower 위치=카메라 측정 Area(length=304.79, width=80.21, center=(509.63, -116.12), yaw=1.1)
+[2026-12-24 10:29:18] [INFO] [1798075758.671109752] [height_map]: 완료 유효=True 확인=100.0% 계획가능=True  벽이 네모에서 옮겨진 양 [-0.8, -1.3, -5.9] mm 저장=~/c1_logs/one_stroke/20261224_102917_528458/before
+[2026-12-24 10:29:18] [INFO] [1798075758.689303056] [one_stroke]: 중단 RuntimeError: 벽이 bed 파일의 자리와 [-0.8, -1.3, -5.9] mm 다름 (u, 로봇 쪽 v, 먼 쪽 v. 1.5 mm 까지). before/map.png 에서 벽을 확인하고 bed 를 ~/c1_logs/one_stroke/20261224_102917_528458/bed_found.json 으로 바꿔 다시 실행할 것
+[2026-12-24 10:29:18] [INFO] [1798075758.689512909] [one_stroke]: 종료 code=1 저장=~/c1_logs/one_stroke/20261224_102917_528458
+[2026-12-24 10:29:18] [ros2run]: Process exited with failure 1
+[2026-12-24 10:29:19] bed_found.json
+[2026-12-24 10:29:19] before
+[2026-12-24 10:29:19] robot.csv
+[2026-12-24 10:29:19] run.log
+[2026-12-24 10:29:20] fit 0 center [ 509.63 -116.12] yaw 1.1 shift [-0.75 -1.27 -5.86]
+[2026-12-24 10:29:20] fit 1 center [ 508.94 -119.7 ] yaw -0.75 shift [-0.    0.33 -0.72]
+[2026-12-24 10:29:20] fit 2 center [ 508.94 -119.89] yaw -1.17 shift [-0.17  0.04  0.05]
+[2026-12-24 10:29:20] fit 3 center [ 508.77 -119.84] yaw -1.16 shift [0.02 0.   0.04]
+[2026-12-24 10:29:20] fit 4 center [ 508.79 -119.82] yaw -1.15 shift [ 0.02  0.01 -0.03]
+[2026-12-24 10:29:20] fit 5 center [ 508.8  -119.84] yaw -1.17 shift [ 0.02 -0.01  0.01]
+[2026-12-24 10:29:20] fit 6 center [ 508.82 -119.84] yaw -1.16 shift [-0.11  0.02  0.04]
+[2026-12-24 10:29:20] fit 7 center [ 508.71 -119.81] yaw -1.15 shift [ 0.11 -0.01 -0.15]
+[2026-12-24 10:29:20] best fit {'x0': 356.4065492647511, 'x1': 661.1965492647511, 'y0': -159.94275837803488, 'y1': -79.7327583780349, 'yaw': -1.1675081943858276}
+[2026-12-24 10:29:20] gravel mean 22.45 block (mean,max) dev [0.81, 3.52] 1-99% [19.7 26.8] sixths [-0.9, -0.7, -0.3, 0.1, -0.2, 2.1]
+[2026-12-24 10:29:20] near side wall minus gravel mm: median 8.6 10% low 6.8 share under 5 mm 0.0
+[2026-12-24 10:29:20] far side wall minus gravel mm: median 8.2 10% low 6.0 share under 5 mm 0.01
+[2026-12-24 10:29:20] left end wall minus gravel mm: median 8.8 10% low 8.0 share under 5 mm 0.0
+[2026-12-24 10:29:20] right end wall minus gravel mm: median 6.3 10% low 3.5 share under 5 mm 0.19
+[2026-12-24 10:29:20] scraper holder moved px (0, 8) ~mm image x,y (0.0, 3.7) score 0.95
+[2026-12-24 10:29:20] table reference (screw) moved px (0, 0) ~mm image x,y (0.0, 0.0) score 0.994
+[2026-12-24 10:29:20] exit=0
+[2026-12-24 10:30:11] $ source ~/cobot2_ws/install/setup.bash; source ~/c_1_flatten/c_1_secondproject/ws_cobot2/install/setup.bash; python3 ~/c1_logs/session_prep/vs_yesterday.py
+[2026-12-24 10:30:15] table screw          first today  px [0, 0] ~mm [0.0, 0.0] score 0.99
+[2026-12-24 10:30:15] table screw          now          px [0, 1] ~mm [0.0, 0.5] score 0.99
+[2026-12-24 10:30:15] steel plate left     first today  px [0, 0] ~mm [0.0, 0.0] score 0.99
+[2026-12-24 10:30:15] steel plate left     now          px [-1, 0] ~mm [-0.5, 0.0] score 0.79
+[2026-12-24 10:30:15] scraper holder       first today  px [0, 0] ~mm [0.0, 0.0] score 0.99
+[2026-12-24 10:30:15] scraper holder       now          px [0, 8] ~mm [0.0, 3.7] score 0.94
+[2026-12-24 10:30:15] sidewalk left end    first today  px [0, 0] ~mm [0.0, 0.0] score 0.92
+[2026-12-24 10:30:15] sidewalk left end    now          px [-2, -2] ~mm [-0.9, -0.9] score 0.83
+[2026-12-24 10:30:15] sidewalk right end   first today  px [0, 0] ~mm [0.0, 0.0] score 0.93
+[2026-12-24 10:30:15] sidewalk right end   now          px [0, 14] ~mm [0.0, 6.5] score 0.89
+[2026-12-24 10:30:15] yesterday fit 0 center [ 509.63 -116.12] yaw 1.1 shift [-0.25 -0.95 -0.19]
+[2026-12-24 10:30:15] yesterday fit 1 center [ 509.39 -116.69] yaw 1.41 shift [-0.11 -0.19 -0.16]
+[2026-12-24 10:30:15] yesterday fit 2 center [ 509.28 -116.87] yaw 1.41 shift [ 0.13 -0.14  0.05]
+[2026-12-24 10:30:15] yesterday fit 3 center [ 509.41 -116.91] yaw 1.49 shift [-0.12 -0.14 -0.1 ]
+[2026-12-24 10:30:15] yesterday fit 4 center [ 509.3  -117.03] yaw 1.51 shift [0.14 0.03 0.05]
+[2026-12-24 10:30:15] exit=0
+[2026-12-24 10:31:45] $ echo "USER: keep the CURRENT layout, fit to it"; source ~/cobot2_ws/install/setup.bash; source ~/c_1_flatten/c_1_secondproject/ws_cobot2/install/setup.bash; python3 ~/c1_logs/session_prep/capture_now.py && python3 ~/c1_logs/session_prep/fit_layout.py
+[2026-12-24 10:31:45] USER: keep the CURRENT layout, fit to it
+[2026-12-24 10:31:47] captured 11 12 [539.2127075195312, -206.15231323242188, 502.7030334472656, 148.2088623046875, 179.93661499023438, 148.72085571289062]
+[2026-12-24 10:32:10] ~/c1_logs/session_prep/fit_layout.py:32: RuntimeWarning: All-NaN slice encountered
+[2026-12-24 10:32:10]   d=np.load(p+"depth.npz")["depth"].astype(float); d[d==0]=np.nan; d=np.nanmedian(d,0); v,u=np.mgrid[:720,:1280]; q=np.stack([(u-K[0,2])/K[0,0]*d,(v-K[1,2])/K[1,1]*d,d],-1); return q@T[:3,:3].T+T[:3,3]
+[2026-12-24 10:32:11] sidewalk walls: correlation 0.997 rotation -1.33 deg
+[2026-12-24 10:32:11] bed center [ 508.34 -118.86] yaw -0.23
+[2026-12-24 10:32:11] fixed screw check (should be 0): screw: correlation 0.980 rotation 0.13 deg
+[2026-12-24 10:32:11] [ 0.13 -0.45]
+[2026-12-24 10:32:11] holder at z=20: correlation 0.992 rotation -1.31 deg
+[2026-12-24 10:32:11]    PICK old [573.87, -222.85] -> new [ 573.31 -226.87] shift [-0.56 -4.02] turn -1.31
+[2026-12-24 10:32:11] holder at z=60: correlation 0.995 rotation -1.12 deg
+[2026-12-24 10:32:11]    PICK old [573.87, -222.85] -> new [ 573.22 -226.69] shift [-0.65 -3.84] turn -1.12
+[2026-12-24 10:32:11] yesterday holder top height 86.2 top centre [ 575.7 -220. ] size [29.8 22. ] points 2895
+[2026-12-24 10:32:11] now holder top height 85.8 top centre [ 574.  -223.3] size [32.  23.1] points 3105
+[2026-12-24 10:32:11] exit=0
+[2026-12-24 10:32:24] $ source ~/cobot2_ws/install/setup.bash; source ~/c_1_flatten/c_1_secondproject/ws_cobot2/install/setup.bash; python3 ~/c1_logs/session_prep/fit_vs_height.py
+[2026-12-24 10:32:25] photo bed, wall shift from depth [-0.05 -2.37 -0.47]
+[2026-12-24 10:32:25] gravel mean 22.57 dev [0.86, 3.7]
+[2026-12-24 10:32:25] right end wall minus gravel: median 6.0 under 5 mm 0.2
+[2026-12-24 10:32:25] exit=0
+[2026-12-24 10:32:56] $ bash ~/c1_logs/session_prep/tests.sh
+[2026-12-24 10:32:58] 
+[2026-12-24 10:32:58] Summary: 1 package finished [0.99s]
+[2026-12-24 10:32:59] 60
+[2026-12-24 10:33:08] shard 2 exit 0: 8 passed in 6.41s
+[2026-12-24 10:33:08] shard 0 exit 0: 7 passed in 6.91s
+[2026-12-24 10:33:09] shard 1 exit 0: 8 passed in 7.87s
+[2026-12-24 10:33:11] shard 3 exit 0: 8 passed in 9.99s
+[2026-12-24 10:33:14] shard 4 exit 0: 8 passed in 13.26s
+[2026-12-24 10:33:16] shard 7 exit 0: 7 passed in 15.41s
+[2026-12-24 10:33:18] shard 6 exit 0: 7 passed in 16.60s
+[2026-12-24 10:33:21] shard 5 exit 0: 7 passed in 19.64s
+[2026-12-24 10:33:21] exit=1
+[2026-12-24 10:33:52] $ echo "USER: go (approve single move above scraper, z 182)"; source ~/cobot2_ws/install/setup.bash; python3 ~/c1_logs/session_prep/capture_pre.py && python3 ~/c1_logs/session_prep/precheck.py
+[2026-12-24 10:33:52] USER: go (approve single move above scraper, z 182)
+[2026-12-24 10:33:54] captured 11 12 [539.2127075195312, -206.15231323242188, 502.7030334472656, 148.2088623046875, 179.93661499023438, 148.72085571289062]
+[2026-12-24 10:33:54] holder moved px (0, 0) score 0.999
+[2026-12-24 10:33:54] left end moved px (0, 0) score 0.981
+[2026-12-24 10:33:54] right end moved px (0, 0) score 0.993
+[2026-12-24 10:33:54] screw moved px (0, 0) score 0.999
+[2026-12-24 10:33:54] sol 2 now [-21.39  37.    26.92   0.31 116.14 -21.15]
+[2026-12-24 10:33:54] 182.0 ok True [-21.9, 40.0, 37.0, 0.1, 103.9, -110.5] back [573.2, -226.8, 182.0, 170.6, 179.0, 82.3]
+[2026-12-24 10:33:54] 125.92 ok True [-21.8, 38.5, 48.5, 0.1, 94.0, -110.5] back [573.2, -226.8, 125.9, 170.6, 179.0, 82.3]
+[2026-12-24 10:33:54] 85.92 ok True [-21.8, 38.5, 54.7, 0.1, 87.8, -110.5] back [573.2, -226.8, 85.9, 170.6, 179.0, 82.3]
+[2026-12-24 10:33:54] 55.92 ok True [-21.8, 39.0, 58.5, 0.1, 83.4, -110.5] back [573.2, -226.8, 55.9, 170.6, 179.0, 82.3]
+[2026-12-24 10:33:54] exit=0
+[2026-12-24 10:34:19] $ source ~/cobot2_ws/install/setup.bash; source ~/c_1_flatten/c_1_secondproject/ws_cobot2/install/setup.bash; python3 -u ~/c1_logs/session_prep/move_line_once.py 539.0,-206.02,274.70 573.25,-226.8,182,170.6,179.02,82.32 40
+[2026-12-24 10:34:20] pre GripperDA_v1 1 1 [539.0, -206.02, 274.7, 148.21, 179.94, 148.72] force [  0.7  -0.9 -12.3]
+[2026-12-24 10:34:20] distance 101.0 mm turn 88.8 deg
+[2026-12-24 10:34:25] ARRIVED 5.1s [573.23, -226.82, 181.83, 170.49, 179.0, 82.2] max force change 2.1 N state 1
+[2026-12-24 10:34:26] exit=0
+[2026-12-24 10:34:26] $ source ~/cobot2_ws/install/setup.bash; python3 ~/c1_logs/session_prep/capture_above.py
+[2026-12-24 10:34:27] captured 11 12 [577.1280517578125, -227.4664306640625, 409.8131103515625, 170.3710479736328, 179.0026092529297, 82.09306335449219]
+[2026-12-24 10:34:27] exit=0
+[2026-12-24 10:34:37] $ source ~/cobot2_ws/install/setup.bash; source ~/c_1_flatten/c_1_secondproject/ws_cobot2/install/setup.bash; python3 -W ignore ~/c1_logs/session_prep/above_overlay.py
+[2026-12-24 10:34:38] camera z 40 n 607 tool x 2-98% [ 4.9 16.7] tool y [-5.2 10.1]
+[2026-12-24 10:34:38] camera z 60 n 190 tool x 2-98% [-25.6 -18.9] tool y [25.7 37.4]
+[2026-12-24 10:34:38] camera z 65 n 178 tool x 2-98% [-26.4 -19.2] tool y [35.  39.7]
+[2026-12-24 10:34:38] camera z 80 n 489 tool x 2-98% [-17.    6.1] tool y [-15.2  -9.2]
+[2026-12-24 10:34:38] camera z 85 n 4679 tool x 2-98% [-15.8   5.7] tool y [-14.6  10.9]
+[2026-12-24 10:34:38] exit=0
+[2026-12-24 10:34:57] $ source ~/cobot2_ws/install/setup.bash; source ~/c_1_flatten/c_1_secondproject/ws_cobot2/install/setup.bash; python3 -W ignore ~/c1_logs/session_prep/jaw.py
+[2026-12-24 10:35:01] ['base_link', 'bracket_link', 'camera_bottom_screw_frame', 'camera_color_frame', 'camera_color_optical_frame', 'camera_depth_frame', 'camera_depth_optical_frame', 'camera_infra1_frame', 'camera_infra1_optical_frame', 'camera_infra2_frame', 'camera_infra2_optical_frame', 'camera_link', 'link_1', 'link_2', 'link_3', 'link_4', 'link_5', 'link_6', 'rg2_base_link', 'rg2_left_inner_finger', 'rg2_left_inner_knuckle', 'rg2_left_outer_knuckle', 'rg2_right_inner_finger', 'rg2_right_inner_knuckle', 'rg2_right_outer_knuckle', 'tool0']
+[2026-12-24 10:35:01] rg2_left_inner_finger base [ 577.9 -157.   258.8] in tool frame [-70.1  -1.3 -76.8]
+[2026-12-24 10:35:01] rg2_left_inner_knuckle base [ 576.6 -216.7  264.5] in tool frame [-10.4  -1.7 -82.7]
+[2026-12-24 10:35:01] rg2_left_outer_knuckle base [ 577.1 -207.3  281.1] in tool frame [-19.9  -1.6 -99.2]
+[2026-12-24 10:35:01] rg2_right_inner_finger base [ 574.8 -291.6  257.9] in tool frame [ 64.5  -2.2 -76.3]
+[2026-12-24 10:35:01] rg2_right_inner_knuckle base [ 576.3 -232.   264.4] in tool frame [  4.9  -1.8 -82.6]
+[2026-12-24 10:35:01] rg2_right_outer_knuckle base [ 576.3 -241.6  280.8] in tool frame [ 14.5  -1.8 -99.1]
+[2026-12-24 10:35:01] link_6 base [ 578.7 -225.4  410.7] in tool frame [  -2.1   -1.5 -228.9]
+[2026-12-24 10:35:01] tool x side -1 highest object (robot height mm) 23.1 points 11303
+[2026-12-24 10:35:01] tool x side 1 highest object (robot height mm) 24.0 points 10460
+[2026-12-24 10:35:01] tool y side -1 highest object (robot height mm) 1.6 points 4946
+[2026-12-24 10:35:01] tool y side 1 highest object (robot height mm) 116.2 points 8261
+[2026-12-24 10:35:01] exit=0
+[2026-12-24 10:35:24] $ echo "USER: go (approve single descent to z 85.92; hand on e-stop)"; source ~/cobot2_ws/install/setup.bash; source ~/c_1_flatten/c_1_secondproject/ws_cobot2/install/setup.bash; python3 -u ~/c1_logs/session_prep/move_line_once.py 573.25,-226.8,181.9 573.25,-226.8,85.92,170.6,179.02,82.32 20 && sed "s#layout_now/#layout_low/#" ~/c1_logs/session_prep/capture_now.py > ~/c1_logs/session_prep/capture_low.py && python3 ~/c1_logs/session_prep/capture_low.py
+[2026-12-24 10:35:24] USER: go (approve single descent to z 85.92; hand on e-stop)
+[2026-12-24 10:35:25] pre GripperDA_v1 1 1 [573.25, -226.8, 182.0, 170.6, 179.02, 82.32] force [  0.3  -0.1 -12.1]
+[2026-12-24 10:35:25] distance 96.1 mm turn 0.0 deg
+[2026-12-24 10:35:30] ARRIVED 5.4s [573.21, -226.77, 85.88, 170.55, 179.01, 82.27] max force change 1.2 N state 1
+[2026-12-24 10:35:32] captured 11 12 [577.0784301757812, -227.4163818359375, 313.8246765136719, 170.4698028564453, 179.0104522705078, 82.18985748291016]
+[2026-12-24 10:35:32] exit=0
+[2026-12-24 10:36:09] $ echo "USER: position is off, it is skewed to one side"; source ~/cobot2_ws/install/setup.bash; source ~/c_1_flatten/c_1_secondproject/ws_cobot2/install/setup.bash; python3 -W ignore ~/c1_logs/session_prep/center3.py
+[2026-12-24 10:36:09] USER: position is off, it is skewed to one side
+[2026-12-24 10:36:11] layout_pre top z 87.1 rows 11 edges [-13.8   6.5] width 20.1 centre toward sidewalk mm 3.6 spread 0.6 image row max 617
+[2026-12-24 10:36:11] layout_above top z 87.0 rows 11 edges [-16.    5.8] width 21.5 centre toward sidewalk mm 5.1 spread 0.5 image row max 663
+[2026-12-24 10:36:11] layout_low top z 85.2 rows 5 edges [-15.4   6.3] width 23.2 centre toward sidewalk mm 4.8 spread 0.9 image row max 719
+[2026-12-24 10:36:11] exit=0
+[2026-12-24 10:37:03] $ echo "USER: go go (approve 4.5 mm lateral move); vision-guided grasp algorithm later; wants to grip now"; source ~/cobot2_ws/install/setup.bash; source ~/c_1_flatten/c_1_secondproject/ws_cobot2/install/setup.bash; python3 -u ~/c1_logs/session_prep/move_line_once.py 573.25,-226.8,85.9 573.4,-222.3,85.92,170.6,179.02,82.32 5 && sed "s#layout_now/#layout_shift/#" ~/c1_logs/session_prep/capture_now.py > ~/c1_logs/session_prep/capture_shift.py && python3 ~/c1_logs/session_prep/capture_shift.py && sed "s#\"layout_pre\",\"layout_above\",\"layout_low\"#\"layout_shift\",#; s#573.25,-226.8,55.92#573.4,-222.3,55.92#" ~/c1_logs/session_prep/center3.py > ~/c1_logs/session_prep/center_shift.py && python3 -W ignore ~/c1_logs/session_prep/center_shift.py; python3 ~/c1_logs/session_prep/query.py | grep -E "robot_state|robot_mode|TCP posx|gripper joint"
+[2026-12-24 10:37:03] USER: go go (approve 4.5 mm lateral move); vision-guided grasp algorithm later; wants to grip now
+[2026-12-24 10:37:04] pre GripperDA_v1 1 1 [573.25, -226.8, 85.92, 170.6, 179.02, 82.32] force [  0.   -0.6 -11.8]
+[2026-12-24 10:37:04] distance 4.5 mm turn 0.0 deg
+[2026-12-24 10:37:06] ARRIVED 1.5s [573.39, -222.18, 85.87, 170.49, 179.01, 82.2] max force change 1.4 N state 1
+[2026-12-24 10:37:07] captured 12 12 [577.2482299804688, -222.8534393310547, 313.8414001464844, 170.49411010742188, 179.0122833251953, 82.20909118652344]
+[2026-12-24 10:37:08] layout_shift top z 85.6 rows 5 edges [-10.2  11.5] width 21.6 centre toward sidewalk mm -0.7 spread 0.9 image row max 719
+[2026-12-24 10:37:19] system/get_robot_mode: 0 ms -> dsr_msgs2.srv.GetRobotMode_Response(robot_mode=1, success=True)
+[2026-12-24 10:37:19] system/get_robot_state: 0 ms -> dsr_msgs2.srv.GetRobotState_Response(robot_state=1, success=True)
+[2026-12-24 10:37:19] TCP posx [ 573.38 -222.3    85.92  170.58  179.02   82.31] flange [ 577.23 -222.94  313.88  170.57  179.02   82.29]
+[2026-12-24 10:37:19] gripper joint -0.34374461969568776 -0.34154125071948044 width mm min/max 98.0 98.1
+[2026-12-24 10:37:19] exit=0
+[2026-12-24 10:37:52] $ echo "USER: go (approve descent to 55.92, then close; hand on e-stop)"; source ~/cobot2_ws/install/setup.bash; source ~/c_1_flatten/c_1_secondproject/ws_cobot2/install/setup.bash; python3 -u ~/c1_logs/session_prep/move_line_once.py 573.4,-222.3,85.9 573.4,-222.3,55.92,170.6,179.02,82.32 10 && python3 -u ~/c1_logs/session_prep/grip_once.py
+[2026-12-24 10:37:52] USER: go (approve descent to 55.92, then close; hand on e-stop)
+[2026-12-24 10:37:52] pre GripperDA_v1 1 1 [573.4, -222.3, 85.92, 170.6, 179.02, 82.32] force [  0.1  -1.1 -12.3]
+[2026-12-24 10:37:52] distance 30.0 mm turn 0.0 deg
+[2026-12-24 10:37:56] ARRIVED 3.6s [573.41, -222.31, 55.85, 170.54, 179.02, 82.26] max force change 4.2 N state 1
+[2026-12-24 10:37:57] before width 98.1 pose [573.39, -222.3, 55.85, 170.5, 179.01, 82.22] force [  1.8  -2.5 -10.7]
+[2026-12-24 10:37:59] widths [93.8, 87.7, 74.1, 65.7, 53.6, 40.7, 23.4, 18.3, 18.3, 18.3, 18.3, 18.3, 18.3, 18.3, 18.3, 18.3]
+[2026-12-24 10:37:59] GRIP OK width 18.3 expected 19.6 force change N 5.0 force [  2.1   2.4 -12. ] pose [573.41, -222.23, 55.88, 170.54, 179.02, 82.25] state 1
+[2026-12-24 10:37:59] exit=0
+[2026-12-24 10:38:56] $ echo "USER: keep going through what needs doing, e-stop is held (standing approval for the announced sequence)"; bash ~/c1_logs/session_prep/seq_lift_return.sh
+[2026-12-24 10:38:56] USER: keep going through what needs doing, e-stop is held (standing approval for the announced sequence)
+[2026-12-24 10:38:56] -- 1 lift 30
+[2026-12-24 10:38:56] pre GripperDA_v1 1 1 [573.4, -222.3, 55.92, 170.6, 179.02, 82.32] force [  2.2   1.4 -12.2]
+[2026-12-24 10:38:56] distance 30.0 mm turn 0.0 deg
+[2026-12-24 10:39:00] ARRIVED 3.6s [573.38, -222.3, 85.92, 170.58, 179.02, 82.3] max force change 3.9 N state 1
+[2026-12-24 10:39:02] width 18.3
+[2026-12-24 10:39:02] -- 2 put back
+[2026-12-24 10:39:02] pre GripperDA_v1 1 1 [573.41, -222.31, 85.94, 170.64, 179.02, 82.36] force [  1.   -1.2 -13. ]
+[2026-12-24 10:39:02] distance 25.0 mm turn 0.0 deg
+[2026-12-24 10:39:05] ARRIVED 3.2s [573.39, -222.23, 60.77, 170.39, 179.01, 82.11] max force change 5.3 N state 1
+[2026-12-24 10:39:08] width 18.3
+[2026-12-24 10:39:08] opened to 49.8
+[2026-12-24 10:39:08] -- 3 up
+[2026-12-24 10:39:09] pre GripperDA_v1 1 1 [573.38, -222.3, 60.91, 170.57, 179.02, 82.29] force [  1.9  -2.1 -11. ]
+[2026-12-24 10:39:09] distance 25.0 mm turn 0.0 deg
+[2026-12-24 10:39:12] ARRIVED 3.2s [573.39, -222.31, 85.93, 170.59, 179.02, 82.31] max force change 3.7 N state 1
+[2026-12-24 10:39:13] pre GripperDA_v1 1 1 [573.41, -222.32, 85.94, 170.65, 179.02, 82.37] force [  1.   -1.2 -12.8]
+[2026-12-24 10:39:13] distance 96.1 mm turn 0.0 deg
+[2026-12-24 10:39:16] ARRIVED 3.1s [573.44, -222.34, 181.96, 170.5, 179.02, 82.22] max force change 1.7 N state 1
+[2026-12-24 10:39:16] -- 4 photo pose
+[2026-12-24 10:39:17] pre GripperDA_v1 1 1 [573.46, -222.36, 181.97, 170.66, 179.02, 82.38] force [  0.9  -0.9 -12.3]
+[2026-12-24 10:39:17] distance 100.3 mm turn 88.8 deg
+[2026-12-24 10:39:22] ARRIVED 5.1s [538.97, -205.99, 274.92, 143.56, 179.96, 144.08] max force change 2.0 N state 1
+[2026-12-24 10:39:22] SEQUENCE_DONE
+[2026-12-24 10:39:22] exit=0
+[2026-12-24 10:39:29] $ source ~/cobot2_ws/install/setup.bash; source ~/c_1_flatten/c_1_secondproject/ws_cobot2/install/setup.bash; cd ~/c_1_flatten/c_1_secondproject/ws_cobot2; python3 ~/c1_logs/session_prep/capture_back.py; (python3 ~/c1_logs/session_prep/moved_back.py) & (python3 -W ignore ~/c1_logs/session_prep/fit_back.py) & (ros2 run paving_flatten one_stroke --ros-args -p area:=lower -p bed:=$HOME/c1_logs/session_prep/layout_now/bed_photo.json -p handeye:=$HOME/c1_logs/T_gripper2camera.npy -p way:=length 2>&1 | sed "s/^/[stroke] /") & wait; ls -td ~/c1_logs/one_stroke/*/ | head -1
+[2026-12-24 10:39:31] captured 11 12 [539.2068481445312, -206.14881896972656, 502.68963623046875, 148.4412384033203, 179.93875122070312, 148.95138549804688]
+[2026-12-24 10:39:31] holder moved px (0, 0) score 0.998
+[2026-12-24 10:39:31] left end moved px (0, 0) score 0.975
+[2026-12-24 10:39:31] right end moved px (0, 0) score 0.986
+[2026-12-24 10:39:31] screw moved px (0, 0) score 0.998
+[2026-12-24 10:39:32] photo bed, wall shift from depth [ 0.65 -2.14 -0.21]
+[2026-12-24 10:39:32] gravel mean 23.54 dev [2.33, 5.56]
+[2026-12-24 10:39:32] right end wall minus gravel: median 6.0 under 5 mm 0.24
+[2026-12-24 10:39:35] [stroke] [INFO] [1798076372.049081731] [one_stroke]: TCP 'GripperDA_v1' 기준 228 mm 와 차이 0.00 mm, 모드 1, 상태 1, 그리퍼 폭 49.8, 자세 [539.0, -206.0, 274.7, 148.4, 179.9, 148.9]
+[2026-12-24 10:39:35] [stroke] [INFO] [1798076372.054744635] [height_map]: 시작 topic=/camera/depth/color/points frames=10 그리퍼 자세=[538.998952750949, -206.02119160506027, 274.69074261200154, 148.42489624023438, 179.93885803222656, 148.93505859375] (로봇에서 읽음) handeye=~/c1_logs/T_gripper2camera.npy z_max=45.0
+[2026-12-24 10:39:35] [stroke] [INFO] [1798076372.055194388] [height_map]: 구역 lower 위치=카메라 측정 Area(length=304.79, width=80.21, center=(508.33621667690574, -118.86234529713168), yaw=-0.2340519666671752)
+[2026-12-24 10:39:35] [stroke] [INFO] [1798076373.149897514] [height_map]: 완료 유효=True 확인=100.0% 계획가능=True  벽이 네모에서 옮겨진 양 [0.9, 0.2, -1.4] mm 저장=~/c1_logs/one_stroke/20261224_103932_019461/before
+[2026-12-24 10:39:35] [stroke] [INFO] [1798076374.819977328] [one_stroke]: 쓸기 [75.3, 41.1, 261.8, 41.1, -29.4, 26.0, 25.8, 0.8] 미는 양 5.4 mL, 그리퍼 [[431.5, -118.1, 63.6, 119.2, 179.2, 180.0], [618.1, -118.9, 63.4, 119.2, 179.2, 180.0]]
+[2026-12-24 10:39:35] [stroke] [INFO] [1798076374.820201578] [one_stroke]: 로봇은 움직이지 않음. ~/c1_logs/one_stroke/20261224_103932_019461/plan.png 를 확인한 뒤 움직이려면: -p act:="[75.2913, 41.0995, 261.8479, 41.0995, -29.3905, 25.9787, 25.8075, 0.7698]"
+[2026-12-24 10:39:35] [stroke] [INFO] [1798076374.820378021] [one_stroke]: 종료 code=0 저장=~/c1_logs/one_stroke/20261224_103932_019461
+[2026-12-24 10:39:35] ~/c1_logs/one_stroke/20261224_103932_019461/
+[2026-12-24 10:39:35] exit=0
+[2026-12-24 10:39:46] $ source ~/cobot2_ws/install/setup.bash; source ~/c_1_flatten/c_1_secondproject/ws_cobot2/install/setup.bash; cd ~/c_1_flatten/c_1_secondproject/ws_cobot2; for i in 2 3; do ros2 run paving_flatten one_stroke --ros-args -p area:=lower -p bed:=$HOME/c1_logs/session_prep/layout_now/bed_photo.json -p handeye:=$HOME/c1_logs/T_gripper2camera.npy -p way:=length 2>&1 | grep -E "완료|중단|쓸기|act|code"; done; python3 ~/c1_logs/session_prep/repeat.py $(ls -d ~/c1_logs/one_stroke/*/ | tail -3)
+[2026-12-24 10:39:50] [INFO] [1798076388.192728494] [height_map]: 완료 유효=True 확인=100.0% 계획가능=True  벽이 네모에서 옮겨진 양 [0.9, 0.4, -1.3] mm 저장=~/c1_logs/one_stroke/20261224_103947_060074/before
+[2026-12-24 10:39:50] [INFO] [1798076389.843993899] [one_stroke]: 쓸기 [75.3, 41.1, 261.8, 41.1, -29.4, 26.0, 25.8, 0.8] 미는 양 5.4 mL, 그리퍼 [[431.5, -118.1, 63.6, 119.2, 179.2, 180.0], [618.1, -118.9, 63.4, 119.2, 179.2, 180.0]]
+[2026-12-24 10:39:50] [INFO] [1798076389.844212848] [one_stroke]: 로봇은 움직이지 않음. ~/c1_logs/one_stroke/20261224_103947_060074/plan.png 를 확인한 뒤 움직이려면: -p act:="[75.2913, 41.0995, 261.8479, 41.0995, -29.3905, 25.9574, 25.7861, 0.7698]"
+[2026-12-24 10:39:50] [INFO] [1798076389.844400505] [one_stroke]: 종료 code=0 저장=~/c1_logs/one_stroke/20261224_103947_060074
+[2026-12-24 10:39:53] [INFO] [1798076391.910167416] [height_map]: 완료 유효=True 확인=100.0% 계획가능=True  벽이 네모에서 옮겨진 양 [0.8, 0.1, -1.5] mm 저장=~/c1_logs/one_stroke/20261224_103950_759553/before
+[2026-12-24 10:39:53] [INFO] [1798076393.556385549] [one_stroke]: 쓸기 [75.3, 41.1, 261.8, 41.1, -29.4, 26.0, 25.8, 0.8] 미는 양 5.5 mL, 그리퍼 [[431.5, -118.1, 63.6, 119.2, 179.2, 180.0], [618.1, -118.9, 63.4, 119.2, 179.2, 180.0]]
+[2026-12-24 10:39:53] [INFO] [1798076393.556612210] [one_stroke]: 로봇은 움직이지 않음. ~/c1_logs/one_stroke/20261224_103950_759553/plan.png 를 확인한 뒤 움직이려면: -p act:="[75.2913, 41.0995, 261.8479, 41.0995, -29.3905, 25.9779, 25.8067, 0.7698]"
+[2026-12-24 10:39:53] [INFO] [1798076393.556781559] [one_stroke]: 종료 code=0 저장=~/c1_logs/one_stroke/20261224_103950_759553
+[2026-12-24 10:39:53] {
+[2026-12-24 10:39:53]  "runs": [
+[2026-12-24 10:39:53]   "~/c1_logs/one_stroke/20261224_103932_019461/",
+[2026-12-24 10:39:53]   "~/c1_logs/one_stroke/20261224_103947_060074/",
+[2026-12-24 10:39:53]   "~/c1_logs/one_stroke/20261224_103950_759553/"
+[2026-12-24 10:39:53]  ],
+[2026-12-24 10:39:53]  "bed_shift": [
+[2026-12-24 10:39:53]   [
+[2026-12-24 10:39:53]    0.9402016864313663,
+[2026-12-24 10:39:53]    0.15075523593234386,
+[2026-12-24 10:39:53]    -1.3993589989406146
+[2026-12-24 10:39:54]   ],
+[2026-12-24 10:39:54]   [
+[2026-12-24 10:39:54]    0.9047557736078689,
+[2026-12-24 10:39:54]    0.3639722328866892,
+[2026-12-24 10:39:54]    -1.3453505269266068
+[2026-12-24 10:39:54]   ],
+[2026-12-24 10:39:54]   [
+[2026-12-24 10:39:54]    0.8387035149495855,
+[2026-12-24 10:39:54]    0.06912930303528819,
+[2026-12-24 10:39:54]    -1.4633998833433233
+[2026-12-24 10:39:54]   ]
+[2026-12-24 10:39:54]  ],
+[2026-12-24 10:39:54]  "bed_shift_range": [
+[2026-12-24 10:39:54]   0.1,
+[2026-12-24 10:39:54]   0.29,
+[2026-12-24 10:39:54]   0.12
+[2026-12-24 10:39:54]  ],
+[2026-12-24 10:39:54]  "pairs": [
+[2026-12-24 10:39:54]   {
+[2026-12-24 10:39:54]    "pair": [
+[2026-12-24 10:39:54]     1,
+[2026-12-24 10:39:54]     2
+[2026-12-24 10:39:54]    ],
+[2026-12-24 10:39:54]    "cell_mean_abs": 0.09818913574316365,
+[2026-12-24 10:39:54]    "cell_rms": 0.28671620098965434,
+[2026-12-24 10:39:54]    "cell_max": 1.0090914558035706,
+[2026-12-24 10:39:54]    "block24_mean_abs": 0.03811851419011297,
+[2026-12-24 10:39:54]    "block24_max": 0.1947049931114109,
+[2026-12-24 10:39:54]    "mean_height_diff": 0.021337985142560554,
+[2026-12-24 10:39:54]    "volume_mL": 0.5189397986670726
+[2026-12-24 10:39:54]   },
+[2026-12-24 10:39:54]   {
+[2026-12-24 10:39:54]    "pair": [
+[2026-12-24 10:39:54]     1,
+[2026-12-24 10:39:54]     3
+[2026-12-24 10:39:54]    ],
+[2026-12-24 10:39:54]    "cell_mean_abs": 0.09452160264575608,
+[2026-12-24 10:39:54]    "cell_rms": 0.2806680564491609,
+[2026-12-24 10:39:54]    "cell_max": 1.0109515821387731,
+[2026-12-24 10:39:54]    "block24_mean_abs": 0.03524893270522881,
+[2026-12-24 10:39:54]    "block24_max": 0.11904817647826406,
+[2026-12-24 10:39:54]    "mean_height_diff": 0.0008068907309263205,
+[2026-12-24 10:39:54]    "volume_mL": 0.019623582576128114
+[2026-12-24 10:39:54]   },
+[2026-12-24 10:39:54]   {
+[2026-12-24 10:39:54]    "pair": [
+[2026-12-24 10:39:54]     2,
+[2026-12-24 10:39:54]     3
+[2026-12-24 10:39:54]    ],
+[2026-12-24 10:39:54]    "cell_mean_abs": 0.09609150605455466,
+[2026-12-24 10:39:54]    "cell_rms": 0.29141909885562856,
+[2026-12-24 10:39:54]    "cell_max": 1.0038581062362937,
+[2026-12-24 10:39:54]    "block24_mean_abs": 0.04727337318570748,
+[2026-12-24 10:39:54]    "block24_max": 0.21157165545953874,
+[2026-12-24 10:39:54]    "mean_height_diff": -0.020531094411634233,
+[2026-12-24 10:39:54]    "volume_mL": -0.4993162160909445
+[2026-12-24 10:39:54]   }
+[2026-12-24 10:39:54]  ]
+[2026-12-24 10:39:54] }
+[2026-12-24 10:39:54] exit=0
+[2026-12-24 10:40:09] $ source ~/cobot2_ws/install/setup.bash; source ~/c_1_flatten/c_1_secondproject/ws_cobot2/install/setup.bash; cat > /tmp/scratchpad/c.py <<EOF
+import json,numpy as np,os
+from paving_flatten import sand_sim as sim
+from dsr_msgs2 import srv
+import rclpy
+P=json.load(open(os.path.expanduser("~/c1_logs/one_stroke/20261224_103950_759553/plan.json"))); a=P["act"]; p=sim.Params()
+t=np.radians(a[4]); hv=p.blade/2*abs(np.cos(t))+2.5*abs(np.sin(t)); hu=p.blade/2*abs(np.sin(t))+2.5*abs(np.cos(t)); print("wall clearance near",round(a[1]-hv,1),"far",round(80.21-a[1]-hv,1),"left",round(a[0]-hu,1),"right",round(304.79-a[2]-hu,1))
+rclpy.init(); n=rclpy.create_node("ik2"); c=n.create_client(srv.Ikin,"/dsr01/dsr_controller2/motion/ikin"); c.wait_for_service(timeout_sec=5)
+A,B=map(np.array,P["gripper_poses"])
+for q in (A+[0,0,130,0,0,0],A,(A+B)/2,B,B+[0,0,130,0,0,0]):
+    f=c.call_async(srv.Ikin.Request(pos=q.tolist(),sol_space=2,ref=0)); rclpy.spin_until_future_complete(n,f,timeout_sec=5); print(q.round(1).tolist(),f.result().success,np.round(f.result().conv_posj,1).tolist())
+EOF
+[2026-12-24 10:40:09] wall clearance near 7.2 far 5.2 left 54.7 right 22.4
+[2026-12-24 10:40:09] [431.5, -118.1, 193.6, 119.2, 179.2, 180.0] True [-16.1, 11.7, 77.3, 0.6, 91.6, 44.2]
+[2026-12-24 10:40:09] [431.5, -118.1, 63.6, 119.2, 179.2, 180.0] True [-16.1, 14.6, 94.3, 0.7, 71.7, 44.0]
+[2026-12-24 10:40:09] [524.8, -118.5, 63.5, 119.2, 179.2, 180.0] True [-13.4, 26.7, 77.1, 0.8, 76.7, 46.8]
+[2026-12-24 10:40:09] [618.1, -118.9, 63.4, 119.2, 179.2, 180.0] True [-11.5, 40.5, 54.7, 0.9, 85.3, 48.8]
+[2026-12-24 10:40:09] [618.1, -118.9, 193.4, 119.2, 179.2, 180.0] True [-11.6, 43.3, 29.4, 0.9, 107.8, 49.1]
+[2026-12-24 10:40:10] exit=0
+[2026-12-24 10:40:52] $ echo "USER: go (approve length stroke with shown plan; hand on e-stop)"; source ~/cobot2_ws/install/setup.bash; source ~/c_1_flatten/c_1_secondproject/ws_cobot2/install/setup.bash; cd ~/c_1_flatten/c_1_secondproject/ws_cobot2; ros2 run paving_flatten one_stroke --ros-args -p area:=lower -p bed:=$HOME/c1_logs/session_prep/layout_now/bed_photo.json -p handeye:=$HOME/c1_logs/T_gripper2camera.npy -p way:=length -p pick:="[573.4, -222.3, 55.92, 170.6, 179.02, 82.32]" -p act:="[75.2913, 41.0995, 261.8479, 41.0995, -29.3905, 25.9779, 25.8067, 0.7698]"
+[2026-12-24 10:40:52] USER: go (approve length stroke with shown plan; hand on e-stop)
+[2026-12-24 10:40:53] [INFO] [1798076453.798301942] [one_stroke]: TCP 'GripperDA_v1' 기준 228 mm 와 차이 0.00 mm, 모드 1, 상태 1, 그리퍼 폭 49.8, 자세 [539.0, -206.0, 274.7, 148.2, 179.9, 148.7]
+[2026-12-24 10:40:53] [INFO] [1798076453.804412945] [height_map]: 시작 topic=/camera/depth/color/points frames=10 그리퍼 자세=[538.9997734463313, -206.02042510230285, 274.7001371482602, 148.2286834716797, 179.9400177001953, 148.73873901367188] (로봇에서 읽음) handeye=~/c1_logs/T_gripper2camera.npy z_max=45.0
+[2026-12-24 10:40:53] [INFO] [1798076453.804861929] [height_map]: 구역 lower 위치=카메라 측정 Area(length=304.79, width=80.21, center=(508.33621667690574, -118.86234529713168), yaw=-0.2340519666671752)
+[2026-12-24 10:40:54] [INFO] [1798076454.901547917] [height_map]: 완료 유효=True 확인=100.0% 계획가능=True  벽이 네모에서 옮겨진 양 [0.4, -2.0, -0.1] mm 저장=~/c1_logs/one_stroke/20261224_104053_761769/before
+[2026-12-24 10:40:54] [INFO] [1798076454.918946547] [one_stroke]: 중단 RuntimeError: 벽이 bed 파일의 자리와 [0.4, -2.0, -0.1] mm 다름 (u, 로봇 쪽 v, 먼 쪽 v. 1.5 mm 까지). before/map.png 에서 벽을 확인하고 bed 를 ~/c1_logs/one_stroke/20261224_104053_761769/bed_found.json 으로 바꿔 다시 실행할 것
+[2026-12-24 10:40:54] [INFO] [1798076454.919331365] [one_stroke]: 종료 code=1 저장=~/c1_logs/one_stroke/20261224_104053_761769
+[2026-12-24 10:40:55] [ros2run]: Process exited with failure 1
+[2026-12-24 10:40:55] exit=1
+[2026-12-24 10:41:10] $ source ~/cobot2_ws/install/setup.bash; source ~/c_1_flatten/c_1_secondproject/ws_cobot2/install/setup.bash; (python3 ~/c1_logs/session_prep/capture_aa.py && python3 ~/c1_logs/session_prep/moved_aa.py) & (python3 -W ignore ~/c1_logs/session_prep/shift_diag.py | sed "s/^/| /") & wait
+[2026-12-24 10:41:11] | == 103932 n 460936 finite 0.93 shift [ 0.94  0.15 -1.4 ]
+[2026-12-24 10:41:11] |    left half robot-side wall edge 0.12 rows 132 25-75% [-0.6  1.3]
+[2026-12-24 10:41:11] |    left half road-side wall edge -0.18 rows 113 25-75% [-2.4  0.9]
+[2026-12-24 10:41:11] |    right half robot-side wall edge -0.7 rows 137 25-75% [-2.2  0.1]
+[2026-12-24 10:41:11] |    right half road-side wall edge 2.1 rows 128 25-75% [0.7 3.7]
+[2026-12-24 10:41:11] | == 103947 n 460768 finite 0.929 shift [ 0.9   0.36 -1.35]
+[2026-12-24 10:41:11] |    left half robot-side wall edge 0.08 rows 128 25-75% [-0.6  0.9]
+[2026-12-24 10:41:11] |    left half road-side wall edge -0.64 rows 113 25-75% [-1.9  0.9]
+[2026-12-24 10:41:11] |    right half robot-side wall edge -0.69 rows 137 25-75% [-2.5  0.4]
+[2026-12-24 10:41:11] |    right half road-side wall edge 2.0 rows 125 25-75% [0.9 3.6]
+[2026-12-24 10:41:11] | == 103950 n 460747 finite 0.929 shift [ 0.84  0.07 -1.46]
+[2026-12-24 10:41:11] |    left half robot-side wall edge -0.03 rows 132 25-75% [-0.8  1. ]
+[2026-12-24 10:41:11] |    left half road-side wall edge -0.16 rows 113 25-75% [-2.2  1. ]
+[2026-12-24 10:41:11] |    right half robot-side wall edge -0.63 rows 134 25-75% [-2.3  0.2]
+[2026-12-24 10:41:11] |    right half road-side wall edge 2.3 rows 125 25-75% [0.9 3.6]
+[2026-12-24 10:41:11] | == 104053 n 460444 finite 0.929 shift [ 0.39 -2.   -0.06]
+[2026-12-24 10:41:11] |    left half robot-side wall edge -2.15 rows 131 25-75% [-2.7 -1.3]
+[2026-12-24 10:41:11] |    left half road-side wall edge 1.84 rows 107 25-75% [1.1 3. ]
+[2026-12-24 10:41:11] |    right half robot-side wall edge 0.1 rows 129 25-75% [-0.6  2.4]
+[2026-12-24 10:41:11] |    right half road-side wall edge 0.23 rows 136 25-75% [-0.4  1.4]
+[2026-12-24 10:41:11] | == last 4 captures pooled n 1842895 finite 0.993 shift [ 0.94 -0.08 -1.46]
+[2026-12-24 10:41:11] |    left half robot-side wall edge -0.14 rows 133 25-75% [-0.9  0.8]
+[2026-12-24 10:41:11] |    left half road-side wall edge 0.02 rows 114 25-75% [-1.8  1.2]
+[2026-12-24 10:41:11] |    right half robot-side wall edge -0.68 rows 136 25-75% [-2.   0.2]
+[2026-12-24 10:41:11] |    right half road-side wall edge 2.24 rows 136 25-75% [0.7 3.6]
+[2026-12-24 10:41:11] | poses [[539.0, -206.02, 274.69, 148.42, 179.94, 148.94], [539.0, -206.02, 274.7, 148.27, 179.94, 148.78], [539.0, -206.02, 274.7, 148.25, 179.94, 148.76], [539.0, -206.02, 274.7, 148.23, 179.94, 148.74]]
+[2026-12-24 10:41:12] captured 11 12 [539.2026977539062, -206.14610290527344, 502.70001220703125, 148.2286834716797, 179.9400177001953, 148.73873901367188]
+[2026-12-24 10:41:12] holder moved px (0, 0) score 0.999
+[2026-12-24 10:41:12] left end moved px (0, 0) score 0.993
+[2026-12-24 10:41:12] right end moved px (0, 0) score 0.995
+[2026-12-24 10:41:12] screw moved px (0, 0) score 0.999
+[2026-12-24 10:41:12] exit=0
+[2026-12-24 10:41:29] $ source ~/cobot2_ws/install/setup.bash; source ~/c_1_flatten/c_1_secondproject/ws_cobot2/install/setup.bash; timeout 100 python3 -W ignore ~/c1_logs/session_prep/cloud_diag.py
+[2026-12-24 10:41:32] 103932 cloud frame camera_depth_optical_frame T xyz [ 523.71 -127.96  481.59] stamps [372.02 372.32]
+[2026-12-24 10:41:32] 103947 cloud frame camera_depth_optical_frame T xyz [ 523.71 -127.96  481.59] stamps [387.07 387.37]
+[2026-12-24 10:41:32] 103950 cloud frame camera_depth_optical_frame T xyz [ 523.71 -127.96  481.59] stamps [390.77 391.07]
+[2026-12-24 10:41:32] 104053 cloud frame camera_depth_optical_frame T xyz [ 523.58 -127.75  481.26] stamps [453.78 454.08]
+[2026-12-24 10:41:32] 103932                   vs 103950: mean +0.00 rms 0.27 max 1.01 | gravel pattern shift u +0.12 v -0.20 mm z +0.00 rms after 0.26 | tilt over length -0.03 width +0.02 mm
+[2026-12-24 10:41:32] 103947                   vs 103950: mean -0.01 rms 0.28 max 1.00 | gravel pattern shift u -0.13 v -0.18 mm z -0.01 rms after 0.27 | tilt over length -0.02 width +0.07 mm
+[2026-12-24 10:41:32] 103950                   vs 103950: mean +0.00 rms 0.00 max 0.00 | gravel pattern shift u -0.00 v -0.00 mm z +0.00 rms after 0.00 | tilt over length +0.00 width +0.00 mm
+[2026-12-24 10:41:32] 104053                   vs 103950: mean -0.32 rms 0.68 max 2.43 | gravel pattern shift u -0.61 v +0.49 mm z -0.32 rms after 0.55 | tilt over length -0.14 width +0.07 mm
+[2026-12-24 10:41:32] aligned back             vs 103950: mean +0.10 rms 0.63 max 2.98 | gravel pattern shift u -0.70 v +0.60 mm z +0.10 rms after 0.55 | tilt over length +0.17 width +0.09 mm
+[2026-12-24 10:41:32] aligned after_abort      vs 103950: mean +0.09 rms 0.61 max 2.99 | gravel pattern shift u -0.60 v +0.61 mm z +0.09 rms after 0.55 | tilt over length +0.18 width +0.10 mm
+[2026-12-24 10:41:32] exit=0
+[2026-12-24 10:41:47] $ source ~/cobot2_ws/install/setup.bash; source ~/c_1_flatten/c_1_secondproject/ws_cobot2/install/setup.bash; timeout 40 python3 ~/c1_logs/session_prep/tf_diag.py
+[2026-12-24 10:41:51] publisher / robot_state_publisher
+[2026-12-24 10:41:51] publisher / camera
+[2026-12-24 10:41:51] message 0 frames 4
+[2026-12-24 10:41:51]    color<-depth: xyz mm [14.869, -0.204, 0.337] rot deg [-0.008, -0.05, -1.657]
+[2026-12-24 10:41:51] message 1 frames 14
+[2026-12-24 10:41:51]    color<-depth: xyz mm [15.0, 0.0, -0.0] rot deg [-0.0, 0.0, -0.0]
+[2026-12-24 10:41:51] factory calibration (driver topic, one convention): xyz mm [14.869, -0.204, 0.337] rot deg [-0.008, -0.05, -1.657]
+[2026-12-24 10:41:51] factory calibration (other convention): xyz mm [14.869, -0.204, 0.337] rot deg [0.008, 0.05, 1.657]
+[2026-12-24 10:41:51] used in 102055: xyz mm [15.0, -0.0, 0.0] rot deg [0.0, 0.0, 0.0]
+[2026-12-24 10:41:51] used in 102411: xyz mm [15.0, 0.0, -0.0] rot deg [-0.0, 0.0, -0.0]
+[2026-12-24 10:41:51] used in 102917: xyz mm [15.0, 0.0, 0.0] rot deg [-0.0, 0.0, -0.0]
+[2026-12-24 10:41:51] used in 103932: xyz mm [15.0, 0.0, 0.0] rot deg [0.0, 0.0, 0.0]
+[2026-12-24 10:41:51] used in 103947: xyz mm [15.0, 0.0, 0.0] rot deg [0.0, -0.0, 0.0]
+[2026-12-24 10:41:51] used in 103950: xyz mm [15.0, 0.0, 0.0] rot deg [-0.0, -0.0, -0.0]
+[2026-12-24 10:41:51] used in 104053: xyz mm [14.869, -0.204, 0.337] rot deg [-0.008, -0.05, -1.657]
+[2026-12-24 10:41:51] exit=0
+[2026-12-24 10:42:33] $ bash ~/c1_logs/session_prep/tests.sh
+[2026-12-24 10:42:34] 
+[2026-12-24 10:42:34] Summary: 1 package finished [0.97s]
+[2026-12-24 10:42:36] 62
+[2026-12-24 10:42:44] shard 2 exit 0: 8 passed in 6.47s
+[2026-12-24 10:42:45] shard 3 exit 0: 8 passed in 7.92s
+[2026-12-24 10:42:47] shard 4 exit 0: 8 passed in 9.50s
+[2026-12-24 10:42:48] shard 5 exit 0: 8 passed in 9.68s
+[2026-12-24 10:42:49] shard 6 exit 0: 8 passed in 11.94s
+[2026-12-24 10:42:53] shard 1 exit 0: 8 passed in 15.42s
+[2026-12-24 10:42:54] shard 0 exit 0: 7 passed in 16.50s
+[2026-12-24 10:42:59] shard 7 exit 1: 1 failed, 6 passed in 21.08s
+[2026-12-24 10:42:59] FAILED test/test_height_map_node.py::test_f1_5_f4_4_node[wrong_tf] - assert 0...
+[2026-12-24 10:42:59] exit=0
+[2026-12-24 10:42:59] $ bash ~/c1_logs/session_prep/live3.sh $HOME/c1_logs/session_prep/layout_now/bed_photo.json
+[2026-12-24 10:43:01] [INFO] [1798076580.832897787] [height_map]: 깊이 -> 색 카메라 변환: 카메라 공장 보정값 [[0.9996, 0.0289, -0.0009, 14.8686], [-0.0289, 0.9996, 0.0001, -0.2039], [0.0009, -0.0001, 1.0, 0.3369]]
+[2026-12-24 10:43:01] [INFO] [1798076581.618349918] [height_map]: 완료 유효=True 확인=100.0% 계획가능=True  벽이 네모에서 옮겨진 양 [0.3, -2.1, -0.1] mm 저장=~/c1_logs/one_stroke/20261224_104300_486862/before
+[2026-12-24 10:43:01] [INFO] [1798076581.638504434] [one_stroke]: 중단 RuntimeError: 벽이 bed 파일의 자리와 [0.3, -2.1, -0.1] mm 다름 (u, 로봇 쪽 v, 먼 쪽 v. 1.5 mm 까지). before/map.png 에서 벽을 확인하고 bed 를 ~/c1_logs/one_stroke/20261224_104300_486862/bed_found.json 으로 바꿔 다시 실행할 것
+[2026-12-24 10:43:01] [INFO] [1798076581.638711407] [one_stroke]: 종료 code=1 저장=~/c1_logs/one_stroke/20261224_104300_486862
+[2026-12-24 10:43:03] [INFO] [1798076582.867935110] [height_map]: 깊이 -> 색 카메라 변환: 카메라 공장 보정값 [[0.9996, 0.0289, -0.0009, 14.8686], [-0.0289, 0.9996, 0.0001, -0.2039], [0.0009, -0.0001, 1.0, 0.3369]]
+[2026-12-24 10:43:03] [INFO] [1798076583.643963166] [height_map]: 완료 유효=True 확인=100.0% 계획가능=True  벽이 네모에서 옮겨진 양 [0.7, -2.2, -0.0] mm 저장=~/c1_logs/one_stroke/20261224_104302_494421/before
+[2026-12-24 10:43:03] [INFO] [1798076583.660011012] [one_stroke]: 중단 RuntimeError: 벽이 bed 파일의 자리와 [0.7, -2.2, -0.0] mm 다름 (u, 로봇 쪽 v, 먼 쪽 v. 1.5 mm 까지). before/map.png 에서 벽을 확인하고 bed 를 ~/c1_logs/one_stroke/20261224_104302_494421/bed_found.json 으로 바꿔 다시 실행할 것
+[2026-12-24 10:43:03] [INFO] [1798076583.660441937] [one_stroke]: 종료 code=1 저장=~/c1_logs/one_stroke/20261224_104302_494421
+[2026-12-24 10:43:06] [INFO] [1798076584.901139472] [height_map]: 깊이 -> 색 카메라 변환: 카메라 공장 보정값 [[0.9996, 0.0289, -0.0009, 14.8686], [-0.0289, 0.9996, 0.0001, -0.2039], [0.0009, -0.0001, 1.0, 0.3369]]
+[2026-12-24 10:43:06] [INFO] [1798076585.687525502] [height_map]: 완료 유효=True 확인=100.0% 계획가능=True  벽이 네모에서 옮겨진 양 [0.3, -2.0, -0.1] mm 저장=~/c1_logs/one_stroke/20261224_104304_526923/before
+[2026-12-24 10:43:06] [INFO] [1798076585.706780207] [one_stroke]: 중단 RuntimeError: 벽이 bed 파일의 자리와 [0.3, -2.0, -0.1] mm 다름 (u, 로봇 쪽 v, 먼 쪽 v. 1.5 mm 까지). before/map.png 에서 벽을 확인하고 bed 를 ~/c1_logs/one_stroke/20261224_104304_526923/bed_found.json 으로 바꿔 다시 실행할 것
+[2026-12-24 10:43:06] [INFO] [1798076585.707042163] [one_stroke]: 종료 code=1 저장=~/c1_logs/one_stroke/20261224_104304_526923
+[2026-12-24 10:43:06] {
+[2026-12-24 10:43:06]  "runs": [
+[2026-12-24 10:43:06]   "~/c1_logs/one_stroke/20261224_104300_486862/",
+[2026-12-24 10:43:06]   "~/c1_logs/one_stroke/20261224_104302_494421/",
+[2026-12-24 10:43:06]   "~/c1_logs/one_stroke/20261224_104304_526923/"
+[2026-12-24 10:43:06]  ],
+[2026-12-24 10:43:06]  "bed_shift": [
+[2026-12-24 10:43:06]   [
+[2026-12-24 10:43:06]    0.2997359811554858,
+[2026-12-24 10:43:06]    -2.120505795038728,
+[2026-12-24 10:43:06]    -0.11515760624251802
+[2026-12-24 10:43:06]   ],
+[2026-12-24 10:43:06]   [
+[2026-12-24 10:43:06]    0.6629694192905402,
+[2026-12-24 10:43:06]    -2.21121716366002,
+[2026-12-24 10:43:06]    -0.005473860535255837
+[2026-12-24 10:43:06]   ],
+[2026-12-24 10:43:06]   [
+[2026-12-24 10:43:06]    0.29272693276508904,
+[2026-12-24 10:43:06]    -1.9875722664409057,
+[2026-12-24 10:43:06]    -0.11278647620280416
+[2026-12-24 10:43:06]   ]
+[2026-12-24 10:43:06]  ],
+[2026-12-24 10:43:06]  "bed_shift_range": [
+[2026-12-24 10:43:06]   0.37,
+[2026-12-24 10:43:06]   0.22,
+[2026-12-24 10:43:06]   0.11
+[2026-12-24 10:43:06]  ],
+[2026-12-24 10:43:06]  "pairs": [
+[2026-12-24 10:43:06]   {
+[2026-12-24 10:43:06]    "pair": [
+[2026-12-24 10:43:06]     1,
+[2026-12-24 10:43:06]     2
+[2026-12-24 10:43:06]    ],
+[2026-12-24 10:43:06]    "cell_mean_abs": 0.09006975826992342,
+[2026-12-24 10:43:06]    "cell_rms": 0.2819630411119683,
+[2026-12-24 10:43:06]    "cell_max": 1.0003563757388747,
+[2026-12-24 10:43:06]    "block24_mean_abs": 0.040966714548401846,
+[2026-12-24 10:43:06]    "block24_max": 0.21148665343265105,
+[2026-12-24 10:43:06]    "mean_height_diff": 0.004228881230479625,
+[2026-12-24 10:43:06]    "volume_mL": 0.1028463915252645
+[2026-12-24 10:43:06]   },
+[2026-12-24 10:43:06]   {
+[2026-12-24 10:43:06]    "pair": [
+[2026-12-24 10:43:06]     1,
+[2026-12-24 10:43:06]     3
+[2026-12-24 10:43:06]    ],
+[2026-12-24 10:43:06]    "cell_mean_abs": 0.09885809689653502,
+[2026-12-24 10:43:06]    "cell_rms": 0.29814454948903646,
+[2026-12-24 10:43:06]    "cell_max": 1.0006985899653387,
+[2026-12-24 10:43:06]    "block24_mean_abs": 0.04268046018178787,
+[2026-12-24 10:43:06]    "block24_max": 0.2108292365559613,
+[2026-12-24 10:43:06]    "mean_height_diff": -0.018498241057877424,
+[2026-12-24 10:43:06]    "volume_mL": -0.44987722252757895
+[2026-12-24 10:43:06]   },
+[2026-12-24 10:43:06]   {
+[2026-12-24 10:43:06]    "pair": [
+[2026-12-24 10:43:06]     2,
+[2026-12-24 10:43:06]     3
+[2026-12-24 10:43:06]    ],
+[2026-12-24 10:43:06]    "cell_mean_abs": 0.09387699725798215,
+[2026-12-24 10:43:06]    "cell_rms": 0.2884665821125003,
+[2026-12-24 10:43:06]    "cell_max": 1.0040670682254813,
+[2026-12-24 10:43:06]    "block24_mean_abs": 0.04195210745474485,
+[2026-12-24 10:43:06]    "block24_max": 0.2315587963445047,
+[2026-12-24 10:43:06]    "mean_height_diff": -0.02272712228835705,
+[2026-12-24 10:43:06]    "volume_mL": -0.5527236140528434
+[2026-12-24 10:43:06]   }
+[2026-12-24 10:43:06]  ]
+[2026-12-24 10:43:06] }
+[2026-12-24 10:43:06] exit=0
+[2026-12-24 10:43:20] $ source ~/cobot2_ws/install/setup.bash; source ~/c_1_flatten/c_1_secondproject/ws_cobot2/install/setup.bash; (python3 -W ignore ~/c1_logs/session_prep/bed_final.py) & (bash ~/c1_logs/session_prep/tests.sh 2>&1 | grep -E "shard|FAILED|ERROR") & wait
+[2026-12-24 10:43:23] height-map bed center [ 508.93 -119.98] yaw 0.6 residual [-0.07 -0.03  0.07]
+[2026-12-24 10:43:23] photo center [ 508.34 -118.86] yaw -0.23 shift per capture [[0.3, -2.12, -0.12], [0.66, -2.21, -0.01], [0.29, -1.99, -0.11]] corner distance from photo mm [0. 0. 0. 0.]
+[2026-12-24 10:43:23] height center [ 508.93 -119.98] yaw 0.6 shift per capture [[-0.05, 0.04, 0.07], [0.26, -0.03, 0.14], [0.07, 0.07, 0.0]] corner distance from photo mm [3.53 1.6  1.09 3.33]
+[2026-12-24 10:43:23] middle center [ 508.63 -119.42] yaw 0.18 shift per capture [[0.0, -1.12, -0.19], [0.33, -1.12, -0.06], [0.17, -1.01, -0.18]] corner distance from photo mm [1.76 0.8  0.55 1.66]
+[2026-12-24 10:43:46] shard 2 exit 0: 8 passed in 6.18s
+[2026-12-24 10:43:47] shard 3 exit 0: 8 passed in 8.34s
+[2026-12-24 10:43:47] shard 4 exit 0: 8 passed in 9.93s
+[2026-12-24 10:43:47] shard 5 exit 0: 8 passed in 10.21s
+[2026-12-24 10:43:47] shard 6 exit 0: 8 passed in 12.16s
+[2026-12-24 10:43:47] shard 1 exit 0: 8 passed in 15.79s
+[2026-12-24 10:43:47] shard 0 exit 0: 7 passed in 16.23s
+[2026-12-24 10:43:47] shard 7 exit 0: 7 passed in 21.13s
+[2026-12-24 10:43:47] exit=0
+[2026-12-24 10:44:04] $ bash ~/c1_logs/session_prep/live3.sh $HOME/c1_logs/session_prep/bed_final.json | grep -vE "^ |^\{|^\}"; source ~/cobot2_ws/install/setup.bash; source ~/c_1_flatten/c_1_secondproject/ws_cobot2/install/setup.bash; O=$(ls -d ~/c1_logs/one_stroke/*/ | tail -1); echo $O; python3 ~/c1_logs/session_prep/plan_check.py $O; python3 -c "
+import json,os; R=json.load(open(os.path.expanduser(\"~/c1_logs/session_prep/repeatability.json\"))); print(\"range\",R[\"bed_shift_range\"]); [print({k:(round(v,2) if isinstance(v,float) else v) for k,v in p.items()}) for p in R[\"pairs\"]]"
+[2026-12-24 10:44:15] [INFO] [1798076645.438603310] [height_map]: 깊이 -> 색 카메라 변환: 카메라 공장 보정값 [[0.9996, 0.0289, -0.0009, 14.8686], [-0.0289, 0.9996, 0.0001, -0.2039], [0.0009, -0.0001, 1.0, 0.3369]]
+[2026-12-24 10:44:15] [INFO] [1798076646.271432818] [height_map]: 완료 유효=True 확인=100.0% 계획가능=True  벽이 네모에서 옮겨진 양 [0.1, -1.1, -0.2] mm 저장=~/c1_logs/one_stroke/20261224_104405_081039/before
+[2026-12-24 10:44:15] [INFO] [1798076647.963653343] [one_stroke]: 로봇은 움직이지 않음. ~/c1_logs/one_stroke/20261224_104405_081039/plan.png 를 확인한 뒤 움직이려면: -p act:="[75.2913, 41.0995, 261.8479, 41.0995, -29.3905, 25.6273, 25.4561, 0.7698]"
+[2026-12-24 10:44:15] [INFO] [1798076647.963825876] [one_stroke]: 종료 code=0 저장=~/c1_logs/one_stroke/20261224_104405_081039
+[2026-12-24 10:44:15] [INFO] [1798076649.210474341] [height_map]: 깊이 -> 색 카메라 변환: 카메라 공장 보정값 [[0.9996, 0.0289, -0.0009, 14.8686], [-0.0289, 0.9996, 0.0001, -0.2039], [0.0009, -0.0001, 1.0, 0.3369]]
+[2026-12-24 10:44:15] [INFO] [1798076650.012867195] [height_map]: 완료 유효=True 확인=100.0% 계획가능=True  벽이 네모에서 옮겨진 양 [0.1, -1.1, -0.1] mm 저장=~/c1_logs/one_stroke/20261224_104408_851902/before
+[2026-12-24 10:44:15] [INFO] [1798076651.682209337] [one_stroke]: 로봇은 움직이지 않음. ~/c1_logs/one_stroke/20261224_104408_851902/plan.png 를 확인한 뒤 움직이려면: -p act:="[75.2913, 41.0995, 261.8479, 41.0995, -29.3905, 25.5971, 25.4259, 0.7698]"
+[2026-12-24 10:44:15] [INFO] [1798076651.682386264] [one_stroke]: 종료 code=0 저장=~/c1_logs/one_stroke/20261224_104408_851902
+[2026-12-24 10:44:15] [INFO] [1798076652.909809864] [height_map]: 깊이 -> 색 카메라 변환: 카메라 공장 보정값 [[0.9996, 0.0289, -0.0009, 14.8686], [-0.0289, 0.9996, 0.0001, -0.2039], [0.0009, -0.0001, 1.0, 0.3369]]
+[2026-12-24 10:44:15] [INFO] [1798076653.687251752] [height_map]: 완료 유효=True 확인=100.0% 계획가능=True  벽이 네모에서 옮겨진 양 [0.0, -1.0, -0.2] mm 저장=~/c1_logs/one_stroke/20261224_104412_567361/before
+[2026-12-24 10:44:15] [INFO] [1798076655.323346985] [one_stroke]: 로봇은 움직이지 않음. ~/c1_logs/one_stroke/20261224_104412_567361/plan.png 를 확인한 뒤 움직이려면: -p act:="[75.2913, 41.0995, 261.8479, 41.0995, -29.3905, 25.6007, 25.4295, 0.7698]"
+[2026-12-24 10:44:15] [INFO] [1798076655.323521137] [one_stroke]: 종료 code=0 저장=~/c1_logs/one_stroke/20261224_104412_567361
+[2026-12-24 10:44:16] ~/c1_logs/one_stroke/20261224_104412_567361/
+[2026-12-24 10:44:16] used bed clearance mm near 7.2 far 5.2 left 54.7 right 22.4
+[2026-12-24 10:44:16] if photo bed is true clearance mm near 6.2 far 5.1 left 54.8 right 21.8
+[2026-12-24 10:44:16] reachable True joint6 43.5 48.7
+[2026-12-24 10:44:16] push mL 5.5 lowest blade 24.9
+[2026-12-24 10:44:16] gripper [[431.8, -119.2, 63.2, 119.6, 179.2, 180.0], [618.4, -118.6, 63.0, 119.6, 179.2, 180.0]]
+[2026-12-24 10:44:17] range [0.09, 0.14, 0.1]
+[2026-12-24 10:44:17] {'pair': [1, 2], 'cell_mean_abs': 0.09, 'cell_rms': 0.28, 'cell_max': 1.01, 'block24_mean_abs': 0.04, 'block24_max': 0.19, 'mean_height_diff': 0.03, 'volume_mL': 0.73}
+[2026-12-24 10:44:17] {'pair': [1, 3], 'cell_mean_abs': 0.11, 'cell_rms': 0.32, 'cell_max': 1.01, 'block24_mean_abs': 0.06, 'block24_max': 0.26, 'mean_height_diff': 0.03, 'volume_mL': 0.65}
+[2026-12-24 10:44:17] {'pair': [2, 3], 'cell_mean_abs': 0.1, 'cell_rms': 0.29, 'cell_max': 1.0, 'block24_mean_abs': 0.05, 'block24_max': 0.18, 'mean_height_diff': -0.0, 'volume_mL': -0.09}
+[2026-12-24 10:44:17] exit=0
+[2026-12-24 10:45:00] $ echo "USER: yes (approve corrected length stroke plan; hand on e-stop)"; source ~/cobot2_ws/install/setup.bash; source ~/c_1_flatten/c_1_secondproject/ws_cobot2/install/setup.bash; cd ~/c_1_flatten/c_1_secondproject/ws_cobot2; ros2 run paving_flatten one_stroke --ros-args -p area:=lower -p bed:=$HOME/c1_logs/session_prep/bed_final.json -p handeye:=$HOME/c1_logs/T_gripper2camera.npy -p way:=length -p pick:="[573.4, -222.3, 55.92, 170.6, 179.02, 82.32]" -p act:="[75.2913, 41.0995, 261.8479, 41.0995, -29.3905, 25.6007, 25.4295, 0.7698]"
+[2026-12-24 10:45:00] USER: yes (approve corrected length stroke plan; hand on e-stop)
+[2026-12-24 10:45:01] [INFO] [1798076701.609950579] [one_stroke]: TCP 'GripperDA_v1' 기준 228 mm 와 차이 0.00 mm, 모드 1, 상태 1, 그리퍼 폭 49.8, 자세 [539.0, -206.0, 274.7, 148.2, 179.9, 148.7]
+[2026-12-24 10:45:01] [INFO] [1798076701.617156411] [height_map]: 시작 topic=/camera/depth/color/points frames=10 그리퍼 자세=[538.9997734463313, -206.02042510230285, 274.7001371482602, 148.2286834716797, 179.9400177001953, 148.73873901367188] (로봇에서 읽음) handeye=~/c1_logs/T_gripper2camera.npy z_max=45.0
+[2026-12-24 10:45:01] [INFO] [1798076701.617642802] [height_map]: 구역 lower 위치=카메라 측정 Area(length=304.79, width=80.21, center=(508.63067875993477, -119.42178818364954), yaw=0.18153412484016296)
+[2026-12-24 10:45:01] [INFO] [1798076701.940111951] [height_map]: 깊이 -> 색 카메라 변환: 카메라 공장 보정값 [[0.9996, 0.0289, -0.0009, 14.8686], [-0.0289, 0.9996, 0.0001, -0.2039], [0.0009, -0.0001, 1.0, 0.3369]]
+[2026-12-24 10:45:02] [INFO] [1798076702.714244186] [height_map]: 완료 유효=True 확인=100.0% 계획가능=True  벽이 네모에서 옮겨진 양 [0.2, -1.1, -0.2] mm 저장=~/c1_logs/one_stroke/20261224_104501_578916/before
+[2026-12-24 10:45:03] [INFO] [1798076703.012082434] [one_stroke]: 쓸기 [75.3, 41.1, 261.8, 41.1, -29.4, 25.6, 25.4, 0.8] 미는 양 5.7 mL, 그리퍼 [[431.8, -119.2, 63.2, 119.6, 179.2, 180.0], [618.4, -118.6, 63.0, 119.6, 179.2, 180.0]]
+[2026-12-24 10:45:04] [INFO] [1798076704.704419244] [one_stroke]: 그리퍼 450 폭 45.1
+[2026-12-24 10:45:16] [INFO] [1798076716.227796133] [one_stroke]: 그리퍼 c 폭 18.3
+[2026-12-24 10:46:16] [INFO] [1798076776.161480841] [one_stroke]: 그리퍼 450 폭 49.8
+[2026-12-24 10:46:26] [INFO] [1798076786.121971341] [height_map]: 시작 topic=/camera/depth/color/points frames=10 그리퍼 자세=[539.0076789046312, -206.0013505385239, 274.8696847468955, 143.85365295410156, 179.95989990234375, 144.36273193359375] (로봇에서 읽음) handeye=~/c1_logs/T_gripper2camera.npy z_max=45.0
+[2026-12-24 10:46:26] [INFO] [1798076786.122432005] [height_map]: 구역 lower 위치=카메라 측정 Area(length=304.79, width=80.21, center=(508.63067875993477, -119.42178818364954), yaw=0.18153412484016296)
+[2026-12-24 10:46:26] [INFO] [1798076786.426388911] [height_map]: 깊이 -> 색 카메라 변환: 카메라 공장 보정값 [[0.9996, 0.0289, -0.0009, 14.8686], [-0.0289, 0.9996, 0.0001, -0.2039], [0.0009, -0.0001, 1.0, 0.3369]]
+[2026-12-24 10:46:27] [INFO] [1798076787.013358234] [height_map]: 완료 유효=True 확인=100.0% 계획가능=True  벽이 네모에서 옮겨진 양 [0.1, -1.3, -0.3] mm 저장=~/c1_logs/one_stroke/20261224_104501_578916/after
+[2026-12-24 10:46:29] [INFO] [1798076789.618061238] [one_stroke]: 파고든 깊이 2.7 mm (예상 1.5), 바뀐 칸의 오차 1.68 mm, 깊이를 맞추면 1.34 mm (그대로라고 보면 3.59), 블록 폭으로 평균 낸 높이의 (평균, 최대) 차이 [2.33, 5.41] -> [0.85, 3.83] mm
+[2026-12-24 10:46:29] [INFO] [1798076789.618267668] [one_stroke]: 종료 code=0 저장=~/c1_logs/one_stroke/20261224_104501_578916
+[2026-12-24 10:46:30] exit=0
+[2026-12-24 10:46:51] $ source ~/cobot2_ws/install/setup.bash; source ~/c_1_flatten/c_1_secondproject/ws_cobot2/install/setup.bash; (python3 capture_a1.py && python3 moved_a1.py) & (timeout 90 python3 -W ignore analyze.py ~/c1_logs/one_stroke/20261224_104501_578916/ | sed 's/^/| /') & wait
+[2026-12-24 10:46:52] | sweep samples 4092 max force change while sweeping N 7.7 track y -119.32 -118.56 z 62.85 63.85
+[2026-12-24 10:46:52] | untouched cells 1199 after-before median 0.11 mean 0.05 rms 0.55
+[2026-12-24 10:46:52] | volume mL total -9.1 untouched part 0.2 swept part -9.4 swept part, height offset removed -11.5 model swept part (expect, fitted) -0.0 -0.0
+[2026-12-24 10:46:52] | scraper-holder side band v 0-10 mL real -1.7 expected -0.3 fitted -0.5 mean height real/fitted 24.0 24.5
+[2026-12-24 10:46:52] | middle v 10-70 mL real -10.3 expected -1.7 fitted -4.2 mean height real/fitted 22.0 22.4
+[2026-12-24 10:46:52] | road side band v 70-80 mL real 0.4 expected 2.0 fitted 4.8 mean height real/fitted 24.6 26.5
+[2026-12-24 10:46:52] | changed cells 2163 after-fitted mean -0.65 sd 1.18 error_fitted with offset removed 1.4
+[2026-12-24 10:46:52] | swept surface height mean 22.48 sd 0.64 blade 25.52 below blade 3.04
+[2026-12-24 10:46:52] | road-side wall top height change median 0.13 mean 0.03 volume mL 0.1 cells raised >2mm 0
+[2026-12-24 10:46:52] | holder-side wall top height change median 0.13 mean -0.06 volume mL -0.2 cells raised >2mm 0
+[2026-12-24 10:46:52] | pattern offset real vs fitted: u 7.1 v 3.3 rms 1.1
+[2026-12-24 10:46:53] captured 11 12 [539.2020874023438, -206.1458740234375, 502.7010192871094, 148.21165466308594, 179.9401092529297, 148.72171020507812]
+[2026-12-24 10:46:53] holder moved px (0, 0) score 0.999
+[2026-12-24 10:46:53] left end moved px (0, 0) score 0.992
+[2026-12-24 10:46:53] right end moved px (0, 0) score 0.996
+[2026-12-24 10:46:53] screw moved px (0, 0) score 0.999
+[2026-12-24 10:46:53] exit=0
+[2026-12-24 10:47:00] $ bash ~/c1_logs/session_prep/planway.sh diagonal
+[2026-12-24 10:47:03] [INFO] [1798076821.515639891] [height_map]: 깊이 -> 색 카메라 변환: 카메라 공장 보정값 [[0.9996, 0.0289, -0.0009, 14.8686], [-0.0289, 0.9996, 0.0001, -0.2039], [0.0009, -0.0001, 1.0, 0.3369]]
+[2026-12-24 10:47:03] [INFO] [1798076822.303997879] [height_map]: 완료 유효=True 확인=100.0% 계획가능=True  벽이 네모에서 옮겨진 양 [0.0, -1.4, -0.2] mm 저장=~/c1_logs/one_stroke/20261224_104701_157952/before
+[2026-12-24 10:47:03] [INFO] [1798076823.582316422] [one_stroke]: 쓸기 [154.1, 72.3, 183.0, 32.1, 89.6, 23.9, 23.8, 0.2] 미는 양 1.1 mL, 그리퍼 [[510.0, -87.3, 61.5, 0.6, 179.8, 0.0], [539.0, -127.4, 61.4, 0.6, 179.8, 0.0]]
+[2026-12-24 10:47:03] [INFO] [1798076823.582634730] [one_stroke]: 로봇은 움직이지 않음. ~/c1_logs/one_stroke/20261224_104701_157952/plan.png 를 확인한 뒤 움직이려면: -p act:="[154.0665, 72.2555, 182.976, 32.0754, 89.6264, 23.8982, 23.8084, 0.2407]"
+[2026-12-24 10:47:03] [INFO] [1798076823.582888052] [one_stroke]: 종료 code=0 저장=~/c1_logs/one_stroke/20261224_104701_157952
+[2026-12-24 10:47:04] used bed clearance mm near 29.3 far 5.2 left 116.6 right 84.3
+[2026-12-24 10:47:04] if photo bed is true clearance mm near 28.7 far 5.5 left 116.6 right 83.9
+[2026-12-24 10:47:04] reachable True joint6 -14.7 -11.1
+[2026-12-24 10:47:04] push mL 1.1 lowest blade 23.7
+[2026-12-24 10:47:04] gripper [[510.0, -87.3, 61.5, 0.6, 179.8, 0.0], [539.0, -127.4, 61.4, 0.6, 179.8, 0.0]]
+[2026-12-24 10:47:04] exit=0
+[2026-12-24 10:47:32] $ echo "USER: go go (capture and plan diagonal)"; source ~/cobot2_ws/install/setup.bash; python3 capture_p2.py && python3 moved_p2.py; bash planway.sh diagonal; python3 -c "
+import glob,os,numpy as np
+d=sorted(glob.glob(os.path.expanduser(\"~/c1_logs/one_stroke/*/before/map.npz\")))[-2:]; a,b=[np.load(x)[\"plan_z\"] for x in d]; e=b-a; print(\"gravel change since last capture: mean abs\",abs(e).mean().round(2),\"max\",abs(e).max().round(1),\"height sd before/now\",a.std().round(2),b.std().round(2),\"range\",np.percentile(b,[1,99]).round(1))"
+[2026-12-24 10:47:32] USER: go go (capture and plan diagonal)
+[2026-12-24 10:47:34] captured 11 12 [539.2026977539062, -206.14610290527344, 502.70001220703125, 148.2286834716797, 179.9400177001953, 148.7387237548828]
+[2026-12-24 10:47:34] holder moved px (0, 0) score 0.999
+[2026-12-24 10:47:34] left end moved px (0, 0) score 0.993
+[2026-12-24 10:47:34] right end moved px (0, 0) score 0.996
+[2026-12-24 10:47:34] screw moved px (0, 0) score 0.999
+[2026-12-24 10:47:38] [INFO] [1798076856.038053691] [height_map]: 깊이 -> 색 카메라 변환: 카메라 공장 보정값 [[0.9996, 0.0289, -0.0009, 14.8686], [-0.0289, 0.9996, 0.0001, -0.2039], [0.0009, -0.0001, 1.0, 0.3369]]
+[2026-12-24 10:47:38] [INFO] [1798076856.811279649] [height_map]: 완료 유효=True 확인=100.0% 계획가능=True  벽이 네모에서 옮겨진 양 [0.3, -1.4, -0.4] mm 저장=~/c1_logs/one_stroke/20261224_104735_671806/before
+[2026-12-24 10:47:38] [INFO] [1798076858.028605121] [one_stroke]: 쓸기 [134.3, 72.4, 150.8, 36.0, 89.8, 24.2, 23.9, 0.5] 미는 양 1.2 mL, 그리퍼 [[490.0, -87.2, 61.8, 0.4, 179.5, -0.0], [506.7, -123.6, 61.5, 0.4, 179.5, -0.0]]
+[2026-12-24 10:47:38] [INFO] [1798076858.028819557] [one_stroke]: 로봇은 움직이지 않음. ~/c1_logs/one_stroke/20261224_104735_671806/plan.png 를 확인한 뒤 움직이려면: -p act:="[134.2866, 72.3654, 150.8201, 35.9827, 89.7944, 24.1587, 23.8737, 0.4715]"
+[2026-12-24 10:47:38] [INFO] [1798076858.028989470] [one_stroke]: 종료 code=0 저장=~/c1_logs/one_stroke/20261224_104735_671806
+[2026-12-24 10:47:39] used bed clearance mm near 33.3 far 5.2 left 96.8 right 116.5
+[2026-12-24 10:47:39] if photo bed is true clearance mm near 32.5 far 5.6 left 96.8 right 116.1
+[2026-12-24 10:47:39] reachable True joint6 -15.1 -11.4
+[2026-12-24 10:47:39] push mL 1.2 lowest blade 23.6
+[2026-12-24 10:47:39] gripper [[490.0, -87.2, 61.8, 0.4, 179.5, -0.0], [506.7, -123.6, 61.5, 0.4, 179.5, -0.0]]
+[2026-12-24 10:47:39] gravel change since last capture: mean abs 0.1 max 1.0 height sd before/now 1.9 1.9 range [18.2 27.4]
+[2026-12-24 10:47:39] exit=0
+[2026-12-24 10:47:44] $ python3 -c "
+import numpy as np,os
+d=np.load(os.path.expanduser(\"~/c1_logs/one_stroke/20261224_104735_671806/plan.npz\")); e=d[\"expect\"]-d[\"before\"]; c=abs(e)>.5
+print(\"cells expected to change >0.5 mm\",int(c.sum()),\"of\",c.size,\"rms there\",np.sqrt((e[c]**2).mean()).round(2),\"max\",abs(e).max().round(1))"
+[2026-12-24 10:47:44] cells expected to change >0.5 mm 557 of 6080 rms there 1.58 max 5.0
+[2026-12-24 10:47:44] exit=0
+[2026-12-24 10:48:12] $ echo "USER: yes (approve diagonal stroke; hand on e-stop)"; bash ~/c1_logs/session_prep/dostroke.sh diagonal "[134.2866, 72.3654, 150.8201, 35.9827, 89.7944, 24.1587, 23.8737, 0.4715]"
+[2026-12-24 10:48:12] USER: yes (approve diagonal stroke; hand on e-stop)
+[2026-12-24 10:49:22] [INFO] [1798076893.175608331] [one_stroke]: TCP 'GripperDA_v1' 기준 228 mm 와 차이 0.00 mm, 모드 1, 상태 1, 그리퍼 폭 49.8, 자세 [539.0, -206.0, 274.7, 148.2, 179.9, 148.7]
+[2026-12-24 10:49:22] [INFO] [1798076893.495800410] [height_map]: 깊이 -> 색 카메라 변환: 카메라 공장 보정값 [[0.9996, 0.0289, -0.0009, 14.8686], [-0.0289, 0.9996, 0.0001, -0.2039], [0.0009, -0.0001, 1.0, 0.3369]]
+[2026-12-24 10:49:22] [INFO] [1798076894.288781915] [height_map]: 완료 유효=True 확인=100.0% 계획가능=True  벽이 네모에서 옮겨진 양 [0.6, -1.3, -0.3] mm 저장=~/c1_logs/one_stroke/20261224_104813_134230/before
+[2026-12-24 10:49:22] [INFO] [1798076894.532278251] [one_stroke]: 쓸기 [134.3, 72.4, 150.8, 36.0, 89.8, 24.2, 23.9, 0.5] 미는 양 1.1 mL, 그리퍼 [[490.0, -87.2, 61.8, 0.4, 179.5, 0.0], [506.7, -123.6, 61.5, 0.4, 179.5, 0.0]]
+[2026-12-24 10:49:22] [INFO] [1798076896.223363645] [one_stroke]: 그리퍼 450 폭 45.3
+[2026-12-24 10:49:22] [INFO] [1798076907.766185044] [one_stroke]: 그리퍼 c 폭 18.3
+[2026-12-24 10:49:22] [INFO] [1798076949.720825122] [one_stroke]: 그리퍼 450 폭 49.8
+[2026-12-24 10:49:22] [INFO] [1798076960.038698372] [height_map]: 깊이 -> 색 카메라 변환: 카메라 공장 보정값 [[0.9996, 0.0289, -0.0009, 14.8686], [-0.0289, 0.9996, 0.0001, -0.2039], [0.0009, -0.0001, 1.0, 0.3369]]
+[2026-12-24 10:49:22] [INFO] [1798076960.636647114] [height_map]: 완료 유효=True 확인=100.0% 계획가능=True  벽이 네모에서 옮겨진 양 [0.2, -1.6, -0.5] mm 저장=~/c1_logs/one_stroke/20261224_104813_134230/after
+[2026-12-24 10:49:22] [INFO] [1798076961.686983428] [one_stroke]: 파고든 깊이 2.2 mm (예상 1.5), 바뀐 칸의 오차 1.37 mm, 깊이를 맞추면 1.74 mm (그대로라고 보면 1.48), 블록 폭으로 평균 낸 높이의 (평균, 최대) 차이 [0.86, 3.84] -> [0.91, 3.8] mm
+[2026-12-24 10:49:22] [INFO] [1798076961.687190339] [one_stroke]: 종료 code=0 저장=~/c1_logs/one_stroke/20261224_104813_134230
+[2026-12-24 10:49:22] ~/c1_logs/one_stroke/20261224_104813_134230/
+[2026-12-24 10:49:22] {
+[2026-12-24 10:49:22]  "act": [
+[2026-12-24 10:49:22]   134.2866,
+[2026-12-24 10:49:22]   72.3654,
+[2026-12-24 10:49:22]   150.8201,
+[2026-12-24 10:49:22]   35.9827,
+[2026-12-24 10:49:22]   89.7944,
+[2026-12-24 10:49:22]   24.1587,
+[2026-12-24 10:49:22]   23.8737,
+[2026-12-24 10:49:22]   0.4715
+[2026-12-24 10:49:22]  ],
+[2026-12-24 10:49:22]  "dig": 2.2000000000000006,
+[2026-12-24 10:49:22]  "error_fitted": 1.7361729656456082,
+[2026-12-24 10:49:22]  "error_expected": 1.3731741905811248,
+[2026-12-24 10:49:22]  "error_unchanged": 1.478209669847726,
+[2026-12-24 10:49:22]  "volume_change_mL": 0.6127671764145451,
+[2026-12-24 10:49:22]  "flat_before": [
+[2026-12-24 10:49:22]   0.8601969729006947,
+[2026-12-24 10:49:22]   3.837568958080707
+[2026-12-24 10:49:22]  ],
+[2026-12-24 10:49:22]  "flat_after": [
+[2026-12-24 10:49:22]   0.9132298358291925,
+[2026-12-24 10:49:22]   3.8032913769320005
+[2026-12-24 10:49:22]  ]
+[2026-12-24 10:49:22] }| sweep samples 1161 max force change while sweeping N 5.0 track y -123.61 -87.2 z 61.4 62.39
+[2026-12-24 10:49:22] | untouched cells 3328 after-before median 0.14 mean 0.06 rms 0.45
+[2026-12-24 10:49:22] | volume mL total 0.6 untouched part 0.8 swept part -0.2 swept part, height offset removed -1.7 model swept part (expect, fitted) 0.0 -0.0
+[2026-12-24 10:49:22] | scraper-holder side band v 0-10 mL real 0.2 expected 0.0 fitted 0.0 mean height real/fitted 23.7 23.3
+[2026-12-24 10:49:22] | middle v 10-70 mL real -0.8 expected 0.5 fitted 0.6 mean height real/fitted 22.2 22.6
+[2026-12-24 10:49:22] | road side band v 70-80 mL real -0.2 expected -0.5 fitted -0.6 mean height real/fitted 25.1 24.3
+[2026-12-24 10:49:22] | changed cells 547 after-fitted mean -0.6 sd 1.63 error_fitted with offset removed 1.79
+[2026-12-24 10:49:22] | swept surface height mean 22.46 sd 1.29 blade 24.02 below blade 1.55
+[2026-12-24 10:49:22] | road-side wall top height change median 0.12 mean -0.02 volume mL -0.1 cells raised >2mm 0
+[2026-12-24 10:49:22] | holder-side wall top height change median 0.14 mean 0.14 volume mL 0.4 cells raised >2mm 0
+[2026-12-24 10:49:22] | pattern offset real vs fitted: u -3.0 v -4.5 rms 1.19
+[2026-12-24 10:49:23] captured 11 12 [539.2113647460938, -206.13771057128906, 502.6985778808594, 148.14109802246094, 179.94056701660156, 148.6496124267578]
+[2026-12-24 10:49:23] exit=0
+[2026-12-24 10:49:35] $ source ~/cobot2_ws/install/setup.bash; source ~/c_1_flatten/c_1_secondproject/ws_cobot2/install/setup.bash; D=$(ls -d ~/c1_logs/one_stroke/*104813*); (timeout 80 python3 -W ignore ~/c1_logs/session_prep/profile.py $D | sed "s/^/| /") & (bash ~/c1_logs/session_prep/planway.sh width) & wait
+[2026-12-24 10:49:37] | profile across width, mean over u 118-170 (mm)
+[2026-12-24 10:49:37] | v      [9, 13, 17, 21, 25, 29, 33, 37, 41, 45, 49, 53, 57, 61, 65, 69, 73, 77]
+[2026-12-24 10:49:37] | before  [22.7, 22.1, 21.9, 22.0, 22.0, 22.0, 22.3, 22.6, 22.7, 22.7, 22.4, 22.1, 22.1, 22.4, 23.4, 24.2, 25.1, 26.1]
+[2026-12-24 10:49:37] | after   [23.3, 22.9, 23.3, 23.6, 24.2, 23.7, 22.9, 21.4, 20.9, 21.4, 21.7, 21.5, 21.5, 21.2, 21.7, 22.8, 24.6, 26.2]
+[2026-12-24 10:49:37] | expect  [22.7, 22.1, 21.9, 22.0, 22.4, 23.2, 24.3, 23.0, 22.4, 22.4, 22.5, 22.5, 22.6, 22.6, 22.6, 22.7, 23.6, 25.9]
+[2026-12-24 10:49:37] | fitted  [22.7, 22.1, 21.9, 22.1, 23.3, 25.5, 26.1, 23.6, 21.7, 21.7, 21.8, 21.8, 21.9, 21.9, 21.9, 22.0, 23.3, 25.6]
+[2026-12-24 10:49:37] | best blade offsets (rms,du,dv,dig) [(0.89, 0.0, -6.0, 2.5), (0.9, 0.0, -6.0, 2.0), (0.92, 3.0, -6.0, 2.5), (0.92, 3.0, -6.0, 2.0), (0.94, -3.0, -6.0, 2.0)]
+[2026-12-24 10:49:37] | no offset best (1.33, 0.0, 0.0, 1.0)
+[2026-12-24 10:49:38] [INFO] [1798076977.017665848] [height_map]: 깊이 -> 색 카메라 변환: 카메라 공장 보정값 [[0.9996, 0.0289, -0.0009, 14.8686], [-0.0289, 0.9996, 0.0001, -0.2039], [0.0009, -0.0001, 1.0, 0.3369]]
+[2026-12-24 10:49:38] [INFO] [1798076977.903658606] [height_map]: 완료 유효=True 확인=100.0% 계획가능=True  벽이 네모에서 옮겨진 양 [-0.1, -1.5, -0.4] mm 저장=~/c1_logs/one_stroke/20261224_104936_644985/before
+[2026-12-24 10:49:38] [INFO] [1798076977.923893587] [one_stroke]: 중단 RuntimeError: 벽이 bed 파일의 자리와 [-0.1, -1.5, -0.4] mm 다름 (u, 로봇 쪽 v, 먼 쪽 v. 1.5 mm 까지). before/map.png 에서 벽을 확인하고 bed 를 ~/c1_logs/one_stroke/20261224_104936_644985/bed_found.json 으로 바꿔 다시 실행할 것
+[2026-12-24 10:49:38] [INFO] [1798076977.924106041] [one_stroke]: 종료 code=1 저장=~/c1_logs/one_stroke/20261224_104936_644985
+[2026-12-24 10:49:38] exit=0
+[2026-12-24 10:50:00] $ source ~/cobot2_ws/install/setup.bash; source ~/c_1_flatten/c_1_secondproject/ws_cobot2/install/setup.bash; timeout 90 python3 -W ignore ~/c1_logs/session_prep/offset_fit.py
+[2026-12-24 10:50:02] length tool y axis in sidewalk (u,v) [0.87 0.49] cells 3275
+[2026-12-24 10:50:02]    along-blade-plate offset tool y -9 best rms 1.45  at tool x 0: 1.53
+[2026-12-24 10:50:02]    along-blade-plate offset tool y -6 best rms 1.42  at tool x 0: 1.42
+[2026-12-24 10:50:02]    along-blade-plate offset tool y -3 best rms 1.36  at tool x 0: 1.36
+[2026-12-24 10:50:02]    along-blade-plate offset tool y 0 best rms 1.36  at tool x 0: 1.39
+[2026-12-24 10:50:02]    along-blade-plate offset tool y 3 best rms 1.36  at tool x 0: 1.46
+[2026-12-24 10:50:02]    along-blade-plate offset tool y 6 best rms 1.42  at tool x 0: 1.49
+[2026-12-24 10:50:02] diagonal tool y axis in sidewalk (u,v) [-0.  1.] cells 1043
+[2026-12-24 10:50:02]    along-blade-plate offset tool y -9 best rms 1.12  at tool x 0: 1.12
+[2026-12-24 10:50:02]    along-blade-plate offset tool y -6 best rms 1.0  at tool x 0: 1.0
+[2026-12-24 10:50:02]    along-blade-plate offset tool y -3 best rms 1.16  at tool x 0: 1.18
+[2026-12-24 10:50:02]    along-blade-plate offset tool y 0 best rms 1.5  at tool x 0: 1.52
+[2026-12-24 10:50:02]    along-blade-plate offset tool y 3 best rms 1.82  at tool x 0: 1.84
+[2026-12-24 10:50:02]    along-blade-plate offset tool y 6 best rms 2.15  at tool x 0: 2.16
+[2026-12-24 10:50:02] both strokes, best (rms,tool x,tool y) [(1.23, 0, -6), (1.23, 3, -6), (1.27, 0, -3), (1.31, 3, -3)] no offset [1.46]
+[2026-12-24 10:50:02] exit=0
+[2026-12-24 10:52:33] $ echo "USER: go (approve pick and lift to 182 for blade measurement; hand on e-stop)"; bash ~/c1_logs/session_prep/seq_pick_show.sh
+[2026-12-24 10:52:33] USER: go (approve pick and lift to 182 for blade measurement; hand on e-stop)
+[2026-12-24 10:52:33] -- above holder
+[2026-12-24 10:52:34] pre GripperDA_v1 1 1 [539.0, -206.02, 274.7, 148.23, 179.94, 148.74] force [  0.5  -1.5 -12.2]
+[2026-12-24 10:52:34] distance 100.2 mm turn 88.8 deg
+[2026-12-24 10:52:39] ARRIVED 5.1s [573.42, -222.3, 181.9, 170.69, 179.01, 82.4] max force change 2.2 N state 1
+[2026-12-24 10:52:39] -- down
+[2026-12-24 10:52:40] pre GripperDA_v1 1 1 [573.41, -222.27, 181.9, 170.46, 179.01, 82.17] force [  0.4  -0.6 -12. ]
+[2026-12-24 10:52:40] distance 96.0 mm turn 0.0 deg
+[2026-12-24 10:52:43] ARRIVED 3.0s [573.32, -222.25, 85.84, 170.46, 179.01, 82.18] max force change 0.8 N state 1
+[2026-12-24 10:52:43] pre GripperDA_v1 1 1 [573.31, -222.24, 85.83, 170.41, 179.01, 82.13] force [  0.2  -0.8 -11.9]
+[2026-12-24 10:52:43] distance 29.9 mm turn 0.0 deg
+[2026-12-24 10:52:47] ARRIVED 3.6s [573.41, -222.29, 55.85, 170.44, 179.02, 82.16] max force change 4.1 N state 1
+[2026-12-24 10:52:48] -- grip
+[2026-12-24 10:52:50] before width 49.8 pose [573.38, -222.29, 55.84, 170.53, 179.01, 82.25] force [  2.1  -1.9 -10.8]
+[2026-12-24 10:52:50] widths [42.7, 30.4, 18.3, 18.3, 18.3, 18.3, 18.3, 18.3, 18.3, 18.3, 18.3, 18.3, 18.3, 18.3, 18.3, 18.3]
+[2026-12-24 10:52:50] GRIP OK width 18.3 expected 19.6 force change N 4.3 force [  2.4   2.2 -12.3] pose [573.4, -222.26, 55.89, 170.53, 179.02, 82.25] state 1
+[2026-12-24 10:52:51] -- up
+[2026-12-24 10:52:51] pre GripperDA_v1 1 1 [573.4, -222.27, 55.9, 170.55, 179.02, 82.27] force [  2.6   2.1 -12.2]
+[2026-12-24 10:52:51] distance 30.0 mm turn 0.0 deg
+[2026-12-24 10:52:55] ARRIVED 3.6s [573.39, -222.29, 85.94, 170.59, 179.02, 82.3] max force change 4.2 N state 1
+[2026-12-24 10:52:56] width 18.3
+[2026-12-24 10:52:56] pre GripperDA_v1 1 1 [573.41, -222.31, 85.95, 170.65, 179.02, 82.36] force [  1.1  -0.8 -13. ]
+[2026-12-24 10:52:56] distance 96.1 mm turn 0.0 deg
+[2026-12-24 10:53:00] ARRIVED 3.0s [573.45, -222.31, 182.01, 170.38, 179.02, 82.1] max force change 1.7 N state 1
+[2026-12-24 10:53:01] width 18.3
+[2026-12-24 10:53:02] captured 11 12 [577.269775390625, -222.96682739257812, 409.9522705078125, 170.64801025390625, 179.021728515625, 82.36919403076172]
+[2026-12-24 10:53:02] SEQUENCE_DONE
+[2026-12-24 10:53:02] exit=0
+[2026-12-24 10:53:14] $ python3 -W ignore ~/c1_logs/session_prep/blade_view.py
+[2026-12-24 10:53:15] z 47.3 centre px (773, 654) y+5 (773, 636) y-5 (774, 672) ends (908, 650) (639, 658)
+[2026-12-24 10:53:15] z 20 centre px (788, 688) y+5 (787, 668) y-5 (788, 708) ends (938, 683) (637, 692)
+[2026-12-24 10:53:15] tool z -10 n 465 x [16.5 21.2] y [ 5.1 10.7]
+[2026-12-24 10:53:15] tool z 0 n 878 x [-14.   -4.7] y [ 8.6 14.7]
+[2026-12-24 10:53:15] tool z 10 n 2796 x [-33.4  33.7] y [-5.4  6.8]
+[2026-12-24 10:53:15] tool z 20 n 418 x [32.2 37.3] y [-3.  4.]
+[2026-12-24 10:53:15] exit=0
+[2026-12-24 10:54:15] $ timeout 80 python3 ~/c1_logs/session_prep/cad_fit.py
+[2026-12-24 10:54:19] cost at assumed position 0.1517
+[2026-12-24 10:54:19] dx,dy -> dx -1.5 dy -3.5 dz 0.0 mm pitch 0.0 yaw 0.0 deg cost 0.0648
+[2026-12-24 10:54:19]     blade tip in gripper frame [-1.5 -3.5 47.3]
+[2026-12-24 10:54:19] dx,dy,dz -> dx -0.6 dy -1.1 dz -7.8 mm pitch 0.0 yaw 0.0 deg cost 0.0534
+[2026-12-24 10:54:19]     blade tip in gripper frame [-0.6 -1.1 39.5]
+[2026-12-24 10:54:19] dx,dy,dz,pitch,yaw -> dx -1.2 dy -1.2 dz -4.2 mm pitch 3.3 yaw 0.3 deg cost 0.0263
+[2026-12-24 10:54:19]     blade tip in gripper frame [-1.2 -3.9 43. ]
+[2026-12-24 10:54:19] exit=0
+[2026-12-24 10:54:41] $ echo "USER: go (approve return of scraper and photo pose; hand on e-stop)"; bash ~/c1_logs/session_prep/seq_return.sh
+[2026-12-24 10:54:41] USER: go (approve return of scraper and photo pose; hand on e-stop)
+[2026-12-24 10:54:43] width 18.3
+[2026-12-24 10:54:43] pre GripperDA_v1 1 1 [573.4, -222.3, 182.0, 170.6, 179.02, 82.32] force [  1.2  -0.6 -12.7]
+[2026-12-24 10:54:43] distance 56.1 mm turn 0.0 deg
+[2026-12-24 10:54:45] ARRIVED 2.0s [573.39, -222.28, 126.01, 170.74, 179.03, 82.46] max force change 1.5 N state 1
+[2026-12-24 10:54:46] pre GripperDA_v1 1 1 [573.37, -222.27, 126.0, 170.67, 179.02, 82.39] force [  0.5  -0.8 -12.6]
+[2026-12-24 10:54:46] distance 40.1 mm turn 0.0 deg
+[2026-12-24 10:54:49] ARRIVED 2.7s [573.35, -222.27, 85.84, 170.49, 179.01, 82.21] max force change 0.9 N state 1
+[2026-12-24 10:54:50] pre GripperDA_v1 1 1 [573.33, -222.27, 85.84, 170.45, 179.01, 82.16] force [  0.3  -0.8 -12.3]
+[2026-12-24 10:54:50] distance 24.9 mm turn 0.0 deg
+[2026-12-24 10:54:53] ARRIVED 3.2s [573.39, -222.27, 60.79, 170.69, 179.01, 82.41] max force change 5.5 N state 1
+[2026-12-24 10:54:56] width 18.3
+[2026-12-24 10:54:56] opened to 49.8
+[2026-12-24 10:54:56] pre GripperDA_v1 1 1 [573.38, -222.3, 60.91, 170.56, 179.02, 82.28] force [  2.5  -1.6 -10.7]
+[2026-12-24 10:54:56] distance 25.0 mm turn 0.0 deg
+[2026-12-24 10:55:00] ARRIVED 3.1s [573.39, -222.3, 85.93, 170.58, 179.02, 82.3] max force change 3.8 N state 1
+[2026-12-24 10:55:00] pre GripperDA_v1 1 1 [573.41, -222.31, 85.94, 170.65, 179.02, 82.37] force [  0.9  -0.8 -12.6]
+[2026-12-24 10:55:00] distance 96.1 mm turn 0.0 deg
+[2026-12-24 10:55:03] ARRIVED 3.0s [573.45, -222.32, 182.01, 170.47, 179.02, 82.19] max force change 1.9 N state 1
+[2026-12-24 10:55:04] pre GripperDA_v1 1 1 [573.46, -222.34, 182.01, 170.67, 179.03, 82.39] force [  1.1  -0.4 -12.2]
+[2026-12-24 10:55:04] distance 100.2 mm turn 88.8 deg
+[2026-12-24 10:55:09] ARRIVED 5.1s [538.97, -206.0, 274.92, 143.55, 179.96, 144.07] max force change 2.0 N state 1
+[2026-12-24 10:55:10] SEQUENCE_DONE
+[2026-12-24 10:55:10] exit=0
+[2026-12-24 10:55:26] $ bash ~/c1_logs/session_prep/tests.sh; bash ~/c1_logs/session_prep/planway.sh diagonal
+[2026-12-24 10:55:27] 
+[2026-12-24 10:55:27] Summary: 1 package finished [0.96s]
+[2026-12-24 10:55:29] 67
+[2026-12-24 10:55:37] shard 7 exit 1: 1 failed, 7 passed in 5.78s
+[2026-12-24 10:55:39] shard 0 exit 0: 8 passed in 7.96s
+[2026-12-24 10:55:41] shard 2 exit 0: 9 passed in 10.43s
+[2026-12-24 10:55:41] shard 1 exit 0: 9 passed in 10.31s
+[2026-12-24 10:55:43] shard 3 exit 1: 1 failed, 8 passed in 12.17s
+[2026-12-24 10:55:46] shard 6 exit 1: 1 failed, 7 passed in 15.57s
+[2026-12-24 10:55:47] shard 5 exit 1: 1 failed, 7 passed in 16.05s
+[2026-12-24 10:55:51] shard 4 exit 1: 1 failed, 7 passed in 21.01s
+[2026-12-24 10:55:51] FAILED test/test_gripper.py::test_blade_side_puts_tip_on_plan[-60.0] - NameEr...
+[2026-12-24 10:55:51] FAILED test/test_gripper.py::test_blade_side_puts_tip_on_plan[-29.0] - NameEr...
+[2026-12-24 10:55:51] FAILED test/test_gripper.py::test_blade_side_puts_tip_on_plan[0.0] - NameErro...
+[2026-12-24 10:55:51] FAILED test/test_gripper.py::test_blade_side_puts_tip_on_plan[40.0] - NameErr...
+[2026-12-24 10:55:51] FAILED test/test_gripper.py::test_blade_side_puts_tip_on_plan[90.0] - NameErr...
+[2026-12-24 10:55:55] [INFO] [1798077354.014772768] [height_map]: 완료 유효=True 확인=100.0% 계획가능=True  벽이 네모에서 옮겨진 양 [0.2, -1.4, -0.5] mm 저장=~/c1_logs/one_stroke/20261224_105552_848670/before
+[2026-12-24 10:55:55] [INFO] [1798077355.384173644] [one_stroke]: 쓸기 [108.0, 29.0, 158.8, 51.0, -54.1, 24.2, 23.4, -0.1] 미는 양 1.5 mL, 그리퍼 [[465.5, -126.8, 61.8, -35.7, 179.9, 0.0], [516.3, -104.6, 61.0, -35.7, 179.9, 0.0]]
+[2026-12-24 10:55:55] [INFO] [1798077355.384393720] [one_stroke]: 로봇은 움직이지 않음. ~/c1_logs/one_stroke/20261224_105552_848670/plan.png 를 확인한 뒤 움직이려면: -p act:="[107.9781, 29.0106, 158.8259, 50.9894, -54.107, 24.1564, 23.3916, -0.0818]"
+[2026-12-24 10:55:55] [INFO] [1798077355.384585330] [one_stroke]: 종료 code=0 저장=~/c1_logs/one_stroke/20261224_105552_848670
+[2026-12-24 10:55:56] used bed clearance mm near 5.0 far 5.2 left 76.1 right 114.1
+[2026-12-24 10:55:56] if photo bed is true clearance mm near 4.3 far 5.9 left 76.4 right 113.8
+[2026-12-24 10:55:56] reachable True joint6 19.6 23.5
+[2026-12-24 10:55:56] push mL 1.5 lowest blade 23.3
+[2026-12-24 10:55:56] gripper [[465.5, -126.8, 61.8, -35.7, 179.9, 0.0], [516.3, -104.6, 61.0, -35.7, 179.9, 0.0]]
+[2026-12-24 10:55:56] exit=0
+[2026-12-24 10:56:04] $ bash ~/c1_logs/session_prep/tests.sh
+[2026-12-24 10:56:05] 
+[2026-12-24 10:56:05] Summary: 1 package finished [1.00s]
+[2026-12-24 10:56:07] 67
+[2026-12-24 10:56:15] shard 7 exit 0: 8 passed in 6.30s
+[2026-12-24 10:56:17] shard 0 exit 0: 8 passed in 9.37s
+[2026-12-24 10:56:18] shard 1 exit 0: 9 passed in 9.65s
+[2026-12-24 10:56:20] shard 2 exit 0: 9 passed in 11.05s
+[2026-12-24 10:56:20] shard 3 exit 0: 9 passed in 12.13s
+[2026-12-24 10:56:24] shard 5 exit 0: 8 passed in 16.12s
+[2026-12-24 10:56:24] shard 6 exit 0: 8 passed in 15.76s
+[2026-12-24 10:56:29] shard 4 exit 0: 8 passed in 21.31s
+[2026-12-24 10:56:29] exit=1
+[2026-12-24 10:56:29] $ python3 -c "
+import numpy as np,os
+d=np.load(os.path.expanduser(\"~/c1_logs/one_stroke/20261224_105552_848670/plan.npz\")); e=d[\"expect\"]-d[\"before\"]; c=abs(e)>.5
+print(\"cells\",int(c.sum()),\"rms\",np.sqrt((e[c]**2).mean()).round(2))"
+[2026-12-24 10:56:29] cells 800 rms 1.6
+[2026-12-24 10:56:29] exit=0
+[2026-12-24 10:56:52] $ echo "USER: go go (approve diagonal retest; hand on e-stop)"; bash ~/c1_logs/session_prep/dostroke.sh diagonal "[107.9781, 29.0106, 158.8259, 50.9894, -54.107, 24.1564, 23.3916, -0.0818]"; source ~/cobot2_ws/install/setup.bash; source ~/c_1_flatten/c_1_secondproject/ws_cobot2/install/setup.bash; timeout 80 python3 -W ignore offset_fit_last.py
+[2026-12-24 10:56:52] USER: go go (approve diagonal retest; hand on e-stop)
+[2026-12-24 10:58:06] [INFO] [1798077412.999920886] [one_stroke]: TCP 'GripperDA_v1' 기준 228 mm 와 차이 0.00 mm, 모드 1, 상태 1, 그리퍼 폭 49.8, 자세 [539.0, -206.0, 274.7, 148.2, 179.9, 148.7]
+[2026-12-24 10:58:06] [INFO] [1798077413.314290457] [height_map]: 깊이 -> 색 카메라 변환: 카메라 공장 보정값 [[0.9996, 0.0289, -0.0009, 14.8686], [-0.0289, 0.9996, 0.0001, -0.2039], [0.0009, -0.0001, 1.0, 0.3369]]
+[2026-12-24 10:58:06] [INFO] [1798077414.139081664] [height_map]: 완료 유효=True 확인=100.0% 계획가능=True  벽이 네모에서 옮겨진 양 [0.3, -1.5, -0.5] mm 저장=~/c1_logs/one_stroke/20261224_105652_971291/before
+[2026-12-24 10:58:06] [INFO] [1798077414.394006328] [one_stroke]: 쓸기 [108.0, 29.0, 158.8, 51.0, -54.1, 24.2, 23.4, -0.1] 미는 양 1.5 mL, 그리퍼 [[465.5, -126.8, 61.8, -35.7, 179.9, 0.0], [516.3, -104.6, 61.0, -35.7, 179.9, 0.0]]
+[2026-12-24 10:58:06] [INFO] [1798077416.086451957] [one_stroke]: 그리퍼 450 폭 45.3
+[2026-12-24 10:58:06] [INFO] [1798077427.642712359] [one_stroke]: 그리퍼 c 폭 18.3
+[2026-12-24 10:58:06] [INFO] [1798077473.582564568] [one_stroke]: 그리퍼 450 폭 49.8
+[2026-12-24 10:58:06] [INFO] [1798077483.896523150] [height_map]: 깊이 -> 색 카메라 변환: 카메라 공장 보정값 [[0.9996, 0.0289, -0.0009, 14.8686], [-0.0289, 0.9996, 0.0001, -0.2039], [0.0009, -0.0001, 1.0, 0.3369]]
+[2026-12-24 10:58:06] [INFO] [1798077484.511785746] [height_map]: 완료 유효=True 확인=100.0% 계획가능=True  벽이 네모에서 옮겨진 양 [0.2, -1.6, -0.4] mm 저장=~/c1_logs/one_stroke/20261224_105652_971291/after
+[2026-12-24 10:58:06] [INFO] [1798077485.871652823] [one_stroke]: 파고든 깊이 2.6 mm (예상 1.5), 바뀐 칸의 오차 1.41 mm, 깊이를 맞추면 1.30 mm (그대로라고 보면 2.20), 블록 폭으로 평균 낸 높이의 (평균, 최대) 차이 [0.94, 3.78] -> [1.02, 3.92] mm
+[2026-12-24 10:58:06] [INFO] [1798077485.871863255] [one_stroke]: 종료 code=0 저장=~/c1_logs/one_stroke/20261224_105652_971291
+[2026-12-24 10:58:06] ~/c1_logs/one_stroke/20261224_105652_971291/
+[2026-12-24 10:58:06] {
+[2026-12-24 10:58:06]  "act": [
+[2026-12-24 10:58:06]   107.9781,
+[2026-12-24 10:58:06]   29.0106,
+[2026-12-24 10:58:06]   158.8259,
+[2026-12-24 10:58:06]   50.9894,
+[2026-12-24 10:58:06]   -54.107,
+[2026-12-24 10:58:06]   24.1564,
+[2026-12-24 10:58:06]   23.3916,
+[2026-12-24 10:58:06]   -0.0818
+[2026-12-24 10:58:06]  ],
+[2026-12-24 10:58:06]  "dig": 2.6000000000000005,
+[2026-12-24 10:58:06]  "error_fitted": 1.2950073709431589,
+[2026-12-24 10:58:06]  "error_expected": 1.414802029629846,
+[2026-12-24 10:58:06]  "error_unchanged": 2.2012832883490523,
+[2026-12-24 10:58:06]  "volume_change_mL": 0.9419963010006208,
+[2026-12-24 10:58:06]  "flat_before": [
+[2026-12-24 10:58:06]   0.9393249223157802,
+[2026-12-24 10:58:06]   3.780205772297944
+[2026-12-24 10:58:06]  ],
+[2026-12-24 10:58:06]  "flat_after": [
+[2026-12-24 10:58:06]   1.0209240033943177,
+[2026-12-24 10:58:06]   3.916588468025855
+[2026-12-24 10:58:06]  ]
+[2026-12-24 10:58:06] }| sweep samples 1403 max force change while sweeping N 5.4 track y -126.73 -104.56 z 60.94 61.94
+[2026-12-24 10:58:06] | untouched cells 2831 after-before median 0.15 mean 0.06 rms 0.43
+[2026-12-24 10:58:06] | volume mL total 0.9 untouched part 0.7 swept part 0.3 swept part, height offset removed -1.6 model swept part (expect, fitted) 0.0 0.0
+[2026-12-24 10:58:06] | scraper-holder side band v 0-10 mL real -0.1 expected -0.0 fitted -0.0 mean height real/fitted 23.5 23.6
+[2026-12-24 10:58:06] | middle v 10-70 mL real -2.1 expected -0.5 fitted -1.3 mean height real/fitted 22.1 22.2
+[2026-12-24 10:58:06] | road side band v 70-80 mL real 0.6 expected 0.0 fitted 0.4 mean height real/fitted 25.6 25.4
+[2026-12-24 10:58:06] | changed cells 824 after-fitted mean -0.44 sd 1.22 error_fitted with offset removed 1.35
+[2026-12-24 10:58:06] | swept surface height mean 21.33 sd 0.61 blade 23.77 below blade 2.44
+[2026-12-24 10:58:06] | road-side wall top height change median 0.12 mean -0.01 volume mL -0.0 cells raised >2mm 0
+[2026-12-24 10:58:06] | holder-side wall top height change median 0.13 mean 0.05 volume mL 0.2 cells raised >2mm 0
+[2026-12-24 10:58:06] | pattern offset real vs fitted: u 3.0 v 3.1 rms 1.01
+[2026-12-24 10:58:07] captured 12 12 [539.2107543945312, -206.14071655273438, 502.6917419433594, 148.36111450195312, 179.9392547607422, 148.8700714111328]
+[2026-12-24 10:58:08] retry tool y axis in sidewalk (u,v) [0.59 0.81] cells 1306
+[2026-12-24 10:58:08]    along-blade-plate offset tool y -9 best rms 2.39  at tool x 0: 2.4
+[2026-12-24 10:58:08]    along-blade-plate offset tool y -6 best rms 2.28  at tool x 0: 2.29
+[2026-12-24 10:58:08]    along-blade-plate offset tool y -3 best rms 2.02  at tool x 0: 2.04
+[2026-12-24 10:58:08]    along-blade-plate offset tool y 0 best rms 1.61  at tool x 0: 1.62
+[2026-12-24 10:58:08]    along-blade-plate offset tool y 3 best rms 1.27  at tool x 0: 1.27
+[2026-12-24 10:58:08]    along-blade-plate offset tool y 6 best rms 1.32  at tool x 0: 1.32
+[2026-12-24 10:58:08] both strokes, best (rms,tool x,tool y) [(0.89, 0, 3), (0.9, 3, 3), (0.92, -3, 3), (0.93, 3, 6)] no offset [1.15]
+[2026-12-24 10:58:08] exit=0
+[2026-12-24 10:58:22] $ source ~/cobot2_ws/install/setup.bash; source ~/c_1_flatten/c_1_secondproject/ws_cobot2/install/setup.bash; (timeout 90 python3 -W ignore offset_split.py | sed "s/^/| /") & (bash planway.sh width) & wait
+[2026-12-24 10:58:24] | diag1 best tool-y offset -6.3 mm (within 10% of best: -7..-5) rms best 1.00 none 1.52; push component along tool y -0.91
+[2026-12-24 10:58:24] | retest best tool-y offset 4.2 mm (within 10% of best: 3..5) rms best 1.24 none 1.62; push component along tool y 0.86
+[2026-12-24 10:58:24] | true blade offset in tool y -3.0 mm, extra forward shift of gravel 3.3 mm
+[2026-12-24 10:58:26] [INFO] [1798077505.624303770] [height_map]: 완료 유효=True 확인=100.0% 계획가능=True  벽이 네모에서 옮겨진 양 [0.4, -1.5, -0.3] mm 저장=~/c1_logs/one_stroke/20261224_105824_365476/before
+[2026-12-24 10:58:26] [INFO] [1798077505.642296552] [one_stroke]: 중단 RuntimeError: 벽이 bed 파일의 자리와 [0.4, -1.5, -0.3] mm 다름 (u, 로봇 쪽 v, 먼 쪽 v. 1.5 mm 까지). before/map.png 에서 벽을 확인하고 bed 를 ~/c1_logs/one_stroke/20261224_105824_365476/bed_found.json 으로 바꿔 다시 실행할 것
+[2026-12-24 10:58:26] [INFO] [1798077505.642502834] [one_stroke]: 종료 code=1 저장=~/c1_logs/one_stroke/20261224_105824_365476
+[2026-12-24 10:58:26] exit=0
+[2026-12-24 10:58:34] $ source ~/cobot2_ws/install/setup.bash; source ~/c_1_flatten/c_1_secondproject/ws_cobot2/install/setup.bash; timeout 60 python3 -W ignore bed_final2.py; bash planway2.sh width; python3 -c "
+import numpy as np,glob,os,json
+from paving_flatten import site
+d=np.load(sorted(glob.glob(os.path.expanduser(\"~/c1_logs/one_stroke/*/plan.npz\")))[-1]); e=d[\"expect\"]-d[\"before\"]; c=abs(e)>.5; print(\"cells\",int(c.sum()),\"rms\",np.sqrt((e[c]**2).mean()).round(2))"
+[2026-12-24 10:58:37] height-map bed center [ 509.24 -120.46] yaw 0.82 residual [ 0.05 -0.03 -0.06]
+[2026-12-24 10:58:37] photo center [ 508.34 -118.86] yaw -0.23 shift per capture [[0.55, -2.39, -0.18], [0.28, -2.4, -0.22], [0.57, -2.4, 0.01]] corner distance from photo mm [0. 0. 0. 0.]
+[2026-12-24 10:58:37] height center [ 509.24 -120.46] yaw 0.82 shift per capture [[0.01, -0.13, -0.14], [-0.07, -0.03, -0.12], [0.29, -0.14, 0.17]] corner distance from photo mm [4.68 2.02 1.2  4.39]
+[2026-12-24 10:58:37] middle center [ 508.79 -119.66] yaw 0.29 shift per capture [[0.27, -1.36, -0.27], [0.12, -1.18, -0.24], [0.37, -1.35, -0.07]] corner distance from photo mm [2.34 1.01 0.6  2.2 ]
+[2026-12-24 10:58:40] [INFO] [1798077519.120567382] [height_map]: 완료 유효=True 확인=100.0% 계획가능=True  벽이 네모에서 옮겨진 양 [0.2, -1.3, -0.0] mm 저장=~/c1_logs/one_stroke/20261224_105837_975463/before
+[2026-12-24 10:58:40] [INFO] [1798077520.383467921] [one_stroke]: 쓸기 [170.8, 70.8, 163.6, 15.8, 92.6, 24.7, 25.3, -1.3] 미는 양 1.6 mL, 그리퍼 [[527.0, -85.0, 62.3, 177.7, 178.7, 180.0], [520.1, -140.0, 62.9, 177.7, 178.7, 180.0]]
+[2026-12-24 10:58:40] [INFO] [1798077520.383688746] [one_stroke]: 로봇은 움직이지 않음. ~/c1_logs/one_stroke/20261224_105837_975463/plan.png 를 확인한 뒤 움직이려면: -p act:="[170.8133, 70.8187, 163.554, 15.8408, 92.5736, 24.7192, 25.3058, -1.2531]"
+[2026-12-24 10:58:40] [INFO] [1798077520.383875793] [one_stroke]: 종료 code=0 저장=~/c1_logs/one_stroke/20261224_105837_975463
+[2026-12-24 10:58:41] used bed clearance mm near 11.7 far 5.2 left 126.0 right 96.4
+[2026-12-24 10:58:41] if photo bed is true clearance mm near 11.3 far 6.2 left 126.7 right 96.2
+[2026-12-24 10:58:41] reachable True joint6 -13.4 -7.6
+[2026-12-24 10:58:41] push mL 1.6 lowest blade 23.9
+[2026-12-24 10:58:41] gripper [[527.0, -85.0, 62.3, 177.7, 178.7, 180.0], [520.1, -140.0, 62.9, 177.7, 178.7, 180.0]]
+[2026-12-24 10:58:41] cells 561 rms 2.06
+[2026-12-24 10:58:41] exit=0
+[2026-12-24 10:58:58] $ source ~/cobot2_ws/install/setup.bash; source ~/c_1_flatten/c_1_secondproject/ws_cobot2/install/setup.bash; python3 -W ignore ~/c1_logs/session_prep/near_tool.py
+[2026-12-24 10:59:00] robot height 40 60 points 3879 x [431. 589.] closest-to-sidewalk y -184.1
+[2026-12-24 10:59:00] robot height 60 80 points 13732 x [487. 589.] closest-to-sidewalk y -185.8
+[2026-12-24 10:59:00] robot height 80 100 points 463 x [497. 529.] closest-to-sidewalk y -191.3
+[2026-12-24 10:59:00] robot height 100 125 points 12555 x [497. 528.] closest-to-sidewalk y -192.5
+[2026-12-24 10:59:00] TCP y -85.0 gap to nearest object mm: fingertips 87.1 fingers 91.5 body 124.8
+[2026-12-24 10:59:00] TCP y -98.7 gap to nearest object mm: fingertips 73.2 fingers 77.7 body 111.0
+[2026-12-24 10:59:00] TCP y -112.5 gap to nearest object mm: fingertips 59.4 fingers 63.9 body 97.2
+[2026-12-24 10:59:00] TCP y -126.2 gap to nearest object mm: fingertips 45.6 fingers 50.1 body 83.4
+[2026-12-24 10:59:00] TCP y -140.0 gap to nearest object mm: fingertips 31.8 fingers 36.3 body 69.6
+[2026-12-24 10:59:00] exit=0
+[2026-12-24 10:59:47] $ echo "USER: go go (approve width stroke, blue outline ok; hand on e-stop)"; bash dostroke2.sh width "[170.8133, 70.8187, 163.554, 15.8408, 92.5736, 24.7192, 25.3058, -1.2531]"
+[2026-12-24 10:59:47] USER: go go (approve width stroke, blue outline ok; hand on e-stop)
+[2026-12-24 11:00:58] [INFO] [1798077588.020019582] [one_stroke]: TCP 'GripperDA_v1' 기준 228 mm 와 차이 0.00 mm, 모드 1, 상태 1, 그리퍼 폭 49.8, 자세 [539.0, -206.0, 274.7, 148.2, 179.9, 148.7]
+[2026-12-24 11:00:58] [INFO] [1798077588.337509379] [height_map]: 깊이 -> 색 카메라 변환: 카메라 공장 보정값 [[0.9996, 0.0289, -0.0009, 14.8686], [-0.0289, 0.9996, 0.0001, -0.2039], [0.0009, -0.0001, 1.0, 0.3369]]
+[2026-12-24 11:00:58] [INFO] [1798077589.126936898] [height_map]: 완료 유효=True 확인=100.0% 계획가능=True  벽이 네모에서 옮겨진 양 [0.3, -1.2, -0.0] mm 저장=~/c1_logs/one_stroke/20261224_105947_991624/before
+[2026-12-24 11:00:58] [INFO] [1798077589.372602547] [one_stroke]: 쓸기 [170.8, 70.8, 163.6, 15.8, 92.6, 24.7, 25.3, -1.3] 미는 양 1.6 mL, 그리퍼 [[527.0, -84.9, 62.3, 177.7, 178.7, 180.0], [520.1, -140.0, 62.9, 177.7, 178.7, 180.0]]
+[2026-12-24 11:00:58] [INFO] [1798077591.082083413] [one_stroke]: 그리퍼 450 폭 45.3
+[2026-12-24 11:00:58] [INFO] [1798077602.640143989] [one_stroke]: 그리퍼 c 폭 18.3
+[2026-12-24 11:00:58] [INFO] [1798077646.005147810] [one_stroke]: 그리퍼 450 폭 49.8
+[2026-12-24 11:00:58] [INFO] [1798077656.315469979] [height_map]: 깊이 -> 색 카메라 변환: 카메라 공장 보정값 [[0.9996, 0.0289, -0.0009, 14.8686], [-0.0289, 0.9996, 0.0001, -0.2039], [0.0009, -0.0001, 1.0, 0.3369]]
+[2026-12-24 11:00:58] [INFO] [1798077656.899301658] [height_map]: 완료 유효=True 확인=100.0% 계획가능=True  벽이 네모에서 옮겨진 양 [0.4, -1.1, 0.8] mm 저장=~/c1_logs/one_stroke/20261224_105947_991624/after
+[2026-12-24 11:00:58] [INFO] [1798077658.234510627] [one_stroke]: 파고든 깊이 3.0 mm (예상 1.5), 바뀐 칸의 오차 1.68 mm, 깊이를 맞추면 0.80 mm (그대로라고 보면 2.52), 블록 폭으로 평균 낸 높이의 (평균, 최대) 차이 [1.04, 3.85] -> [1.0, 3.56] mm
+[2026-12-24 11:00:58] [INFO] [1798077658.234711498] [one_stroke]: 종료 code=0 저장=~/c1_logs/one_stroke/20261224_105947_991624
+[2026-12-24 11:00:58] ~/c1_logs/one_stroke/20261224_105947_991624/
+[2026-12-24 11:00:58] {
+[2026-12-24 11:00:58]  "act": [
+[2026-12-24 11:00:58]   170.8133,
+[2026-12-24 11:00:58]   70.8187,
+[2026-12-24 11:00:58]   163.554,
+[2026-12-24 11:00:58]   15.8408,
+[2026-12-24 11:00:58]   92.5736,
+[2026-12-24 11:00:58]   24.7192,
+[2026-12-24 11:00:58]   25.3058,
+[2026-12-24 11:00:58]   -1.2531
+[2026-12-24 11:00:58]  ],
+[2026-12-24 11:00:58]  "dig": 3.0000000000000004,
+[2026-12-24 11:00:58]  "error_fitted": 0.8039602976671171,
+[2026-12-24 11:00:58]  "error_expected": 1.6800775048496608,
+[2026-12-24 11:00:58]  "error_unchanged": 2.5196558185833102,
+[2026-12-24 11:00:58]  "volume_change_mL": -0.25599825733932696,
+[2026-12-24 11:00:58]  "flat_before": [
+[2026-12-24 11:00:58]   1.0435504408314018,
+[2026-12-24 11:00:58]   3.854646191450285
+[2026-12-24 11:00:58]  ],
+[2026-12-24 11:00:58]  "flat_after": [
+[2026-12-24 11:00:58]   0.9951429088411988,
+[2026-12-24 11:00:58]   3.562291843974604
+[2026-12-24 11:00:58]  ]
+[2026-12-24 11:00:59] }| sweep samples 1400 max force change while sweeping N 4.4 track y -140.05 -84.94 z 62.09 63.08
+[2026-12-24 11:00:59] | untouched cells 3213 after-before median 0.12 mean 0.03 rms 0.4
+[2026-12-24 11:00:59] | volume mL total -0.3 untouched part 0.4 swept part -0.6 swept part, height offset removed -2.0 model swept part (expect, fitted) -0.0 0.0
+[2026-12-24 11:00:59] | scraper-holder side band v 0-10 mL real 0.9 expected 0.0 fitted 0.5 mean height real/fitted 26.7 25.6
+[2026-12-24 11:00:59] | middle v 10-70 mL real -1.6 expected -0.1 fitted -0.6 mean height real/fitted 22.2 22.7
+[2026-12-24 11:00:59] | road side band v 70-80 mL real -0.3 expected -0.1 fitted -0.2 mean height real/fitted 23.7 23.8
+[2026-12-24 11:00:59] | changed cells 540 after-fitted mean -0.19 sd 0.78 error_fitted with offset removed 0.84
+[2026-12-24 11:00:59] | swept surface height mean 22.39 sd 0.86 blade 25.01 below blade 2.62
+[2026-12-24 11:00:59] | road-side wall top height change median 0.12 mean -0.05 volume mL -0.2 cells raised >2mm 0
+[2026-12-24 11:00:59] | holder-side wall top height change median 0.13 mean -0.0 volume mL -0.0 cells raised >2mm 0
+[2026-12-24 11:00:59] | pattern offset real vs fitted: u 2.7 v -0.3 rms 0.81
+[2026-12-24 11:00:59] captured 11 12 [539.2091674804688, -206.1422119140625, 502.6954650878906, 148.26693725585938, 179.9398193359375, 148.77609252929688]
+[2026-12-24 11:00:59] exit=0
+[2026-12-24 11:01:26] $ python3 ~/c1_logs/session_prep/compare.py ~/c_1_flatten/c_1_secondproject/flatten_log/real_stroke_20261224_104501
+[2026-12-24 11:01:26] {"name": "1_length", "dig": 2.7, "error_expected": 1.68, "error_fitted": 1.34, "error_unchanged": 3.59, "volume_change_mL": -9.1, "force_change_max_N": 7.7, "height_offset_untouched_mm": 0.11, "ahead_mL": {"real": 0.6, "fitted": 1.9, "expected": 0.1}, "ahead_distance_mm": {"real": 9.3, "fitted": 6.0}, "left_mL": {"real": -8.0, "fitted": -0.7}, "right_mL": {"real": 0.3, "fitted": 0.0}, "left_is": "u -0.49 v +0.87", "passed": true, "flat": [[2.33, 5.41], [0.85, 3.83]]}
+[2026-12-24 11:01:26] {"name": "2_diagonal", "dig": 2.2, "error_expected": 1.37, "error_fitted": 1.74, "error_unchanged": 1.48, "volume_change_mL": 0.6, "force_change_max_N": 4.9, "height_offset_untouched_mm": 0.13, "ahead_mL": {"real": 2.0, "fitted": 2.0, "expected": 0.8}, "ahead_distance_mm": {"real": 13.0, "fitted": 6.0}, "left_mL": {"real": -0.2, "fitted": 0.0}, "right_mL": {"real": 0.1, "fitted": -0.1}, "left_is": "u +1.00 v +0.00", "passed": false, "flat": [[0.86, 3.84], [0.91, 3.8]]}
+[2026-12-24 11:01:26] {"name": "3_diagonal_retest", "dig": 2.6, "error_expected": 1.41, "error_fitted": 1.3, "error_unchanged": 2.2, "volume_change_mL": 0.9, "force_change_max_N": 5.3, "height_offset_untouched_mm": 0.13, "ahead_mL": {"real": 4.2, "fitted": 3.0, "expected": 0.7}, "ahead_distance_mm": {"real": 10.6, "fitted": 6.0}, "left_mL": {"real": -1.4, "fitted": -0.6}, "right_mL": {"real": -0.3, "fitted": 0.1}, "left_is": "u -0.81 v +0.59", "passed": true, "flat": [[0.94, 3.78], [1.02, 3.92]]}
+[2026-12-24 11:01:26] {"name": "4_width", "dig": 3.0, "error_expected": 1.68, "error_fitted": 0.8, "error_unchanged": 2.52, "volume_change_mL": -0.3, "force_change_max_N": 5.0, "height_offset_untouched_mm": 0.12, "ahead_mL": {"real": 2.0, "fitted": 1.5, "expected": 0.0}, "ahead_distance_mm": {"real": 8.9, "fitted": 5.4}, "left_mL": {"real": -0.1, "fitted": 0.2}, "right_mL": {"real": 0.0, "fitted": 0.0}, "left_is": "u +1.00 v -0.04", "passed": true, "flat": [[1.04, 3.85], [1.0, 3.56]]}
+[2026-12-24 11:01:26] exit=0

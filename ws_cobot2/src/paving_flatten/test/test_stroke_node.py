@@ -25,7 +25,7 @@ def run(tmp_path, monkeypatch, act=None, bed=BED, way="", **world):
     """노드를 처음부터 끝까지 실행한다. 반환 (종료 코드, 시험용 세계, 저장 폴더)."""
     np.save(tmp_path / "he.npy", HANDEYE)
     (tmp_path / "bed.json").write_text(json.dumps(bed))
-    args = ["robot:=" + World.robot, "gripper:=" + World.hand, "topic:=" + World.points, "color_frame:=f5_color", f"handeye:={tmp_path}/he.npy", "area:=lower",
+    args = ["robot:=" + World.robot, "gripper:=" + World.hand, "topic:=" + World.points, "color_frame:=f5_color", "extrinsics:=/f5/extrinsics", f"handeye:={tmp_path}/he.npy", "area:=lower",
             f"site:={PKG}/config/site.json", f"out:={tmp_path}/out", *([f"bed:={tmp_path}/bed.json"] if bed else []), *([f"act:={act}"] if act else []), *([f"way:={way}"] if way else [])]
     rclpy.init(args=["--ros-args", *(x for a in args for x in ("-p", a))])
     monkeypatch.setattr(stroke_node.rclpy, "init", lambda **_: None)
