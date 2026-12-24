@@ -17,6 +17,7 @@ from . import plan as PL
 HALF = {"V": (12.25, 37.5), "H": (37.5, 12.25)}         # 블록의 (u, v) 반 크기
 OFF_MAX = 2.5           # 칸의 평균 높이가 설계보다 이만큼 넘게 높거나 낮으면 고름
 TILT_MAX = 3.5          # 칸의 양 끝 높이가 이만큼 넘게 다르면 고름 (블록이 기욺)
+HOLE_MAX = 2.5          # 칸 안에서 10 mm 크기로 이만큼 넘게 패인 자국도 메움 (12-24 사용자). 평범한 자갈은 대부분 2 안쪽, 손으로 판 곳은 4 안팎
 CLEAR = 5.0             # 날과 벽 사이. 지도 폭 80 은 실제 안쪽 폭 77.8 보다 넓으므로 실제로는 약 4
 BLOCK_CLEAR = 6.0       # 날과 놓인 블록 사이
 DIG = 2.9               # 날이 제 높이보다 더 깊이 파는 양 (2026-12-24 실제 쓸기 4번)
@@ -75,11 +76,13 @@ def cell_box(area, job, inset=6.0):
 
 
 def check(z, area, job):
-    """칸 하나의 땅: off 설계보다 높은 양, tilt 양 끝 높이 차이, bad 고쳐야 하는지."""
+    """칸 하나의 땅: off 설계보다 높은 양, tilt 양 끝 높이 차이, hole 가장 깊은 작은 자국, bad 고치기 전에는 놓으면 안 되는지, dent 자국만 있는지."""
     h = z[cell_box(area, job)]
     ends = [abs(np.median(q[:max(len(q) // 3, 1)]) - np.median(q[-max(len(q) // 3, 1):])) for q in (h, h.T)]
     off, tilt = float(np.median(h)) - job["gravel"], float(max(ends))
-    return {"off": off, "tilt": tilt, "bad": abs(off) > OFF_MAX or tilt > TILT_MAX}
+    hole = float(np.median(h) - uniform_filter(z, 5, mode="nearest")[cell_box(area, job)].min())
+    bad = abs(off) > OFF_MAX or tilt > TILT_MAX
+    return {"off": off, "tilt": tilt, "hole": hole, "bad": bad, "dent": not bad and hole > HOLE_MAX}
 
 
 def amount(z, area, jobs):
@@ -91,9 +94,9 @@ def plan(z, area, jobs, front, rng, strokes=3):
     """그 칸 방향으로 먼저 계획하고, 모자라면 가로로 끌어오는 것까지 넣어 다시. 반환: ([쓸기(act 8개 값)], 예상 지도). 나아질 쓸기가 없으면 []."""
     def left(q):
         got = [check(q, area, j) for j in jobs]
-        return sum(c["bad"] for c in got), max(abs(c["off"]) for c in got)
+        return sum(c["bad"] for c in got), sum(c["dent"] for c in got), max(abs(c["off"]) for c in got)
     acts, out = search(z, area, jobs, front, rng, strokes, jobs[0]["dir"])
-    if jobs[0]["dir"] == "V" and left(out)[0]:
+    if jobs[0]["dir"] == "V" and sum(left(out)[:2]):
         more = search(z, area, jobs, front, rng, strokes, "VH")
         if left(more[1]) < left(out):
             acts, out = more
@@ -115,9 +118,12 @@ def search(z, area, jobs, front, rng, strokes, way, n=600):
     rest[box(hi, N[0], 2, N[1] - 2)] = True                     # 뒤쪽 빈 자리: 너무 망가뜨리지 않게만 봄
     want_w = want / want.sum() + (0.25 * rest / rest.sum() if rest.any() else 0.0)
 
+    boxes = [cell_box(area, j) for j in jobs]
+
     def cost(q):
         e = uniform_filter(q - g, (1,) * (q.ndim - 2) + (5, 5), mode="nearest")      # 10 mm 폭으로 고른 높이
-        return np.sqrt((e ** 2 * want_w).sum((-2, -1)))
+        dent = sum(np.maximum(b.mean((-2, -1)) - b.min((-2, -1)) - 1.0, 0) for b in (e[(..., *k)] for k in boxes))       # 작은 자국은 평균에 묻히므로 따로
+        return np.sqrt((e ** 2 * want_w).sum((-2, -1))) + 0.3 * dent
 
     def tries(level, k, near=None, along=True):
         a = np.zeros((k, 8))
@@ -160,7 +166,7 @@ def search(z, area, jobs, front, rng, strokes, way, n=600):
     bed, acts = sim.Bed(z, walls, p), []
     for _ in range(strokes):
         now = float(cost(bed.z))
-        if not any(check(bed.z, area, j)["bad"] for j in jobs):
+        if not any(c["bad"] or c["dent"] for c in (check(bed.z, area, j) for j in jobs)):
             break
         a = np.concatenate([fit(tries(g + DIG, n, along=w == "H")) for w in way])
         if not len(a):

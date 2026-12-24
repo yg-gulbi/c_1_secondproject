@@ -1357,3 +1357,16 @@ def test_relevel_last_block_in_row_asks(monkeypatch):
 def test_last_one_of_a_stack_counts_as_one():
     from paving_task.block_place_stock import layers_gone
     assert layers_gone({"count": 1, "ok": True, "layers": 1.0}, {"count": 0, "ok": True, "layers": 0.6}) == 1.0
+
+
+@pytest.mark.parametrize("heal,strokes", [(0.0, True), (1.0, True)])
+def test_relevel_small_dent(monkeypatch, heal, strokes):
+    """작은 자국도 쓸어 보고, 안 메워져도 높이가 정상이면 멈추지 않고 놓음."""
+    w = World()
+    w.heal = heal
+    bed = w.beds["lower"]
+    u, v = LV.spot(LV.area_of(bed), CL.cells(CL.CODES["1"], bed)[4])
+    w.sand["lower"] = np.full(sim.SHAPE, GRAVEL)
+    w.sand["lower"][LV.box(u - 7, u + 7, v - 7, v + 7)] -= 6
+    no_hmi(monkeypatch, w, area="lower")
+    assert bool(w.strokes) == strokes and len(w.blocks) == 12 and not w.tool

@@ -355,6 +355,9 @@ def tilt_ori(ori, deg):
             ori[2] + (math.degrees(math.atan2(n32, -n31)) - ori[2] + 180.0) % 360.0 - 180.0)      # 원래 RZ 와 가까운 쪽 값
 
 
+DENT_TRIES = 2          # 작은 자국만 남았을 때 쓸어 보는 횟수
+
+
 def layers_gone(before, after):
     """집기 전후 사진에서 그 칸이 몇 층 낮아졌는지 (eyes.rack 의 칸 값 둘). 못 쟀으면 None.
     크기만 안 맞아 ok 가 아닌 칸도 높이는 믿을 수 있으므로 씀. 블록도 적재판도 안 보이면(0층, ok 아님) 모름."""
@@ -2263,10 +2266,13 @@ def main(args=None):
                 why, bad = "땅 높이를 못 잼", [n]
             else:
                 got = {k: LV.check(z, ar, jobs[k]) for k in ks}
-                text = ", ".join(f"{jobs[k]['tag']} {c['off']:+.1f} mm (양 끝 차이 {c['tilt']:.1f})" for k, c in got.items())
+                text = ", ".join(f"{jobs[k]['tag']} {c['off']:+.1f} mm (양 끝 차이 {c['tilt']:.1f}, 자국 {c['hole']:.1f})" for k, c in got.items())
                 log.info(f"  땅 확인: {text}")
                 bad = [k for k in (ks if not started else [n]) if got[k]["bad"]]
-                if not bad:
+                dent = [k for k in ks if got[k]["dent"]] if not started and tries < DENT_TRIES else []      # 작은 자국은 블록이 덮으므로, 못 메워도 놓음
+                if not bad and not dent:
+                    if any(got[k]["dent"] for k in ks):
+                        log.warn(f"  {tag}: 작은 자국이 남았지만 높이와 기울기는 정상 -> 그대로 놓음")
                     if tries:
                         log.info(f"  {tag}: 다시 평탄화 {tries}번 뒤 합격")
                     return
@@ -2277,6 +2283,9 @@ def main(args=None):
             if z is not None and not started and tries < LV.TRIES:
                 link.action(f"{n + 1}번 칸 ({tag}): 땅이 고르지 않음 -> 쓸 길 계산")
                 acts, _ = LV.plan(z, ar, [jobs[k] for k in ks], max(ahead, default=0.0), np.random.default_rng(tries))
+            if not acts and z is not None and not bad:            # 자국만 있는데 나아질 쓸기가 없음
+                log.warn(f"  {tag}: 작은 자국은 더 나아질 쓸기가 없음 -> 그대로 놓음")
+                return
             if acts:
                 tries += 1
                 log.warn(f"  {tag}: 땅이 고르지 않음 -> 그 자리만 다시 평탄화 {tries}번째 (쓸기 {len(acts)}번)")
