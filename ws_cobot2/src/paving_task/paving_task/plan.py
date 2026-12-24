@@ -170,6 +170,18 @@ def outside_clear(P, valid, b, side, wall, gravel):
     return bool(m.sum() and len(z) > 0.6 * m.sum() and np.percentile(z, 98) < gravel + 18)
 
 
+def lying_high(P, valid, b, gravel, up):
+    """높지만 서 있는 것이 아니라 누운 채 떠 있는지 (2026-12-24 실제: 12번이 자갈 위 20.8 mm 로 누워 있는데 "섬" 으로 봄).
+    누우면 폭 24.5, 서면 15 이므로 가운데에서 양옆 8.5~10.5 mm 가 둘 다 높으면 누운 것. 선 블록 높이(24.5)에 가까우면 아니라고 봄 (사람이 확인)."""
+    x, y = b.get("at") or (b["x"], b["y"])
+    t = math.radians(YAW + (90 if b["dir"] == "V" else 0))
+    dx, dy = P[..., 0] - x, P[..., 1] - y
+    v = dy * math.cos(t) - dx * math.sin(t)
+    m = valid & (abs(dx * math.cos(t) + dy * math.sin(t)) < L / 2 - 8)
+    sides = [P[..., 2][m & (s * v > 8.5) & (s * v < 10.5)] - gravel for s in (1, -1)]
+    return up < 23 and all(len(z) > 30 and np.median(z) > up - 7 for z in sides)
+
+
 def upset(P, valid, placed, gravel):
     """놓인 블록 중 제대로 누워 있지 않은 것 [(번호, "섬" | "빠짐" | "기욺")]. 윗면 자리의 높이가 정상(자갈 + 15.8)에서 5 mm 넘게 벗어난 점이 30 % 를 넘으면
     서 있거나(폭 24.5), 기울었거나, 없는 것. 잘 안 보이면 판단하지 않음."""
@@ -181,7 +193,7 @@ def upset(P, valid, placed, gravel):
         z = P[..., 2][m]
         if len(z) > 200 and np.mean(abs(z - gravel - 15.8) < 5) < 0.7:
             up, wide = float(np.median(z)) - gravel, float(np.percentile(z, 85) - np.percentile(z, 15))
-            kind = "빠짐" if up < 8 else "섬" if up > 20 and wide < 6 else "기욺"
+            kind = "빠짐" if up < 8 else "섬" if up > 20 and wide < 6 and not lying_high(P, valid, b, gravel, up) else "기욺"
             side = on_curb(P, valid, b, gravel) if kind == "기욺" else None
             bad.append((i, f"걸침{side}" if side else kind))
         else:

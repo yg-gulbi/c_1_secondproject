@@ -1393,3 +1393,21 @@ def test_starts_with_scraper_in_hand(monkeypatch):
     w.tool, w.w = True, 18.6
     no_hmi(monkeypatch, w, area="lower")
     assert not w.tool and len(w.blocks) == 12
+
+
+def test_lying_high_block_is_not_standing():
+    """누운 채 떠 있는 블록은 "섬" 이 아니라 스스로 고치는 쪽으로 (2026-12-24 실제: 12번이 자갈 위 20.8 mm, 오른쪽 끝이 3~4 mm 높음)."""
+    X, Y = np.meshgrid(np.arange(560, 680, 1.0), np.arange(-175, -65, 1.0))
+    j = CL.cells(PL.CODES["1"], CL.bed("lower", gravel=23.0))[11]
+    t = math.radians(PL.YAW)
+    a, b = (X - j["x"]) * math.cos(t) + (Y - j["y"]) * math.sin(t), (Y - j["y"]) * math.cos(t) - (X - j["x"]) * math.sin(t)
+    ok = np.ones(X.shape, bool)
+
+    def kind(up, half, lean=0.0, off=0.0):
+        Z = np.where((abs(a) < 37.5) & (abs(b - off) < half), 23.0 + up + a * lean / 75, 23.0)
+        return [k for _, k in PL.upset(np.stack([X, Y, Z], -1), ok, [j], 23.0)]
+    assert kind(21.5, 12.25) == ["기욺"]
+    assert kind(21.0, 12.25, lean=5.0) == ["걸침+X"]
+    for off in (0.0, 1.0, -1.0):                                # 정말 선 블록 (폭 15): 낮게 재지거나 치우쳐 있어도 사람에게
+        assert kind(24.5, 7.5, off=off) == ["섬"]
+        assert kind(21.5, 7.5, off=off) == ["섬"]
