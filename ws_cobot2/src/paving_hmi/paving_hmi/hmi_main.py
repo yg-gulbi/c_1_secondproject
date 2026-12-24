@@ -55,6 +55,11 @@ from PyQt5.QtWidgets import (
 )
 
 from paving_hmi import protocol as P
+from paving_hmi import eta as ETA               # 12-24 chan: 설치 남은 시간 (시뮬 초기값 + RLS 보정 + 몬테카를로 구간)
+try:
+    from paving_task import eta_sim as ETA_SIM  # 실제 설치 순서 코드를 시간만 세며 돌림
+except Exception:                               # noqa: BLE001  작업 노드 패키지가 없으면 ETA 없이
+    ETA_SIM = None
 from paving_hmi import stt as STT
 from paving_hmi import tts as TTS
 from paving_hmi import plan_voice as PV
@@ -867,7 +872,9 @@ class MainWindow(QMainWindow):
         for w in (title,):
             h.addWidget(w)
         h.addStretch(1)
-        for w in (self.lbl_state, self.led_task, self.led_robot, self.btn_estop):
+        self.lbl_eta_top = QLabel("")               # 12-24 chan: 남은 시간·끝 시각 (자세한 건 ③ 설치 탭)
+        self.lbl_eta_top.setFont(QFont(FONT, 13, QFont.Bold))
+        for w in (self.lbl_eta_top, self.lbl_state, self.led_task, self.led_robot, self.btn_estop):
             h.addWidget(w)
         return h
 
@@ -1024,6 +1031,9 @@ class MainWindow(QMainWindow):
         l.addWidget(self.progress)
         self.lbl_place = QLabel("-")
         l.addWidget(self.lbl_place)
+        self.lbl_eta = QLabel("남은 시간: -")         # 12-24 chan
+        self.lbl_eta.setFont(QFont(FONT, 12, QFont.Bold))
+        l.addWidget(self.lbl_eta)
         self.tabs.addTab(w, "③ 설치")
 
         # ④ 단차
@@ -2062,6 +2072,46 @@ class MainWindow(QMainWindow):
         self.progress.setValue(s["ok"] + s["skip"])
         cur = f"{no[pl['current']]}번 칸 · {pl['phase']}" if pl["current"] in no else "-"
         self.lbl_place.setText(f"현재: {cur}     완료 {s['ok']}   실패 {s['fail']}   건너뜀 {s['skip']}")
+        self.update_eta(s)
+
+    def update_eta(self, s):
+        """12-24 chan: 설치 남은 시간 (eta.py). 계획·속도가 바뀌면 시뮬을 다시 돌림 (1초 안)."""
+        if ETA_SIM is None:
+            self.lbl_eta.setText("남은 시간: 작업 노드 패키지(paving_task)가 없어 계산 못 함")
+            return
+        if not hasattr(self, "eta"):
+            self.eta, self.eta_key, self.eta_saved = ETA.Eta.load(), None, True
+        plan = s.get("plan")
+        if not plan:
+            self.lbl_eta.setText("남은 시간: 계획 없음")
+            self.lbl_eta_top.setText("")
+            return
+        key = (json.dumps(plan, sort_keys=True), s.get("speed_pct"))
+        if key != self.eta_key:
+            try:
+                counts = (s.get("stock") or {}).get("counts")
+                self.eta.set_sim(ETA_SIM.simulate(plan, counts, float(s.get("speed_pct") or 100.0)))
+                self.eta_key = key
+            except Exception as e:                  # noqa: BLE001  ETA 가 화면을 멈추면 안 됨
+                self.eta_key = key
+                self.eta.sim = None
+                self.log("WARN", f"남은 시간 계산 실패: {e!r}")
+        r = self.eta.update(s, time.monotonic())
+        self.lbl_eta.setText(ETA.text(r))
+        if not r:
+            self.lbl_eta_top.setText("")
+        elif r["mode"] == "done":
+            self.lbl_eta_top.setText("설치 끝")
+        else:
+            end = time.strftime("%H:%M", time.localtime(r["end"])) if r.get("end") else "미정"
+            self.lbl_eta_top.setText(f"남은 {ETA.fmt(r['remain'])} · 끝 {end}")
+        real = not str(s.get("action", "")).startswith("[모의]")
+        if r and r["mode"] == "done" and self.eta.learned and not self.eta_saved:
+            self.eta_saved = True
+            if real and self.eta.save():                # 실기 실행만 다음 초기값으로 저장
+                self.log("INFO", f"설치 시간 모델 저장 ({ETA.MODEL_PATH}) · {ETA.text(r)}")
+        elif r and r["mode"] != "done":
+            self.eta_saved = False
 
     INSP_STATE = {"idle": "요청 대기", "measuring": "측정 중", "deciding": "작업자 선택 대기", "done": "검사 끝"}
 
