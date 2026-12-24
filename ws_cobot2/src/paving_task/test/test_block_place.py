@@ -449,6 +449,17 @@ def test_lays_block_down_tilted(monkeypatch, pid):
     assert all(clear > 1.5 and up < 1.5 for _, clear, up in w.tilted), w.tilted
 
 
+@pytest.mark.parametrize("pid", ["1", "3"])
+def test_release_height_is_kept_with_droop(monkeypatch, pid):
+    """순응 제어로 손이 처져도 놓는 높이를 지킴. 낮으면 앞쪽 손끝이 앞 블록을 밂 (2026-12-24 실제: 9.3 대신 2.3~4.7 mm)."""
+    import re
+    w = World(droop=10.56)                                      # 강성 2000 에서 2.64 mm (실측)
+    no_hmi(monkeypatch, w, pattern=pid, area="lower")
+    check(w, "lower", PL.CODES[pid], 1.6)
+    ups = [float(m.group(1)) for t in w.out for m in [re.search(r"밑면 자갈 위 (-?[0-9.]+) mm 에 놓음", t)] if m]
+    assert len(ups) == 12 and min(ups) > 8.0 and max(ups) < 11.5, ups
+
+
 def test_tilt_can_be_turned_off(monkeypatch):
     w = World()
     no_hmi(monkeypatch, w, pattern="1", area="lower", place_tilt=False)

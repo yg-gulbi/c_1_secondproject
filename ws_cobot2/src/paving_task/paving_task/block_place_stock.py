@@ -275,7 +275,7 @@ RELEASE_DZ = 9.3           # 놓을 때 블록 밑면 = 자갈 + 이 값 (2026-1
 PLACE_TILT = 12.0          # 가로 블록만 (세로는 기울이지 않음: 2026-12-24 사용자). 놓을 때 앞(-X)을 드는 각도 [deg]. 바닥까지 내리면 앞 손끝(블록 윗면 아래 약 4 mm)이 앞 블록 윗면보다
                            # 낮아져 부딪히므로 듦
 PLACE_TILT_GAP = 0.5       # 기울이기 전에 앞 블록에서 떼는 거리 = 눕고 난 뒤 틈 [mm]
-PLACE_TILT_MIN = 1.0       # 뒤쪽 모서리를 잰 자갈보다 이만큼 아래까지만 내림 (앞 손끝이 앞 블록에 안 닿게) [mm]
+PLACE_TILT_MIN = 0.0       # 12-24: 1 -> 0 (실제로 0.5~0.8 mm 더 내려감). 뒤쪽 모서리를 잰 자갈보다 이만큼 아래까지만 내림 (앞 손끝이 앞 블록에 안 닿게) [mm]
 PLACE_TILT_VEL = 10.0      # [mm/s]
 PLACE_TILT_HIGH = 5.0      # 자갈보다 이만큼 넘게 위에서 닿으면 기록에 남김 [mm]
 PLACE_TILT_UP = 30.0       # 놓은 뒤 기울인 채 이만큼 올라가서 세움 [mm]
@@ -949,15 +949,18 @@ def main(args=None):
 
     # ===================================== 7. 벽까지 밀기 (순응제어 + 접촉 감지 정지) =====================================
     def push_until_wall(axis, sign, label, max_dist=PUSH_MAX_DIST, contact_force=PUSH_CONTACT_FORCE,
-                        stiffness=PUSH_STIFFNESS, free_mm=PUSH_FREE_MM, rebase_s=0.0, aim=False):
+                        stiffness=PUSH_STIFFNESS, free_mm=PUSH_FREE_MM, rebase_s=0.0, aim=False, hold_z=None):
         """순응제어(밀기 축만 부드럽게)로 axis 방향(sign)으로 천천히 이동, 반력이 contact_force 이상 변하면 정지.
         aim: 목표 자리까지 옮기는 것이라 끝까지 안 닿아도 정상 (쥔 채 붙이기).
+        hold_z: 밀면서 지킬 TCP Z. 순응 제어를 켜면 처지는 만큼 높게 보냄 (쥔 채 붙이기).
         rebase_s > 0: 출발하고 이 시간 동안은 판정하지 않고 그때 힘을 기준으로 다시 잡음, 그 뒤에는 미는 반대 방향 힘만 닿음으로 봄."""
         link.checkpoint()
         start_pos, _ = get_current_posx(ref=DR_BASE)
         start = list(start_pos)
         target = list(start_pos)
         target[axis] += sign * max_dist
+        if hold_z is not None:
+            target[2] = hold_z + prog["droop"] * STIFF_Z / 3000.0       # 밀 때 Z 강성은 3000
 
         stx = [3000, 3000, 3000, 200, 200, 200]
         stx[axis] = stiffness
@@ -1116,18 +1119,23 @@ def main(args=None):
                 move(x, y, z + DROP_CLEAR_DZ)
                 wait(0.3)
                 end = {}
-                hit, why = descend_contact(x, y, z + DROP_CLEAR_DZ, z, RZ, PLACE_VEL, STIFF_Z, PLACE_CONTACT_FORCE, PLACE_TIMEOUT,
+                # 순응을 켜면 처지는 만큼 덜 내려가라고 함. 안 하면 앞쪽 손끝이 앞 블록 윗면보다 낮아져 밂 (2026-12-24 실제)
+                hit, why = descend_contact(x, y, z + DROP_CLEAR_DZ, z + prog["droop"], RZ, PLACE_VEL, STIFF_Z, PLACE_CONTACT_FORCE, PLACE_TIMEOUT,
                                            "놓기", on_end=lambda: end.update(z=get_current_posx(ref=DR_BASE)[0][2]))
                 if hit is None and "z" not in end:              # 힘 값을 못 읽음, 시간 초과
                     move(x, y, z + DROP_CLEAR_DZ, DOWN_VEL, DOWN_ACC)
                     stop_with("ROBOT_ERROR", f"놓으러 내려가다 멈춤: {why}")
                 at = hit if hit is not None else end["z"]
-                if at - z <= DROP_Z_TOL:
+                if hit is None or at - z <= DROP_Z_TOL:         # 안 닿고 끝까지 갔으면 걸린 것이 아님
+                    if hit is None:
+                        log.info(f"  {tag}: 내려간 높이는 놓는 높이 {at - z:+.1f} mm")
+                    if at < z - 0.3:                            # 그래도 낮으면 붙이기 전에 수직으로 올림
+                        move(x, y, z, DOWN_VEL, DOWN_ACC)
                     if abs(dy) > 0.01:
                         push_until_wall(axis=1, sign=1 if dy < 0 else -1, label=f"{tag} 붙이기 Y", max_dist=abs(dy),
-                                        contact_force=SLIDE_FORCE, stiffness=SLIDE_STIFFNESS, aim=True)
+                                        contact_force=SLIDE_FORCE, stiffness=SLIDE_STIFFNESS, aim=True, hold_z=max(at, z))
                     push_until_wall(axis=0, sign=-1, label=f"{tag} 붙이기 X", max_dist=dx,
-                                    contact_force=SLIDE_FORCE, stiffness=SLIDE_STIFFNESS, aim=True)
+                                    contact_force=SLIDE_FORCE, stiffness=SLIDE_STIFFNESS, aim=True, hold_z=max(at, z))
                     px, py, pz = get_current_posx(ref=DR_BASE)[0][:3]
                     log.info(f"  {tag}: 계산한 자리에서 X {px - x0:+.2f}, Y {py - y0:+.2f} mm, 블록 밑면 자갈 위 {pz - z + RELEASE_DZ:.1f} mm 에 놓음")
                     check_held(d)
