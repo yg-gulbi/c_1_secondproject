@@ -1,0 +1,107 @@
+"""지금 자세에서 찍어 쥔 날과 벽의 간격을 잰다. 로봇을 움직이지 않는다.
+
+ros2 run paving_flatten measure_gap --ros-args -p area:=lower -p bed:=bed.json -p handeye:=T_gripper2camera.npy [-p plan:="[u, v, yaw]"]
+스크래퍼를 쥐고 날끝이 벽보다 약 13 mm 위에 있을 때 쓴다. plan 을 주면 그 자리로 가는 데 필요한 이동량도 보여 준다.
+"""
+import json
+import os
+import time
+from datetime import datetime
+
+import cv2
+import numpy as np
+import rclpy
+from ament_index_python.packages import get_package_share_directory
+from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
+from sensor_msgs.msg import CameraInfo, Image
+
+from . import blade, site as sites, walkway
+from .height_map import posx_to_matrix
+from .height_map_node import HeightMapNode
+
+STILL = 0.1                                                              # 찍는 동안 그리퍼가 이보다 많이 움직이면 쓰지 않는다 (mm)
+WALLS = ("로봇 쪽", "먼 쪽", "-Y 쪽", "+Y 쪽")
+
+
+def picture(msg):
+    """색 영상 메시지 -> BGR 배열."""
+    if msg.encoding not in ("rgb8", "bgr8"):
+        raise RuntimeError(f"색 영상 형식 {msg.encoding} 은 쓸 수 없음")
+    a = np.frombuffer(msg.data, np.uint8).reshape(msg.height, msg.step)[:, :msg.width * 3].reshape(msg.height, msg.width, 3)
+    return a[..., ::-1].copy() if msg.encoding == "rgb8" else a.copy()
+
+
+class GapNode(Node):
+    log, read_pose = HeightMapNode.log, HeightMapNode.read_pose
+
+    def __init__(self):
+        super().__init__("measure_gap")
+        p = lambda name, default: self.declare_parameter(name, default).value
+        self.frames, self.timeout = p("frames", 5), p("timeout", 15.0)
+        self.robot, self.handeye = p("robot", "/dsr01/dsr_controller2"), p("handeye", "")
+        self.site = p("site", "") or os.path.join(get_package_share_directory("paving_flatten"), "config", "site.json")
+        self.area_name, self.bed, self.plan = p("area", "upper"), p("bed", ""), list(p("plan", [0.0] * 3))
+        self.out = os.path.join(os.path.expanduser(p("out", "~/c1_logs/measure_gap")), datetime.now().strftime("%Y%m%d_%H%M%S_%f"))
+        os.makedirs(self.out)
+        self.log_file = open(os.path.join(self.out, "run.log"), "a", buffering=1)
+        self.images, self.K, self.ready = [], None, False
+        self.create_subscription(Image, p("image", "/camera/color/image_raw"), self.on_image, qos_profile_sensor_data)
+        self.create_subscription(CameraInfo, p("info", "/camera/color/camera_info"), lambda m: setattr(self, "K", np.array(m.k).reshape(3, 3)), qos_profile_sensor_data)
+
+    def on_image(self, msg):
+        if self.ready and len(self.images) < self.frames:
+            self.images.append(picture(msg))
+
+    def run(self):
+        H, area = np.load(self.handeye), sites.load(self.site, self.area_name)
+        if self.bed:
+            with open(self.bed) as f:
+                area = sites.register(area, json.load(f))
+        tcp = self.read_pose()
+        self.log(f"시작 그리퍼 자세={np.round(tcp, 2).tolist()} handeye={self.handeye} 구역={area}")
+        self.ready, end = True, time.monotonic() + self.timeout
+        while time.monotonic() < end and (len(self.images) < self.frames or self.K is None):
+            rclpy.spin_once(self, timeout_sec=0.1)
+        if len(self.images) < self.frames or self.K is None:
+            raise RuntimeError(f"색 영상 {len(self.images)}/{self.frames}장, 카메라 정보 {'있음' if self.K is not None else '없음'}")
+        moved = np.linalg.norm(np.subtract(self.read_pose()[:3], tcp[:3]))
+        if moved > STILL:
+            raise RuntimeError(f"찍는 동안 그리퍼가 {moved:.2f} mm 움직임")
+        pose, each = posx_to_matrix(tcp), []
+        for i, image in enumerate(self.images):
+            cv2.imwrite(os.path.join(self.out, f"color_{i}.png"), image)
+            found, wall = walkway.find(image, self.K, pose @ H, area)
+            tip, edge = blade.find(image, self.K, H)
+            each.append((blade.gaps(tip, pose, found), found, tip, wall, edge))
+            self.log(f"{i + 1}장: 간격 {np.round(each[-1][0], 2).tolist()} 돌기 {wall['studs']}/{wall['seen']} 어긋남 {wall['miss']:.2f} mm, 날끝 {np.round(tip, 2).tolist()} 어긋남 {edge['miss_px']:.2f} 화소")
+        gap, spread = np.median([e[0] for e in each], 0), np.ptp([e[0] for e in each], 0)
+        _, found, tip, wall, edge = each[int(np.argmin([np.abs(e[0] - gap).max() for e in each]))]
+        result = {"gap_mm": dict(zip(WALLS, gap.tolist())), "spread_mm": spread.tolist(), "tcp": tcp, "tip": tip.tolist(), "K": self.K.tolist(), "handeye": self.handeye,
+                  "center": found.center, "yaw": found.yaw, "studs": [wall["studs"], wall["seen"]], "stud_miss_mm": wall["miss"], "blade_miss_px": edge["miss_px"]}
+        if any(self.plan):
+            new = blade.aim(tip, pose, found, self.plan[:2], self.plan[2])
+            turn = np.degrees(np.arctan2(*(new[:2, :2] @ pose[:2, :2].T)[[1, 0], [0, 0]]))
+            result |= {"plan": self.plan, "move_mm": (new[:2, 3] - pose[:2, 3]).tolist(), "turn_deg": float(turn)}
+            self.log(f"계획한 자리까지 BASE X {result['move_mm'][0]:+.2f}, Y {result['move_mm'][1]:+.2f} mm, 회전 {turn:+.2f}도")
+        with open(os.path.join(self.out, "gap.json"), "w") as f:
+            json.dump(result, f, ensure_ascii=False, indent=1)
+        cv2.imwrite(os.path.join(self.out, "gap.png"), blade.show(self.images[0], self.K, H, pose, found, tip, edge))
+        self.log("그대로 내렸을 때 벽과의 간격 " + ", ".join(f"{n} {g:.2f}" for n, g in zip(WALLS, gap)) + f" mm ({self.frames}장 사이 차이 최대 {spread.max():.2f}) 저장={self.out}")
+        return result
+
+
+def main():
+    rclpy.init()
+    node = GapNode()
+    code = 0
+    try:
+        node.run()
+    except Exception as e:
+        node.log(f"오류 {type(e).__name__}: {e}")
+        code = 1
+    finally:
+        node.log(f"종료 code={code}")
+        node.destroy_node()
+        rclpy.try_shutdown()
+    return code

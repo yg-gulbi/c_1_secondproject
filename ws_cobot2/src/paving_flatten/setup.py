@@ -18,5 +18,6 @@ setup(
     description='포인트클라우드로 인도 바닥의 높이 지도를 만들고 스크래퍼로 고른다',
     license='MIT',
     entry_points={'console_scripts': ['height_map = paving_flatten.height_map_node:main',
-                                      'one_stroke = paving_flatten.stroke_node:main']},
+                                      'one_stroke = paving_flatten.stroke_node:main',
+                                      'measure_gap = paving_flatten.gap_node:main']},
 )
