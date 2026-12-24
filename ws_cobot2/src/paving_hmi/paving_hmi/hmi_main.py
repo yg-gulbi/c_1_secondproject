@@ -857,6 +857,7 @@ class MainWindow(QMainWindow):
         self.insp_hist, self.insp_rounds, self.insp_seen = {}, {}, set()
         self.insp_ignore = None   # 새 계획 직전의 검사 결과 (seq, area) → 새 계획에 안 섞음
         self.stock_sent_t = 0.0   # 재고 측정 요청 시각 (노드가 measuring 을 보내기 전 겹침 방지)
+        self.notice_seen = None   # 12-24 chan: 마지막으로 띄운 작업 노드 알림 id
         self.alarm_shown = {}     # 출처(task/inspect) → 팝업을 띄운 (출처, id). 같은 알람은 다시 안 띄움
         self.cur_alarms = {}      # 출처 → 지금 알람
         self.stt_token = 0        # 12-23 chan (리뷰 17): 음성 요청 번호 (늦게 끝난 인식이 다른 창·상태에 적용되지 않게)
@@ -1965,6 +1966,24 @@ class MainWindow(QMainWindow):
         self.update_place(s)
         self.update_robot(s)
         self.update_alarm(s["alarm"], self.inspect_ask_alarm())   # 12-23 chan (리뷰 14): 출처별로 따로
+        self.update_notice(s.get("notice"))
+
+    def update_notice(self, n):
+        """12-24 chan (사용자 "팝업만 띄워 주고 자동으로 버리게"): 작업 노드의 알림. 로봇은 멈추지 않으므로 [닫기]만 있는 팝업.
+        같은 id 는 한 번만 (처음 켰을 때 지난 알림은 안 띄움)."""
+        if not n or not isinstance(n, dict):
+            return
+        nid = n.get("id")
+        if self.notice_seen is None:          # HMI 를 켜고 처음 받은 상태: 지난 알림이므로 기억만
+            self.notice_seen = nid
+            return
+        if nid == self.notice_seen:
+            return
+        self.notice_seen = nid
+        self.log("WARN", f"{n.get('title', '알림')}: {n.get('msg', '')}")
+        self.popup("notice", QMessageBox.Information, n.get("title", "알림"),
+                   f"<b>{html.escape(n.get('title', '알림'))}</b><br>{html.escape(n.get('msg', ''))}"
+                   "<br><br>로봇이 자동으로 처리합니다 (멈추지 않음).")
 
     def update_stages(self, s):
         # 공정별 진행도 % (2026-12-14, chan): 단계 칸 글자 뒤에 붙임. 계산은 protocol.stage_progress (웹과 같음)

@@ -84,8 +84,10 @@ PICK_CLEAR_DZ = 15.0        # 윗면보다 이만큼 위에서 접촉 감지 하
 PICK_CLEAR_DZ_NEW = 8.0     # 지금 방식: 윗면을 카메라로 재니 더 가까이서 시작. 처음 약 5 mm 는 힘 기준을 잡느라 닿음을 못 보므로 더 줄이지 말 것
 H_DEPTH = 20.3              # 지금 방식의 가로 블록 잡는 깊이 [mm] (old_way 는 GRIP_DEPTH - TILT_GRIP_UP = 23.3)
 # 12-24 chan (사용자 "불량 버리기 구현, 적재대 옆 철판에 두자"): 맨 위가 불량인 칸은 그 한 장을 철판에 옮겨 놓고 나머지를 씀.
-#   철판 좌표는 아직 안 잼 → 기본은 꺼짐 (예전처럼 그 칸을 통째로 건너뜀). 실기에서 철판 위 TCP 를 재서
-#   -p discard_xy:="[x, y]" -p discard_z:=<철판 윗면 BASE Z> 로 켬. 버린 블록은 Y 로 DISCARD_STEP 씩 옆에 늘어놓음 (안 쌓음)
+#   사용자 "켜져 있으면이 아니라 그냥 켜", "철판 좌표 필요 없잖아, 보라색 마스킹한 곳으로 가면 되니까" → 항상 켬.
+#   놓을 자리 = 적재대 사진에서 연보라 테이프 판의 빈 자리 (paving_stock.discard_plate.find_spot, eyes.plate()).
+#   판을 못 찾거나 빈 자리가 없으면 HMI 에 물음. -p discard_xy:="[x, y]" -p discard_z:=... 를 주면 사진 대신 고정 자리
+#   (Y 로 DISCARD_STEP 씩 늘어놓음)
 DISCARD_STEP = 30.0       # [mm] 버린 블록끼리 간격 (블록 폭 24 + 여유)
 DISCARD_MAX = 4           # 철판에 늘어놓을 수 있는 수. 넘으면 작업자에게 비워 달라고 물음
 DISCARD_RELEASE_DZ = 3.0  # 놓을 때 블록 밑면이 철판 위 이만큼 [mm] 에서 벌림
@@ -392,9 +394,10 @@ def main(args=None):
     old_way = tilt_test = bool(node.declare_parameter("old_way", False).value)  # true: 1차처럼 기울이고 옆으로도 밂
     tamp_only = bool(node.declare_parameter("tamp_only", False).value)  # true: [시작]을 누르면 다지기만 (launch tamp_only:=true)
     use_inspect = bool(node.declare_parameter("inspect", False).value)  # false: ④ 단차 검사 건너뜀
-    discard_xy = [float(v) for v in node.declare_parameter("discard_xy", [0.0]).value][:2]   # 12-24 chan: 불량 버릴 철판 X, Y
-    discard_z = float(node.declare_parameter("discard_z", float("nan")).value)               # 철판 윗면 BASE Z
-    discard_on = len(discard_xy) == 2 and discard_z == discard_z                             # 둘 다 줘야 켜짐 (NaN 아님)
+    discard_xy = [float(v) for v in node.declare_parameter("discard_xy", [0.0]).value][:2]   # 12-24 chan: 고정 자리 (안 주면 사진)
+    discard_z = float(node.declare_parameter("discard_z", float("nan")).value)
+    discard_fixed = len(discard_xy) == 2 and discard_z == discard_z
+    discard_on = bool(node.declare_parameter("discard", True).value)                         # 항상 켬 (끄려면 -p discard:=false)
     if use_hmi:
         link = HmiLink(ROBOT_ID, n_cells=NUM_ROWS * NUM_COLS, rows=NUM_ROWS, cols=NUM_COLS,
                        stock_rows=2, stock_cols=2, max_stack=MAX_STACK,
@@ -754,9 +757,9 @@ def main(args=None):
         return bool(r and r["ok"] and r["count"] and r.get("pick") and r.get("defect") is True)
 
     def usable():
-        """집을 수 있는 블록 수. 맨 위가 불량인 칸: 버리기가 꺼져 있으면 0 (치우기 전에는 못 집음),
-        켜져 있으면 개수 - 1 (12-24 chan: 맨 위 한 장만 버리고 나머지는 씀)."""
-        return sum(r["count"] if r["usable"] else r["count"] - 1 if discard_on and defect_top(r) else 0
+        """집을 수 있는 블록 수. 맨 위가 불량인 칸은 개수 - 1 (12-24 chan 사용자 "위에 불량 있으면 다 불량으로 판정하는 것 바꿔라":
+        불량은 맨 위 한 장뿐 → 그 한 장만 빼고 셈. 버리기가 켜져 있으면 로봇이 버리고, 꺼져 있으면 작업자가 치움)."""
+        return sum(r["count"] if r["usable"] else r["count"] - 1 if defect_top(r) else 0
                    for r in slot_state["seen"] if r)
 
     def rack_text():
@@ -865,8 +868,12 @@ def main(args=None):
         while True:
             count_stock()
             bad = next((k for k in range(N_SLOTS) if defect_top(slot_state["seen"][k])), None)
-            if discard_on and bad is not None:                  # 12-24 chan: 맨 위 불량 한 장을 철판에 버리고 다시 찍음
+            if bad is not None and discard_on:                  # 12-24 chan: 맨 위 불량 한 장을 철판에 버리고 다시 찍음
                 discard_top(bad)
+                continue
+            if bad is not None and use_hmi:                     # 철판 좌표를 안 줬으면: 작업자가 맨 위 한 장만 치우고 [재시도]
+                link.ask("STOCK_SHORT", f"적재대 {bad + 1}번 칸 맨 위 블록이 불량입니다 (아래 {slot_state['seen'][bad]['count'] - 1}개는 정상). "
+                                        "맨 위 한 장만 치운 뒤 [재시도]", ["retry", "stop"])
                 continue
             order = [(slot_state["next"] + k) % N_SLOTS for k in range(N_SLOTS)] if old_way else tallest()
             i = next((k for k in order if slot_state["seen"][k]["usable"]), None)
@@ -924,20 +931,37 @@ def main(args=None):
             confirm_pick(d)
             return i + 1
 
+    notice_id = [0]
+
     def discard_top(i):
-        """12-24 chan: 적재대 i 번 칸(0부터) 맨 위 불량 블록을 긴 변 양 끝으로 잡아 철판에 옮겨 놓음.
-        잡기는 평소 가로 잡기와 같음 (pick_descend 접촉 감지 하강). 못 잡으면 HMI 에 물음."""
+        """12-24 chan: 적재대 i 번 칸(0부터) 맨 위 불량 블록을 긴 변 양 끝으로 잡아 연보라 판의 빈 자리에 놓음.
+        놓을 자리는 방금 찍은 적재대 사진에서 찾음 (eyes.plate). 잡기는 평소 가로 잡기와 같음 (pick_descend 접촉 감지 하강).
+        판을 못 찾거나 빈 자리가 없거나 못 잡으면 HMI 에 물음."""
         r = slot_state["seen"][i]
         n = slot_state.setdefault("discarded", 0)
-        if n >= DISCARD_MAX:
-            link.ask("STOCK_SHORT", f"불량 버리는 철판이 찼습니다 ({n}개). 철판을 비운 뒤 [재시도]", ["retry", "stop"])
-            if not use_hmi:
-                raise StopJob("불량 철판 가득 참")
-            slot_state["discarded"] = n = 0
+        if discard_fixed:                                       # -p discard_xy/discard_z: 고정 자리에 늘어놓음
+            if n >= DISCARD_MAX:
+                link.ask("STOCK_SHORT", f"불량 버리는 판이 찼습니다 ({n}개). 판을 비운 뒤 [재시도]", ["retry", "stop"])
+                if not use_hmi:
+                    raise StopJob("불량 판 가득 참")
+                slot_state["discarded"] = n = 0
+            dx, dy, dz = discard_xy[0], discard_xy[1] + n * DISCARD_STEP, discard_z
+        else:
+            spot, why = eyes.plate()
+            if spot is None:
+                link.ask("STOCK_SHORT", f"적재대 {i + 1}번 칸 맨 위 불량을 버릴 곳: {why}. "
+                                        "보라 판을 비우거나(또는 맨 위 한 장을 손으로 치운) 뒤 [재시도]", ["retry", "stop"])
+                if not use_hmi:
+                    raise StopJob(f"불량 버릴 곳 없음 ({why})")
+                return
+            dx, dy, dz = spot["x"], spot["y"], spot["z"]
         x, y, top_z, angle = r["pick"]
         top, rz = top_z + K_TOP, pick_rz(angle, "H")
         grip_z = top - grip_depth
-        log.warn(f"--- 불량 버리기: 적재대 {i + 1}번 칸 맨 위 ({x:.1f}, {y:.1f}), 각 {angle:.1f}° -> 철판 {n + 1}번 자리 ---")
+        log.warn(f"--- 불량 버리기: 적재대 {i + 1}번 칸 맨 위 ({x:.1f}, {y:.1f}), 각 {angle:.1f}° -> 보라 판 ({dx:.1f}, {dy:.1f}) ---")
+        notice_id[0] += 1                                       # HMI 에 알림 팝업만 (멈추지 않음, 자동으로 버림)
+        link.update(notice={"id": notice_id[0], "title": "불량 블록 버리기",
+                            "msg": f"적재대 {i + 1}번 칸 맨 위 블록이 불량이라 보라 판에 버립니다 (아래 {r['count'] - 1}개는 사용)."})
         link.action(f"불량 블록 버리기: 적재대 {i + 1}번 칸 맨 위")
         link.stock(current=i)
         go_travel(x, y, rz=rz)
@@ -959,16 +983,15 @@ def main(args=None):
             return
         prog["holding"] = True
         move(x, y, grip_z + PICK_LIFT_DZ, PICK_LIFT_VEL, DOWN_ACC, rz=rz)
-        dx, dy = discard_xy[0], discard_xy[1] + n * DISCARD_STEP
-        go_travel(dx, dy, rz=RZ_PICK)                           # 철판에서는 긴 변이 X (늘어놓는 방향 Y 와 직각)
+        go_travel(dx, dy, rz=RZ_PICK)                           # 판에서는 긴 변이 X (find_spot 도 긴 변 X 로 자리를 찾음)
         # 잡은 깊이만큼 블록 밑면이 손끝 아래에 있음: 밑면 = TCP - (grip_depth - K_TOP) - (두께 - grip_depth) ≈ TCP - (두께 - K_TOP)
-        rel_z = discard_z + BLOCK_H - K_TOP + DISCARD_RELEASE_DZ
+        rel_z = dz + BLOCK_H - K_TOP + DISCARD_RELEASE_DZ
         move(dx, dy, rel_z, DOWN_VEL, DOWN_ACC, rz=RZ_PICK)
         release(OPEN["H"])
         prog["holding"] = False
         go_travel(dx, dy, rz=RZ_PICK)
         slot_state["discarded"] = n + 1
-        log.warn(f"  불량 버림: 적재대 {i + 1}번 칸 -> 철판 ({dx:.1f}, {dy:.1f})")
+        log.warn(f"  불량 버림: 적재대 {i + 1}번 칸 -> 보라 판 ({dx:.1f}, {dy:.1f})")
 
     def confirm_pick(d):
         """05-1: 블록을 든 채 적재대를 다시 찍어, 집은 칸이 한 장만 줄었는지 확인. 확인될 때까지 재고를 빼지 않고 놓으러 가지 않음.

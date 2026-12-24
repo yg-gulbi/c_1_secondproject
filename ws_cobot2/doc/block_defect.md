@@ -30,10 +30,12 @@ ros2 topic pub --once /paving/block_defect std_msgs/msg/String "{data: '{\"slot\
 ```
 
 ## 2026-12-24 불량 버리기 (chan, block_place_stock)
-- 적재대 사진에서 칸 맨 위가 불량이면(`defect is True`) 그 한 장을 **긴 변 양 끝으로 잡아 적재대 옆 철판에** 놓고, 다시 찍은 뒤 그 칸 나머지를 평소처럼 씀.
-- 재고 계산(`usable`): 버리기가 켜져 있으면 불량 칸 = `개수 - 1`, 꺼져 있으면 예전처럼 0 (치우기 전에는 못 집음).
-- **기본은 꺼짐** (철판 좌표를 아직 안 잼). 켜기: 실기에서 철판 위 TCP 를 재서
-  `ros2 run paving_task block_place_stock --ros-args -p discard_xy:="[x, y]" -p discard_z:=<철판 윗면 BASE Z>`
-- 철판에는 Y 로 30 mm 씩 옆에 늘어놓음 (최대 4개, 넘으면 HMI 에 "철판 비우기" 물음 → [재시도]). 놓는 높이 = 블록 밑면이 철판 위 3 mm.
-- 잡기는 평소 가로 잡기와 같은 접촉 감지 하강. 못 잡으면 HMI 에 물음.
-- 시험: `test_block_place.py::test_defect_top_discarded_to_plate`.
+- 불량 판정은 그대로 (YOLO `models/block_defect_yolo11n.pt` 우선, 못 쓰면 빨간 비율). **맨 위 한 장만** 불량으로 봄.
+- 수량(`usable`): 맨 위가 불량인 칸 = `개수 - 1` (예전: 칸 전체 0).
+- **항상 켬**: 맨 위가 불량이면 그 한 장을 잡아 **연보라 테이프 판의 빈 자리**에 놓고, 다시 찍은 뒤 그 칸 나머지를 씀.
+  - 자리: 방금 찍은 적재대 사진에서 `paving_stock.discard_plate.find_spot` (연보라 마스크 + 깊이 평면 + 블록 크기 erode) → `eyes.plate()`
+  - HMI: 멈추지 않고 **알림 팝업만** (`notice`, [닫기]). 판을 못 찾거나 빈 자리가 없거나 못 잡으면 그때만 묻는 팝업 ([재시도]/[정지])
+  - 끄기 `-p discard:=false` (예전처럼 그 칸 건너뜀). 사진 대신 고정 자리 `-p discard_xy:="[x, y]" -p discard_z:=<Z>`
+- 놓는 높이: 블록 밑면이 판 위 3 mm. 판 위에서는 긴 변이 BASE X.
+- 실기 확인할 것: 적재대 촬영 자세 (320, 15, 275) 사진에 보라 판이 들어오는지, HSV 범위 (`discard_plate.HSV_LO/HI`)
+- 시험: `test_block_place.py` `test_defect_top_discarded_to_plate`, `test_defect_auto_discard_only_notifies`, `test_defect_without_plate_asks_to_remove_top_only`

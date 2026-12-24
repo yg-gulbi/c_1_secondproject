@@ -248,6 +248,10 @@ class World:
                               "pick": [*self.slot_xy(i), top, 90.0] if n else None}))
         return out
 
+    def plate(self):
+        """12-24: 보라 판 빈 자리 (가짜). 버린 블록마다 Y 로 40 mm 옆."""
+        return {"x": 150.0, "y": 260.0 + 40.0 * len(self.junk), "z": 10.0}, ""
+
     def bed(self, area, code, tcp):
         assert np.allclose(tcp[:2], PL.BEDS[area]["view"], atol=.5)
         return self.beds[area], sum(b["a"] == area for b in self.blocks)
@@ -395,7 +399,7 @@ def test_both_beds(monkeypatch):
 def test_defect_top_discarded_to_plate(monkeypatch):
     """12-24 chan: 버리기를 켜면 1번 칸 맨 위 불량 한 장을 철판에 놓고, 그 칸 나머지는 평소처럼 씀."""
     w = World(defects=[0], discard=True)
-    no_hmi(monkeypatch, w, pattern="3", area="lower", discard_xy=[150.0, 260.0], discard_z=10.0)
+    no_hmi(monkeypatch, w, pattern="3", area="lower")          # 자리는 사진(가짜 plate)에서
     check(w, "lower", PL.CODES["3"], 1.6)
     assert len(w.junk) == 1 and abs(w.junk[0][0] - 150.0) < 1 and abs(w.junk[0][1] - 260.0) < 1
     assert abs(w.junk[0][2] - (10.0 + 15.0 - 2.77 + 3.0)) < 1          # 철판 위 3 mm 에서 벌림
@@ -404,7 +408,7 @@ def test_defect_top_discarded_to_plate(monkeypatch):
 
 def test_defect_is_never_picked(monkeypatch):
     w = World(defects=[0])
-    no_hmi(monkeypatch, w, pattern="3", area="lower")
+    no_hmi(monkeypatch, w, pattern="3", area="lower", discard=False)     # 12-24: 버리기를 끄면 예전처럼 그 칸은 안 건드림
     check(w, "lower", PL.CODES["3"], 1.6)
     assert w.counts[0] == 6
 
@@ -557,6 +561,43 @@ def test_worker_decides_when_pick_is_unclear(monkeypatch):
     assert [a[0] for a in k.asked] == ["GRIP_FAIL"] * 3 and all(a[1] == (0, None) for a in k.asked), k.asked
     check(w, "lower", PL.CODES["3"], 1.6)
     assert len(w.picked) == 12
+
+
+class Notices(Answers):
+    """12-24 chan: 알림(notice)을 기억하는 HMI."""
+    def __init__(self, *answers):
+        super().__init__(*answers)
+        self.notices = []
+
+    def update(self, **kw):
+        if "notice" in kw:
+            self.notices.append(kw["notice"])
+
+
+def test_defect_auto_discard_only_notifies(monkeypatch):
+    """12-24 chan: 묻지 않고 알림만 띄운 뒤 보라 판 빈 자리에 자동으로 버림."""
+    w, k = World(defects=[0], discard=True), Notices()
+    run(monkeypatch, w, link=k, hmi=True, wait_hmi=True, area="lower")
+    check(w, "lower", PL.CODES["3"], 1.6)
+    assert not k.asked and len(w.junk) == 1
+    assert len(k.notices) == 1 and "1번 칸" in k.notices[0]["msg"] and "5개" in k.notices[0]["msg"]
+
+
+def test_defect_without_plate_asks_to_remove_top_only(monkeypatch):
+    """12-24 chan: 보라 판을 못 찾으면 물음. 작업자가 맨 위 한 장만 치우면 그 칸 나머지도 씀."""
+    w = World(defects=[0])
+    w.plate = lambda: (None, "연보라 판을 못 찾음")
+
+    class K(Answers):
+        def ask(self, code, msg, actions):
+            if "못 찾음" in msg:                      # 작업자가 맨 위만 치움
+                w.defects.discard(0)
+                w.counts[0] -= 1
+            return super().ask(code, msg, actions)
+    k = K("retry")
+    run(monkeypatch, w, link=k, hmi=True, wait_hmi=True, area="lower")
+    check(w, "lower", PL.CODES["3"], 1.6)
+    assert [a[0] for a in k.asked] == ["STOCK_SHORT"] and not w.junk
 
 
 def test_plan_applied_before_node_is_ready(monkeypatch):
