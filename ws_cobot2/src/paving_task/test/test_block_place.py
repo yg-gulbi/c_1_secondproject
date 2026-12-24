@@ -1461,7 +1461,7 @@ def test_ends_line_up_even_when_the_gap_is_misread(monkeypatch, area):
         w.gap_err, w.end_seen = -9.0, seen
         no_hmi(monkeypatch, w, pattern="1", area=area)
         short = [PL.HALF_WIDTH - abs(b["v"]) - b["hv"] for b in w.blocks if b["hv"] > 30]
-        assert len(short) == 6 and (max(short) < .8) == seen, short
+        assert len(short) == 6 and (max(short) < .5) == seen, short
 
 
 @pytest.mark.parametrize("off", [-1.0, 0.0, 1.5, 3.0])

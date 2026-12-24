@@ -302,6 +302,7 @@ SIDE_TOL = 1.0             # 옆면 사진이 이만큼은 틀릴 수 있어, �
 SIDE_ROOM = 1.5            # 옆 블록 때문에 이 블록을 -Y 로 비켜 놓을 수 있는 최대 거리 [mm]
 OFF_MAX_V = 1.0            # 세로 블록을 놓을 때 치우침 때문에 옮기는 최대 거리 [mm]
 CURB_FORCE = 12.0          # 걸친 블록을 밀 때 멈추는 힘 [N]
+END_MIN = 0.4                # 벽에 맞추는 블록의 끝이 기준선에서 이보다 모자라면 밂 [mm] (12-24 녹화 사진: 벽에 붙인 세로 블록은 7번 중 6번이 0.2 이하. 사용자: 0.7 보다 빡빡하게)
 GAP_MIN = 0.7                # 사진에서 벽·옆 블록과의 빈틈이 이보다 크면 밂 [mm] (12-24 실제 사진: 붙은 블록 0~0.5, 떨어진 블록 1.0~4.5)
 CURB_BELOW_TOP = 2.0         # 경계석 위에서 밀 때 손끝 높이: 블록 윗면보다 이만큼 아래 [mm]
 CURB_TIP_MIN = 11.5          # 그래도 자갈보다 이만큼은 위 (경계석 돌기는 높은 곳이 자갈 위 약 10 mm) [mm]
@@ -2025,8 +2026,11 @@ def main(args=None):
             short = eyes.end_short(job) if wall else None       # 벽에 맞추는 블록은 끝이 기준선에 닿았는지로 봄 (12-24 사용자: 1·2번이 안 맞는데 안 밂)
             if short is not None:
                 log.info(f"  {job['tag']}: 블록 끝이 기준선보다 {short:+.1f} mm 모자람 (빈틈 " + ("못 잼" if gap is None else f"{gap:.1f}") + ")")
+                near = short <= END_MIN and (job["dir"] == "V" or gap is None or gap <= GAP_MIN)
                 gap = short if job["dir"] == "V" else max(short, gap or 0.0)
-            if gap is not None and gap <= GAP_MIN:
+            else:
+                near = gap is not None and gap <= GAP_MIN
+            if near:
                 x = (job.get("at") or (job["x"], job["y"]))[0]
                 log.info(f"  {job['tag']}: {what}과 빈틈 {max(gap, 0.0):.1f} mm -> 안 밂")
                 job["at"] = (x, job["fy"] + (x - job["fx"]) * math.tan(math.radians(PL.YAW)))
