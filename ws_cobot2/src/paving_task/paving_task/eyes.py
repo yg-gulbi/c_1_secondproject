@@ -143,6 +143,22 @@ class Eyes:
         P = points_in_base(depth, (K[0, 0], K[1, 1], K[0, 2], K[1, 2]), T)
         return read_bed(area, code, bgr, P, depth > 0, K, T)
 
+    def front(self, job, tcp):
+        """놓을 칸 바로 앞 블록의 뒷면 X. 못 재면 None."""
+        from paving_stock.stock_depth import posx_to_T
+        _, bgr = self._grab()
+        x = job["x"] - CL.HALF[job["dir"]] - CL.GAP_LINE
+        return PL.measure_front(bgr, self.K, posx_to_T(tcp) @ self.g2c, x, job["y"], job["dir"], job["gravel"])
+
+
+def fit_x(front, job):
+    """잰 앞 블록 뒷면에서 놓을 블록 가운데 X. 끝 벽까지 남은 틈을 남은 줄에 똑같이 나눔 (마지막 줄이 아니면 0.3 ~ 0.8 mm).
+    반환: (X, 틈, 바로 놓아도 되는지). 사진이 늘 같은 쪽으로 틀리면 줄마다 틈이 더 벌어지므로, 남은 틈이 모자라면 밀어 붙여 되찾음."""
+    gap = (job["far_x"] - front - job["rest"]) / (job["rows_left"] + 1)
+    direct = job["last"] or gap >= 0.5
+    gap = max(gap, 0.0) if job["last"] else min(max(gap, 0.3), 0.8)
+    return front + gap + CL.HALF[job["dir"]], gap, direct
+
 
 def trusted_ends(area, ends, done):
     """블록이 놓여 있으면 가까운 쪽 벽은 전에 잰 값을 씀. 벽 바로 앞에 자갈 대신 블록이 보여 약 5 mm 앞으로 잘못 재짐

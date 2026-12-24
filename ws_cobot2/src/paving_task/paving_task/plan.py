@@ -126,6 +126,41 @@ def measure_bed_x(bgr, K, T, gravel):
     return float(np.nanmedian(a)), float(np.nanmedian(b))
 
 
+def step_at(q):
+    """q 가 낮은 값에서 높은 값으로 바뀌는 칸 번호와 바뀐 크기 (계단을 하나 놓았을 때 가장 잘 맞는 곳)."""
+    n, k = len(q), np.arange(1, len(q))
+    s, total = np.cumsum(q)[:-1], q.sum()
+    lo, hi = s / k, (total - s) / (n - k)
+    i = int(np.argmax(np.where(hi > lo, k * (n - k) * (hi - lo) ** 2, -1.0)))
+    return i + 1, float(hi[i] - lo[i])
+
+
+def measure_front(bgr, K, T, x, y, d, gravel, reach=9.0):
+    """앞 블록 뒷면(+X 쪽)의 X (y 에서). 나무(옅은 색)에서 자갈(진한 노랑)로 바뀌는 곳을 x ± reach 에서 찾음. 못 찾으면 None.
+    d: 놓을 블록 방향. 세로는 폭 전체에서 가장 튀어나온 곳, 가로는 그 칸 앞만 봄.
+    깊이로 재면 모서리가 뭉개져 최대 4 mm 틀리고, 색으로는 1 mm 안 (2026-12-23 사진의 실제 블록 9개)."""
+    import cv2
+    lab = cv2.GaussianBlur(cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB), (5, 5), 0)
+    # 카메라가 뒷면보다 +X 에 있으면 옆면까지 보이므로 자갈과 만나는 아래쪽 모서리, 아니면 윗면 모서리가 경계로 보임
+    z = gravel if T[0, 3] > x else gravel + 15.8
+    ax, t, got = np.arange(-reach, reach, .1), math.tan(math.radians(YAW)), []
+    for band in ((-27, 0, 27) if d == "V" else (0,)):
+        e = []
+        for dy in range(band - 7, band + 8, 2):
+            xs = x - dy * t + ax
+            c = (np.stack([xs, np.full(len(xs), y + dy), np.full(len(xs), z)], 1) - T[:3, 3]) @ T[:3, :3]
+            u, v = ((K[i, i] * c[:, i] / c[:, 2] + K[i, 2]).astype(np.float32)[None] for i in (0, 1))
+            if u.min() < 1 or v.min() < 1 or u.max() > bgr.shape[1] - 2 or v.max() > bgr.shape[0] - 2:
+                continue
+            i, step = step_at(cv2.remap(lab, u, v, 1)[0][:, 2].astype(float))
+            if step >= 25 and 10 < i < len(ax) - 10:
+                e.append(x + ax[i])
+        if len(e) < 5 or np.percentile(e, 80) - np.percentile(e, 20) > 1.5:
+            return None
+        got.append(float(np.median(e)))
+    return max(got)
+
+
 def measure_lower(bgr, K, T, gravel):
     """아래쪽 인도: ((왼쪽 X, 오른쪽 X), +Y 벽 [(x, y)], -Y 벽 [(x, y)]). 벽마다 색이 달라서 벽 색 -> 자갈 색의 중간을 찾고,
     자갈과 비슷한 노란 벽(색 차이 60 미만)은 버린다. 못 찾으면 None."""

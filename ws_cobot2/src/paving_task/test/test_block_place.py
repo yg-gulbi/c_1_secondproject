@@ -28,6 +28,7 @@ class World:
         self.early, self.picked, self.tilted = [], [], []
         self.off, self.stuck = off, stuck       # off: 블록이 손 가운데에서 X 로 치우친 정도, stuck: 놓은 높이에 끼어 안 내려감
         self.extra, self.blind, self.held_photos = extra, blind, 0      # extra: 집을 때 같이 딸려 나온 장수(처음 한 번), blind: 든 채 찍은 사진 중 못 잰 장수
+        self.front_err, self.fronts = 0.0, 0
         self.askew, self.photos = askew, 0       # askew: 첫 사진에서 적재대 위치가 틀린 정도
 
     # ---- 좌표
@@ -238,6 +239,16 @@ class World:
     def bed(self, area, code, tcp):
         assert np.allclose(tcp[:2], PL.BEDS[area]["view"], atol=.5)
         return self.beds[area], sum(b["a"] == area for b in self.blocks)
+
+    def front(self, job, tcp):
+        """앞 블록 뒷면 X (front_err: 카메라 오차, None 이면 못 잼)."""
+        assert self.held is None and np.allclose(tcp[:2], PL.BEDS[job["area"]]["view"], atol=.5)
+        self.fronts += 1
+        if self.front_err is None:
+            return None
+        a, u, v = self.uv(job["x"], job["y"])
+        rear = max(b["u"] + b["hu"] for b in self.blocks if b["a"] == a and b["u"] < u - 5 and abs(b["v"] - v) < b["hv"] + (12 if job["dir"] == "H" else 37.5) - 1)
+        return job["x"] - (u - rear) * math.cos(YAW) + self.front_err
 
 
 class Param:
@@ -474,8 +485,58 @@ def test_front_block_is_found_by_pushing(monkeypatch, pid, done, err):
     before = [(b["u"], b["v"]) for b in w.blocks]
     monkeypatch.setattr(w, "bed", lambda area, code, tcp: (dict(real, x=(real["x"][0] + err, real["x"][1])), done))
     no_hmi(monkeypatch, w, pattern=pid, area="lower")
-    check(w, "lower", code, 1.6)
+    check(w, "lower", code, 2.0)                                # 마지막 줄은 남은 틈의 가운데에 놓음
     assert [(b["u"], b["v"]) for b in w.blocks[:done]] == before and w.max_force < 25
+
+
+@pytest.mark.parametrize("pid", ["1", "3"])
+@pytest.mark.parametrize("err", [-1.0, -0.5, 0.0, 0.5, 1.0])
+def test_photo_of_front_block_places_without_pushing(monkeypatch, pid, err):
+    """사진이 1 mm 까지 틀려도 다 들어가고, 정확하면 앞으로 밀지 않음 (땅이 안 흐트러지게)."""
+    w = World(droop=10.56)
+    w.front_err = err
+    no_hmi(monkeypatch, w, pattern=pid, area="lower")
+    check(w, "lower", PL.CODES[pid], 3.5)
+    pushes = [m for m in w.out if "붙이기 X 밀기 시작" in m]
+    first = 1 if pid == "1" else 3                              # 첫 줄은 벽에 붙임
+    assert w.fronts == 12 - first and w.max_force < 25
+    if err == 0:
+        assert len(pushes) == first, pushes
+
+
+@pytest.mark.parametrize("pid", ["1", "3"])
+def test_pushes_when_front_block_is_not_seen(monkeypatch, pid):
+    w = World(droop=10.56)
+    w.front_err = None
+    no_hmi(monkeypatch, w, pattern=pid, area="lower")
+    check(w, "lower", PL.CODES[pid], 1.6)
+    assert any("사진으로 못 잼" in m for m in w.out)
+
+
+@pytest.mark.parametrize("cam_x", [480.0, 620.0])
+@pytest.mark.parametrize("d", ["H", "V"])
+def test_measure_front_edge(cam_x, d):
+    """그린 사진에서 앞 블록 뒷면을 0.7 mm 안으로 잼. 카메라가 앞·뒤 어느 쪽에 있어도."""
+    import cv2
+    K, T0 = np.array([[909.5, 0, 654.1], [0, 908.8, 367.8], [0, 0, 1.0]]), np.eye(4)
+    T0[:3, :3], T0[:3, 3] = np.diag([1.0, -1.0, -1.0]), (cam_x, -116.0, 482.0)
+    img = np.full((720, 1280, 3), (20, 170, 240), np.uint8)
+    img = np.clip(img + np.random.default_rng(0).normal(0, 15, img.shape), 0, 255).astype(np.uint8)
+    rear, y, g = 551.3, -118.0, 23.0
+
+    def face(pts):
+        c = (np.array(pts, float) - T0[:3, 3]) @ T0[:3, :3]
+        q = np.stack([K[0, 0] * c[:, 0] / c[:, 2] + K[0, 2], K[1, 1] * c[:, 1] / c[:, 2] + K[1, 2]], 1)
+        cv2.fillPoly(img, [np.round(q * 16).astype(np.int32)], (150, 180, 200), cv2.LINE_AA, 4)
+    t = math.tan(YAW)
+    X = lambda x, yy: x - (yy - y) * t
+    lo, hi = y - 37.5, y + 37.5
+    face([(X(rear, lo), lo, g), (X(rear, hi), hi, g), (X(rear, hi), hi, g + 15.8), (X(rear, lo), lo, g + 15.8)])
+    face([(X(rear - 24, lo), lo, g + 15.8), (X(rear, lo), lo, g + 15.8), (X(rear, hi), hi, g + 15.8), (X(rear - 24, hi), hi, g + 15.8)])
+    for guess in (-5, 0, 5):
+        got = PL.measure_front(img, K, T0, rear + guess, y, d, g)
+        assert got is not None and abs(got - rear) < 0.7, (guess, got)
+    assert PL.measure_front(np.full_like(img, 128), K, T0, rear, y, d, g) is None
 
 
 def test_near_wall_is_not_measured_behind_blocks():

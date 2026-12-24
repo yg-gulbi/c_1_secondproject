@@ -7,7 +7,7 @@ import math
 
 import numpy as np
 
-from paving_task.plan import BEDS, CODES, HALF_WIDTH, YAW, L, W, layout
+from paving_task.plan import BEDS, CODES, GAP, HALF_WIDTH, YAW, L, W, layout
 
 PITCH = {"H": 76.0, "V": 24.7}      # 밀어 붙인 블록이 차지하는 길이 (1차 로그: 24.7)
 HALF = {"H": L / 2, "V": W / 2}
@@ -36,17 +36,20 @@ def to_base(b, u, v):
 
 def cells(code, b, old_way=False):
     """놓는 순서대로 칸 목록. x, y: 블록을 놓을 자리(가운데). side: 내려갈 때 Y 로 비킬 거리 (가로 2·3번은 앞서 놓은 +Y 쪽 블록에서).
-    room: 자리에 놓았을 때 먼 쪽 벽까지 남는 거리.
+    far_x: 그 칸 앞의 먼 쪽 벽 X. rest, rows_left: 이 줄부터 끝까지 블록 길이의 합과 줄 수. found: 앞 블록을 사진으로 재서 x 를 고쳤는지.
     tight: 줄 사이에 남는 틈이 없어 (패턴 2) 한 장마다 뒤에서 밀어 붙여야 함.
     old_way: 1차 방식 자리 (멀리 놓고 밀어 붙임)."""
     if old_way:
         return old_cells(code, b)
     shift = b["mid"][1] - BEDS[b["area"]]["mid"][1]
-    out = []
-    for c in layout(code, b["area"], b["x"], GAP_LINE):
+    out, got = [], layout(code, b["area"], b["x"], GAP_LINE)
+    sizes = {c["unit"]: 2 * HALF[c["dir"]] for c in got}
+    for c in got:
         x, y, row = c["x"], c["y"] + shift, c["row"]
         out.append({"area": b["area"], "dir": c["dir"], "unit": c["unit"], "cell": row + 1, "last": c["last"], "x": x, "y": y, "fx": x, "fy": y,
-                    "side": (0.0, -1.5, -1.0)[row], "room": b["x"][1] - x - HALF[c["dir"]], "tight": code == CODES["2"], "place_z": b["place_z"], "gravel": b["gravel"], "angle": c["angle"]})
+                    "side": (0.0, -1.5, -1.0)[row],
+                    "far_x": b["x"][1] - ((W + GAP) * (1 - row) if c["dir"] == "H" else 0.0) * math.sin(math.radians(YAW)),
+                    "rest": sum(v for k, v in sizes.items() if k >= c["unit"]), "rows_left": len(sizes) - c["unit"], "found": False, "direct": False, "tight": code == CODES["2"], "place_z": b["place_z"], "gravel": b["gravel"], "angle": c["angle"]})
     return out
 
 
