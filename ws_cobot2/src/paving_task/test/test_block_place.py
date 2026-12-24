@@ -33,6 +33,7 @@ class World:
         self.grips, self.off_v, self.held_err, self.side_seen = [], 0.0, 0.0, True
         self.jam, self.backs = 0, 0             # jam: 마지막 줄 첫 블록이 걸리는 횟수 (돌려놓을 때마다 하나씩 줄어듦)
         self.gap_seen, self.gap_err = True, 0.0
+        self.turns, self.prop = [], []          # turns: 민 뒤 틀어진 각 / prop: 놓은 블록이 자갈 위 이만큼에 끼는 높이 (가로만)
         self.slides = []                    # 가로 블록을 놓는 순간 Y 로 미끄러진 거리
         self.wedge = 0.0                    # 한번 걸친 블록은 벽 안쪽으로 이만큼 더 밀어야 떨어짐
         self.stud = 1.2                     # 경계석 윗면보다 이만큼은 떠야 옆으로 밀 때 안 걸림
@@ -68,6 +69,8 @@ class World:
     # ---- 움직임
     def settle(self):
         for b in self.blocks:               # 받치던 것이 없어지면 내려앉음
+            if b.get("prop"):
+                continue
             z = self.support(b["a"], b["u"], b["v"], b["hu"], b["hv"], skip=b)
             if z == WALL and abs(b["v"]) < PL.HALF_WIDTH and b["u"] - b["hu"] > -1 and b["u"] + b["hu"] < self.end(b["a"]) + 1:
                 z = GRAVEL + 1.0                                # 한쪽 끝만 걸치고 기욺: 가운데는 1~2 mm 만 높음 (2026-12-24 실제 39.2)
@@ -233,11 +236,23 @@ class World:
                     u = u + h["hu"] * math.cos(t) + h["b"] * math.sin(t) - h["hu"]
                 b = {"a": a, "u": u + self.off, "v": v + self.off_v + (self.slides.pop(0) if self.slides and h["d"] == "H" else 0.0), "hu": h["hu"], "hv": h["hv"], "z": self.p[2] + h["b"] if self.stuck else 99.0, "d": h["d"]}
                 self.blocks.append(b)
-                if not self.stuck:
+                if h["d"] == "H" and self.prop and (p := self.prop.pop(0)):
+                    b["z"], b["prop"] = GRAVEL + p, True
+                elif not self.stuck:
                     self.settle()
                 self.held = None
             self.w = float(w)
             return self.w
+        for b in self.blocks:                                   # 솟은 블록을 다시 집음
+            x, y = CL.to_base(self.beds[b["a"]], b["u"], b["v"])
+            if b.get("prop") and self.w > 40 and math.hypot(self.p[0] - x, self.p[1] - y) < 4 and self.p[2] - 2.77 < b["z"] + T - 3:
+                assert self.p[2] - 2.77 > GRAVEL + T, "손끝이 옆 블록에 닿음"
+                self.blocks.remove(b)
+                self.held = {"d": b["d"], "hu": b["hu"], "hv": b["hv"], "b": b["z"] - self.p[2]}
+                self.off, self.off_v = 0.0, b["v"] - self.uv(*self.p[:2])[2]
+                self.lifted = getattr(self, "lifted", 0) + 1
+                self.w = 74.5 if b["d"] == "H" else 23.7
+                return self.w
         for i in range(4):
             x, y = self.slot_xy(i)
             if math.hypot(self.p[0] - x, self.p[1] - y) < 3 and self.counts[i]:
@@ -299,6 +314,10 @@ class World:
     def held_offset(self, d, b):
         assert self.held is not None
         return None if self.held_err is None else self.off_v + self.held_err
+
+    def side_angle(self, job):
+        assert self.held is None
+        return self.turns.pop(0) if self.turns else 0.0
 
     def side_gap(self, job):
         """맞추는 쪽 벽·옆 블록과의 실제 빈틈 + gap_err. gap_seen False 면 못 잼."""
@@ -647,6 +666,36 @@ def test_block_on_side_curb_is_pushed_in(monkeypatch, off):
     assert sum("경계석에 걸침 -> 바깥에서" in m for m in w.out) == 1
     check(w, "lower", PL.CODES["1"], 2.0)
     assert all(abs(b["v"]) + b["hv"] <= PL.HALF_WIDTH + .05 for b in w.blocks) and w.max_force < 25
+
+
+@pytest.mark.parametrize("area", ["upper", "lower"])
+@pytest.mark.parametrize("prop", [[0, 0, 0, 0, 7.0], [7.0], [0, 7.0, 7.0]])
+def test_block_left_high_is_lifted_and_placed_again(monkeypatch, area, prop):
+    """덜 들어가 솟은 블록: 다시 집어 돌려놓고, 옆을 정리한 뒤 새로 놓음 (2026-12-24 실제 위쪽 11번)."""
+    w = World(droop=10.56)
+    w.prop = list(prop)
+    no_hmi(monkeypatch, w, pattern="1", area=area)
+    assert w.lifted == w.backs == sum(p > 0 for p in prop) and w.max_force < 25
+    check(w, area, PL.CODES["1"], 2.0)
+
+
+def test_block_left_high_three_times_calls_person(monkeypatch):
+    w = World(droop=10.56)
+    w.prop = [7.0] * 3
+    no_hmi(monkeypatch, w, pattern="1", area="upper")
+    assert w.lifted == 2 and len(w.blocks) == 4, w.out[-3:]
+
+
+@pytest.mark.parametrize("area", ["upper", "lower"])
+def test_turned_block_is_pushed_at_its_lagging_end(monkeypatch, area):
+    """민 뒤 틀어진 가로 블록은 처진 쪽 끝을 두 번까지 더 밂."""
+    w = World(droop=10.56)
+    s = 1 if area == "upper" else -1
+    w.grips, w.held_err, w.turns = [-s * 2.5], None, [-2.0 * s, 1.5 * s]
+    no_hmi(monkeypatch, w, pattern="1", area=area)
+    said = [m for m in w.out if "틀어짐" in m]
+    assert len(said) == 2 and "뒤쪽 끝" in said[0] and "앞쪽 끝" in said[1], said
+    check(w, area, PL.CODES["1"], 2.0)
 
 
 @pytest.mark.parametrize("area", ["upper", "lower"])

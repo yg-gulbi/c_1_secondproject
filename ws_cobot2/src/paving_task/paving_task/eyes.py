@@ -183,6 +183,12 @@ class Eyes:
         x = job["x"] - CL.HALF[job["dir"]] - CL.GAP_LINE
         return PL.measure_front(bgr, K, T, x, job["y"], job["dir"], job["gravel"]), bad, side
 
+    def side_angle(self, job):
+        """바로 앞의 look() 사진에서 가로 블록이 벽과 틀어진 각 [deg] (다음 칸 쪽 옆면으로 잼). 못 재면 None."""
+        x, y = job.get("at") or (job["x"], job["y"])
+        s = -job["pack"]
+        return PL.side_angle(*self.last_bed, x, y + s * 12.25, job["gravel"], side=s)
+
     def side_gap(self, job):
         """바로 앞의 look() 사진에서 놓인 블록과 맞추는 쪽 벽·옆 블록 사이 빈틈 [mm]. 못 재면 None."""
         at_wall = job["dir"] == "V" or job["nth"] == 0

@@ -250,6 +250,29 @@ def measure_front(bgr, K, T, x, y, d, gravel, reach=9.0):
 def measure_side(bgr, K, T, x, y, gravel, reach=9.0, side=-1):
     """가로 블록의 -Y 쪽 (side=1 이면 +Y 쪽) 옆면 Y (가운데 x 에서). 나무에서 자갈로 바뀌는 곳을 y ± reach 에서 찾음. 못 찾으면 None."""
     import cv2
+    got = [q for _, q in side_points(bgr, K, T, x, y, gravel, reach, side)]
+    if len(got) < 8 or np.percentile(got, 80) - np.percentile(got, 20) > 2.5:
+        return None
+    return float(np.median(got))
+
+
+def side_angle(bgr, K, T, x, y, gravel, side=-1):
+    """가로 블록 옆면이 벽과 이루는 각 [deg] (measure_side 와 같은 경계). 못 재면 None. (12-24: 가운데를 밀다가 10번이 2° 돌아갔는데 모르고 11번을 넣음)"""
+    p = np.array(side_points(bgr, K, T, x, y, gravel, 9.0, side))
+    if len(p) < 8:
+        return None
+    keep = np.ones(len(p), bool)
+    for _ in range(3):                                          # 자갈 알 때문에 튀는 점은 빼고 다시
+        k = np.polyfit(p[keep, 0], p[keep, 1], 1)
+        keep = np.abs(p[:, 1] - np.polyval(k, p[:, 0])) < 0.8
+        if keep.sum() < 8 or np.ptp(p[keep, 0]) < 32:
+            return None
+    return math.degrees(math.atan(k[0]))
+
+
+def side_points(bgr, K, T, x, y, gravel, reach, side):
+    """가로 블록 옆면 경계: (가운데에서 X 로 떨어진 거리, 벽 방향으로 편 Y) 목록."""
+    import cv2
     lab = cv2.GaussianBlur(cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB), (5, 5), 0)
     z = gravel if side * (T[1, 3] - y) > 0 else gravel + 15.8   # 카메라가 옆면 쪽이면 옆면까지 보이므로 아래 모서리
     ay, t, got = side * np.arange(-reach, reach, .1), math.tan(math.radians(YAW)), []
@@ -261,10 +284,8 @@ def measure_side(bgr, K, T, x, y, gravel, reach=9.0, side=-1):
             continue
         i, step = step_at(cv2.remap(lab, u, v, 1)[0][:, 2].astype(float))
         if step >= 25 and 10 < i < len(ay) - 10:
-            got.append(y + ay[i])
-    if len(got) < 8 or np.percentile(got, 80) - np.percentile(got, 20) > 2.5:
-        return None
-    return float(np.median(got))
+            got.append((dx, y + ay[i]))
+    return got
 
 
 GAP_FAR = 3.2       # 사진에서 나무 끝이 벽에서 이보다 멀면 띠가 안 보여도 빈틈 [mm]
