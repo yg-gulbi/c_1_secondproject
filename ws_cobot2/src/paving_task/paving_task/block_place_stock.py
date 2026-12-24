@@ -300,6 +300,7 @@ SIDE_TOL = 1.0             # 옆면 사진이 이만큼은 틀릴 수 있어, �
 SIDE_ROOM = 1.5            # 옆 블록 때문에 이 블록을 -Y 로 비켜 놓을 수 있는 최대 거리 [mm]
 OFF_MAX_V = 1.0            # 세로 블록을 놓을 때 치우침 때문에 옮기는 최대 거리 [mm]
 CURB_FORCE = 12.0          # 걸친 블록을 밀 때 멈추는 힘 [N]
+GAP_MIN = 0.7                # 사진에서 벽·옆 블록과의 빈틈이 이보다 크면 밂 [mm] (12-24 실제 사진: 붙은 블록 0~0.5, 떨어진 블록 1.0~4.5)
 CURB_BELOW_TOP = 2.0         # 경계석 위에서 밀 때 손끝 높이: 블록 윗면보다 이만큼 아래 [mm]
 CURB_TIP_MIN = 11.5          # 그래도 자갈보다 이만큼은 위 (경계석 돌기는 높은 곳이 자갈 위 약 10 mm) [mm]
 CURB_SHORT, CURB_RAISE = 3.0, 0.6      # 블록에 닿을 자리보다 이만큼 못 가고 멈추면 걸린 것 -> 이만큼 높여 다시 [mm]
@@ -1988,6 +1989,28 @@ def main(args=None):
                 hit = pack(j, x, y, force)
                 j["at"] = (hit - TIP_HALF_X - W_HALF[j["dir"]], y)
 
+    def align(area):
+        """누르기만 한 블록: 방금 찍은 사진에서 맞추는 쪽에 빈틈이 있을 때만 밂 (12-24 사용자). 하나라도 밀었으면 True."""
+        moved = False
+        for k, job in enumerate(jobs):
+            if job["area"] != area or not prog["done"][k] or not job.get("loose"):
+                continue
+            wall = job["dir"] == "V" or job["nth"] == 0
+            gap, what = eyes.side_gap(job), "바깥벽" if wall else "옆 블록"
+            if gap is not None and gap <= GAP_MIN:
+                x = (job.get("at") or (job["x"], job["y"]))[0]
+                log.info(f"  {job['tag']}: {what}과 빈틈 {max(gap, 0.0):.1f} mm -> 안 밂")
+                job["at"] = (x, job["fy"] + (x - job["fx"]) * math.tan(math.radians(PL.YAW)))
+            else:
+                log.info(f"  {job['tag']}: {what}과 빈틈 " + ("을 못 잼" if gap is None else f"{gap:.1f} mm") + " -> 밀어 붙임")
+                if job["dir"] == "H" and job["nth"] < 2:
+                    push_side(k)
+                else:                                           # 세로와 줄의 마지막 칸은 옆에 손끝이 들어갈 자리가 없어 도로 쪽 경계석 위에서 밂
+                    off_curb(k, "+Y" if job["pack"] < 0 else "-Y", snug=True)
+                moved = True
+            job["loose"] = False
+        return moved
+
     def look_front(n):
         """집기 전(빈손): 작업면을 찍어 앞 블록 뒷면을 재고 이 칸의 놓을 자리를 거기에 맞춤. 첫 줄(벽)과 패턴 2(누른 뒤 밀어 붙임)는 안 함."""
         job = jobs[n]
@@ -2001,6 +2024,8 @@ def main(args=None):
         y0 = job["y"]
         for again in (False, True):                             # 자리가 모자라면 이미 놓인 블록을 밀어 자리를 만들고 다시 찍음 (12-24 사용자)
             front, edge = look_placed(job["area"], job if measure else None, side)
+            if not again and align(job["area"]):                # 밀었으면 다시 찍음
+                front, edge = look_placed(job["area"], job if measure else None, side)
             pushed = False
             s = job.get("pack", 1)
             if not again and edge is not None and s * (edge - y0) < WOOD_W / 2 - SIDE_TOL:         # 누른 뒤 이미 밀었으므로 사진 오차보다 클 때만
@@ -2152,10 +2177,14 @@ def main(args=None):
                 if hit_x is not None:
                     px = hit_x - TIP_HALF_X - half
             press_in(job, px, py, resume)
-            if d == "H" and job["nth"] < 2:                     # 누른 뒤 벽 쪽으로 밀어 줄을 맞춤 (12-24 사용자: 아래쪽 -Y, 위쪽 +Y)
-                push_side(n)
-            else:                                               # 세로와 줄의 마지막 칸은 옆에 손끝이 들어갈 자리가 없어 도로 쪽 경계석 위에서 밂
-                off_curb(n, "+Y" if job["pack"] < 0 else "-Y", snug=True)
+            job["loose"] = True                                 # 벽 쪽 밀기는 다음 사진에서 빈틈이 보일 때만 (align)
+            if job["tight"] and not row4:                       # 패턴 2: 바로 뒤에서 -X 로 붙이므로 먼저 확인
+                prog["done"][n] = True
+                try:
+                    look_placed(job["area"])
+                    align(job["area"])
+                finally:
+                    prog["done"][n] = False
             px, py = job["at"]
             if job["tight"] and not row4:
                 hit_x = pack(job, px, py)
@@ -2186,6 +2215,8 @@ def main(args=None):
         prog["done"][n] = True
         if not old_way and all(prog["done"][k] for k, j in enumerate(jobs) if j["area"] == job["area"]):
             look_placed(job["area"])                            # 마지막 블록까지 놓은 뒤 한 번 더
+            if align(job["area"]):
+                look_placed(job["area"])
         prog["cur"], prog["step"], prog["landed"], prog["placed"] = None, None, None, None
         link.cell(n, CELL_DONE, "")
         link.force(0.0)

@@ -265,6 +265,42 @@ def measure_side(bgr, K, T, x, y, gravel, reach=9.0, side=-1):
     return float(np.median(got))
 
 
+GAP_FAR = 3.2       # 사진에서 나무 끝이 벽에서 이보다 멀면 띠가 안 보여도 빈틈 [mm]
+
+
+def side_gap(bgr, K, T, job, wall=None):
+    """놓인 블록과 맞추는 쪽(pack) 벽·옆 블록 사이의 빈틈 [mm]. 못 재면 None (12-24 사용자: 빈틈이 있을 때만 밀기).
+    나무 끝 바로 밖의 어두운 띠의 폭. 띠 = 나무와 바깥 것 중 어두운 쪽 밝기의 절반보다 어두움 (12-24 실제: 떨어진 블록 0.36~0.45, 붙은 블록 0.56~0.8).
+    wall: 벽 안쪽 면의 Y (블록 가운데 x 에서). 넓은 빈틈은 자갈이 보여 밝으므로, 벽에서 GAP_FAR 넘게 떨어진 것도 빈틈으로 봄
+    (사진이 1° 쯤 틀어져 벽까지의 거리만으로는 2 mm 까지 틀림)."""
+    import cv2
+    x, y = job.get("at") or (job["x"], job["y"])
+    s, half, t, r = job["pack"], (37.5 if job["dir"] == "V" else 12.25), math.tan(math.radians(YAW)), 6
+    a = np.arange(-9.0, 11.0, 1 / r)                            # 나무 끝에서: 안쪽 - , 바깥 +
+    dark, away = [], []
+    for dx in np.arange(-8, 8.1, 2) if job["dir"] == "V" else np.arange(-28, 28.1, 2):
+        X = np.add.outer(np.full(len(a), x + dx), np.linspace(-.5, .5, 5))
+        Y = (y + s * (half + a))[:, None] + (X - x) * t
+        c = (np.stack([X, Y, np.full(X.shape, job["gravel"] + 15.8)], -1) - T[:3, 3]) @ T[:3, :3]
+        u, v = ((K[i, i] * c[..., i] / c[..., 2] + K[i, 2]).astype(np.float32) for i in (0, 1))
+        if u.min() < 1 or v.min() < 1 or u.max() > bgr.shape[1] - 2 or v.max() > bgr.shape[0] - 2:
+            continue
+        p = cv2.remap(bgr, u, v, 1)
+        b = p.max(2).mean(1).astype(float)
+        dark.append((b[:-5 * r] < .5 * min(np.median(b[:3 * r]), np.median(b[-5 * r:]))).sum() / r)
+        lab = cv2.cvtColor(p, cv2.COLOR_BGR2LAB).astype(float).mean(1)
+        q = np.linalg.norm((lab - np.median(lab[:3 * r], 0)) * [.6, 1, 1], axis=1) > 22
+        k = np.nonzero(q[:-2] & q[1:-1] & q[2:])[0]
+        if wall is not None and len(k):
+            away.append(s * (wall - y) - half - a[k[0]])
+    if len(dark) < 5:
+        return None
+    gap = float(np.percentile(dark, 75))                        # 한쪽만 벌어진 쐐기꼴도 봄
+    if len(away) >= 5 and np.median(away) > GAP_FAR:
+        gap = max(gap, float(np.median(away)))
+    return gap if gap < 8 else None
+
+
 def measure_lower(bgr, K, T, gravel):
     """아래쪽 인도: ((왼쪽 X, 오른쪽 X), +Y 벽 [(x, y)], -Y 벽 [(x, y)]). 벽마다 색이 달라서 벽 색 -> 자갈 색의 중간을 찾고,
     자갈과 비슷한 노란 벽(색 차이 60 미만)은 버린다. 못 찾으면 None."""

@@ -167,6 +167,7 @@ class Eyes:
         from paving_stock.stock_depth import median_depth, points_in_base, posx_to_T
         frames, bgr = self._grab()
         depth, K, T = median_depth(frames), self.K, posx_to_T(tcp) @ self.g2c
+        self.last_bed = (bgr, K, T)
         P = points_in_base(depth, (K[0, 0], K[1, 1], K[0, 2], K[1, 2]), T)
         bad = PL.upset(P, depth > 0, placed, placed[0]["gravel"]) if placed else []
         for n, (i, kind) in enumerate(bad):
@@ -181,6 +182,11 @@ class Eyes:
             return None, bad, side
         x = job["x"] - CL.HALF[job["dir"]] - CL.GAP_LINE
         return PL.measure_front(bgr, K, T, x, job["y"], job["dir"], job["gravel"]), bad, side
+
+    def side_gap(self, job):
+        """바로 앞의 look() 사진에서 놓인 블록과 맞추는 쪽 벽·옆 블록 사이 빈틈 [mm]. 못 재면 None."""
+        at_wall = job["dir"] == "V" or job["nth"] == 0
+        return PL.side_gap(*self.last_bed, job, CL.wall_at(job, "+Y" if job["pack"] > 0 else "-Y") if at_wall else None)
 
     def held_offset(self, d, b):
         """바로 앞의 rack() 사진에서 쥔 블록이 손 가운데에서 +Y 로 벗어난 거리. 못 재면 None."""
