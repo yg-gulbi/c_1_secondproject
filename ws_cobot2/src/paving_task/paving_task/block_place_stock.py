@@ -2308,7 +2308,7 @@ def main(args=None):
         move(*plate_dock(80)[:3], DOWN_VEL, DOWN_ACC, ori=LV.PLATE_PICK[3:])
 
     def tap(x, y, z):
-        """닿은 높이 z 에서 두드리기 (위 10 -> 아래 3 mm, 순응 제어로 약하게 여러 번). 반환: (가장 큰 힘, 한도 안인지)."""
+        """닿은 높이 z 에서 두드리기 (위 10 -> 아래 3 mm, 순응 제어로 약하게). 반환: (가장 큰 힘, 한도 안인지)."""
         up, down = [x, y, z + LV.TAP_LIFT, *LV.PLATE_ORI], [x, y, z - LV.TAP_DEPTH, *LV.PLATE_ORI]
         move(*up[:3], 30, DOWN_ACC, ori=LV.PLATE_ORI)
         set_ref_coord(DR_BASE)
