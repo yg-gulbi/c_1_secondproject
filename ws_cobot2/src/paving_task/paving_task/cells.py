@@ -84,6 +84,17 @@ def old_cells(code, b):
     return out
 
 
+def wall_at(job, side):
+    """블록 가운데에서 본 그쪽 벽 안쪽 면의 X 또는 Y (side: "+Y" "-Y" "+X" "-X")."""
+    if side == "+X":
+        return job["end_x"]
+    if side == "-X":
+        return job["front_x"]
+    x, y = job.get("at") or (job["x"], job["y"])
+    mx, my = BEDS[job["area"]]["mid"]
+    return my + job["shift"] + (x - mx) * math.tan(math.radians(YAW)) + (HALF_WIDTH if side == "+Y" else -HALF_WIDTH)
+
+
 def side_shift(P, valid, area):
     """옆 벽 두 개를 높이로 찾아 가운데 선이 기준에서 옮겨진 거리 [mm]. 못 찾으면 None.
     깊이는 모서리에서 둥글게 나와 벽 위치 자체는 1~2 mm 어긋나지만, 양쪽이 같은 만큼이라 가운데는 맞는다."""

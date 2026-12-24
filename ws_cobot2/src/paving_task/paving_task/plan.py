@@ -14,6 +14,7 @@ YAW = 1.2                       # 위쪽 인도가 BASE X 와 이루는 각 (202
 BEDS = {"upper": {"x": (355.0, 655.5), "mid": (417.8, 154.2), "view": (539.0, 73.0)},
         "lower": {"x": (357.5, 658.9), "mid": (510.0, -115.9), "view": (539.0, -206.0)}}
 NAMES = {"upper": "위쪽 인도", "lower": "아래쪽 인도"}
+HELD_BIAS_V = 1.2               # 세로는 따로 (2026-12-24 세로 3장: 쥔 사진 1.95, 0.25, 1.95 / 놓인 자리 +2.3, -1.0, +0.3)
 HELD_BIAS = 4.75                # 쥔 블록 사진에서 늘 더 크게 나오는 치우침 [mm] (2026-12-24 가로 2장: 쥔 사진 3.1, 1.8 / 실제 놓인 자리 -1.7, -2.9)
 HALF_WIDTH = 38.9               # 아래쪽 인도 폭의 절반
 
@@ -127,6 +128,46 @@ def measure_bed_x(bgr, K, T, gravel):
     return float(np.nanmedian(a)), float(np.nanmedian(b))
 
 
+CURB_LEAN_MAX = 14.0             # 이보다 더 기울면 경계석(자갈보다 9~11 mm 위)에 걸친 정도가 아님 [mm]
+CURB_LEAN, CURB_LEAN_W = 4.0, 6.0      # 경계석에 걸친 것으로 볼 양 끝 높이 차 [mm]: 긴 쪽(실제 걸침 6.6, 정상 9장 1.5 이하), 짧은 쪽(정상 3.1 이하)
+
+
+def on_curb(P, valid, b, gravel):
+    """블록 한쪽 끝이 경계석에 걸쳤으면 그쪽 ("+Y" | "-Y" | "+X" | "-X"), 아니면 None. 윗면의 기울기로 봄."""
+    x, y = b.get("at") or (b["x"], b["y"])
+    t = math.radians(YAW)
+    dx, dy = P[..., 0] - x, P[..., 1] - y
+    u, v = dx * math.cos(t) + dy * math.sin(t), dy * math.cos(t) - dx * math.sin(t)
+    hu, hv = (L / 2, W / 2) if b["dir"] == "H" else (W / 2, L / 2)
+    m = valid & (abs(u) < hu - 7.5 + 3.5 * (hu < 20)) & (abs(v) < hv - 7.5 + 3.5 * (hv < 20)) & (abs(P[..., 2] - gravel - 15.8) < 12)
+    if m.sum() < 200:
+        return None
+    a = np.c_[u[m], v[m], np.ones(m.sum())]
+    su, sv, _ = np.linalg.lstsq(a, P[..., 2][m] - gravel, rcond=None)[0]
+    lean_u, lean_v = su * 2 * hu, sv * 2 * hv
+    if max(abs(lean_u), abs(lean_v)) > CURB_LEAN_MAX:
+        return None
+    if abs(lean_v) > (CURB_LEAN if hv > 20 else CURB_LEAN_W):
+        s = "+Y" if lean_v > 0 else "-Y"
+        if b["dir"] == "V" or b["cell"] == (1 if lean_v > 0 else 3):        # 가로는 그 벽 옆 칸일 때만
+            return s
+    if abs(lean_u) > (CURB_LEAN if hu > 20 else CURB_LEAN_W):
+        if (lean_u > 0 and b["last"]) or (lean_u < 0 and b["unit"] == 0):
+            return "+X" if lean_u > 0 else "-X"
+    return None
+
+
+def outside_clear(P, valid, b, side, wall, gravel):
+    """경계석 바깥에서 안으로 밀 때 손이 들어갈 자리가 비었는지. 손끝 좌우 35, 벽에서 바깥으로 14~65 mm 의 높이를 봄
+    (2026-12-24: 아래쪽 인도 -Y 쪽 X 480~530 에 자갈보다 54~103 mm 높은 장비). 잘 안 보이면 막힌 것으로 봄."""
+    x, y = b.get("at") or (b["x"], b["y"])
+    i, s = "XY".index(side[1]), 1 if side[0] == "+" else -1
+    out, along = s * (P[..., i] - wall), P[..., 1 - i] - (y, x)[i == 1]
+    m = (out > 14) & (out < 65) & (abs(along) < 35)
+    z = P[..., 2][m & valid]
+    return bool(m.sum() and len(z) > 0.6 * m.sum() and np.percentile(z, 98) < gravel + 18)
+
+
 def upset(P, valid, placed, gravel):
     """놓인 블록 중 제대로 누워 있지 않은 것 [(번호, "섬" | "빠짐" | "기욺")]. 윗면 자리의 높이가 정상(자갈 + 15.8)에서 5 mm 넘게 벗어난 점이 30 % 를 넘으면
     서 있거나(폭 24.5), 기울었거나, 없는 것. 잘 안 보이면 판단하지 않음."""
@@ -138,7 +179,13 @@ def upset(P, valid, placed, gravel):
         z = P[..., 2][m]
         if len(z) > 200 and np.mean(abs(z - gravel - 15.8) < 5) < 0.7:
             up, wide = float(np.median(z)) - gravel, float(np.percentile(z, 85) - np.percentile(z, 15))
-            bad.append((i, "빠짐" if up < 8 else "섬" if up > 20 and wide < 6 else "기욺"))
+            kind = "빠짐" if up < 8 else "섬" if up > 20 and wide < 6 else "기욺"
+            side = on_curb(P, valid, b, gravel) if kind == "기욺" else None
+            bad.append((i, f"걸침{side}" if side else kind))
+        else:
+            side = on_curb(P, valid, b, gravel)
+            if side:
+                bad.append((i, f"걸침{side}"))
     return bad
 
 
@@ -160,7 +207,7 @@ def held_offset(bgr, K, g2c, d, b):
             got.append(ys[i])
     if len(got) < 5 or np.std(got) > 0.6:
         return None
-    return float(np.median(got)) - HELD_BIAS
+    return float(np.median(got)) - (HELD_BIAS if d == "H" else HELD_BIAS_V)
 
 
 def step_at(q):

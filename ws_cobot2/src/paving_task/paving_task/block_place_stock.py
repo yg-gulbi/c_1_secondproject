@@ -288,6 +288,9 @@ NEAR_DX, NEAR_OVER, NEAR_BACK = (PLACE_RETRY_SHIFT,), 6.0, 0.2     # 쟀을 때:
                            # (12-24: 3 -> 6, 약 6 N. 3 N 으로는 줄마다 틈이 남아 6장 뒤에 약 2.5 mm 밀림), 물러나는 거리 [mm]
 WOOD_W, TIP_HALF_Y = 24.5, 10.2      # 블록의 실제 폭 (사진에서 간격 24.8, 1차 24.7), 다문 손끝의 Y 반폭 [mm]
 SIDE_ROOM = 1.5            # 옆 블록 때문에 이 블록을 -Y 로 비켜 놓을 수 있는 최대 거리 [mm]
+OFF_MAX_V = 1.0            # 세로 블록을 놓을 때 치우침 때문에 옮기는 최대 거리 [mm]
+CURB_FORCE = 12.0          # 걸친 블록을 밀 때 멈추는 힘 [N]
+CURB_OUT, CURB_IN = 8.0, 0.7       # 걸친 블록 밀기: 벽에서 바깥으로 떨어져 내려가는 거리, 블록 끝을 벽 안쪽으로 넣는 거리 [mm]
 OFF_MAX = 5.0              # 쥔 블록이 손 가운데에서 이보다 벗어났다고 나오면 안 믿음 [mm]
 SHIFT_DY = {"H": 1.5, "V": 0.8}     # X 로 옮겨도 닿으면 Y 로도 옮겨 볼 거리 (블록을 가운데로 못 잡은 경우. 옆 벽까지 1.4~2.2 mm 뿐이라 5 는 안 됨) [mm]
 FAR_DX = (8.0, 10.0, 6.0)  # 못 쟀을 때: 앞 블록에서 떨어지는 거리. 자리가 5 mm 틀려도 앞 블록 위로 내려가지 않음 [mm]
@@ -956,10 +959,11 @@ def main(args=None):
         if pick_check and not old_way:                          # 같은 사진에서 가운데를 잡았는지도 봄 (12-24 사용자)
             off = eyes.held_offset(d, (grip_depth - prog["grip_up"]) - K_TOP - BLOCK_H)
             ok = off is not None and abs(off) <= OFF_MAX
-            use = ok and d == "H"                               # 세로는 옆 벽까지 1.4 mm 뿐이고 보정값을 확인하지 못해 기록만
+            if ok and d == "V":                                 # 세로는 옆 벽까지 1.4 mm 뿐이라 조금만
+                off = min(max(off, -OFF_MAX_V), OFF_MAX_V)
             log.info("  쥔 위치: " + ("못 잼" if off is None else f"블록 가운데가 손에서 Y {off:+.1f} mm")
-                     + (" -> 놓을 때 그만큼 옮김" if use else " (기록만)" if ok else " -> 옮기지 않음"))
-            prog["off_y"] = off if use else 0.0
+                     + (" -> 놓을 때 그만큼 옮김" if ok else " -> 옮기지 않음"))
+            prog["off_y"] = off if ok else 0.0
         prog["picked"] = None
         n = before["count"] - 1
         if not old_way:                                         # 다음 칸 표시용. 실제로는 다음 사진으로 다시 정함
@@ -1730,6 +1734,41 @@ def main(args=None):
             pack(job, x, y)
         press_in(job, x, y, resume=True)
 
+    def off_curb(k, side):
+        """경계석에 걸친 블록: 다문 손끝을 바깥에서 경계석 위까지 내린 뒤 안쪽으로 밀어 떨어뜨리고 누름 (12-24 사용자).
+        손끝이 벽 안쪽 CURB_IN 까지만 가므로 제자리에 들어간 블록은 더 밀리지 않음."""
+        job = jobs[k]
+        x, y = job.get("at") or (job["x"], job["y"])
+        axis, s = "XY".index(side[1]), 1 if side[0] == "+" else -1
+        tip, wall = (TIP_HALF_X, TIP_HALF_Y)[axis], CL.wall_at(job, side)
+        p = [x, y]
+        p[axis] = wall + s * (tip + CURB_OUT)
+        top = job["gravel"] + PACK_DZ + PACK_UP
+        low = job["gravel"] + 6.0 + K_TOP                       # 경계석 윗면은 자갈보다 9~11 mm 위
+        log.warn(f"  {job['tag']}: {side} 쪽 경계석에 걸침 -> 바깥에서 안으로 밂")
+        link.action(f"{job['tag']}: 경계석에 걸친 블록 밀어 넣기")
+        close_above(job, x, y, True)
+        go_travel(*p)
+        move(*p, top)
+        wait(0.3)
+        hit, why = descend_contact(*p, top, low + prog["droop"], RZ, PLACE_VEL, STIFF_Z, PLACE_CONTACT_FORCE, PLACE_TIMEOUT, "경계석 위")
+        if hit is None and "까지 내려가도" not in why:
+            move(*p, top, DOWN_VEL, DOWN_ACC)
+            stop_with("ROBOT_ERROR", f"경계석 위로 내려가다 멈춤: {why}")
+        z = max(get_current_posx(ref=DR_BASE)[0][2], low) + 1.0     # 실제로 멈춘 높이에서 1 mm 위 (살짝 닿아 못 느꼈어도 경계석을 긁지 않게)
+        if z > job["gravel"] + 14.0 + K_TOP:                    # 블록 끝이 아니라 다른 것 위
+            move(*p, top, DOWN_VEL, DOWN_ACC)
+            log.warn(f"  {job['tag']}: 경계석보다 높은 곳에 닿아 밀지 않음")
+            return
+        move(*p, z, DOWN_VEL, DOWN_ACC)
+        push_until_wall(axis=axis, sign=-s, label=f"{job['tag']} 경계석에서 밀기 {'XY'[axis]}", max_dist=CURB_OUT + CURB_IN,
+                        contact_force=CURB_FORCE, stiffness=SLIDE_STIFFNESS, aim=True, hold_z=z)
+        q = list(get_current_posx(ref=DR_BASE)[0][:3])
+        q[axis] += s * BACKOFF
+        move(*q, DOWN_VEL, DOWN_ACC)
+        move(q[0], q[1], top, DOWN_VEL, DOWN_ACC)
+        press_in(job, x, y, resume=True)
+
     def look_placed(area, job=None, near=None):
         """작업면을 찍어 이미 놓은 블록이 서거나 기울지 않았는지 확인 (12-24: 11번이 10번을 넘어뜨렸는데 모르고 계속함). 반환: (job 앞 블록의 뒷면 X, near 의 -Y 쪽 옆면 Y)."""
         fixes = 0
@@ -1747,7 +1786,12 @@ def main(args=None):
                 fixes += 1
                 fix_tilted(ks[bad[0][0]], push=fixes == 2)
                 continue
-            link.ask("INSERT_FAIL", f"{text}: 서 있거나 기울었거나 빠져 있음. 손으로 바로 놓은 뒤 [재시도](다시 찍음) / [정지]", ["retry", "stop"])
+            if fixes < 2 and all(kind in ("걸침+Y", "걸침-Y", "걸침+X", "걸침-X") for _, kind in bad):
+                fixes += 1
+                for i, kind in bad:
+                    off_curb(ks[i], kind[2:])
+                continue
+            link.ask("INSERT_FAIL", f"{text}: 경계석에 걸쳤거나 서 있거나 기울었거나 빠져 있음. 손으로 바로 놓은 뒤 [재시도](다시 찍음) / [정지]", ["retry", "stop"])
             fixes = 0
             if not use_hmi:
                 raise StopJob("놓인 블록이 바르지 않음")

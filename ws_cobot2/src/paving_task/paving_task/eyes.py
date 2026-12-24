@@ -151,6 +151,9 @@ class Eyes:
         depth, K, T = median_depth(frames), self.K, posx_to_T(tcp) @ self.g2c
         P = points_in_base(depth, (K[0, 0], K[1, 1], K[0, 2], K[1, 2]), T)
         bad = PL.upset(P, depth > 0, placed, placed[0]["gravel"]) if placed else []
+        for n, (i, kind) in enumerate(bad):
+            if kind.startswith("걸침") and not PL.outside_clear(P, depth > 0, placed[i], kind[2:], CL.wall_at(placed[i], kind[2:]), placed[i]["gravel"]):
+                bad[n] = (i, kind + " (바깥이 막힘)")
         side = None
         if near:
             nx, ny = near.get("at") or (near["x"], near["y"])

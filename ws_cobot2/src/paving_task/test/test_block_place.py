@@ -30,7 +30,7 @@ class World:
         self.extra, self.blind, self.held_photos = extra, blind, 0      # extra: 집을 때 같이 딸려 나온 장수(처음 한 번), blind: 든 채 찍은 사진 중 못 잰 장수
         self.front_err, self.fronts, self.looks = 0.0, 0, 0
         self.grips, self.off_v, self.held_err, self.side_seen = [], 0.0, 0.0, True
-        self.lag = None
+        self.lag, self.grips_v, self.curb_note = None, [], ""
         self.toppled, self.kind, self.fixes = None, "섬", 0     # grips: 블록마다 Y 로 치우쳐 잡힌 정도
         self.askew, self.photos = askew, 0       # askew: 첫 사진에서 적재대 위치가 틀린 정도
 
@@ -61,7 +61,10 @@ class World:
     # ---- 움직임
     def settle(self):
         for b in self.blocks:               # 받치던 것이 없어지면 내려앉음
-            b["z"] = min(b["z"], self.support(b["a"], b["u"], b["v"], b["hu"], b["hv"], skip=b))
+            z = self.support(b["a"], b["u"], b["v"], b["hu"], b["hv"], skip=b)
+            if z == WALL and b["hv"] > 30:
+                z = GRAVEL + 1.0                                # 한쪽 끝만 걸치고 기욺: 가운데는 1~2 mm 만 높음 (2026-12-24 실제 39.2)
+            b["z"] = min(b["z"], z)
 
     def step(self):
         """명령 위치로 가되 부딪히면 막힘. 순응 제어면 밀린 거리 x 강성이 힘."""
@@ -149,7 +152,12 @@ class World:
                         if c is not b and c["a"] == a and c["v"] > b["v"] and abs(c["u"] - b["u"]) < c["hu"] + b["hu"] - .05:
                             lim = min(lim, c["v"] - c["hv"] - b["hv"])
                     b["v"] = max(b["v"], min(v + 10.2 + b["hv"], lim))
+                    self.settle()
                     y += (b["v"] - b["hv"] - 10.2 - v) / math.cos(YAW)
+                    return [x, y, z]
+                if v < vo and abs(b["u"] - u) < b["hu"] and vo - 10.2 >= b["v"] + b["hv"] - .6 and v - 10.2 < b["v"] + b["hv"]:
+                    b["v"] = v - 10.2 - b["hv"]                 # 바깥에서 안으로 (-Y)
+                    self.settle()
                     return [x, y, z]
         return [x, y, max(z, self.support(a, u, v, 1, 1) + 2.77)]
 
@@ -219,7 +227,8 @@ class World:
                 self.counts[i] -= 1 + self.extra
                 self.extra = 0
                 self.held = {"d": d, "hu": CL.HALF[d], "hv": 12.0 if d == "H" else 37.5, "b": top - T - self.p[2]}
-                self.off_v = self.grips.pop(0) if self.grips and d == "H" else 0.0
+                g = self.grips if d == "H" else self.grips_v
+                self.off_v = g.pop(0) if g else 0.0
                 self.w = 74.5 if d == "H" else 23.7
                 return self.w
         self.w = 1.4
@@ -257,6 +266,12 @@ class World:
             self.fixes -= 1
             if self.fixes < 0:
                 self.toppled, bad = None, []
+        for i, j in enumerate(placed):                          # 옆 경계석에 걸친 블록
+            x, y = j.get("at") or (j["x"], j["y"])
+            _, u, v = self.uv(x, y)
+            b = min((b for b in self.blocks if b["a"] == area), key=lambda b: abs(b["u"] - u) + abs(b["v"] - v))
+            if abs(b["v"]) + b["hv"] > PL.HALF_WIDTH + .05:
+                bad.append((i, ("걸침+Y" if b["v"] > 0 else "걸침-Y") + self.curb_note))
         edge = None
         if near and self.side_seen:
             x, y = near.get("at") or (near["x"], near["y"])
@@ -552,6 +567,24 @@ def test_push_goes_down_beside_the_block(monkeypatch):
     assert not any("벽 못 찾음" in m and "-X" in m for m in w.out)
 
 
+@pytest.mark.parametrize("off", [2.5, -2.5])
+def test_block_on_side_curb_is_pushed_in(monkeypatch, off):
+    """세로 블록 끝이 옆 경계석에 걸치면 (치우침을 못 잰 경우) 바깥에서 밀어 넣고 이어서 함."""
+    w = World(droop=10.56)
+    w.grips_v, w.held_err = [0.0, off, 0.0], None
+    no_hmi(monkeypatch, w, pattern="1", area="lower")
+    assert sum("경계석에 걸침 -> 바깥에서" in m for m in w.out) == 1
+    check(w, "lower", PL.CODES["1"], 2.0)
+    assert all(abs(b["v"]) + b["hv"] <= PL.HALF_WIDTH + .05 for b in w.blocks) and w.max_force < 25
+
+
+def test_block_on_curb_with_equipment_outside_calls_person(monkeypatch):
+    w = World()
+    w.grips_v, w.held_err, w.curb_note = [0.0, -2.5], None, " (바깥이 막힘)"
+    no_hmi(monkeypatch, w, pattern="1", area="lower")
+    assert len(w.blocks) == 2 and not any("바깥에서 안으로" in m for m in w.out)
+
+
 def test_upset_blocks_are_found():
     """높이 그림에서 서 있거나 없는 블록만 골라냄."""
     X, Y = np.meshgrid(np.arange(350, 660, 1.0), np.arange(-165, -65, 1.0))
@@ -570,6 +603,19 @@ def test_upset_blocks_are_found():
     m = (abs(a) < 37.5) & (abs(b) < 12)
     P[..., 2][m] = 22.5 + 15.8 + 7 + b[m] * math.tan(math.radians(35))      # 3: 옆 블록에 걸쳐 기욺
     assert PL.upset(P, np.ones(X.shape, bool), jobs, 22.5)[0] == (3, "기욺")
+    k = jobs[1]
+    a, b = (X - k["x"]) * math.cos(t) + (Y - k["y"]) * math.sin(t), (Y - k["y"]) * math.cos(t) - (X - k["x"]) * math.sin(t)
+    m = (abs(a) < 12) & (abs(b) < 37.5)
+    P[..., 2][m] = 22.5 + 17.1 - b[m] * 6.6 / 75                            # 1: 실제로 경계석에 걸친 2번과 같은 기울기
+    ok = np.ones(X.shape, bool)
+    assert PL.upset(P, ok, jobs, 22.5)[0] == (1, "걸침-Y")
+    w = CL.wall_at(k, "+Y")
+    Y2 = np.meshgrid(np.arange(350, 660, 1.0), np.arange(-90, 30, 1.0))
+    Q = np.stack([*Y2, np.full(Y2[0].shape, 22.5)], -1)
+    ok = np.ones(Y2[0].shape, bool)
+    assert PL.outside_clear(Q, ok, k, "+Y", w, 22.5)
+    Q[(Q[..., 1] > w + 30) & (abs(Q[..., 0] - k["x"]) < 20), 2] = 80.0       # 바깥에 높은 장비
+    assert not PL.outside_clear(Q, ok, k, "+Y", w, 22.5)
 
 
 def test_no_sideways_push_by_default(monkeypatch):
