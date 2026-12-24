@@ -789,6 +789,13 @@ def test_stuck_block_is_reported(monkeypatch):
     assert len(w.blocks) == 1 and any("덜 들어감" in m for m in w.out)
 
 
+def test_more_than_six_in_a_slot(monkeypatch):
+    """한 칸에 6개 넘게 쌓아도 다 씀."""
+    w = World(counts=(11, 1, 0, 0), droop=10.56)
+    no_hmi(monkeypatch, w, pattern="1", area="lower")
+    assert len(w.blocks) == 12 and sum(w.counts) == 0 and not w.bad
+
+
 def test_pick_takes_the_tallest_stack(monkeypatch):
     """많이 쌓인 칸부터, 가면서 미리 벌리고, 얕게 잡아 처음은 천천히 올림."""
     w = World(counts=(3, 6, 4, 5))

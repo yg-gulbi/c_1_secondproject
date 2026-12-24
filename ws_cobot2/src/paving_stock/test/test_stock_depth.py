@@ -138,6 +138,25 @@ def test_rack_counts_with_live_plate():
     assert info["handeye_warn"]                          # 6 mm 차이 → 보정 다시
 
 
+def test_rack_has_no_count_limit_but_a_height_limit():
+    """12-24: 6개 제한 없음. 12층까지 세고, 손이 지나갈 때 부딪히는 13층부터는 이유를 말하고 안 집음."""
+    for counts in ([7, 8, 6, 9], [10, 11, 12, 1], [8, 0, 7, 2]):
+        res, _ = S.measure_rack([_render_rack(S.RACK_CAPTURE, counts)] * 8, None, K, S.RACK_CAPTURE, T_TC)
+        assert [(r["count"], r["ok"]) for r in res] == [(n, True) for n in counts], [(r["count"], r["why"]) for r in res]
+    res, _ = S.measure_rack([_render_rack(S.RACK_CAPTURE, [13, 3, 14, 3])] * 8, None, K, S.RACK_CAPTURE, T_TC)
+    assert [r["ok"] for r in res] == [False, True, False, True] and "너무 높음" in res[0]["why"], [(r["count"], r["why"]) for r in res]
+
+
+def test_rack_stray_points_are_not_a_tall_stack():
+    """쥔 블록 가장자리의 튀는 점이 더미 위에 흩어져 있어도 층수가 안 바뀜."""
+    d = _render_rack(S.RACK_CAPTURE, [3, 6, 7, 1])
+    m = np.random.default_rng(3).random(d.shape) < .08
+    o = S.points_in_base(d, K, S.posx_to_T(S.RACK_CAPTURE) @ T_TC)[..., 2]
+    d = np.where(m, d - (170 - o), d).astype(np.uint16)         # 화면의 8 % 가 Z 170 쯤으로 튐
+    res, _ = S.measure_rack([d] * 8, None, K, S.RACK_CAPTURE, T_TC)
+    assert [r["count"] for r in res] == [3, 6, 7, 1], [(r["count"], r["why"]) for r in res]
+
+
 def test_rack_block_position_and_pick():
     d = _render_rack(S.RACK_CAPTURE, [3, 3, 3, 3], shift=(4.0, 0.0))
     res, _ = S.measure_rack([d] * 8, None, K, S.RACK_CAPTURE, T_TC)

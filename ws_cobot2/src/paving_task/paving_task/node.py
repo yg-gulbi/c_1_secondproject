@@ -298,7 +298,7 @@ class PavingTask(Node):
              "calib": {"floor_z": 24.0, "block_t": SQ.THICK}, "plan": self.plan, "plan_result": self.plan_result,
              "stock": {"rows": 2, "cols": 2, "heights": self.heights, "counts": self.counts, "current": -1,
                        "need": left if self.plan else 0, "measured": [h is not None for h in self.heights],
-                       "failed": self.failed, "measuring": self.stage == 0, "max_stack": 6, "next": None},
+                       "failed": self.failed, "measuring": self.stage == 0, "max_stack": 0, "next": None},
              "flat": {"pass_done": 0, "passes": p.get("passes", 0), "progress": 0.0, "tool": "보관", "mode": p.get("flat_mode", "fast")},
              "place": {"cells": self.cells, "current": self.order[self.cur] if self.plan and self.cur >= 0 else -1,
                        "phase": self.phase_txt},

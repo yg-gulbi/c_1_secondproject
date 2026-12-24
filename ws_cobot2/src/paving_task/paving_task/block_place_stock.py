@@ -49,7 +49,7 @@ DR_init.__dsr__model = ROBOT_MODEL
 RACK_VIEW = (320.0, 15.0, 275.0)    # 네 칸이 다 보이는 TCP (자세는 PLACE_ORI)
 N_SLOTS = 4
 BLOCK_H = 15.0          # 블록 두께
-MAX_STACK = 6
+MAX_STACK = 0              # 0 = 최대 개수 제한 없음 (12-24 사용자). 너무 높으면 stock_depth.RACK_TOP_MAX 에서 막음 (약 12층)
 TCP_LEN = 228.0         # GripperDA_v1 길이. 다르면 시작하지 않음 (1차는 280)
 K_TOP = 2.77            # 다문 손끝이 윗면에 닿을 때 TCP Z - 카메라로 잰 윗면 Z (2026-12-23 실제 접촉)
 SLOT_BASE_Z = 11.0 + K_TOP      # 빈 바닥판 (다문 그리퍼 기준). 1차 값 -38.39 + 52 = 13.61 과 맞음

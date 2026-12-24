@@ -22,7 +22,7 @@
   fail_rate   : 실패 확률 배율 (기본 1.0, 0 이면 실패 없음)
   stock_rows / stock_cols : 적재대 기둥 배치, 세로 x 가로 (기본 2 x 2, 12-14 실제 적재대와 같게. 그 전엔 4 x 1)
   stock_start : 처음 적재대에 있는 블록 수 (기본 12, 부족 알람 시험은 10)
-  max_stack   : 한 기둥에 쌓을 수 있는 최대 개수 (기본 6, 12-14: 실제 작업 노드 MAX_STACK 과 같게. 0 = 제한 없음)
+  max_stack   : 한 기둥에 쌓을 수 있는 최대 개수 (기본 0 = 제한 없음, 12-24: 실제 작업 노드 MAX_STACK 과 같게)
   heartbeat   : HMI 연결 신호 감시 (기본 true, 끊기면 일시정지 E14)
   config_error: 설정 파일 오류 흉내 (E13). 문구를 주면 IDLE 에 머물고 계획·보정·시작을 거부
 """
@@ -85,7 +85,7 @@ class PavingTaskSim(Node):
         self.fail_rate = float(dp("fail_rate", 1.0).value)
         self.stock_rows = int(dp("stock_rows", 2).value)
         self.stock_cols = int(dp("stock_cols", 2).value)
-        self.max_stack = int(dp("max_stack", 6).value)          # 0 = 제한 없음
+        self.max_stack = int(dp("max_stack", 0).value)          # 0 = 제한 없음
         self.use_heartbeat = bool(dp("heartbeat", True).value)
         self.config_error = str(dp("config_error", "").value) or None
         self.stock_true = self.fill_stock(int(dp("stock_start", 12).value))
