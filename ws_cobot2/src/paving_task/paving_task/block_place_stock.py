@@ -2308,8 +2308,10 @@ def main(args=None):
         move(*plate_dock(80)[:3], DOWN_VEL, DOWN_ACC, ori=LV.PLATE_PICK[3:])
 
     def tap(x, y, z, low):
-        """닿은 높이 z 위 10 mm 에서 low 까지 두드리기 (순응 제어로 약하게). 반환: (가장 큰 힘, 한도 안인지)."""
-        up, down = [x, y, z + LV.TAP_LIFT, *LV.PLATE_ORI], [x, y, low, *LV.PLATE_ORI]
+        """닿은 높이 z 위 10 mm 에서 low 까지 LV.TAPS 번 두드리기 (순응 제어). 한도를 넘으면 바로 들고, 다음부터 덜 내려감.
+        반환: (가장 큰 힘, 두드린 횟수, 한도를 넘은 횟수, 끝까지 했는지). 닿은 높이까지 줄여도 넘으면 그만둠."""
+        up = [x, y, z + LV.TAP_LIFT, *LV.PLATE_ORI]
+        hits = overs = 0
         move(*up[:3], 30, DOWN_ACC, ori=LV.PLATE_ORI)
         set_ref_coord(DR_BASE)
         task_compliance_ctrl(stx=[3000, 3000, LV.TAP_STIFF, 200, 200, 200])
@@ -2319,10 +2321,12 @@ def main(args=None):
             f0 = [v for v in (tool_fz() for _ in range(5)) if v is not None]
             if not f0:
                 stop_with("ROBOT_ERROR", "툴 힘 값을 읽지 못함")
-            f0, least = sum(f0) / len(f0), (z + LV.TAP_LIFT - low) / LV.TAP_VEL
+            f0 = sum(f0) / len(f0)
             for _ in range(LV.TAPS):
                 link.checkpoint()
-                for p in (down, up):
+                hits += 1
+                for p in ([x, y, low, *LV.PLATE_ORI], up):
+                    over, least = False, (z + LV.TAP_LIFT - low) / LV.TAP_VEL
                     amovel(posx(*p), vel=LV.TAP_VEL, acc=LV.TAP_ACC, ref=DR_BASE, mod=DR_MV_MOD_ABS)
                     t0 = time.monotonic()
                     while True:
@@ -2330,9 +2334,10 @@ def main(args=None):
                         df = abs(f - f0) if f is not None else 0.0
                         peak = max(peak, df)
                         link.force(df, LV.TAP_ABORT)
-                        if df > LV.TAP_ABORT:
+                        if df > LV.TAP_ABORT and p is not up:
                             move_stop()
-                            return peak, False
+                            over = True
+                            break
                         dt = time.monotonic() - t0
                         if dt >= least and check_motion() == 0:
                             break
@@ -2340,10 +2345,16 @@ def main(args=None):
                             move_stop()
                             stop_with("ROBOT_ERROR", "두드리는 이동이 시간 안에 끝나지 않음")
                         time.sleep(0.02)                        # 더 자주 물으면 브링업 통신이 끊긴 적이 있음 (1차, 1.3014)
+                    if over:
+                        overs += 1
+                        wait(0.2)
+                        if low >= z:
+                            return peak, hits, overs, False
+                        low = min(low + LV.TAP_EASE, z)
         finally:
             wait(0.3)
             release_compliance_ctrl()
-        return peak, True
+        return peak, hits, overs, True
 
     def tamp_ground(spots, z, ar, gravel):
         """다짐판으로 자리마다 두드리고 판을 돌려놓음. 예상보다 높은 데서 닿으면 (경계석·블록에 걸침) 두드리지 않고 그만둠."""
@@ -2368,11 +2379,12 @@ def main(args=None):
                 move(x, y, top, 30, DOWN_ACC, ori=LV.PLATE_ORI)
                 continue
             log.info(f"  다지기 {i}/{len(spots)}: 모래 높이 Z {want:.1f}, 닿은 Z {hit:.1f} -> Z {low:.1f} 까지 (모래에서 {want - low:.1f} mm 아래)")
-            peak, ok = tap(x, y, hit, low)
-            log.info(f"  다지기 {i}/{len(spots)}: X {x:.1f}, 닿은 높이 예상보다 {hit - want:+.1f} mm, {LV.TAPS}번 두드림, 최대 {peak:.0f} N")
+            peak, hits, overs, ok = tap(x, y, hit, low)
+            log.info(f"  다지기 {i}/{len(spots)}: X {x:.1f}, 닿은 높이 예상보다 {hit - want:+.1f} mm, {hits}번 두드림, 최대 {peak:.0f} N"
+                     + (f", {LV.TAP_ABORT:.0f} N 을 {overs}번 넘어 그때마다 {LV.TAP_EASE:.0f} mm 덜 내려감" if overs else ""))
             move(x, y, top, 30, DOWN_ACC, ori=LV.PLATE_ORI)
             if not ok:
-                log.warn(f"  두드리는 힘이 {LV.TAP_ABORT:.0f} N 을 넘음 -> 이번 작업에서는 다지지 않음")
+                log.warn(f"  닿은 높이까지만 내려가도 {LV.TAP_ABORT:.0f} N 을 넘음 -> 이번 작업에서는 다지지 않음")
                 prog["no_tamp"] = True
                 break
         put_plate()

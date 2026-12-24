@@ -1542,7 +1542,7 @@ def test_tamp_can_be_turned_off(monkeypatch):
     assert w.strokes and not w.plates and len(w.blocks) == 12
 
 
-@pytest.mark.parametrize("kw", [{"no_plate": True}, {"plate_err": 8.0}, {"plate_err": -12.0}, {"hard": 40.0}])
+@pytest.mark.parametrize("kw", [{"no_plate": True}, {"plate_err": 8.0}, {"plate_err": -12.0}])
 def test_tamp_trouble_goes_on_with_sweeping(monkeypatch, kw):
     """못 쥐거나, 걸치거나, 안 닿거나, 힘이 너무 크면 판을 돌려놓고 더는 안 다짐. 쓸기로 합격했으면 이어서 놓음."""
     w = World()
@@ -1604,6 +1604,17 @@ def test_tamp_uses_measured_rear(monkeypatch):
     monkeypatch.setattr(LV, "tamp_spots", spy)
     no_hmi(monkeypatch, w, area="lower")
     assert seen and max(map(abs, seen)) < 0.6 and len(w.blocks) == 12, seen
+
+
+def test_tamp_too_hard_still_taps_five_times(monkeypatch):
+    """2026-12-24 실제: 첫 타격 32 N 으로 그만둠 -> 덜 내려가며 5번을 채움 (사용자)."""
+    w = World()
+    w.dent("lower", "1", 4, 3.0)
+    w.heals, w.hard = [0.73], 40.0
+    no_hmi(monkeypatch, w, area="lower")
+    text = [m for m in w.out if "번 두드림" in m]
+    assert text and all("5번 두드림" in m for m in text) and any("덜 내려감" in m for m in text), text
+    assert len(w.blocks) == 12 and not w.tool
 
 
 def test_tap_low_from_sand_height():
