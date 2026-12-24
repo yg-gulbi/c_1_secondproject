@@ -156,8 +156,13 @@ class World:
                     y += (b["v"] - b["hv"] - 10.2 - v) / math.cos(YAW)
                     return [x, y, z]
                 if v < vo and abs(b["u"] - u) < b["hu"] and vo - 10.2 >= b["v"] + b["hv"] - .6 and v - 10.2 < b["v"] + b["hv"]:
-                    b["v"] = v - 10.2 - b["hv"]                 # 바깥에서 안으로 (-Y)
+                    lim = b["hv"] - PL.HALF_WIDTH
+                    for c in self.blocks:
+                        if c is not b and c["a"] == a and c["v"] < b["v"] and abs(c["u"] - b["u"]) < c["hu"] + b["hu"] - .05:
+                            lim = max(lim, c["v"] + c["hv"] + b["hv"])
+                    b["v"] = min(b["v"], max(v - 10.2 - b["hv"], lim))
                     self.settle()
+                    y += (b["v"] + b["hv"] + 10.2 - v) / math.cos(YAW)
                     return [x, y, z]
         return [x, y, max(z, self.support(a, u, v, 1, 1) + 2.77)]
 
@@ -277,7 +282,7 @@ class World:
             x, y = near.get("at") or (near["x"], near["y"])
             _, u, v = self.uv(x, y)
             b = min((b for b in self.blocks if b["a"] == area), key=lambda b: abs(b["u"] - u) + abs(b["v"] - v))
-            edge = y + (b["v"] - v) * math.cos(YAW) - 12.25     # 실제 폭 24.5 로 봄
+            edge = y + (b["v"] - v) * math.cos(YAW) - near["pack"] * 12.25     # 실제 폭 24.5 로 봄
         return (self.front(job) if job else None), bad, edge
 
     def front(self, job):
@@ -542,8 +547,8 @@ def test_pushes_neighbour_to_make_room(monkeypatch, pid):
     """옆 블록이 자리로 들어와 있으면 벽 쪽으로 밀고 놓음. 쥔 치우침을 못 재서 비뚤게 놓인 경우."""
     w = World(droop=10.56)
     w.grips, w.held_err = [-1.4, 0.0, 0.0, -1.4, 0.0, 0.0], None
-    no_hmi(monkeypatch, w, pattern=pid, area="lower")
-    check(w, "lower", PL.CODES[pid], 2.0)
+    no_hmi(monkeypatch, w, pattern=pid, area="upper")
+    check(w, "upper", PL.CODES[pid], 2.0)
     assert any("벽 쪽으로 밀어 자리 만들기" in m for m in w.out) and w.max_force < 25
 
 
@@ -583,6 +588,22 @@ def test_block_on_curb_with_equipment_outside_calls_person(monkeypatch):
     w.grips_v, w.held_err, w.curb_note = [0.0, -2.5], None, " (바깥이 막힘)"
     no_hmi(monkeypatch, w, pattern="1", area="lower")
     assert len(w.blocks) == 2 and not any("바깥에서 안으로" in m for m in w.out)
+
+
+@pytest.mark.parametrize("pid", ["1", "2", "3"])
+def test_lower_rows_go_from_minus_y_wall(monkeypatch, pid):
+    """아래쪽 인도의 가로 줄: 6 -> 5 -> 4 순서로, -Y 벽에 붙음. 위쪽 인도는 그대로 +Y 쪽부터."""
+    for area, s in (("lower", -1), ("upper", 1)):
+        w = World(droop=10.56)
+        no_hmi(monkeypatch, w, pattern=pid, area=area)
+        check(w, area, PL.CODES[pid], 1.6)
+        h = [b for b in w.blocks if b["d"] == "H"]
+        for i in range(0, len(h), 3):
+            v = [s * b["v"] for b in h[i:i + 3]]
+            assert v[0] > v[1] > v[2]                           # 붙이는 벽 쪽부터 놓음
+            if s < 0:
+                assert v[0] + 12.0 > PL.HALF_WIDTH - 0.3 and v[0] - v[1] < 24.6
+        assert w.max_force < 25
 
 
 def test_upset_blocks_are_found():

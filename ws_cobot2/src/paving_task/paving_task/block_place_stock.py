@@ -287,6 +287,7 @@ FRONT_MAX = 7.0            # 잰 뒷면이 계산과 이보다 다르면 안 믿
 NEAR_DX, NEAR_OVER, NEAR_BACK = (PLACE_RETRY_SHIFT,), 6.0, 0.2     # 쟀을 때: 닿으면 옮기는 거리 (1차와 같은 5), 계산한 자리보다 더 밀어 보는 거리
                            # (12-24: 3 -> 6, 약 6 N. 3 N 으로는 줄마다 틈이 남아 6장 뒤에 약 2.5 mm 밀림), 물러나는 거리 [mm]
 WOOD_W, TIP_HALF_Y = 24.5, 10.2      # 블록의 실제 폭 (사진에서 간격 24.8, 1차 24.7), 다문 손끝의 Y 반폭 [mm]
+SIDE_TOL = 1.0             # 옆면 사진이 이만큼은 틀릴 수 있어, 이미 밀어 둔 블록은 이보다 더 들어왔을 때만 다시 밂 [mm]
 SIDE_ROOM = 1.5            # 옆 블록 때문에 이 블록을 -Y 로 비켜 놓을 수 있는 최대 거리 [mm]
 OFF_MAX_V = 1.0            # 세로 블록을 놓을 때 치우침 때문에 옮기는 최대 거리 [mm]
 CURB_FORCE = 12.0          # 걸친 블록을 밀 때 멈추는 힘 [N]
@@ -1714,7 +1715,7 @@ def main(args=None):
         first_n = next(k for k, j in enumerate(jobs) if j["area"] == area)
         for k, c in enumerate(cells_of(area, code, bed)):
             jobs[first_n + k].update(c)
-            if k < done and not prog["done"][first_n + k]:
+            if CL.put_order(jobs[first_n:first_n + 12]).index(k) < done and not prog["done"][first_n + k]:
                 prog["done"][first_n + k] = True
                 link.cell(first_n + k, CELL_DONE, "")
         beds[area] = bed
@@ -1797,13 +1798,17 @@ def main(args=None):
                 raise StopJob("놓인 블록이 바르지 않음")
 
     def push_side(k):
-        """자리 만들기: 가로 블록 k 를 -Y 쪽 옆에서 다문 손끝으로 +Y 로 밀어 벽·옆 블록에 붙임. 손끝이 들어갈 자리가 없으면 안 함."""
+        """가로 블록 k 를 옆에서 다문 손끝으로 밀어 벽·옆 블록에 붙임 (위쪽 인도 +Y, 아래쪽 인도 -Y). 손끝이 들어갈 자리가 없으면 안 함."""
         job = jobs[k]
+        s = job.get("pack", 1)
         x, y = job.get("at") or (job["x"], job["y"])
         mid = PL.BEDS[job["area"]]["mid"]
         wall = mid[1] + job["shift"] + (x - mid[0]) * math.tan(math.radians(PL.YAW)) - PL.HALF_WIDTH       # -Y 쪽 벽
-        by = max(y - WOOD_W / 2 - TIP_HALF_Y - PACK_CLEAR, wall + TIP_HALF_Y + 1.0)
-        if y - WOOD_W / 2 - TIP_HALF_Y - by < 1.0:
+        wall += 0.0 if s > 0 else 2 * PL.HALF_WIDTH             # 손끝이 내려갈 쪽 벽
+        need = WOOD_W / 2 + TIP_HALF_Y                          # 손끝이 옆면에 닿을 때 가운데 사이 거리
+        room = s * (y - wall) - need - TIP_HALF_Y - 1.0
+        by = y - s * (need + min(PACK_CLEAR, room))
+        if room < 1.0:
             log.warn(f"  {job['tag']}: 옆에 손끝이 들어갈 자리가 없어 못 밂")
             return
         z = job["gravel"] + PACK_DZ
@@ -1812,13 +1817,13 @@ def main(args=None):
         if not push_down(x, by, z, "옆에서 밀기"):
             log.warn(f"  {job['tag']}: 옆에서 밀 높이까지 못 내려가 밀지 않음")
             return
-        hit = push_until_wall(axis=1, sign=1, label=f"{job['tag']} 자리 만들기 +Y", max_dist=PACK_DIST, contact_force=ROW_PUSH_FORCE,
+        hit = push_until_wall(axis=1, sign=s, label=f"{job['tag']} 옆에서 붙이기 {'+' if s > 0 else '-'}Y", max_dist=PACK_DIST, contact_force=ROW_PUSH_FORCE,
                               stiffness=SLIDE_STIFFNESS, hold_z=z)
         pos = get_current_posx(ref=DR_BASE)[0]
-        move(pos[0], pos[1] - BACKOFF / 2, pos[2], DOWN_VEL, DOWN_ACC)
-        move(pos[0], pos[1] - BACKOFF / 2, z + PACK_UP, DOWN_VEL, DOWN_ACC)
+        move(pos[0], pos[1] - s * BACKOFF / 2, pos[2], DOWN_VEL, DOWN_ACC)
+        move(pos[0], pos[1] - s * BACKOFF / 2, z + PACK_UP, DOWN_VEL, DOWN_ACC)
         if hit is not None:
-            job["at"] = (x, hit + TIP_HALF_Y + WOOD_W / 2)
+            job["at"] = (x, hit + need if s > 0 else job["fy"] + (x - job["fx"]) * math.tan(math.radians(PL.YAW)))
 
     def make_room(n):
         """이 칸 앞줄을 뒤에서 -X 로 밀어 붙여 틈을 없앰 (줄의 첫 블록을 놓기 전, 뒤가 비어 있을 때만)."""
@@ -1836,26 +1841,27 @@ def main(args=None):
             return
         link.action(f"{n + 1}번 칸 ({job['tag']}): 앞 블록 위치 재기")
         measure = job["unit"] > 0 and not job["tight"]
-        near = next((k for k, j in enumerate(jobs) if j["area"] == job["area"] and j["unit"] == job["unit"] and j["cell"] == job["cell"] - 1), None)
+        near = next((k for k, j in enumerate(jobs) if j["area"] == job["area"] and j["unit"] == job["unit"] and j["cell"] == job["cell"] - job.get("pack", 1)), None)
         side = jobs[near] if near is not None and job["dir"] == "H" else None
         want = job["x"] - W_HALF[job["dir"]] - CL.GAP_LINE
         y0 = job["y"]
         for again in (False, True):                             # 자리가 모자라면 이미 놓인 블록을 밀어 자리를 만들고 다시 찍음 (12-24 사용자)
             front, edge = look_placed(job["area"], job if measure else None, side)
             pushed = False
-            if not again and edge is not None and edge - WOOD_W / 2 < y0:
-                log.info(f"  {job['tag']}: 옆 블록이 {y0 + WOOD_W / 2 - edge:.1f} mm 들어와 있음 -> 벽 쪽으로 밀어 자리 만들기")
+            s = job.get("pack", 1)
+            if not again and edge is not None and s * (edge - y0) < WOOD_W / 2 - (0.0 if s > 0 else SIDE_TOL):     # -Y 쪽은 누른 뒤 이미 밀었음
+                log.info(f"  {job['tag']}: 옆 블록이 {WOOD_W / 2 - s * (edge - y0):.1f} mm 들어와 있음 -> 벽 쪽으로 밀어 자리 만들기")
                 push_side(near)
                 pushed = True
-            if (not again and measure and job["cell"] == 1 and front is not None and abs(front - want) <= FRONT_MAX
+            if (not again and measure and near is None and front is not None and abs(front - want) <= FRONT_MAX
                     and not job["last"] and not fit_x(front, job)[2]):
                 log.info(f"  {job['tag']}: 남은 틈이 모자람 -> 앞줄을 뒤에서 밀어 자리 만들기")
                 make_room(n)
                 pushed = True
             if not pushed:
                 break
-        if edge is not None and edge - WOOD_W / 2 - 0.3 < y0:   # 밀어도 모자라면 이 블록이 비켜 놓임 (남은 폭 안에서만)
-            job["y"] = max(edge - WOOD_W / 2 - 0.3, y0 - SIDE_ROOM)
+        if edge is not None and s * (edge - y0) < WOOD_W / 2 + 0.3:     # 밀어도 모자라면 이 블록이 비켜 놓임 (남은 폭 안에서만)
+            job["y"] = y0 - s * min(WOOD_W / 2 + 0.3 - s * (edge - y0), SIDE_ROOM)
             log.info(f"  {job['tag']}: 옆 블록 옆면 Y {edge:.1f} -> 놓는 Y 를 {job['y'] - y0:+.1f} mm 옮김")
         if not measure:
             return
@@ -1981,6 +1987,9 @@ def main(args=None):
                 if hit_x is not None:
                     px = hit_x - TIP_HALF_X - half
             press_in(job, px, py, resume)
+            if job.get("pack") == -1 and cell > 1:              # 아래쪽 인도 6·5번: 누른 뒤 -Y 로 밀어 줄을 맞춤 (12-24 사용자). 4번은 손끝이 들어갈 자리가 없음
+                push_side(n)
+                px, py = job["at"]
             if job["tight"] and not row4:
                 hit_x = pack(job, px, py)
         elif row4:
@@ -2096,10 +2105,11 @@ def main(args=None):
 
         # 3) 남은 칸. 양쪽 인도면 위쪽을 끝내고 아래쪽으로 넘어갈 때 적재대 개수를 확인
         link.stage(2, "③ 블록 설치")
-        for n in range(len(jobs)):
+        order = CL.put_order(jobs)
+        for q, n in enumerate(order):
             if prog["done"][n]:
                 continue
-            if n > 0 and jobs[n]["area"] != jobs[n - 1]["area"]:
+            if q > 0 and jobs[n]["area"] != jobs[order[q - 1]]["area"]:
                 next_area_stock(jobs[n]["area"])
             look_bed(jobs[n]["area"])
             if not prog["done"][n]:                             # 카메라로 보니 이미 놓여 있으면 건너뜀
@@ -2127,7 +2137,7 @@ def main(args=None):
             return {"stage": 0, "cell": None}
         if not prog["flat_done"]:
             return {"stage": 1, "cell": None}
-        nxt = next((k for k, d in enumerate(prog["done"]) if not d), None)
+        nxt = next((k for k in CL.put_order(jobs) if not prog["done"][k]), None)
         if nxt is not None:
             return {"stage": 2, "cell": nxt + 1}
         return None if prog["inspected"] else {"stage": 3, "cell": None}

@@ -144,7 +144,7 @@ class Eyes:
         return read_bed(area, code, bgr, P, depth > 0, K, T)
 
     def look(self, job, placed, tcp, near=None):
-        """작업면 한 장: (놓을 칸 바로 앞 블록의 뒷면 X, 제대로 누워 있지 않은 블록들, 옆 블록 near 의 -Y 쪽 옆면 Y).
+        """작업면 한 장: (놓을 칸 바로 앞 블록의 뒷면 X, 제대로 누워 있지 않은 블록들, 옆 블록 near 의 다음 칸 쪽 옆면 Y).
         job·near 가 없거나 못 재면 그 값은 None."""
         from paving_stock.stock_depth import median_depth, points_in_base, posx_to_T
         frames, bgr = self._grab()
@@ -157,7 +157,8 @@ class Eyes:
         side = None
         if near:
             nx, ny = near.get("at") or (near["x"], near["y"])
-            side = PL.measure_side(bgr, K, T, nx, ny - 12.25, near["gravel"])
+            s = -near.get("pack", 1)                            # 다음 블록이 놓일 쪽 옆면
+            side = PL.measure_side(bgr, K, T, nx, ny + s * 12.25, near["gravel"], side=s)
         if job is None:
             return None, bad, side
         x = job["x"] - CL.HALF[job["dir"]] - CL.GAP_LINE
@@ -191,13 +192,14 @@ def read_bed(area, code, bgr, P, valid, K, T):
     g = gravel or CL.GRAVEL
     done = 0
     guess = CL.cells(code, CL.bed(area))
-    occ = [PL.occupied(P, valid, {"x": c["fx"], "y": c["fy"], "angle": c["angle"]}, g) for c in guess]
+    order = CL.put_order(guess)                         # 놓는 순서대로 봄
+    occ = [PL.occupied(P, valid, {"x": guess[k]["fx"], "y": guess[k]["fy"], "angle": guess[k]["angle"]}, g) for k in order]
     if None in occ:
-        raise EyeError(f"{name}의 {occ.index(None) + 1}번 자리가 카메라에 안 보임")
+        raise EyeError(f"{name}의 {order[occ.index(None)] + 1}번 자리가 카메라에 안 보임")
     done = PL.filled(occ)
     if done is None:
         k = max(i for i, o in enumerate(occ) if o)
-        raise EyeError(f"{name}의 {k + 1}번 자리에 블록이나 물건이 있는데 그 앞이 비어 있음. 치운 뒤 다시 시작하세요")
+        raise EyeError(f"{name}의 {order[k] + 1}번 자리에 블록이나 물건이 있는데 그 앞이 비어 있음. 치운 뒤 다시 시작하세요")
     if area == "lower":
         ends, hi, lo = PL.measure_lower(bgr, K, T, g) or (None, None, None)
         shift = None

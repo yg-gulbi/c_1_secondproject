@@ -245,12 +245,12 @@ def measure_front(bgr, K, T, x, y, d, gravel, reach=9.0):
     return max(got)
 
 
-def measure_side(bgr, K, T, x, y, gravel, reach=9.0):
-    """가로 블록의 -Y 쪽 옆면 Y (가운데 x 에서). 나무에서 자갈로 바뀌는 곳을 y ± reach 에서 찾음. 못 찾으면 None."""
+def measure_side(bgr, K, T, x, y, gravel, reach=9.0, side=-1):
+    """가로 블록의 -Y 쪽 (side=1 이면 +Y 쪽) 옆면 Y (가운데 x 에서). 나무에서 자갈로 바뀌는 곳을 y ± reach 에서 찾음. 못 찾으면 None."""
     import cv2
     lab = cv2.GaussianBlur(cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB), (5, 5), 0)
-    z = gravel if T[1, 3] < y else gravel + 15.8                # 카메라가 -Y 쪽이면 옆면까지 보이므로 아래 모서리
-    ay, t, got = np.arange(reach, -reach, -.1), math.tan(math.radians(YAW)), []
+    z = gravel if side * (T[1, 3] - y) > 0 else gravel + 15.8   # 카메라가 옆면 쪽이면 옆면까지 보이므로 아래 모서리
+    ay, t, got = side * np.arange(-reach, reach, .1), math.tan(math.radians(YAW)), []
     for dx in range(-28, 29, 4):
         ys = y + dx * t + ay
         c = (np.stack([np.full(len(ys), x + dx), ys, np.full(len(ys), z)], 1) - T[:3, 3]) @ T[:3, :3]

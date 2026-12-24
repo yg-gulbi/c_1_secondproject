@@ -17,6 +17,8 @@ LAST_GAP_X = 11.0                   # 마지막 줄: 먼 쪽 벽에 걸쳐 놓�
 FAR_CLEAR = 2.0                     # 마지막이 아니면 먼 쪽 벽에 걸치지 않게 남기는 거리
 WALL_TO_1, WALL_TO_2 = 18.82, 43.5  # 가로 1·2번: +Y 벽에서 놓는 자리까지 (1차 193.96 - 175.14, - 150.46)
 USUAL_1, PITCH_Y = 12.32, 24.7      # 다 밀린 뒤 1번 가운데까지의 거리, 칸 간격
+PACK_SHIFT = 1.5                    # 아래쪽 인도 가로 줄 전체를 가운데에서 -Y 로 옮기는 거리 (벽 옆 블록과 벽 사이 약 0.25 mm 남음)
+PACK_ROOM = 2.0                     # 벽 옆 칸을 놓을 때 그 자리에서 더 띄우는 거리
 GRAVEL = 23.2                       # 자갈 윗면 Z (카메라, 2026-12-23)
 PLACE_FROM_GRAVEL = -15.7           # PLACE_Z = 자갈 + 이 값. 보통 PLACE_Z 보다 약 6 mm 위에서 닿음 (1차 로그 +3~+8.4)
 
@@ -34,8 +36,14 @@ def to_base(b, u, v):
     return x - v * math.sin(t), y + v * math.cos(t)
 
 
+def put_order(jobs):
+    """놓는 순서 (칸 번호 목록, 0부터). 아래쪽 인도의 가로 줄은 -Y 벽 쪽(6번)부터 거꾸로 6 -> 5 -> 4 (12-24 사용자: 4번부터 놓으면 줄이 안 맞음)."""
+    return sorted(range(len(jobs)), key=lambda k: (jobs[k]["area"] != jobs[0]["area"], jobs[k]["unit"],
+                                                  jobs[k]["cell"] * (-1 if jobs[k].get("pack") == -1 else 1)))
+
+
 def cells(code, b, old_way=False):
-    """놓는 순서대로 칸 목록. x, y: 블록을 놓을 자리(가운데). side: 내려갈 때 Y 로 비킬 거리 (가로 2·3번은 앞서 놓은 +Y 쪽 블록에서).
+    """칸 번호대로 목록 (놓는 순서는 put_order). pack: 가로 줄을 붙이는 쪽 벽 (+1: +Y, 아래쪽 인도는 -1: -Y). x, y: 블록을 놓을 자리(가운데). side: 내려갈 때 Y 로 비킬 거리 (가로 2·3번은 앞서 놓은 +Y 쪽 블록에서).
     far_x: 그 칸 앞의 먼 쪽 벽 X. rest, rows_left: 이 줄부터 끝까지 블록 길이의 합과 줄 수. found: 앞 블록을 사진으로 재서 x 를 고쳤는지.
     tight: 줄 사이에 남는 틈이 없어 (패턴 2) 한 장마다 뒤에서 밀어 붙여야 함.
     old_way: 1차 방식 자리 (멀리 놓고 밀어 붙임)."""
@@ -46,8 +54,13 @@ def cells(code, b, old_way=False):
     sizes = {c["unit"]: 2 * HALF[c["dir"]] for c in got}
     for c in got:
         x, y, row = c["x"], c["y"] + shift, c["row"]
-        out.append({"area": b["area"], "dir": c["dir"], "unit": c["unit"], "cell": row + 1, "last": c["last"], "x": x, "y": y, "fx": x, "fy": y,
-                    "side": (0.0, -3.0, -1.5)[row],
+        fy, side, pack = y, (0.0, -3.0, -1.5)[row], 1
+        if b["area"] == "lower" and c["dir"] == "H":
+            pack, side = -1, (1.2, 3.0, 0.0)[row]
+            fy = y - PACK_SHIFT                                 # -Y 벽에 붙인 자리 (칸 간격 24.9 = 실제 폭 24.5 + 0.4)
+            y = fy + (PACK_ROOM if row == 2 else 0.0)           # 벽 옆 칸은 경계석에 안 걸치게 떨어뜨려 놓고, 누른 뒤 밀어 붙임
+        out.append({"area": b["area"], "dir": c["dir"], "unit": c["unit"], "cell": row + 1, "last": c["last"], "x": x, "y": y, "fx": x, "fy": fy,
+                    "side": side, "pack": pack,
                     "far_x": b["x"][1] - ((W + GAP) * (1 - row) if c["dir"] == "H" else 0.0) * math.sin(math.radians(YAW)),
                     "rest": sum(v for k, v in sizes.items() if k >= c["unit"]), "rows_left": len(sizes) - c["unit"], "shift": shift, "found": False, "direct": False, "tight": code == CODES["2"], "place_z": b["place_z"], "gravel": b["gravel"], "angle": c["angle"]})
     return out
