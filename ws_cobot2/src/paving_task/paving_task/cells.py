@@ -66,7 +66,7 @@ def cells(code, b, old_way=False):
         out.append({"area": b["area"], "dir": c["dir"], "unit": c["unit"], "cell": row + 1, "last": c["last"], "x": x, "y": y, "fx": x, "fy": fy,
                     "side": side, "pack": pack, "nth": w,
                     "far_x": b["x"][1] - ((W + GAP) * (1 - row) if c["dir"] == "H" else 0.0) * math.sin(math.radians(YAW)),
-                    "rest": sum(v for k, v in sizes.items() if k >= c["unit"]), "rows_left": len(sizes) - c["unit"], "shift": shift, "found": False, "direct": False, "tight": code == CODES["2"], "place_z": b["place_z"], "gravel": b["gravel"], "angle": c["angle"]})
+                    "near_x": b["x"][0], "rest": sum(v for k, v in sizes.items() if k >= c["unit"]), "rows_left": len(sizes) - c["unit"], "shift": shift, "found": False, "direct": False, "tight": code == CODES["2"], "place_z": b["place_z"], "gravel": b["gravel"], "angle": c["angle"]})
     return out
 
 
@@ -104,9 +104,9 @@ def old_cells(code, b):
 def wall_at(job, side):
     """블록 가운데에서 본 그쪽 벽 안쪽 면의 X 또는 Y (side: "+Y" "-Y" "+X" "-X")."""
     if side == "+X":
-        return job["end_x"]
+        return job.get("end_x", job.get("far_x"))              # 1차 방식은 end_x, 지금 방식은 far_x (12-24 실제: 12번이 끝 벽에 걸렸을 때 KeyError)
     if side == "-X":
-        return job["front_x"]
+        return job.get("front_x", job.get("near_x"))
     x, y = job.get("at") or (job["x"], job["y"])
     mx, my = BEDS[job["area"]]["mid"]
     return my + job["shift"] + (x - mx) * math.tan(math.radians(YAW)) + (HALF_WIDTH if side == "+Y" else -HALF_WIDTH)

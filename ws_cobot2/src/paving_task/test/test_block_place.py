@@ -45,6 +45,7 @@ class World:
         self.wedge = 0.0                    # 한번 걸친 블록은 벽 안쪽으로 이만큼 더 밀어야 떨어짐
         self.stud = 1.2                     # 경계석 윗면보다 이만큼은 떠야 옆으로 밀 때 안 걸림
         self.lag, self.grips_v, self.curb_note = None, [], ""
+        self.end_stuck = 0                                      # 마지막 줄 블록이 끝 벽에 걸친 것으로 보이는 사진 수
         self.toppled, self.kind, self.fixes = None, "섬", 0     # grips: 블록마다 Y 로 치우쳐 잡힌 정도
         self.askew, self.photos = askew, 0       # askew: 첫 사진에서 적재대 위치가 틀린 정도
         self.discard, self.junk = discard, []    # 12-24 chan: 불량 버리기 켬 / 철판에 놓은 자리 (TCP)
@@ -401,6 +402,9 @@ class World:
                 bad.append((i, ("걸침+Y" if b["v"] > 0 else "걸침-Y") + self.curb_note))
             else:
                 b["stuck"] = False                              # 떨어졌으면 벽에 다시 붙여도 걸침이 아님
+            if self.end_stuck and b["u"] == max(q["u"] for q in self.blocks if q["a"] == area) and j["last"]:      # 끝 벽에 걸친 마지막 줄
+                self.end_stuck -= 1
+                bad.append((i, "걸침+X"))
         edge = None
         if near and self.side_seen:
             x, y = near.get("at") or (near["x"], near["y"])
@@ -1411,3 +1415,27 @@ def test_lying_high_block_is_not_standing():
     for off in (0.0, 1.0, -1.0):                                # 정말 선 블록 (폭 15): 낮게 재지거나 치우쳐 있어도 사람에게
         assert kind(24.5, 7.5, off=off) == ["섬"]
         assert kind(21.5, 7.5, off=off) == ["섬"]
+
+
+@pytest.mark.parametrize("area", ["upper", "lower"])
+@pytest.mark.parametrize("pid", ["1", "2", "3"])
+def test_end_walls_are_known_for_every_cell(area, pid):
+    """지금 방식의 모든 칸에서 네 벽을 알 수 있음 (2026-12-24 실제: +X 를 몰라 'end_x' 오류로 멈춤)."""
+    b = CL.bed(area)
+    for old in (False, True)[:1 if pid == "2" else 2]:          # 1차 방식은 패턴 2 가 길이에 안 들어감
+        for j in CL.cells(PL.CODES[pid], b, old):
+            j.setdefault("shift", 0.0)
+            x0, x1, y0, y1 = (CL.wall_at(j, s) for s in ("-X", "+X", "-Y", "+Y"))
+            assert abs(x1 - b["x"][1]) < 1 and x0 < j["x"] < x1 and y0 < j["y"] < y1
+
+
+@pytest.mark.parametrize("area", ["upper", "lower"])
+@pytest.mark.parametrize("n", [1, 2])
+def test_last_row_block_on_end_wall_is_pushed_in(monkeypatch, area, n):
+    """마지막 줄 블록이 끝 벽에 걸치면 벽 바깥에서 안쪽으로 밀고 이어서 끝까지 놓음."""
+    w = World(droop=10.56)
+    w.end_stuck = n
+    no_hmi(monkeypatch, w, pattern="1", area=area)
+    assert sum("+X 쪽 경계석에 걸침 -> 바깥에서" in m for m in w.out) == n, w.out[-8:]
+    check(w, area, PL.CODES["1"], 2.0)
+    assert w.max_force < 25
