@@ -304,6 +304,8 @@ GAP_MIN = 0.7                # 사진에서 벽·옆 블록과의 빈틈이 이�
 CURB_BELOW_TOP = 2.0         # 경계석 위에서 밀 때 손끝 높이: 블록 윗면보다 이만큼 아래 [mm]
 CURB_TIP_MIN = 11.5          # 그래도 자갈보다 이만큼은 위 (경계석 돌기는 높은 곳이 자갈 위 약 10 mm) [mm]
 CURB_SHORT, CURB_RAISE = 3.0, 0.6      # 블록에 닿을 자리보다 이만큼 못 가고 멈추면 걸린 것 -> 이만큼 높여 다시 [mm]
+OFF_H = -1.4                 # 가로 블록 가운데가 손에서 벗어난 거리 [mm]. 실제 놓인 자리로 본 7장 (12-24): -1.6 -0.3 -1.3 -2.2 +0.5 -1.7 -2.9
+CURB_MORE, CURB_TRIES = 2.5, 3         # 그래도 걸쳐 있으면 다음에는 이만큼씩 더 안쪽까지 밂 [mm], 모두 몇 번 (12-24: 0.7 mm 로는 두 번 다 안 움직임)
 CURB_OUT, CURB_IN = 8.0, 0.7       # 걸친 블록 밀기: 벽에서 바깥으로 떨어져 내려가는 거리, 블록 끝을 벽 안쪽으로 넣는 거리 [mm]
 OFF_MAX = 5.0              # 쥔 블록이 손 가운데에서 이보다 벗어났다고 나오면 안 믿음 [mm]
 SHIFT_DY = {"H": 1.5, "V": 0.8}     # X 로 옮겨도 닿으면 Y 로도 옮겨 볼 거리 (블록을 가운데로 못 잡은 경우. 옆 벽까지 1.4~2.2 mm 뿐이라 5 는 안 됨) [mm]
@@ -1067,10 +1069,12 @@ def main(args=None):
         if pick_check and not old_way:                          # 같은 사진에서 가운데를 잡았는지도 봄 (12-24 사용자)
             off = eyes.held_offset(d, (grip_depth - prog["grip_up"]) - K_TOP - BLOCK_H)
             ok = off is not None and abs(off) <= OFF_MAX
-            if ok and d == "V":                                 # 세로는 옆 벽까지 1.4 mm 뿐이라 조금만
+            seen = "못 잼" if off is None else f"블록 가운데가 손에서 Y {off:+.1f} mm"
+            if d == "H":                                        # 사진 값이 실제 놓인 자리와 안 맞아 (12-24 위쪽 6번이 경계석에 걸침) 늘 같은 값만 씀
+                off, ok = OFF_H, True
+            elif ok:                                            # 세로는 옆 벽까지 1.4 mm 뿐이라 조금만
                 off = min(max(off, -OFF_MAX_V), OFF_MAX_V)
-            log.info("  쥔 위치: " + ("못 잼" if off is None else f"블록 가운데가 손에서 Y {off:+.1f} mm")
-                     + (" -> 놓을 때 그만큼 옮김" if ok else " -> 옮기지 않음"))
+            log.info(f"  쥔 위치: 사진으로 {seen} -> " + (f"놓을 때 {-off:+.1f} mm 옮김" if ok else "옮기지 않음"))
             prog["off_y"] = off if ok else 0.0
         prog["picked"] = None
         n = before["count"] - 1
@@ -1876,9 +1880,9 @@ def main(args=None):
             pack(job, x, y)
         press_in(job, x, y, resume=True)
 
-    def off_curb(k, side, snug=False):
+    def off_curb(k, side, snug=False, more=0.0):
         """경계석에 걸친 블록: 다문 손끝을 바깥에서 경계석 위까지 내린 뒤 안쪽으로 밀어 떨어뜨리고 누름 (12-24 사용자).
-        손끝이 벽 안쪽 CURB_IN 까지만 가므로 제자리에 들어간 블록은 더 밀리지 않음.
+        손끝이 벽 안쪽 CURB_IN + more 까지만 감. 벽에서 떨어진 만큼은 다음 사진에서 빈틈을 보고 다시 붙임 (align).
         snug: 걸친 것이 아니라 옆 블록에 붙이기 (아래쪽 인도 4번. 경계석 위로 나온 윗부분을 옆 블록에 닿을 때까지 밂)."""
         job = jobs[k]
         x, y = job.get("at") or (job["x"], job["y"])
@@ -1904,7 +1908,7 @@ def main(args=None):
                 return
             move(*p, z + prog["droop"] * STIFF_Z / 3000.0, DOWN_VEL, DOWN_ACC)      # 순응을 켜면 처지는 만큼 더 띄움
             push_until_wall(axis=axis, sign=-s, label=f"{job['tag']} 경계석에서 {'붙이기' if snug else '밀기'} {'XY'[axis]}",
-                            max_dist=PACK_DIST if snug else CURB_OUT + CURB_IN, contact_force=ROW_PUSH_FORCE if snug else CURB_FORCE,
+                            max_dist=PACK_DIST if snug else CURB_OUT + CURB_IN + more, contact_force=ROW_PUSH_FORCE if snug else CURB_FORCE,
                             stiffness=SLIDE_STIFFNESS, aim=True, hold_z=z)
             q = list(get_current_posx(ref=DR_BASE)[0][:3])
             short = s * (q[axis] - want) if snug and want is not None else 0.0
@@ -1942,10 +1946,11 @@ def main(args=None):
                 fixes += 1
                 fix_tilted(ks[bad[0][0]], push=fixes == 2)
                 continue
-            if fixes < 2 and all(kind in ("걸침+Y", "걸침-Y", "걸침+X", "걸침-X") for _, kind in bad):
-                fixes += 1
+            if fixes < CURB_TRIES and all(kind in ("걸침+Y", "걸침-Y", "걸침+X", "걸침-X") for _, kind in bad):
                 for i, kind in bad:
-                    off_curb(ks[i], kind[2:])
+                    off_curb(ks[i], kind[2:], more=CURB_MORE * fixes)
+                    jobs[ks[i]]["loose"] = True
+                fixes += 1
                 continue
             link.ask("INSERT_FAIL", f"{text}: 경계석에 걸쳤거나 서 있거나 기울었거나 빠져 있음. 손으로 바로 놓은 뒤 [재시도](다시 찍음) / [정지]", ["retry", "stop"])
             fixes = 0

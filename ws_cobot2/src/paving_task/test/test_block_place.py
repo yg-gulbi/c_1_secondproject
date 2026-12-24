@@ -33,6 +33,8 @@ class World:
         self.grips, self.off_v, self.held_err, self.side_seen = [], 0.0, 0.0, True
         self.jam, self.backs = 0, 0             # jam: 마지막 줄 첫 블록이 걸리는 횟수 (돌려놓을 때마다 하나씩 줄어듦)
         self.gap_seen, self.gap_err = True, 0.0
+        self.slides = []                    # 가로 블록을 놓는 순간 Y 로 미끄러진 거리
+        self.wedge = 0.0                    # 한번 걸친 블록은 벽 안쪽으로 이만큼 더 밀어야 떨어짐
         self.stud = 1.2                     # 경계석 윗면보다 이만큼은 떠야 옆으로 밀 때 안 걸림
         self.lag, self.grips_v, self.curb_note = None, [], ""
         self.toppled, self.kind, self.fixes = None, "섬", 0     # grips: 블록마다 Y 로 치우쳐 잡힌 정도
@@ -67,7 +69,7 @@ class World:
     def settle(self):
         for b in self.blocks:               # 받치던 것이 없어지면 내려앉음
             z = self.support(b["a"], b["u"], b["v"], b["hu"], b["hv"], skip=b)
-            if z == WALL and b["hv"] > 30:
+            if z == WALL and abs(b["v"]) < PL.HALF_WIDTH and b["u"] - b["hu"] > -1 and b["u"] + b["hu"] < self.end(b["a"]) + 1:
                 z = GRAVEL + 1.0                                # 한쪽 끝만 걸치고 기욺: 가운데는 1~2 mm 만 높음 (2026-12-24 실제 39.2)
             b["z"] = min(b["z"], z)
 
@@ -229,7 +231,7 @@ class World:
                     tops = [b["z"] + T for b in self.blocks if b["a"] == a and front - 15 < b["u"] + b["hu"] <= front + 3 and abs(b["v"] - v) < b["hv"]]
                     self.tilted.append((h["d"], finger - max(tops, default=0.0), self.p[2] - h["hu"] * math.sin(t) + h["b"] * math.cos(t) - GRAVEL))
                     u = u + h["hu"] * math.cos(t) + h["b"] * math.sin(t) - h["hu"]
-                b = {"a": a, "u": u + self.off, "v": v + self.off_v, "hu": h["hu"], "hv": h["hv"], "z": self.p[2] + h["b"] if self.stuck else 99.0, "d": h["d"]}
+                b = {"a": a, "u": u + self.off, "v": v + self.off_v + (self.slides.pop(0) if self.slides and h["d"] == "H" else 0.0), "hu": h["hu"], "hv": h["hv"], "z": self.p[2] + h["b"] if self.stuck else 99.0, "d": h["d"]}
                 self.blocks.append(b)
                 if not self.stuck:
                     self.settle()
@@ -262,7 +264,7 @@ class World:
                 self.extra = 0
                 self.held = {"d": d, "hu": CL.HALF[d], "hv": 12.0 if d == "H" else 37.5, "b": top - T - self.p[2]}
                 g = self.grips if d == "H" else self.grips_v
-                self.off_v = g.pop(0) if g else 0.0
+                self.off_v = (g.pop(0) if g else 0.0) + (-1.4 if d == "H" else 0.0)      # 가로는 늘 1.4 mm 치우쳐 잡힘 (12-24 실제). grips 는 거기서 흩어진 정도
                 self.w = 74.5 if d == "H" else 23.7
                 return self.w
         self.w = 1.4
@@ -324,8 +326,11 @@ class World:
             x, y = j.get("at") or (j["x"], j["y"])
             _, u, v = self.uv(x, y)
             b = min((b for b in self.blocks if b["a"] == area), key=lambda b: abs(b["u"] - u) + abs(b["v"] - v))
-            if abs(b["v"]) + b["hv"] > PL.HALF_WIDTH + .05:
+            if abs(b["v"]) + b["hv"] > PL.HALF_WIDTH + .05 - (self.wedge if b.get("stuck") else 0.0):
+                b["stuck"] = True
                 bad.append((i, ("걸침+Y" if b["v"] > 0 else "걸침-Y") + self.curb_note))
+            else:
+                b["stuck"] = False                              # 떨어졌으면 벽에 다시 붙여도 걸침이 아님
         edge = None
         if near and self.side_seen:
             x, y = near.get("at") or (near["x"], near["y"])
@@ -564,13 +569,13 @@ def test_shifts_like_before_when_it_touches(monkeypatch, pid, err):
     assert any("에서 걸림 (비킴 X +0.0" in m for m in w.out) and w.max_force < 25
 
 
-OFFS = [3.0, -3.0, 2.0, -2.5, 1.0, -1.0]
+OFFS = [1.9, -1.5, 1.2, -0.9, 0.8, -0.8]      # 실제로 흩어진 만큼
 
 
 @pytest.mark.parametrize("pid", ["1", "3"])
 @pytest.mark.parametrize("err", [-0.5, 0.0, 0.5])
 def test_off_centre_grip_is_corrected(monkeypatch, pid, err):
-    """가로 블록이 블록마다 다르게 치우쳐 잡혀도, 쥔 사진으로 재서 옮겨 놓음."""
+    """가로 블록이 블록마다 다르게 치우쳐 잡혀도 줄이 맞음."""
     w = World(droop=10.56)
     w.grips, w.held_err = list(OFFS), err
     no_hmi(monkeypatch, w, pattern=pid, area="lower")
@@ -642,6 +647,19 @@ def test_block_on_side_curb_is_pushed_in(monkeypatch, off):
     assert sum("경계석에 걸침 -> 바깥에서" in m for m in w.out) == 1
     check(w, "lower", PL.CODES["1"], 2.0)
     assert all(abs(b["v"]) + b["hv"] <= PL.HALF_WIDTH + .05 for b in w.blocks) and w.max_force < 25
+
+
+@pytest.mark.parametrize("area", ["upper", "lower"])
+@pytest.mark.parametrize("wedge,tries", [(0.0, 1), (2.5, 2), (5.0, 3)])
+def test_horizontal_block_stuck_on_curb_is_pushed_further_each_time(monkeypatch, area, wedge, tries):
+    """가로 블록이 바깥 경계석에 걸침: 안 떨어지면 더 멀리 밀고, 떨어지면 벽에 다시 붙여 이어서 함 (2026-12-24 실제 위쪽 6번)."""
+    w = World(droop=10.56)
+    s = 1 if area == "upper" else -1
+    w.slides, w.wedge = [s * 5.0], wedge
+    no_hmi(monkeypatch, w, pattern="1", area=area)
+    assert sum("경계석에 걸침 -> 바깥에서" in m for m in w.out) == tries, [m for m in w.out if "걸침" in m]
+    check(w, area, PL.CODES["1"], 2.0)
+    assert w.max_force < 25 and all(abs(b["v"]) + b["hv"] <= PL.HALF_WIDTH + .05 for b in w.blocks)
 
 
 def test_block_on_curb_with_equipment_outside_calls_person(monkeypatch):
