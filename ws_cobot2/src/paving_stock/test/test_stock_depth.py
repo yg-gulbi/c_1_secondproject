@@ -174,3 +174,52 @@ def test_rack_recenter_off_keeps_old_failure():
     finally:
         S.RECENTER_MAX = old
     assert not all(r["ok"] for r in res)
+
+
+class _FakeObb:
+    """12-24 chan: YOLO OBB 대신 — 정해 둔 BASE 블록(중심·각도)을 화면에 투영한 꼭짓점을 돌려줌."""
+
+    def __init__(self, blocks, tcp):
+        self.blocks, self.T = blocks, S.posx_to_T(tcp) @ T_TC
+
+    def ready(self):
+        return True
+
+    def _detect(self, bgr):
+        Tcb = np.linalg.inv(self.T)
+        out = []
+        for x, y, z, ang in self.blocks:
+            a = np.radians(ang)
+            u, v = np.array([np.cos(a), np.sin(a)]) * 37.5, np.array([-np.sin(a), np.cos(a)]) * 12.0
+            poly = []
+            for s, t in ((1, 1), (1, -1), (-1, -1), (-1, 1)):
+                p = Tcb[:3, :3] @ np.array([x + s * u[0] + t * v[0], y + s * u[1] + t * v[1], z]) + Tcb[:3, 3]
+                poly.append([K[0] * p[0] / p[2] + K[2], K[1] * p[1] / p[2] + K[3]])
+            out.append((np.array(poly), 0, 0.9))
+        return out
+
+
+def test_rack_obb_sets_center_and_angle_depth_sets_count():
+    """OBB 가 있으면 중심 X·Y·각도는 박스, 개수·윗면 Z 는 깊이. 박스는 깊이 결과에서 (+2, -3) mm, 93° 로 둠."""
+    counts = [3, 2, 4, 1]
+    d = _render_rack(S.RACK_CAPTURE, counts)
+    color = np.full((H, W, 3), 230, np.uint8)
+    truth = [(x + 2.0, y - 3.0, 11.0 + 15.0 * n, 93.0) for (x, y), n in zip(S.RACK_SLOTS.values(), counts)]
+    res, info = S.measure_rack([d] * 8, color, K, S.RACK_CAPTURE, T_TC, detector=_FakeObb(truth, S.RACK_CAPTURE))
+    assert info["xy_from"] == "obb"
+    for r, (x, y, z, ang), n in zip(res, truth, counts):
+        assert r["count"] == n and r["xy_from"] == "obb", (r["count"], r["why"])
+        assert abs(r["x"] - x) < 0.5 and abs(r["y"] - y) < 0.5 and abs(r["angle"] - ang) < 0.5
+        assert r["ok"] and abs(r["pick"][0] - (x + S.PICK_DX)) < 0.5 and abs(r["pick"][3] - ang) < 0.5
+
+
+def test_rack_obb_ignored_when_far_or_missing():
+    """칸에서 먼 박스는 무시 → 깊이 결과. detector=None 도 깊이."""
+    d = _render_rack(S.RACK_CAPTURE, [3, 3, 3, 3])
+    color = np.full((H, W, 3), 230, np.uint8)
+    far = [(x + 80.0, y, 56.0, 90.0) for (x, y) in S.RACK_SLOTS.values()]
+    res, _ = S.measure_rack([d] * 8, color, K, S.RACK_CAPTURE, T_TC, detector=_FakeObb(far, S.RACK_CAPTURE))
+    assert all(r["xy_from"] == "depth" and r["count"] == 3 for r in res)
+    res, info = S.measure_rack([d] * 8, color, K, S.RACK_CAPTURE, T_TC, detector=None)
+    assert info["xy_from"] == "depth" and all(r["count"] == 3 for r in res)
+

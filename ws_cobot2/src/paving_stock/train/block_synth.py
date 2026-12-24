@@ -8,6 +8,7 @@
        옵션: --bg <실제 배경 사진 폴더> (여러 번 가능, 블록 없는 현장 사진이면 가장 좋음. 없으면 무작위 질감 배경만)
              --photo_bg (extract 가 자른 사진 배경도 씀: 라벨 없는 블록·지운 자리 얼룩이 섞일 수 있어 기본은 끔)
              --size 1280x720  --min 2 --max 10  --scale 0.85 1.15  --val 0.1  --seed 0
+             --stack 0.5  (12-24: 이 비율의 그림에 '적재대 더미' 장면을 넣음. 0 이면 예전과 같음)
 
 결과 (작업 폴더)
   cutouts/normal/*.png, cutouts/defect/*.png   오린 블록 (투명 배경, RGBA)
@@ -17,6 +18,10 @@
   synth/labels_obb/{train,val}                             YOLO OBB (class x1 y1 ... x4 y4, 0~1)
   synth/data.yaml, synth/data_obb.yaml        names: 0 normal, 1 defect
   check.jpg                                   라벨을 그린 미리보기
+
+12-24 chan (사용자 "틀어졌을 때 밑 블록까지 모양으로 잡아서 틀어짐 → 더미 장면 추가"):
+  더미 장면 = 같은 자리에 2~4장을 겹쳐 붙이고, 아래 장은 조금씩 밀리고(짧은 변의 ±35%) 틀어지게(±12°) + 어둡게.
+  라벨은 맨 위 한 장만 → 모델이 삐져나온 밑 블록은 빼고 맨 위 블록만 잡도록 배움.
 
 판정: 오린 블록 안 빨간(또는 자홍) 픽셀 비율 > red_th(0.15) 이면 defect. 지금 사진은 정상 0.00, 불량 0.45~0.55.
 """
@@ -234,7 +239,60 @@ def paste(canvas, rgba, x, y, rng):
     return m
 
 
-def synth(work, n=2000, size=(1280, 720), nmin=2, nmax=10, scale=(0.85, 1.15), val=0.1, bg_dirs=(), seed=0, photo_bg=False):
+def darken(rgba, f):
+    out = rgba.copy()
+    out[..., :3] = np.clip(out[..., :3].astype(np.float32) * f, 0, 255).astype(np.uint8)
+    return out
+
+
+def own_angle(rgba):
+    """오린 블록이 사진에서 놓여 있던 각 (긴 변, 도, cv2 회전 방향과 같은 부호). 이만큼 빼고 돌려야 원하는 각이 됨."""
+    cnts, _ = cv2.findContours((rgba[..., 3] > 127).astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    if not cnts:
+        return 0.0
+    (_, _), (w, h), a = cv2.minAreaRect(max(cnts, key=cv2.contourArea))
+    return -(a if w >= h else a + 90.0)                       # minAreaRect 는 영상 좌표(y 아래) → cv2 회전(반시계 +)으로
+
+
+def place_stack(canvas, occ, cut, load, rng, scale, W, H):
+    """12-24: 적재대 더미 하나. 반환 (클래스, 맨 위 블록 마스크) 또는 None. 아래 장부터 붙이고 맨 위를 마지막에."""
+    c = rng.randrange(2)
+    top = load(rng.choice(cut[CLASSES[c]])).copy()
+    top[..., :3] = jitter_color(top[..., :3], rng, 0.6)
+    short = min(top.shape[:2])
+    ang, sc = rng.uniform(0, 360), rng.uniform(*scale)
+    rt = rotate_rgba(top, ang - own_angle(top), sc)          # 조각마다 원래 각을 빼서 맞춤 (안 하면 아래 장이 30~40° 틀어짐)
+    h, w = rt.shape[:2]
+    pad = int(short * 0.6)
+    for _try in range(15):
+        x = rng.randint(pad, max(pad + 1, W - w - pad))
+        y = rng.randint(pad, max(pad + 1, H - h - pad))
+        x0, y0, x1, y1 = max(0, x - pad), max(0, y - pad), min(W, x + w + pad), min(H, y + h + pad)
+        if occ[y0:y1, x0:x1].mean() < 0.05:
+            break
+    else:
+        return None
+    cx, cy = x + w / 2, y + h / 2
+    n = rng.randint(1, 3)                                     # 아래 장 수 (총 2~4장)
+    for k in range(n, 0, -1):                                 # 맨 아래부터
+        low = load(rng.choice(cut[CLASSES[rng.randrange(2)]])).copy()
+        low[..., :3] = jitter_color(low[..., :3], rng, 0.6)
+        low = darken(low, rng.uniform(0.55, 0.85) ** (0.5 + 0.5 * k))   # 아래일수록 어둡게 (그늘)
+        rl = rotate_rgba(low, ang - own_angle(low) + rng.uniform(-12, 12), sc)
+        dx, dy = (rng.uniform(-0.35, 0.35) * short * sc for _ in range(2))
+        lh, lw = rl.shape[:2]
+        m = paste(canvas, rl, int(cx + dx - lw / 2), int(cy + dy - lh / 2), rng)
+        if m is not None:
+            occ |= m
+    m = paste(canvas, rt, x, y, rng)
+    if m is None or m.sum() < 400:
+        return None
+    occ |= m
+    return c, m
+
+
+def synth(work, n=2000, size=(1280, 720), nmin=2, nmax=10, scale=(0.85, 1.15), val=0.1, bg_dirs=(), seed=0, photo_bg=False,
+          stack=0.0):
     rng = random.Random(seed)
     W, H = size
     cut = {c: sorted(glob.glob(os.path.join(work, "cutouts", c, "*.png"))) for c in CLASSES}
@@ -263,6 +321,19 @@ def synth(work, n=2000, size=(1280, 720), nmin=2, nmax=10, scale=(0.85, 1.15), v
         occ = np.zeros((H, W), np.uint8)
         lines, olines = [], []
         k = rng.randint(nmin, nmax)
+        if stack > 0 and rng.random() < stack:                # 12-24: 더미 장면 1~3개 먼저 (맨 위만 라벨)
+            for _ in range(rng.randint(1, 3)):
+                got = place_stack(canvas, occ, cut, load, rng, scale, W, H)
+                if got is None:
+                    continue
+                c, m = got
+                cnts, _ = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+                pts = cv2.boxPoints(cv2.minAreaRect(max(cnts, key=cv2.contourArea)))
+                cx, cy, bw, bh = yolo_box(pts, W, H)
+                lines.append(f"{c} {cx:.6f} {cy:.6f} {bw:.6f} {bh:.6f}")
+                olines.append(obb_line(c, pts, W, H))
+                counts[CLASSES[c]] += 1
+            k = max(0, k - 3)
         for _ in range(k):
             c = rng.randrange(2)
             rgba = load(rng.choice(cut[CLASSES[c]])).copy()
@@ -357,6 +428,7 @@ def main():
     s.add_argument("--bg", action="append", default=[])
     s.add_argument("--seed", type=int, default=0)
     s.add_argument("--photo_bg", action="store_true", help="extract 가 자른 사진 배경도 씀 (라벨 없는 블록이 섞일 수 있음)")
+    s.add_argument("--stack", type=float, default=0.0, help="적재대 더미 장면을 넣을 그림 비율 (12-24, 맨 위 블록만 라벨)")
     a = ap.parse_args()
     if a.cmd == "extract":
         st = extract(a.src, a.work, a.red_th)
@@ -365,7 +437,7 @@ def main():
         print(f"미리보기: {os.path.join(a.work, 'check_real.jpg')}")
     else:
         W, H = map(int, a.size.lower().split("x"))
-        c = synth(a.work, a.n, (W, H), a.min, a.max, tuple(a.scale), a.val, a.bg, a.seed, a.photo_bg)
+        c = synth(a.work, a.n, (W, H), a.min, a.max, tuple(a.scale), a.val, a.bg, a.seed, a.photo_bg, a.stack)
         out = os.path.join(a.work, "synth")
         preview(os.path.join(out, "images/train"), os.path.join(out, "labels/train"), os.path.join(a.work, "check_synth.jpg"))
         print(f"합성 {a.n}장: 정상 {c['normal']}개, 불량 {c['defect']}개 → {out}/data.yaml (OBB: {a.work}/synth_obb/data.yaml)")

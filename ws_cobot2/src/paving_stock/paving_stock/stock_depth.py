@@ -329,7 +329,67 @@ def recenter(b, color, depth, K, T, xy, P):
     return b
 
 
-def measure_rack(frames, color, K, tcp, T_tc, block_h=15.0, max_stack=6, slots=None, base_z=RACK_BASE_Z):
+# ------------------------------------------------------------------ 12-24 chan: YOLO 회전 박스(OBB)로 블록 중심·각도
+# 사용자 "지금 코드에서 가운데를 못 잡는 게 보여서 정확하게 가운데를 → 회전 박스". 높이(윗면 Z·개수)는 그대로 깊이로,
+# 중심 X·Y·각도만 OBB 꼭짓점을 윗면 높이 평면에 투영해서 얻음. 가중치가 없거나 칸에 맞는 박스가 없으면 깊이 결과 그대로.
+OBB_MODEL = os.path.expanduser("~/c1_logs/yolo/block_obb.pt")     # Colab 에서 학습한 yolo11n-obb best.pt 를 여기에
+OBB_WIN = (20.0, 45.0)          # 깊이로 찾은 중심에서 박스 중심이 이 안 [mm] (X, Y) 이어야 그 칸 블록. 칸 간격(51, 112)의 절반보다 작게 (옆 칸 박스 안 잡게)
+_obb = {"det": None, "tried": False}
+
+
+def obb_bundled():
+    """패키지 models/block_obb_yolo11n.pt (설치본 share → 소스 순서)."""
+    try:
+        from ament_index_python.packages import get_package_share_directory
+        return os.path.join(get_package_share_directory("paving_stock"), "models", "block_obb_yolo11n.pt")
+    except Exception:                                        # noqa: BLE001  ROS 없이 시험할 때
+        return os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "models", "block_obb_yolo11n.pt")
+
+
+def obb_detector():
+    """OBB 가중치가 있으면 한 번만 읽어 둠 (paving_stock.defect.YoloDefect 재사용: 박스 = 꼭짓점 4개). 없으면 None."""
+    if _obb["tried"]:
+        return _obb["det"]
+    _obb["tried"] = True
+    path = os.environ.get("PAVING_RACK_OBB") or OBB_MODEL
+    if not os.path.exists(path):
+        path = obb_bundled()                                  # 12-24: 패키지에 넣어 둔 1차 모델 (합성 3000장, 실사진 mAP50 0.987)
+    if not path or not os.path.exists(path):
+        return None
+    try:
+        from paving_stock.defect import YoloDefect
+        d = YoloDefect(path)
+        if d.ready() and getattr(d.model, "task", "obb") == "obb":
+            _obb["det"] = d
+    except Exception:                                        # noqa: BLE001  ultralytics 없음 등 → 깊이만
+        pass
+    return _obb["det"]
+
+
+def obb_pose(boxes, K, T, top_z, xy, win=OBB_WIN):
+    """회전 박스들 중 이 칸 블록 하나 → {x, y, angle, length, width, conf} (윗면 높이 평면 위, BASE mm·도). 없으면 None.
+    boxes: [(꼭짓점 4x2 픽셀, 클래스, 확신도)] (YoloDefect._detect 와 같음)."""
+    best = None
+    for poly, _c, conf in boxes or []:
+        q = np.array([on_plane(p, K, T, top_z)[:2] for p in np.asarray(poly, float)])
+        c = q.mean(0)
+        if abs(c[0] - xy[0]) > win[0] or abs(c[1] - xy[1]) > win[1]:
+            continue
+        d = float(np.hypot(c[0] - xy[0], c[1] - xy[1]))
+        if best is None or d < best[0]:
+            best = (d, q, conf)
+    if best is None:
+        return None
+    _, q, conf = best
+    a, b = q[1] - q[0], q[2] - q[1]
+    if np.linalg.norm(a) < np.linalg.norm(b):
+        a, b = b, a
+    x, y = q.mean(0)
+    return {"x": float(x), "y": float(y), "angle": float(np.degrees(np.arctan2(a[1], a[0])) % 180),
+            "length": float(np.linalg.norm(a)), "width": float(np.linalg.norm(b)), "conf": float(conf)}
+
+
+def measure_rack(frames, color, K, tcp, T_tc, block_h=15.0, max_stack=6, slots=None, base_z=RACK_BASE_Z, detector="auto"):
     """기준 파일 없이 4칸을 셈. frames: 깊이 N 장 (8 장 이상 권장), tcp: 찍을 때 TCP posx.
     칸마다 {slot, count, layers, x, y, top_z, plate_z, angle, length, width, defect, pick, ok, why}
     + 정보 {plate_z 칸별, plate_dz (이번에 잰 적재판 - 11.0), handeye_warn}."""
@@ -346,11 +406,20 @@ def measure_rack(frames, color, K, tcp, T_tc, block_h=15.0, max_stack=6, slots=N
     if live is not None and abs(live - base_z) > PLATE_TOL_MM:
         info["handeye_warn"] = (f"이번에 잰 적재판 Z {live:.1f} mm 가 기준 {base_z:.1f} 와 {live - base_z:+.1f} mm 다름 "
                                 f"→ 카메라 보정(handeye) 다시")
+    det = obb_detector() if detector == "auto" else detector
+    boxes = det._detect(color) if det is not None and color is not None and det.ready() else None
+    info["xy_from"] = "obb" if boxes is not None else "depth"
     out = []
     for k, xy in slots.items():
         r = {"slot": k, "count": None, "layers": None, "ok": False, "why": "", "defect": None, "pick": None}
         b = find_top_block(color, depth, K, T, xy, P)
         b = recenter(b, color, depth, K, T, xy, P)
+        if b is not None and boxes is not None:
+            o = obb_pose(boxes, K, T, b["top_z"], (b["x"], b["y"]))
+            if o is not None and _size_ok(o):    # 박스가 블록 크기일 때만 중심·각도를 박스로 (높이는 깊이 그대로)
+                r["depth_xy"] = [round(b["x"], 2), round(b["y"], 2), round(b["angle"], 2)]
+                b = dict(b, **{k2: o[k2] for k2 in ("x", "y", "angle", "length", "width")}, xy_from="obb", obb_conf=o["conf"])
+        r["xy_from"] = (b or {}).get("xy_from", "depth")
         ref = plates[k] if plates[k] is not None else (live if live is not None else base_z)   # 적재판 기준 높이
         r["plate_z"] = ref
         if b is None:

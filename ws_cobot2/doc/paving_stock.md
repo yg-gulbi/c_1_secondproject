@@ -101,3 +101,22 @@ $P --no-deps ultralytics==8.4.254 ultralytics-thop nvidia-ml-py ultralytics-plat
 - GPU가 없으면 `cu124`를 모두 `cpu`로 바꿉니다. 코드는 같습니다.
 - `--no-deps`를 빼지 마세요. `opencv-python`이 같이 설치되어 시스템 OpenCV 4.6을 가리고, 안에 든 Qt가 HMI와 충돌할 수 있습니다. `pip check`가 opencv-python이 없다고 하지만, 4.6으로 검출이 되는 것을 확인했습니다.
 - 설치하지 않으면 시작 로그에 "YOLO 를 못 써서 빨간 비율로 대신함"이 나옵니다.
+
+## 2026-12-24 적재대 블록 중심·각도: YOLO 회전 박스(OBB) (chan)
+- 이유: 실기에서 깊이 사각형 맞추기로 잡은 중심이 블록 가운데에서 벗어나는 게 보임 → 회전 박스로 중심·각도.
+- 역할 나눔: **개수·윗면 Z = 깊이 (그대로)**, **중심 X·Y·각도 = OBB** (꼭짓점 4개를 깊이로 잰 윗면 높이 평면에 투영).
+- 가중치: `~/c1_logs/yolo/block_obb.pt` (또는 env `PAVING_RACK_OBB`). 없으면 지금처럼 깊이만 (`info["xy_from"]`, 칸마다 `r["xy_from"]` = obb|depth, `r["depth_xy"]` = 비교용 깊이 결과).
+- 칸 고르기: 깊이로 찾은 중심에서 X 20 / Y 45 mm 안의 박스 (칸 간격 51·112 의 절반보다 작게). 박스 크기가 블록(70~79 x 22~28.5)이 아니면 안 씀.
+- 학습: `train/block_defect_yolo_colab.ipynb` 6~7절 (`yolo11n-obb`). synth_obb 링크 폴더는 ultralytics 가 링크를 따라가 못 씀 → 6절이 synth/labels 를 OBB 라벨로 바꿔 끼움. 실기 PC 에 ultralytics 필요.
+- 알려진 한계: 합성 데이터는 스펀지 위 낱장 블록을 위에서 찍은 것 → 적재대 더미(옆면이 보임)에서는 박스가 옆면까지 덮어 중심이 밀릴 수 있음.
+  실기 사진에서 `depth_xy` 와 OBB 중심 차이를 보고, 크면 적재대 실사진을 라벨해서 추가 학습.
+- 12-24 더미 장면: `block_synth.py synth --stack 0.5` → 그림 절반에 적재대 더미(2~4장, 아래 장은 짧은 변의 ±35% 밀림·±12° 틀어짐·어둡게),
+  **맨 위 한 장만 라벨**. 조각마다 원래 찍힌 각(`own_angle`)을 빼고 돌림 (안 하면 아래 장이 30~40° 틀어짐). 노트북 8절.
+
+### 2026-12-24 OBB 1차 모델 (CHAN_GRAB)
+- `paving_stock/models/block_obb_yolo11n.pt` (yolo11n-obb, 합성 3000장·80에포크, 더미 장면 없음). md5 a6c51459063f7376d23c269857689918
+- 합성 val mAP50 1.0 / mAP50-95 0.986. 실사진 210장(OBB 라벨): mAP50 0.987 / mAP50-95 0.851, 불량 P 0.999 R 1.0
+  (정상 P 0.49 는 실사진 라벨이 칸 블록 4개만 있어서 나머지 블록이 오검출로 세어진 것)
+- 찾는 순서: env `PAVING_RACK_OBB` → `~/c1_logs/yolo/block_obb.pt` → 패키지 models. ultralytics 가 없으면 깊이만
+- 중심 X·Y·각도만 박스로, 개수·윗면 높이는 깊이 그대로. 박스가 블록 크기가 아니거나 칸에서 멀면 깊이 결과
+- 2차(더미 장면 `--stack 0.5`) 학습 중 → 결과 보고 교체
