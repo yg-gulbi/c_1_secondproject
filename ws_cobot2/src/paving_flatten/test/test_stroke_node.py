@@ -73,8 +73,8 @@ def test_f5_2_whole_run(tmp_path, monkeypatch):
 
 
 def test_f5_3_force_stop(tmp_path, monkeypatch):
-    code, w, out = run(tmp_path, monkeypatch, ACT, hit=21.0)
-    assert code == 1 and w.calls[-1] == ("stop", 1) and "힘이 21.0 N" in (out / "run.log").read_text()
+    code, w, out = run(tmp_path, monkeypatch, ACT, hit=31.0)
+    assert code == 1 and w.calls[-1] == ("stop", 1) and "힘이 31.0 N" in (out / "run.log").read_text()
     assert lines(w)[-1][2] < 100                                                                              # 쓸기 자세에서 멈춤
 
 

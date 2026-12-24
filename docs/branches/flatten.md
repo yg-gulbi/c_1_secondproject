@@ -49,7 +49,7 @@
 | `stroke_node.PICK` | (573.87, -222.85, 55.92, 171.80, 179.02, 82.32) | 1차 스크래퍼 받침. Z만 3.92 + 52 mm. 받침을 옮기면 바꿔야 함 |
 | `stroke_node.HELD` | 19.6 mm ± 2 | 스크래퍼를 쥐었을 때의 폭. 다르면 들어 올리지 않음 |
 | `stroke_node.TRAVEL` | 182 mm | 이보다 낮으면 옆으로 움직이지 않음. 1차 130 + 52 mm |
-| `stroke_node.FORCE` | 20 N | 힘이 이만큼 넘게 변하면 정지. 1차 쓸기 74번의 최대 18.6 N |
+| `stroke_node.FORCE` | 20 → 30 N | 힘이 이만큼 넘게 변하면 정지. 1차 한계와 같은 값(2026-12-24 사용자 결정). 1차 쓸기 74번의 최대 18.6 N. `test_stroke_node.py`의 F5-3도 21 → 31 N으로 함께 옮김 |
 | `stroke_node.CLEAR`, `LOWEST`, `PUSH` | 벽과 5 mm, 날끝 17 mm 이상(카메라 높이), 15 mL 이하 | 어긋나면 움직이기 전에 중단 |
 | `sweep`의 속도 | 내리기 2, 쓸기 10, 올리기 50 mm/s | 쓸기 10은 힘 한계와 `dig`를 구한 1차 실기의 속도. 1차 마지막 설정은 30(`prec_drag_vel`, 2026-12-18 사용자 결정). 30으로 올리면 두 값을 다시 확인해야 함 |
 | `one_stroke`의 `act`, `robot`, `gripper`, `out` | 비움, `/dsr01/dsr_controller2`, `/onrobot`, `~/c1_logs/one_stroke` | 나머지 파라미터는 `height_map`과 같음 |
