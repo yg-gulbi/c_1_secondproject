@@ -52,7 +52,7 @@ def one(job):
     for a in acts:
         pushed.append(float(sim.sweep(w.z, a, real)[1][0]))
         w = w.push(a)
-    return dict(kind=kind, seed=seed, why=r["why"], strokes=len(acts), before=float(repair.worst(z, area, height)), after=float(repair.worst(end.z, area, height)),
+    return dict(kind=kind, seed=seed, why=r["why"], strokes=len(acts), before=float(repair.worst(z, area, height)), after=float(repair.worst(end.z, area, height)), middle=float(np.abs(repair.windows(repair.off(end.z, area, height))).max()), beside=float(np.abs(repair.edges(end.z, area, height)).max(initial=0)),
                 first="" if not acts else repair.name(acts[0]), out_low=r["outside"][0], out_high=r["outside"][1], short_mL=r["short_mL"],
                 on_block_mL=float((end.z - z)[top].sum() * sim.CELL ** 2 / 1000), wall_mL=rim, pushed_mL=max(pushed), lost_mL=lost, clear=bool(not acts or repair.clear(acts, blocks).all()),
                 length_mm=area[1] - area[0], width_mm=area[3] - area[2], seconds=time.perf_counter() - t)
@@ -63,9 +63,12 @@ if __name__ == "__main__":
     ap.add_argument("--out", required=True)
     ap.add_argument("--first", type=int, default=2000)
     ap.add_argument("--n", type=int, default=100)
+    ap.add_argument("--side", type=float, help="점수에서 벽 옆 띠의 무게")
     ap.add_argument("--jobs", type=int, default=14)
     ap.add_argument("--kinds", nargs="+", default=["F15-5", "F15-6", "F15-7", "pressed"])
     a = ap.parse_args()
+    if a.side is not None:
+        repair.SIDE = a.side
     os.makedirs(a.out, exist_ok=True)
     with open(os.path.join(a.out, "run.log"), "a", buffering=1) as log:
         def say(s):
@@ -83,7 +86,7 @@ if __name__ == "__main__":
                 g = [r for r in rows if r["kind"] == k]
                 q = lambda n: np.array([r[n] for r in g])
                 say(f"{k} 합격 {(q('after') <= 1).sum()}/{len(g)} 이유 {dict(zip(*np.unique(q('why'), return_counts=True)))} 쓸기 중앙/최대 {np.median(q('strokes')):.0f}/{q('strokes').max()} "
-                    f"전 {np.median(q('before')):.2f} 후 {np.median(q('after')):.2f} 최대 {q('after').max():.2f} 밖 {np.median(q('out_low')):.1f}/{np.median(q('out_high')):.1f} "
+                    f"가운데만 {(q('middle') <= 1).sum()} 벽 옆만 {(q('beside') <= 1).sum()} 전 {np.median(q('before')):.2f} 후 {np.median(q('after')):.2f} 최대 {q('after').max():.2f} 밖 {np.median(q('out_low')):.1f}/{np.median(q('out_high')):.1f} "
                     f"블록 위 최대 {q('on_block_mL').max():.3f} 벽 위 최대 {q('wall_mL').max():.2f} 떨어짐 최대 {q('lost_mL').max():.3f} 민 양 최대 {q('pushed_mL').max():.1f} (15 넘음 {(q('pushed_mL') > 15).sum()}) 블록 간격 {q('clear').all()} 초 {q('seconds').mean():.1f}")
         except Exception as e:
             say(f"오류 {e!r}")

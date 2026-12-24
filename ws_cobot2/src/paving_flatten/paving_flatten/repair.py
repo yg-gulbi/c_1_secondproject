@@ -16,9 +16,11 @@ from . import planner, sand_sim as sim
 
 LENGTH, WIDTH = 0.0, 90.0                                              # 날 각도. 0 이면 길이 방향, 90 이면 폭 방향으로 민다
 REACH = 80.0                                                           # 영역 밖 이 거리의 자갈까지 끌어온다 (mm)
-PUSH = 12.0                                                            # 계획에서 한 번에 미는 양의 상한 (mL). 실제 한도 15 에 여유를 둔 값이지만 날이 깊이 파고들면 넘을 수 있다 (300개 중 2개)
+PUSH = 12.0                                                            # 계획에서 한 번에 미는 양의 상한 (mL). 실제 한도 15 에 여유를 둔 값이지만 날이 깊이 파고들면 넘을 수 있다 (300개 중 1개)
 FAR = 5.0                                                              # 내리기 전에 옮길 수 있는 양 (mm). 카메라와 로봇의 옆 방향 차이가 2~3 mm
 TURN = 0.3                                                             # 시작점과 끝점에서 잰 날 각도의 차이 한도 (도)
+RIM = 3                                                                # 벽 옆 띠의 폭 6 mm (칸)
+SIDE = 3.0                                                             # 점수에서 벽 옆 띠의 무게
 N = 12                                                                 # 블록 폭 24 mm
 
 
@@ -46,8 +48,23 @@ def off(z, area, height=None):
     return e - (e.mean((-2, -1), keepdims=True) if height is None else height)
 
 
+def edges(z, area, height=None):
+    """영역이 닿은 벽 옆 RIM 칸 폭의 띠를 벽을 따라 24 mm 씩 평균 낸 높이가 기준에서 벗어난 양 [..., 자리]. 벽에 닿지 않으면 빈 배열."""
+    s = cells(area)
+    ref = z[(..., *s)].mean((-2, -1))[..., None] if height is None else height
+    out = []
+    for k, n in enumerate(sim.SHAPE):
+        for near, strip in ((s[k].start <= 1, slice(0, RIM)), (s[k].stop >= n - 1, slice(n - RIM, n))):
+            if near:
+                line = z[(..., strip, s[1])].mean(-2) if k == 0 else z[(..., s[0], strip)].mean(-1)
+                c = np.concatenate([np.zeros((*line.shape[:-1], 1)), line.cumsum(-1)], -1)
+                out.append((c[..., N:] - c[..., :-N]) / N - ref)
+    return np.concatenate(out, -1) if out else np.zeros((*z.shape[:-2], 0))
+
+
 def worst(z, area, height=None):
-    return np.abs(windows(off(z, area, height))).max((-2, -1))
+    """24 mm 네모 평균과 벽 옆 띠 평균 가운데 기준에서 가장 많이 벗어난 양."""
+    return np.maximum(np.abs(windows(off(z, area, height))).max((-2, -1)), np.abs(edges(z, area, height)).max(-1, initial=0))
 
 
 def cost(z, area, height=None):
@@ -56,6 +73,9 @@ def cost(z, area, height=None):
     for size in (11, 21):
         b = uniform_filter1d(uniform_filter1d(e, size, axis=-1, mode="reflect"), size, axis=-2, mode="reflect")
         c = c + 3 * np.sqrt((b ** 2).mean((-2, -1)))
+    e = edges(z, area, height)
+    if e.shape[-1]:
+        c = c + SIDE * np.sqrt((e ** 2).mean(-1))
     return c + worst(z, area, height)
 
 

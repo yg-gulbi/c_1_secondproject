@@ -1,4 +1,4 @@
-"""F15-1 ~ F15-4, F15-8, F15-9: docs/parts/flatten/repair.md"""
+"""F15-1 ~ F15-4, F15-8 ~ F15-10: docs/parts/flatten/repair.md"""
 import numpy as np
 import pytest
 
@@ -110,3 +110,17 @@ def test_f15_9_do_not_lower():
     kw["rng"] = np.random.default_rng(0)
     b, two, _ = repair.run(bed, lambda b: b.z, WALLS, **kw)
     assert np.allclose(a, b) and np.abs(one.z - two.z).max() < 1e-6     # 조정하면 어긋나지 않은 로봇과 같다
+
+
+def test_f15_10_ridge_beside_wall():
+    z = np.full(sim.SHAPE, 22.0)
+    z[60:80, :3] += 1.2                                                # 벽 옆 폭 6 mm 둔덕
+    assert np.abs(repair.windows(repair.off(z, AREA))).max() < 0.5 and repair.worst(z, AREA) > 1
+    assert repair.worst(z, (100, 200, 10, 80)) < 0.1                   # 그 벽에 닿지 않은 영역
+    for k, cut in enumerate((np.s_[:3, :], np.s_[-3:, :], np.s_[:, :3], np.s_[:, -3:])):
+        for d in (0.9, 1.1):
+            q = np.full(sim.SHAPE, 22.0)
+            q[cut] -= d
+            assert (repair.worst(q, (0, 304, 0, 80), 22.0) > 1) == (d > 1)
+    many = np.stack([z, z + 1])
+    assert repair.worst(many, AREA) == pytest.approx([repair.worst(z, AREA)] * 2)
