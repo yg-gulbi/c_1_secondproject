@@ -1,0 +1,5 @@
+........                                                                 [100%]
+============================= slowest 2 durations ==============================
+5.13s call     test/test_stroke_node.py::test_f5_10_interrupt
+0.33s call     test/test_sand_sim.py::test_f3_2_volume_with_walls
+8 passed in 6.30s

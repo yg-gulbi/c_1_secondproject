@@ -1,0 +1,5 @@
+........                                                                 [100%]
+============================= slowest 2 durations ==============================
+8.89s call     test/test_stroke_node.py::test_f5_3_force_stop
+6.16s call     test/test_stroke_node.py::test_f5_5_bad_grip
+8 passed in 16.12s

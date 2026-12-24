@@ -1,0 +1,2 @@
+time,stage,pose1,pose2,pose3,pose4,pose5,pose6,force1,force2,force3,force4,force5,force6,joint1,joint2,joint3,joint4,joint5,joint6,joint_torque1,joint_torque2,joint_torque3,joint_torque4,joint_torque5,joint_torque6,external_torque1,external_torque2,external_torque3,external_torque4,external_torque5,external_torque6
+1798075255.988,시작,538.9971,-206.0179,274.7031,148.2325,179.9365,148.7444,0.7914,-0.7613,-12.1551,-0.9299,-1.3526,-0.5306,-21.3859,37.0038,26.9243,0.307,116.135,-21.147,0.6911,-65.3454,-25.1746,4.3986,0.3366,-0.5463,-0.7152,7.1857,3.825,-0.5201,-0.3523,0.543

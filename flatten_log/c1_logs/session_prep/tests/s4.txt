@@ -1,0 +1,8 @@
+test/test_gripper.py::test_blade_side_puts_tip_on_plan[-29.0]
+test/test_height_map.py::test_f1_2_missing_is_not_filled
+test/test_height_map.py::test_f1_8_bed_moved[moved1]
+test/test_height_map_node.py::test_f1_5_f4_4_node[wrong_tf]
+test/test_sand_sim.py::test_f2_8_continuous_at_45_deg
+test/test_sand_sim.py::test_f6_1_one_block_width_may_be_1_mm_off[-0.9-True]
+test/test_stroke_node.py::test_f5_2_whole_run
+test/test_stroke_node.py::test_f5_4_refuses[\uacbd\uacc4\ub97c \uce74\uba54\ub77c\ub85c \ud655\uc778\ud558\uc9c0 \uc54a\uc74c-act6-kw6]

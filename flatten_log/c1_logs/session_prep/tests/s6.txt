@@ -1,0 +1,8 @@
+test/test_gripper.py::test_blade_side_puts_tip_on_plan[40.0]
+test/test_height_map.py::test_f1_3_tool_blocks_plan[450-False]
+test/test_height_map.py::test_f1_8_bed_moved[moved3]
+test/test_sand_sim.py::test_f2_2_flat_stays
+test/test_sand_sim.py::test_f3_1_high_middle_stays
+test/test_sand_sim.py::test_f6_1_one_block_width_may_be_1_mm_off[-1.1-False]
+test/test_stroke_node.py::test_f5_4_refuses[228 mm \uac00 \uc544\ub2d8-act0-kw0]
+test/test_stroke_node.py::test_f5_6_old_picture

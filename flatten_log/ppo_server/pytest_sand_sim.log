@@ -1,0 +1,7 @@
+........................                                                 [100%]
+============================= slowest 4 durations ==============================
+6.89s call     test/test_sand_sim.py::test_f4_1_no_fixed_height
+4.13s call     test/test_sand_sim.py::test_f4_5_learns_how_deep_the_blade_digs[0.5]
+2.05s call     test/test_sand_sim.py::test_f4_5_learns_how_deep_the_blade_digs[2.5]
+0.76s call     test/test_sand_sim.py::test_f3_2_volume_with_walls
+24 passed in 15.98s

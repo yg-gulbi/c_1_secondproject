@@ -1,0 +1,8 @@
+test/test_gripper.py::test_blade_side_puts_tip_on_plan[90.0]
+test/test_height_map.py::test_f1_3_empty_cloud
+test/test_height_map_node.py::test_f4_4_gripper_pose_from_flange
+test/test_sand_sim.py::test_f2_3_yaw_moves_sideways[20-280]
+test/test_sand_sim.py::test_f3_2_volume_with_walls
+test/test_sand_sim.py::test_f6_1_grains_are_not_outliers
+test/test_stroke_node.py::test_f5_4_refuses[GripperDA_v1-act1-kw1]
+test/test_stroke_node.py::test_f5_10_interrupt

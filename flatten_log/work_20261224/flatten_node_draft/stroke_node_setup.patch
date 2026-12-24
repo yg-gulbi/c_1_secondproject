@@ -1,0 +1,146 @@
+diff --git a/ws_cobot2/src/paving_flatten/paving_flatten/stroke_node.py b/ws_cobot2/src/paving_flatten/paving_flatten/stroke_node.py
+index a9cadbe..daf29b4 100644
+--- a/ws_cobot2/src/paving_flatten/paving_flatten/stroke_node.py
++++ b/ws_cobot2/src/paving_flatten/paving_flatten/stroke_node.py
+@@ -46,15 +46,15 @@ def gap(a, b):
+ 
+ 
+ class OneStroke(Node):
+-    def __init__(self):
+-        super().__init__("one_stroke")
++    def __init__(self, name="one_stroke"):
++        super().__init__(name)
+         self.act = list(self.declare_parameter("act", [0.0] * 8).value)
+         self.way = WAYS[self.declare_parameter("way", "").value]
+         self.robot = self.declare_parameter("robot", "/dsr01/dsr_controller2").value
+         hand = self.declare_parameter("gripper", "/onrobot").value
+         self.pick_pose = [float(v) for v in self.declare_parameter("pick", PICK).value]      # 받침이 1차 자리에서 옮겨졌을 때만 준다
+         self.side = [float(v) for v in self.declare_parameter("blade_side", [0.0, 0.0]).value]    # 쥔 날끝이 기준점에서 벗어난 양 (공구 x, y mm)
+-        self.out = os.path.join(os.path.expanduser(self.declare_parameter("out", "~/c1_logs/one_stroke").value),
++        self.out = os.path.join(os.path.expanduser(self.declare_parameter("out", f"~/c1_logs/{name}").value),
+                                 datetime.now().strftime("%Y%m%d_%H%M%S_%f"))
+         os.makedirs(self.out)
+         self.log_file = open(os.path.join(self.out, "run.log"), "a", buffering=1)
+@@ -203,9 +203,8 @@ class OneStroke(Node):
+             raise RuntimeError(f"{name} 지도를 쓸 수 없음: {info['reason']}")
+         return area, z, info, node.got
+ 
+-    def run(self):
+-        view = self.check()
+-        area, before, info, got = self.see("before")
++    def place(self, name, area, info):
++        """찍은 벽이 bed 파일의 자리에 있는지. 아니면 RuntimeError."""
+         shift = np.array(info["bed_shift"])
+         if np.isnan(shift).any():
+             raise RuntimeError("벽 옆 자갈이 높아 인도 위치를 확인하지 못함. 벽보다 5 mm 넘게 낮추고 다시 할 것")
+@@ -215,7 +214,37 @@ class OneStroke(Node):
+             with open(os.path.join(self.out, "bed_found.json"), "w") as f:
+                 json.dump(found, f, indent=1)
+             raise RuntimeError(f"벽이 bed 파일의 자리와 {np.round(shift, 1).tolist()} mm 다름 (u, 로봇 쪽 v, 먼 쪽 v. {MOVED} mm 까지). "
+-                               f"before/map.png 에서 벽을 확인하고 bed 를 {self.out}/bed_found.json 으로 바꿔 다시 실행할 것")
++                               f"{name}/map.png 에서 벽을 확인하고 bed 를 {self.out}/bed_found.json 으로 바꿔 다시 실행할 것")
++
++    def allow(self, before, act, p):
++        """한도 안의 쓸기인지. 아니면 RuntimeError. 반환 (날끝의 가장 낮은 높이, 미는 양)."""
++        low = act[5:7].min() - p.blade / 2 * np.tan(np.radians(abs(act[7])))
++        push = sim.sweep(before, act, p)[1][0]
++        for bad, why in ((not sim.fits(act[None], p=p)[0] or np.abs(sim.limit(act, p=p)[0] - act).max() > 0.01, f"날과 벽 사이가 {p.clear} mm 보다 좁음"),
++                         (low < LOWEST, f"날끝 {low:.1f} mm 가 {LOWEST} mm 보다 낮음"), (push > PUSH, f"미는 양 {push:.1f} mL 가 {PUSH} mL 보다 많음"),
++                         (np.abs(self.side).max() > 10, f"날끝이 {self.side} mm 벗어남. 10 mm 를 넘으면 다시 쥘 것")):
++            if bad:
++                raise RuntimeError(why)
++        return low, push
++
++    def stroke(self, act, area, view, info, got, name):
++        """집기, 쓸기, 반납, 처음 자세에서 다시 찍기. 반환은 see 와 같다."""
++        self.pick()
++        self.sweep(act, area)
++        self.put()
++        self.stage = "복귀"
++        self.go(view)
++        stopped = time.monotonic()
++        time.sleep(0.5)
++        new = self.see(name)
++        if new[2]["stamp"][0] - info["stamp"][1] < stopped - got:             # 카메라 시계끼리, 이 PC 시계끼리 비교한다
++            raise RuntimeError("로봇이 멈추기 전에 찍힌 영상이라 비교하지 않음")
++        return new
++
++    def run(self):
++        view = self.check()
++        area, before, info, got = self.see("before")
++        self.place("before", area, info)
+         p = sim.Params(clear=CLEAR)
+         bed = sim.Bed(before, WALLS, p)
+         go = any(self.act)
+@@ -225,31 +254,19 @@ class OneStroke(Node):
+                 return self.log("쓸 필요가 없거나 고를 쓸기가 없음")
+             self.act = acts[0].tolist()
+         act = np.array(self.act)
+-        low = act[5:7].min() - p.blade / 2 * np.tan(np.radians(abs(act[7])))
+-        push = sim.sweep(before, act, p)[1][0]
+-        for bad, why in ((not sim.fits(act[None], p=p)[0] or np.abs(sim.limit(act, p=p)[0] - act).max() > 0.01, f"날과 벽 사이가 {CLEAR} mm 보다 좁음"),
+-                         (low < LOWEST, f"날끝 {low:.1f} mm 가 {LOWEST} mm 보다 낮음"), (push > PUSH, f"미는 양 {push:.1f} mL 가 {PUSH} mL 보다 많음")):
+-            if bad:
+-                raise RuntimeError(why)
++        low, push = self.allow(before, act, p)
+         expect = bed.push(act).z
+-        if np.abs(self.side).max() > 10:
+-            raise RuntimeError(f"날끝이 {self.side} mm 벗어남. 10 mm 를 넘으면 다시 쥘 것")
+         poses = gripper.from_stroke(act, area, side=self.side)
+         self.save("plan", {"act": act.tolist(), "gripper_poses": poses, "blade_side": self.side, "push_mL": push, "lowest_blade": low}, area, act, before=before, expect=expect)
+         self.log(f"쓸기 {np.round(act, 1).tolist()} 미는 양 {push:.1f} mL, 그리퍼 {np.round(poses, 1).tolist()}")
+         if not go:
+             return self.log(f"로봇은 움직이지 않음. {self.out}/plan.png 를 확인한 뒤 움직이려면: -p act:=\"{[round(float(v), 4) for v in act]}\"")
+ 
+-        self.pick()
+-        self.sweep(act, area)
+-        self.put()
+-        self.stage = "복귀"
+-        self.go(view)
+-        stopped = time.monotonic()
+-        time.sleep(0.5)
+-        _, after, new, _ = self.see("after")
+-        if new["stamp"][0] - info["stamp"][1] < stopped - got:                # 카메라 시계끼리, 이 PC 시계끼리 비교한다
+-            raise RuntimeError("로봇이 멈추기 전에 찍힌 영상이라 비교하지 않음")
++        _, after, *_ = self.stroke(act, area, view, info, got, "after")
++        self.compare("result", before, after, expect, act, area, p)
++
++    def compare(self, name, before, after, expect, act, area, p):
++        """쓸고 난 지도를 예상과 비교해 저장한다."""
+         dig = planner.fit_dig(before, after, act, WALLS, p)
+         fitted = sim.Bed(before, WALLS, replace(p, dig=dig)).push(act).z
+         cells = np.abs(expect - before) > 0.5                # 바뀔 것으로 예상한 칸
+@@ -257,7 +274,7 @@ class OneStroke(Node):
+         result = {"act": act.tolist(), "dig": dig, "error_fitted": rms(after - fitted), "error_expected": rms(after - expect), "error_unchanged": rms(after - before),
+                   "volume_change_mL": float((after - before).sum() * sim.CELL ** 2 / 1000),
+                   "flat_before": [float(x) for x in planner.score(before)[:2]], "flat_after": [float(x) for x in planner.score(after)[:2]]}
+-        self.save("result", result, area, act, before=before, after=after, expect=expect, fitted=fitted)
++        self.save(name, result, area, act, before=before, after=after, expect=expect, fitted=fitted)
+         self.log(f"파고든 깊이 {dig:.1f} mm (예상 {p.dig}), 바뀐 칸의 오차 {result['error_expected']:.2f} mm, 깊이를 맞추면 {result['error_fitted']:.2f} mm (그대로라고 보면 {result['error_unchanged']:.2f}), "
+                  f"블록 폭으로 평균 낸 높이의 (평균, 최대) 차이 {np.round(result['flat_before'], 2).tolist()} -> {np.round(result['flat_after'], 2).tolist()} mm")
+ 
+@@ -290,11 +307,11 @@ class OneStroke(Node):
+         plt.close(fig)
+ 
+ 
+-def main():
++def main(kind=OneStroke):
+     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)          # 끄는 도중에도 정지 명령을 보낼 수 있게 직접 처리한다
+     for s in (signal.SIGINT, signal.SIGTERM):
+         signal.signal(s, signal.default_int_handler)
+-    node = OneStroke()
++    node = kind()
+     code = 0
+     try:
+         node.run()
+diff --git a/ws_cobot2/src/paving_flatten/setup.py b/ws_cobot2/src/paving_flatten/setup.py
+index c0b6be4..50188b8 100644
+--- a/ws_cobot2/src/paving_flatten/setup.py
++++ b/ws_cobot2/src/paving_flatten/setup.py
+@@ -19,5 +19,6 @@ setup(
+     license='MIT',
+     entry_points={'console_scripts': ['height_map = paving_flatten.height_map_node:main',
+                                       'one_stroke = paving_flatten.stroke_node:main',
++                                      'flatten = paving_flatten.flatten_node:main',
+                                       'measure_gap = paving_flatten.gap_node:main']},
+ )

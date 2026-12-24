@@ -1,0 +1,5 @@
+.........                                                                [100%]
+============================= slowest 2 durations ==============================
+4.85s call     test/test_stroke_node.py::test_f5_12_bed_moved
+3.31s call     test/test_stroke_node.py::test_f5_1_plan_only
+9 passed in 12.13s
