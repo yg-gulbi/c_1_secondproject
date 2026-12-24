@@ -14,6 +14,7 @@ YAW = 1.2                       # 위쪽 인도가 BASE X 와 이루는 각 (202
 BEDS = {"upper": {"x": (355.0, 655.5), "mid": (417.8, 154.2), "view": (539.0, 73.0)},
         "lower": {"x": (357.5, 658.9), "mid": (510.0, -115.9), "view": (539.0, -206.0)}}
 NAMES = {"upper": "위쪽 인도", "lower": "아래쪽 인도"}
+HELD_BIAS = 4.75                # 쥔 블록 사진에서 늘 더 크게 나오는 치우침 [mm] (2026-12-24 가로 2장: 쥔 사진 3.1, 1.8 / 실제 놓인 자리 -1.7, -2.9)
 HALF_WIDTH = 38.9               # 아래쪽 인도 폭의 절반
 
 
@@ -124,6 +125,42 @@ def measure_bed_x(bgr, K, T, gravel):
     if np.isnan(a).sum() > 2 or np.isnan(b).sum() > 2:
         return None
     return float(np.nanmedian(a)), float(np.nanmedian(b))
+
+
+def upset(P, valid, placed, gravel):
+    """놓인 블록 중 제대로 누워 있지 않은 것 [(번호, "섬" | "빠짐" | "기욺")]. 윗면 자리의 높이가 정상(자갈 + 15.8)에서 5 mm 넘게 벗어난 점이 30 % 를 넘으면
+    서 있거나(폭 24.5), 기울었거나, 없는 것. 잘 안 보이면 판단하지 않음."""
+    bad = []
+    for i, b in enumerate(placed):
+        t = math.radians(YAW + (90 if b["dir"] == "V" else 0))
+        dx, dy = P[..., 0] - b["x"], P[..., 1] - b["y"]
+        m = valid & (abs(dx * math.cos(t) + dy * math.sin(t)) < L / 2 - 8) & (abs(dy * math.cos(t) - dx * math.sin(t)) < W / 2 - 5)
+        z = P[..., 2][m]
+        if len(z) > 200 and np.mean(abs(z - gravel - 15.8) < 5) < 0.7:
+            up, wide = float(np.median(z)) - gravel, float(np.percentile(z, 85) - np.percentile(z, 15))
+            bad.append((i, "빠짐" if up < 8 else "섬" if up > 20 and wide < 6 else "기욺"))
+    return bad
+
+
+def held_offset(bgr, K, g2c, d, b):
+    """쥔 블록의 가운데가 손에서 +Y (놓는 자세의 BASE) 로 벗어난 거리 [mm]. 못 재면 None. 적재대를 보는 자세에서 찍은 사진에
+    쥔 블록의 +Y 쪽 아래 모서리가 검은 도로 위로 보임. b: 손(TCP)에서 블록 바닥까지 위로 [mm].
+    손 가까이는 카메라-손 보정이 어긋나 늘 같은 만큼 크게 나오므로 HELD_BIAS 를 뺌."""
+    import cv2
+    C, half = np.linalg.inv(g2c), 12.25 if d == "H" else L / 2
+    lab = cv2.cvtColor(cv2.GaussianBlur(bgr, (3, 3), 0), cv2.COLOR_BGR2LAB).astype(np.float32)[..., 0]
+    ys, got = np.arange(-9, 9.05, .1), []
+    for x in (range(-26, 27, 4) if d == "H" else range(-7, 8, 2)):
+        c = np.stack([np.full(len(ys), float(x)), half + ys, np.full(len(ys), -b)], 1) @ C[:3, :3].T + C[:3, 3]
+        u, v = ((K[i, i] * c[:, i] / c[:, 2] + K[i, 2]).astype(np.float32)[None] for i in (0, 1))
+        if u.min() < 1 or v.min() < 1 or u.max() > bgr.shape[1] - 2 or v.max() > bgr.shape[0] - 2:
+            continue
+        i, step = step_at(-cv2.remap(lab, u, v, 1)[0])          # 밝은 나무 -> 어두운 도로
+        if step > 25 and 5 < i < len(ys) - 5:
+            got.append(ys[i])
+    if len(got) < 5 or np.std(got) > 0.6:
+        return None
+    return float(np.median(got)) - HELD_BIAS
 
 
 def step_at(q):

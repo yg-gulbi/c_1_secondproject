@@ -128,7 +128,7 @@ class Eyes:
         """적재대 4칸: 갯수, 윗면 높이, 집을 자리와 각도, 불량."""
         from paving_stock.stock_depth import measure_rack, posx_to_T
         frames, bgr = self._grab()
-        K = self.K
+        self.rack_bgr, K = bgr, self.K
         K = (K[0, 0], K[1, 1], K[0, 2], K[1, 2])
         slots, info = measure_rack(frames, bgr, K, tcp, self.g2c)
         if info.get("handeye_warn"):
@@ -143,12 +143,21 @@ class Eyes:
         P = points_in_base(depth, (K[0, 0], K[1, 1], K[0, 2], K[1, 2]), T)
         return read_bed(area, code, bgr, P, depth > 0, K, T)
 
-    def front(self, job, tcp):
-        """놓을 칸 바로 앞 블록의 뒷면 X. 못 재면 None."""
-        from paving_stock.stock_depth import posx_to_T
-        _, bgr = self._grab()
+    def look(self, job, placed, tcp):
+        """작업면 한 장: (놓을 칸 바로 앞 블록의 뒷면 X, 제대로 누워 있지 않은 블록 번호들). job 이 None 이거나 못 재면 뒷면은 None."""
+        from paving_stock.stock_depth import median_depth, points_in_base, posx_to_T
+        frames, bgr = self._grab()
+        depth, K, T = median_depth(frames), self.K, posx_to_T(tcp) @ self.g2c
+        P = points_in_base(depth, (K[0, 0], K[1, 1], K[0, 2], K[1, 2]), T)
+        bad = PL.upset(P, depth > 0, placed, placed[0]["gravel"]) if placed else []
+        if job is None:
+            return None, bad
         x = job["x"] - CL.HALF[job["dir"]] - CL.GAP_LINE
-        return PL.measure_front(bgr, self.K, posx_to_T(tcp) @ self.g2c, x, job["y"], job["dir"], job["gravel"])
+        return PL.measure_front(bgr, K, T, x, job["y"], job["dir"], job["gravel"]), bad
+
+    def held_offset(self, d, b):
+        """바로 앞의 rack() 사진에서 쥔 블록이 손 가운데에서 +Y 로 벗어난 거리. 못 재면 None."""
+        return PL.held_offset(self.rack_bgr, self.K, self.g2c, d, b)
 
 
 def fit_x(front, job):

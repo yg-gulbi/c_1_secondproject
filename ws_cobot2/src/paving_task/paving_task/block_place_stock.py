@@ -286,7 +286,8 @@ DROP_DX_LAST = (1.5, 2.2, 0.8)      # 마지막 자리는 먼 쪽 벽 때문에 
 FRONT_MAX = 7.0            # 잰 뒷면이 계산과 이보다 다르면 안 믿음 [mm]
 NEAR_DX, NEAR_OVER, NEAR_BACK = (PLACE_RETRY_SHIFT,), 6.0, 0.2     # 쟀을 때: 닿으면 옮기는 거리 (1차와 같은 5), 계산한 자리보다 더 밀어 보는 거리
                            # (12-24: 3 -> 6, 약 6 N. 3 N 으로는 줄마다 틈이 남아 6장 뒤에 약 2.5 mm 밀림), 물러나는 거리 [mm]
-SHIFT_DY = {"H": 1.0, "V": 0.8}     # X 로 옮겨도 닿으면 Y 로도 옮겨 볼 거리 (블록을 가운데로 못 잡은 경우. 옆 벽까지 1.4~2.2 mm 뿐이라 5 는 안 됨) [mm]
+OFF_MAX = 5.0              # 쥔 블록이 손 가운데에서 이보다 벗어났다고 나오면 안 믿음 [mm]
+SHIFT_DY = {"H": 1.5, "V": 0.8}     # X 로 옮겨도 닿으면 Y 로도 옮겨 볼 거리 (블록을 가운데로 못 잡은 경우. 옆 벽까지 1.4~2.2 mm 뿐이라 5 는 안 됨) [mm]
 FAR_DX = (8.0, 10.0, 6.0)  # 못 쟀을 때: 앞 블록에서 떨어지는 거리. 자리가 5 mm 틀려도 앞 블록 위로 내려가지 않음 [mm]
 FAR_OVER = 6.0             # 계산한 자리보다 이만큼 더 앞까지 밀어 봄. 자리가 맞으면 약 6 N 에서 끝남 [mm]
 FAR_BACK = 0.5             # 닿은 뒤 이만큼 물러나서 놓음 (누를 때 앞 블록에 걸리지 않게) [mm]
@@ -743,7 +744,7 @@ def main(args=None):
         log.info(f"  놓는 Z {landed:.2f} (기준 대비 {landed - z_nom:+.2f})")
         return landed
 
-    prog = {"holding": False, "grip_up": 0.0, "tilt_offs": [], "bed": None, "droop": 0.0,
+    prog = {"holding": False, "grip_up": 0.0, "tilt_offs": [], "bed": None, "droop": 0.0, "off_y": 0.0,
             "picked": None}     # picked: 집었지만 적재대가 한 장 줄었는지 아직 확인 못 한 것 (칸 번호 0부터, 집기 전 값)
     # 이어서 하기용 진행 상황 (9. 작업에서 채움)
 
@@ -948,6 +949,14 @@ def main(args=None):
                     break
                 if choice != "redo":                            # HMI 없음(NullLink)
                     raise StopJob("집기 확인 안 됨")
+        prog["off_y"] = 0.0
+        if pick_check and not old_way:                          # 같은 사진에서 가운데를 잡았는지도 봄 (12-24 사용자)
+            off = eyes.held_offset(d, (grip_depth - prog["grip_up"]) - K_TOP - BLOCK_H)
+            ok = off is not None and abs(off) <= OFF_MAX
+            use = ok and d == "H"                               # 세로는 옆 벽까지 1.4 mm 뿐이고 보정값을 확인하지 못해 기록만
+            log.info("  쥔 위치: " + ("못 잼" if off is None else f"블록 가운데가 손에서 Y {off:+.1f} mm")
+                     + (" -> 놓을 때 그만큼 옮김" if use else " (기록만)" if ok else " -> 옮기지 않음"))
+            prog["off_y"] = off if use else 0.0
         prog["picked"] = None
         n = before["count"] - 1
         if not old_way:                                         # 다음 칸 표시용. 실제로는 다음 사진으로 다시 정함
@@ -1120,7 +1129,8 @@ def main(args=None):
     def drop_in(job):
         """놓기: 앞 블록에서 조금 떨어진 곳에 내린 뒤, 쥔 채 제자리로 옮겨 붙이고 놓음. 걸리면 비키는 거리를 바꿔 다시.
         바로 위에서 내리면 1~2 mm 오차로도 밑면이 옆 블록 윗면에 걸린다. 반환: 놓은 (X, Y)."""
-        d, x0, y0, side, tag = job["dir"], job["x"], job["y"], job["side"], job["tag"]
+        d, side, tag, off = job["dir"], job["side"], job["tag"], prog["off_y"]
+        x0, y0 = job["x"], job["y"] - off                       # 손의 자리. 블록 가운데는 손에서 off 만큼 +Y
         z = job["gravel"] + RELEASE_DZ + BLOCK_H + K_TOP - (grip_depth - prog["grip_up"])      # 놓을 때 TCP Z
         seek = job["unit"] > 0 and not job["tight"]             # 앞에 블록이 있음 -> 밀어서 찾음. 첫 줄은 벽, 패턴 2 는 누른 뒤 밀어 붙임
         dxs = DROP_DX_LAST if job["last"] else DROP_DX
@@ -1149,7 +1159,8 @@ def main(args=None):
                 # 순응을 켜면 처지는 만큼 덜 내려가라고 함. 안 하면 앞쪽 손끝이 앞 블록 윗면보다 낮아져 밂 (2026-12-24 실제)
                 hit, why = descend_contact(x, y, z + DROP_CLEAR_DZ, z + prog["droop"], RZ, PLACE_VEL, STIFF_Z, PLACE_CONTACT_FORCE, PLACE_TIMEOUT,
                                            "놓기", on_contact=lambda: touch.update(ft=base_ft()), on_base=lambda: touch.update(base=base_ft()),
-                                           on_end=lambda: end.update(z=get_current_posx(ref=DR_BASE)[0][2]))
+                                           on_end=lambda: end.update(z=get_current_posx(ref=DR_BASE)[0][2]),
+                                           edge_z=z + DROP_Z_TOL)       # 옆 블록을 살짝 밟아도 (위 2 N, 옆 2 N) 멈춤. 3 N 만 봤더니 10번을 넘어뜨림
                 if hit is None and "z" not in end:              # 힘 값을 못 읽음, 시간 초과
                     move(x, y, z + DROP_CLEAR_DZ, DOWN_VEL, DOWN_ACC)
                     stop_with("ROBOT_ERROR", f"놓으러 내려가다 멈춤: {why}")
@@ -1177,10 +1188,11 @@ def main(args=None):
                     log.info(f"  {tag}: 계산한 자리에서 X {px - x0:+.2f}, Y {py - y0:+.2f} mm, 블록 밑면 자갈 위 {pz - z + RELEASE_DZ:.1f} mm 에 놓음")
                     check_held(d)
                     if place_tilt and d == "H" and not job["last"]:     # 세로는 바로 위에서 놓음. 마지막 줄은 뒤쪽 손가락이 끝 벽에 닿으므로 기울이지 않음 (1차 4줄과 같음)
-                        return lay_down(job, px, py, 0.0 if seek else PLACE_TILT_GAP)
+                        qx, qy = lay_down(job, px, py, 0.0 if seek else PLACE_TILT_GAP)
+                        return qx, qy + off
                     release(AFTER[d])
                     prog["holding"], prog["grip_up"] = False, 0.0
-                    return px, py
+                    return px, py + off
                 ft, base = touch.get("ft"), touch.get("base")
                 if ft and base and abs(ft[2] - base[2]) >= 1.0:         # 어느 쪽이 닿았는지 기록 (조정용, 움직임에는 안 씀)
                     dfz = ft[2] - base[2]
@@ -1682,16 +1694,51 @@ def main(args=None):
         log.info(f"{AREA_KO[area]}: 벽 X {bed['x'][0]:.1f} ~ {bed['x'][1]:.1f}, 가운데 선 {bed['mid'][1] - PL.BEDS[area]['mid'][1]:+.1f} mm, "
                  f"자갈 Z {bed['gravel']:.1f} -> 놓는 Z {bed['place_z']:.2f}" + (f", 이미 놓인 {done}개는 건너뜀" if done else ""))
 
+    def fix_tilted(k, push):
+        """기운 블록을 다문 손끝으로 눌러 눕힘. push: 먼저 뒤에서 앞으로 밀어 붙임 (뒤가 비어 있을 때만: 마지막 줄이 아니고 뒷줄을 아직 안 놓음)."""
+        job = jobs[k]
+        x, y = job.get("at") or (job["x"], job["y"])
+        free = not job["last"] and not any(prog["done"][i] and j["area"] == job["area"] and j["unit"] > job["unit"] for i, j in enumerate(jobs))
+        push = push and free
+        log.warn(f"  {job['tag']}: 기울어 있음 -> {'뒤에서 밀고 ' if push else ''}누름")
+        link.action(f"{job['tag']}: 기운 블록 바로잡기")
+        if push:
+            close_above(job, x, y, True)
+            pack(job, x, y)
+        press_in(job, x, y, resume=True)
+
+    def look_placed(area, job=None):
+        """작업면을 찍어 이미 놓은 블록이 서거나 기울지 않았는지 확인 (12-24: 11번이 10번을 넘어뜨렸는데 모르고 계속함). 반환: job 앞 블록의 뒷면 X."""
+        fixes = 0
+        while True:
+            ks = [k for k, j in enumerate(jobs) if prog["done"][k] and j["area"] == area]
+            go_travel(*get_current_posx(ref=DR_BASE)[0][:2])
+            move(*PL.BEDS[area]["view"], RACK_VIEW[2], ori=PLACE_ORI)
+            wait(0.3)
+            front, bad = eyes.look(job, [jobs[k] for k in ks], list(get_current_posx(ref=DR_BASE)[0])[:6])
+            if not bad:
+                return front
+            text = ", ".join(f"{jobs[ks[i]]['tag']} {kind}" for i, kind in bad)
+            log.warn(f"  놓인 블록 이상: {text}")
+            if fixes < 2 and len(bad) == 1 and bad[0][1] == "기욺":     # 기울기만 했으면 스스로 고쳐 봄 (12-24 사용자). 섰거나 빠졌으면 사람이
+                fixes += 1
+                fix_tilted(ks[bad[0][0]], push=fixes == 2)
+                continue
+            link.ask("INSERT_FAIL", f"{text}: 서 있거나 기울었거나 빠져 있음. 손으로 바로 놓은 뒤 [재시도](다시 찍음) / [정지]", ["retry", "stop"])
+            fixes = 0
+            if not use_hmi:
+                raise StopJob("놓인 블록이 바르지 않음")
+
     def look_front(n):
         """집기 전(빈손): 작업면을 찍어 앞 블록 뒷면을 재고 이 칸의 놓을 자리를 거기에 맞춤. 첫 줄(벽)과 패턴 2(누른 뒤 밀어 붙임)는 안 함."""
         job = jobs[n]
-        if old_way or job["unit"] == 0 or job["tight"]:
+        if old_way or not any(prog["done"][k] and j["area"] == job["area"] for k, j in enumerate(jobs)):
             return
         link.action(f"{n + 1}번 칸 ({job['tag']}): 앞 블록 위치 재기")
-        go_travel(*get_current_posx(ref=DR_BASE)[0][:2])
-        move(*PL.BEDS[job["area"]]["view"], RACK_VIEW[2], ori=PLACE_ORI)
-        wait(0.3)
-        front = eyes.front(job, list(get_current_posx(ref=DR_BASE)[0])[:6])
+        measure = job["unit"] > 0 and not job["tight"]
+        front = look_placed(job["area"], job if measure else None)
+        if not measure:
+            return
         want = job["x"] - W_HALF[job["dir"]] - CL.GAP_LINE
         if front is None or abs(front - want) > FRONT_MAX:
             job["found"] = False
@@ -1791,6 +1838,7 @@ def main(args=None):
             away_y = 1 if cell == 3 else -1           # 벽에 걸리면 옮길 Y 방향: 3번은 -Y 벽 쪽이라 +Y, 1·2번은 -Y
             if not old_way:
                 qx, qy = drop_in(job)
+                job["at"] = (qx, qy)
             elif row4:
                 prog["landed"], qx, qy = place_one_row4(job, away_y, usual_y)
             elif d == "H" and prog["grip_up"] > 0 and tilt_test:        # 들고 있는 블록을 얕게 잡았을 때만
@@ -1841,6 +1889,8 @@ def main(args=None):
             link.action(f"{n + 1}번 칸 ({tag}): 밀기에서 벽/블록에 안 닿음 (로그 확인)")
 
         prog["done"][n] = True
+        if not old_way and all(prog["done"][k] for k, j in enumerate(jobs) if j["area"] == job["area"]):
+            look_placed(job["area"])                            # 마지막 블록까지 놓은 뒤 한 번 더
         prog["cur"], prog["step"], prog["landed"], prog["placed"] = None, None, None, None
         link.cell(n, CELL_DONE, "")
         link.force(0.0)

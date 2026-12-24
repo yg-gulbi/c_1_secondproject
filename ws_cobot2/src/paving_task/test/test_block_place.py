@@ -28,7 +28,8 @@ class World:
         self.early, self.picked, self.tilted = [], [], []
         self.off, self.stuck = off, stuck       # off: 블록이 손 가운데에서 X 로 치우친 정도, stuck: 놓은 높이에 끼어 안 내려감
         self.extra, self.blind, self.held_photos = extra, blind, 0      # extra: 집을 때 같이 딸려 나온 장수(처음 한 번), blind: 든 채 찍은 사진 중 못 잰 장수
-        self.front_err, self.fronts = 0.0, 0
+        self.front_err, self.fronts, self.looks = 0.0, 0, 0
+        self.grips, self.off_v, self.held_err, self.toppled, self.kind, self.fixes = [], 0.0, 0.0, None, "섬", 0     # grips: 블록마다 Y 로 치우쳐 잡힌 정도
         self.askew, self.photos = askew, 0       # askew: 첫 사진에서 적재대 위치가 틀린 정도
 
     # ---- 좌표
@@ -92,7 +93,7 @@ class World:
         a, u, v = self.uv(x, y)
         _, uo, vo = self.uv(*old[:2])
         if self.held:
-            u, uo = u + self.off, uo + self.off
+            u, uo, v, vo = u + self.off, uo + self.off, v + self.off_v, vo + self.off_v
             h, t = self.held, self.tilt()
             if t:                                       # 기울임: 뒤쪽 모서리가 받침
                 ru = h["hu"] * math.cos(t) + h["b"] * math.sin(t)
@@ -190,7 +191,7 @@ class World:
                     tops = [b["z"] + T for b in self.blocks if b["a"] == a and front - 15 < b["u"] + b["hu"] <= front + 3 and abs(b["v"] - v) < b["hv"]]
                     self.tilted.append((h["d"], finger - max(tops, default=0.0), self.p[2] - h["hu"] * math.sin(t) + h["b"] * math.cos(t) - GRAVEL))
                     u = u + h["hu"] * math.cos(t) + h["b"] * math.sin(t) - h["hu"]
-                b = {"a": a, "u": u + self.off, "v": v, "hu": h["hu"], "hv": h["hv"], "z": self.p[2] + h["b"] if self.stuck else 99.0, "d": h["d"]}
+                b = {"a": a, "u": u + self.off, "v": v + self.off_v, "hu": h["hu"], "hv": h["hv"], "z": self.p[2] + h["b"] if self.stuck else 99.0, "d": h["d"]}
                 self.blocks.append(b)
                 if not self.stuck:
                     self.settle()
@@ -216,6 +217,7 @@ class World:
                 self.counts[i] -= 1 + self.extra
                 self.extra = 0
                 self.held = {"d": d, "hu": CL.HALF[d], "hv": 12.0 if d == "H" else 37.5, "b": top - T - self.p[2]}
+                self.off_v = self.grips.pop(0) if self.grips and d == "H" else 0.0
                 self.w = 74.5 if d == "H" else 23.7
                 return self.w
         self.w = 1.4
@@ -240,9 +242,23 @@ class World:
         assert np.allclose(tcp[:2], PL.BEDS[area]["view"], atol=.5)
         return self.beds[area], sum(b["a"] == area for b in self.blocks)
 
-    def front(self, job, tcp):
+    def held_offset(self, d, b):
+        assert self.held is not None
+        return None if self.held_err is None else self.off_v + self.held_err
+
+    def look(self, job, placed, tcp):
+        area = placed[0]["area"]
+        assert self.held is None and np.allclose(tcp[:2], PL.BEDS[area]["view"], atol=.5)
+        self.looks += 1
+        bad = [(i, self.kind) for i in range(len(placed)) if i == self.toppled]
+        if self.kind == "기욺" and bad:
+            self.fixes -= 1
+            if self.fixes < 0:
+                self.toppled, bad = None, []
+        return (self.front(job) if job else None), bad
+
+    def front(self, job):
         """앞 블록 뒷면 X (front_err: 카메라 오차, None 이면 못 잼)."""
-        assert self.held is None and np.allclose(tcp[:2], PL.BEDS[job["area"]]["view"], atol=.5)
         self.fronts += 1
         if self.front_err is None:
             return None
@@ -442,6 +458,63 @@ def test_shifts_like_before_when_it_touches(monkeypatch, pid, err):
     no_hmi(monkeypatch, w, pattern=pid, area="lower")
     check(w, "lower", PL.CODES[pid], 3.5)
     assert any("에서 걸림 (비킴 X +0.0" in m for m in w.out) and w.max_force < 25
+
+
+OFFS = [3.0, -3.0, 2.0, -2.5, 1.0, -1.0]
+
+
+@pytest.mark.parametrize("pid", ["1", "3"])
+@pytest.mark.parametrize("err", [-0.5, 0.0, 0.5])
+def test_off_centre_grip_is_corrected(monkeypatch, pid, err):
+    """가로 블록이 블록마다 다르게 치우쳐 잡혀도, 쥔 사진으로 재서 옮겨 놓음."""
+    w = World(droop=10.56)
+    w.grips, w.held_err = list(OFFS), err
+    no_hmi(monkeypatch, w, pattern=pid, area="lower")
+    check(w, "lower", PL.CODES[pid], 2.0)
+    v = sorted(round(b["v"], 1) for b in w.blocks if b["d"] == "H")
+    assert all(min(abs(x - c) for c in (24.9, 0.0, -24.9)) < 2.0 for x in v), v
+
+
+def test_toppled_block_stops_the_job(monkeypatch):
+    """놓인 블록이 서 있으면 다음을 놓지 않고 멈춤 (2026-12-24 실제: 11번이 10번을 넘어뜨림)."""
+    w = World()
+    w.toppled = 2
+    no_hmi(monkeypatch, w, pattern="1", area="lower")
+    assert len(w.blocks) == 3 and any("놓인 블록 이상" in m for m in w.out)
+
+
+@pytest.mark.parametrize("fixes,ok", [(1, True), (2, True), (3, False)])
+def test_tilted_block_is_fixed_by_robot(monkeypatch, fixes, ok):
+    """기울기만 한 블록은 누르고, 그래도 안 되면 뒤에서 밀고 눌러 봄. 두 번 해도 안 되면 멈춤."""
+    w = World()
+    w.toppled, w.kind, w.fixes = 2, "기욺", fixes
+    no_hmi(monkeypatch, w, pattern="1", area="lower")
+    n = sum("기울어 있음 ->" in m for m in w.out)
+    assert n == min(fixes, 2) and any("뒤에서 밀고" in m for m in w.out) == (fixes >= 2)
+    if ok:
+        check(w, "lower", PL.CODES["1"], 2.0)
+    else:
+        assert len(w.blocks) == 3
+
+
+def test_upset_blocks_are_found():
+    """높이 그림에서 서 있거나 없는 블록만 골라냄."""
+    X, Y = np.meshgrid(np.arange(350, 660, 1.0), np.arange(-165, -65, 1.0))
+    jobs = CL.cells(PL.CODES["1"], CL.bed("lower", gravel=22.5))[:6]
+    Z = np.full(X.shape, 22.5) + np.random.default_rng(1).normal(0, 1.0, X.shape)
+    t = math.radians(PL.YAW)
+    for k, j in enumerate(jobs):
+        hx, hy = CL.HALF[j["dir"]], 37.5 if j["dir"] == "V" else 12.0
+        a, b = (X - j["x"]) * math.cos(t) + (Y - j["y"]) * math.sin(t), (Y - j["y"]) * math.cos(t) - (X - j["x"]) * math.sin(t)
+        m = (abs(a) < hx) & (abs(b) < hy)
+        Z[m] += {4: 24.5, 5: 0.0}.get(k, 15.8)                  # 4: 옆으로 섬, 5: 없음
+    P = np.stack([X, Y, Z], -1)
+    assert PL.upset(P, np.ones(X.shape, bool), jobs, 22.5) == [(4, "섬"), (5, "빠짐")]
+    k = jobs[3]
+    a, b = (X - k["x"]) * math.cos(t) + (Y - k["y"]) * math.sin(t), (Y - k["y"]) * math.cos(t) - (X - k["x"]) * math.sin(t)
+    m = (abs(a) < 37.5) & (abs(b) < 12)
+    P[..., 2][m] = 22.5 + 15.8 + 7 + b[m] * math.tan(math.radians(35))      # 3: 옆 블록에 걸쳐 기욺
+    assert PL.upset(P, np.ones(X.shape, bool), jobs, 22.5)[0] == (3, "기욺")
 
 
 def test_no_sideways_push_by_default(monkeypatch):
