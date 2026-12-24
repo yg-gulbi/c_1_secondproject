@@ -52,6 +52,7 @@ from PyQt5.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QGridLayout,
     QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMessageBox, QProgressBar, QPushButton, QSpinBox, QTabWidget, QTextEdit,
     QSlider, QVBoxLayout, QWidget, QTableWidget, QTableWidgetItem, QHeaderView,
+    QScrollArea, QFrame, QSizePolicy,
 )
 
 from paving_hmi import protocol as P
@@ -65,6 +66,7 @@ from paving_hmi import tts as TTS
 from paving_hmi import plan_voice as PV
 from paving_hmi.plan_editor import PlanEditor, set_mic_button
 FLAT_FORCE_FIXED = 20.0   # 평탄화 힘 (화면에서 없앰, 작업 노드 plan 형식 호환용)
+NOTICE_CLOSE_MS = 5000    # 12-24 chan: 작업 노드 알림(불량 버리기) 팝업이 저절로 닫히는 시간
 from paving_hmi.guard import Guard, TAMP_PRESS_FORCE_STOP
 from paving_hmi import auth
 from paving_hmi.view3d import DualView, Flat3D, Inspect3D, Place3D, Stock3D      # V2: 단계별 탭 2D/3D 전환
@@ -873,9 +875,11 @@ class MainWindow(QMainWindow):
         v.addLayout(self.build_top())
         v.addLayout(self.build_stages())
         mid = QHBoxLayout()
-        mid.addLayout(self.build_left(), 0)
+        # 12-24 chan (사용자 "전체화면 왜 망가졌니"): 왼쪽·오른쪽 칸이 늘어나 창 최소 높이가 1050 으로 화면(쓸 수 있는 1011)보다
+        #   커져서, 전체화면·최대화에서 글자가 겹치고 잘렸음 → 두 칸을 세로 스크롤 영역에 넣음 (모자라면 스크롤, 겹치지 않음)
+        mid.addWidget(self.scroll_col(self.build_left()), 0)
         mid.addWidget(self.build_center(), 1)
-        mid.addLayout(self.build_right(), 0)
+        mid.addWidget(self.scroll_col(self.build_right()), 0)
         v.addLayout(mid, 1)
         v.addWidget(self.build_log(), 0)
         self.plan_dlg = None
@@ -894,6 +898,24 @@ class MainWindow(QMainWindow):
         self.log("INFO", "HMI 시작")
 
     # ---------------------------------------------------------------- 화면 구성
+    @staticmethod
+    def scroll_col(layout):
+        """12-24 chan: 옆 칸 레이아웃 → 세로 스크롤 영역 (가로 스크롤 없음, 너비는 내용에 맞춤)."""
+        w = QWidget()
+        w.setLayout(layout)
+        sa = QScrollArea()
+        sa.setWidget(w)
+        sa.setWidgetResizable(True)
+        sa.setFrameShape(QFrame.NoFrame)
+        sa.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        sa.setMinimumWidth(w.sizeHint().width() + sa.verticalScrollBar().sizeHint().width())
+        return sa
+
+    def toggle_fullscreen(self):
+        """12-24 chan (사용자 "전체화면 버튼"): F11 과 같음."""
+        self.setWindowState(self.windowState() ^ Qt.WindowFullScreen)
+        self.btn_full.setText("창 모드" if self.isFullScreen() else "전체 화면")
+
     def build_top(self):
         h = QHBoxLayout()
         title = QLabel("보도블럭 자동 시공")
@@ -914,7 +936,11 @@ class MainWindow(QMainWindow):
         h.addStretch(1)
         self.lbl_eta_top = QLabel("")               # 12-24 chan: 남은 시간·끝 시각 (자세한 건 ③ 설치 탭)
         self.lbl_eta_top.setFont(QFont(FONT, 13, QFont.Bold))
-        for w in (self.lbl_eta_top, self.lbl_state, self.led_task, self.led_robot, self.btn_estop):
+        self.btn_full = QPushButton("전체 화면")          # 12-24 chan (사용자 "전체화면 버튼"): F11 도 됨
+        self.btn_full.setToolTip("전체 화면 켜기·끄기 (F11)")
+        self.btn_full.setMinimumHeight(40)
+        self.btn_full.clicked.connect(self.toggle_fullscreen)
+        for w in (self.lbl_eta_top, self.lbl_state, self.led_task, self.led_robot, self.btn_full, self.btn_estop):
             h.addWidget(w)
         return h
 
@@ -1116,13 +1142,13 @@ class MainWindow(QMainWindow):
         self.lbl_alarm = QLabel("알람 없음")
         self.lbl_alarm.setWordWrap(True)
         self.lbl_alarm.setAlignment(Qt.AlignLeft | Qt.AlignTop)
-        self.lbl_alarm.setFixedHeight(140)              # 12-14 사용자: 글자가 너무 작음 → 9 → 12pt, 제목 14pt 굵게
+        self.lbl_alarm.setFixedHeight(96)               # 12-14 사용자: 글자가 너무 작음 → 9 → 12pt, 제목 14pt 굵게. 12-24 chan: 140 → 96 (전체화면에서 안전 감시까지 한 화면에)
         self.lbl_alarm.setFont(QFont(FONT, 12))
         self.lbl_alarm.setTextFormat(Qt.RichText)
         self.alarm_box.addWidget(self.lbl_alarm)
         self.alarm_btns = QHBoxLayout()
         self.alarm_box.addLayout(self.alarm_btns)
-        g3.setMinimumHeight(210)
+        g3.setMinimumHeight(150)                        # 12-24 chan: 210 → 150 (위와 같은 이유)
         v.addWidget(g3)
 
         g = QGroupBox("로봇 상태")
@@ -1136,6 +1162,14 @@ class MainWindow(QMainWindow):
         self.lbl_wait, self.lbl_problem = QLabel("-"), QLabel("-")
         for w_ in (self.lbl_wait, self.lbl_problem):
             w_.setWordWrap(True)
+        # 12-24 chan (사용자 "현재 동작이랑 대기 사유란 2줄 넘어가면 잘림"): 칸이 세로로 눌려 줄이 겹쳤음 (창 최소 높이 > 화면).
+        #   오른쪽 칸을 스크롤 영역에 넣었고, 여기선 줄 수만큼 높이를 꼭 갖게 + 글자를 끌어 복사·전체는 툴팁
+        for w_ in (self.lbl_action, self.lbl_wait, self.lbl_problem):
+            w_.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Minimum)
+            w_.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+            w_.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        f.setRowWrapPolicy(QFormLayout.DontWrapRows)
+        f.setFieldGrowthPolicy(QFormLayout.ExpandingFieldsGrow)
         f.addRow("대기 사유", self.lbl_wait)
         f.addRow("문제 칸", self.lbl_problem)
         f.addRow("툴 높이", self.lbl_height)
@@ -1159,7 +1193,6 @@ class MainWindow(QMainWindow):
         self.btn_fzero.clicked.connect(lambda: self.force_rezero("작업자 [영점]"))
         h2.addWidget(self.btn_fzero)
         l2.addLayout(h2)
-        v.addWidget(g2)
         self.force_zero, self.force_seen, self.force_zero_why = None, 0.0, "처음 값"
 
         g4 = QGroupBox("안전 감시 (두산 충돌 판정 전에 먼저 정지)")
@@ -1188,6 +1221,7 @@ class MainWindow(QMainWindow):
         gl.addWidget(self.btn_rearm, 3, 0, 1, 2)
         gl.addWidget(self.btn_safe_reset, 3, 2, 1, 2)
         v.addWidget(g4)
+        v.addWidget(g2)          # 12-24 chan: 힘 그래프를 안전 감시 아래로 (전체화면에서 안전 감시가 스크롤에 가려지지 않게)
 
         v.addStretch(1)
         for w in (g, g2, g3, g4):
@@ -1981,9 +2015,12 @@ class MainWindow(QMainWindow):
             return
         self.notice_seen = nid
         self.log("WARN", f"{n.get('title', '알림')}: {n.get('msg', '')}")
-        self.popup("notice", QMessageBox.Information, n.get("title", "알림"),
-                   f"<b>{html.escape(n.get('title', '알림'))}</b><br>{html.escape(n.get('msg', ''))}"
-                   "<br><br>로봇이 자동으로 처리합니다 (멈추지 않음).")
+        box = self.popup("notice", QMessageBox.Information, n.get("title", "알림"),
+                         f"<b>{html.escape(n.get('title', '알림'))}</b><br>{html.escape(n.get('msg', ''))}"
+                         "<br><br>로봇이 자동으로 처리합니다 (멈추지 않음). 이 창은 5초 뒤 저절로 닫힙니다.")
+        # 12-24 chan (사용자 "불량 블록 팝업 5초 뒤에 자동으로 닫히게"): 그 사이 새 알림으로 바뀌었으면 새 것은 안 닫음
+        if box is not None:
+            QTimer.singleShot(NOTICE_CLOSE_MS, lambda b=box: self.popups.get("notice") is b and self.close_popup("notice"))
 
     def update_stages(self, s):
         # 공정별 진행도 % (2026-12-14, chan): 단계 칸 글자 뒤에 붙임. 계산은 protocol.stage_progress (웹과 같음)
@@ -2175,13 +2212,7 @@ class MainWindow(QMainWindow):
                 self.log("WARN", f"남은 시간 계산 실패: {e!r}")
         r = self.eta.update(s, time.monotonic())
         self.lbl_eta.setText(ETA.text(r))
-        if not r:
-            self.lbl_eta_top.setText("")
-        elif r["mode"] == "done":
-            self.lbl_eta_top.setText("설치 끝")
-        else:
-            end = time.strftime("%H:%M", time.localtime(r["end"])) if r.get("end") else "미정"
-            self.lbl_eta_top.setText(f"남은 {ETA.fmt(r['remain'])} · 끝 {end}")
+        self.lbl_eta_top.setText(ETA.top_text(r))     # 12-24 chan: 시작 · 남은 (1초 단위) · 종료 예정
         real = not str(s.get("action", "")).startswith("[모의]")
         if r and r["mode"] == "done" and self.eta.learned and not self.eta_saved:
             self.eta_saved = True
@@ -2346,6 +2377,7 @@ class MainWindow(QMainWindow):
         else:
             why = "- (진행 중)"
         self.lbl_wait.setText(why)
+        self.lbl_wait.setToolTip(why)
         pc = self.problem_cells()
         parts = []
         for k, v in pc.items():
@@ -2535,6 +2567,7 @@ class MainWindow(QMainWindow):
     def update_robot(self, s):
         self.lbl_robot.setText(s["robot_state"])
         self.lbl_action.setText(s["action"] or "-")
+        self.lbl_action.setToolTip(s["action"] or "")
         self.lbl_height.setText(f"바닥 위 {s['height']:.1f} mm")
         g, sp = s.get("gripper_closed"), s.get("speed_pct")
         self.lbl_grip.setText(("-" if g is None else ("닫힘 (잡음)" if g else "열림"))
@@ -2633,7 +2666,7 @@ class MainWindow(QMainWindow):
     def keyPressEvent(self, e):
         """12-23 chan (사용자 "전체화면 최적화"): F11 = 전체화면 켜기·끄기."""
         if e.key() == Qt.Key_F11:
-            self.setWindowState(self.windowState() ^ Qt.WindowFullScreen)
+            self.toggle_fullscreen()
             return
         super().keyPressEvent(e)
 
