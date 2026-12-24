@@ -262,7 +262,11 @@ class HmiNode(Node):
     def ar_want(self, view, on):
         """AR 화면이 보이면 카메라 압축 영상·camera_info 구독 + TCP 읽기, 다 숨으면 끔."""
         (self.ar_views.add if on else self.ar_views.discard)(view)
-        self.guard.want_tcp = bool(self.ar_views)
+        want = bool(self.ar_views)
+        if want != self.guard.want_tcp:              # 12-24 Codex P0: 켜고 끌 때 지난 TCP·영상 버림
+            self.guard.want_tcp, self.guard.t_want = want, time.time()
+            self.guard.tcp, self.guard.t_tcp = None, 0.0
+            self.ar_jpeg, self.ar_jpeg_t = None, 0.0
         if self.ar_views and not self.ar_subs:
             from sensor_msgs.msg import CameraInfo, CompressedImage
             from paving_hmi import ar_view as AR

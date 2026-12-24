@@ -84,7 +84,7 @@ class Guard:
         self.stop_fut, self.stop_ok = None, None   # 12-23 chan (리뷰 5): 급정지 요청 결과 (보냄 ≠ 멈춤)   # 툴 힘 [Fx, Fy, Fz] 원래 값과 받은 시각 (HMI 힘 그래프용, 2026-12-14)
         # 기록용 (2026-12-14, DB 성능 지표): 관절별 외력 [Nm]. jts·tcp 는 읽지 않아 항상 None
         self.ext_torque = self.jts = self.tcp = None
-        self.want_tcp, self.t_tcp = False, 0.0      # 12-24 chan: AR 화면용 TCP
+        self.want_tcp, self.t_tcp, self.t_want = False, 0.0, 0.0      # 12-24 chan: AR 화면용 TCP (t_want = 켠 시각)
         self._t_extra = 0.0
         self.torque_joint = -1
         self.state = None
@@ -200,7 +200,10 @@ class Guard:
             return
         if key in ("force", "torque") and (not self.force_on or b[2] != self.gen):   # 끄기 전(지난 세션) 요청의 늦은 답
             return
-        if key in ("jts", "posx"):              # 기록용 값은 연결 판단·안전 판단에 안 씀
+        if key in ("jts", "tcp"):               # 기록·AR 용 값은 연결 판단·안전 판단에 안 씀
+            # 12-24 chan (Codex AR_VIEW_REVIEW P0): 키가 "posx" 로 남아 있어 TCP 답이 아래 로봇 상태 처리로 들어갔음
+            if key == "tcp" and (not self.want_tcp or b[0] < self.t_want):   # AR 끈 뒤 / 다시 켜기 전 요청의 늦은 답
+                return
             self._on_extra(key, r)
             return
         self.t_data = time.time()
@@ -226,9 +229,10 @@ class Guard:
     def _on_extra(self, key, r):
         if key == "jts":
             self.jts = [float(x) for x in r.jts]
-        elif r.task_pos_info:
-            self.tcp = [float(x) for x in r.task_pos_info[0].data[:6]]
-            self.t_tcp = time.time()
+        elif r.task_pos_info and len(r.task_pos_info[0].data) >= 6:
+            v = [float(x) for x in r.task_pos_info[0].data[:6]]
+            if all(math.isfinite(x) for x in v):
+                self.tcp, self.t_tcp = v, time.time()
 
     def on_joint(self, deg, t=None):
         """관절 각도 [°] 를 받을 때마다 부른다 (HMI 의 joint_states 콜백)."""

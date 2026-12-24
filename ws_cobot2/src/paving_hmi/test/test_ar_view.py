@@ -28,3 +28,22 @@ def test_place_only_current_with_numbers():
     s["inspect"] = {"current": 2, "dz": [None, None, 1.234]}
     it = A.overlay_items("inspect", s, blocks)
     assert "단차 측정 3번" in it[0][4] and "+1.23 mm" in it[0][4]
+
+
+def test_guard_tcp_reply_goes_to_tcp_not_state():
+    """12-24 Codex P0: get_current_posx 답이 로봇 상태 처리로 새지 않고 tcp 에 들어감."""
+    import time
+    from types import SimpleNamespace as NS
+    from paving_hmi.guard import Guard
+    g = Guard.__new__(Guard)                        # 서비스 없이 답 처리만 시험
+    for k, v in dict(tcp=None, t_tcp=0.0, want_tcp=True, t_want=0.0, jts=None, _busy={}, _wait={}, late={},
+                     force_on=False, gen=0, state=None, t_state=0.0, t_data=0.0, events=[]).items():
+        setattr(g, k, v)
+    fut = NS(result=lambda: NS(success=True, task_pos_info=[NS(data=[1, 2, 3, 4, 5, 6, 0])]))
+    g._busy["tcp"] = (time.time(), fut, 0)
+    g._on_result("tcp", fut)
+    assert g.tcp == [1, 2, 3, 4, 5, 6] and g.state is None and g.t_state == 0.0
+    g.want_tcp, g.tcp = False, None                  # AR 끈 뒤 늦은 답은 버림
+    g._busy["tcp"] = (time.time(), fut, 0)
+    g._on_result("tcp", fut)
+    assert g.tcp is None
