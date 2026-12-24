@@ -38,14 +38,14 @@ def picture(msg):
 class GapNode(Node):
     log, read_pose = HeightMapNode.log, HeightMapNode.read_pose
 
-    def __init__(self):
+    def __init__(self, out=None):
         super().__init__("measure_gap")
         p = lambda name, default: self.declare_parameter(name, default).value
         self.frames, self.timeout = p("frames", 5), p("timeout", 15.0)
         self.robot, self.handeye = p("robot", "/dsr01/dsr_controller2"), p("handeye", "")
         self.site = p("site", "") or os.path.join(get_package_share_directory("paving_flatten"), "config", "site.json")
         self.area_name, self.bed, self.plan = p("area", "upper"), p("bed", ""), list(p("plan", [0.0] * 3))
-        self.out = os.path.join(os.path.expanduser(p("out", "~/c1_logs/measure_gap")), datetime.now().strftime("%Y%m%d_%H%M%S_%f"))
+        self.out = out or os.path.join(os.path.expanduser(p("out", "~/c1_logs/measure_gap")), datetime.now().strftime("%Y%m%d_%H%M%S_%f"))
         os.makedirs(self.out)
         self.log_file = open(os.path.join(self.out, "run.log"), "a", buffering=1)
         self.images, self.K = [], None
@@ -56,11 +56,14 @@ class GapNode(Node):
         if len(self.images) < self.frames:
             self.images.append(picture(msg))
 
-    def run(self):
-        H, area = np.load(self.handeye), sites.load(self.site, self.area_name)
-        if self.bed:
-            with open(self.bed) as f:
-                area = sites.register(area, json.load(f))
+    def run(self, area=None, plan=None, held=True):
+        """반환 (찾은 인도, 날끝, 기록). area: 인도의 대략적인 자리(없으면 site 와 bed 에서 읽음). held 가 False 면 날은 찾지 않는다."""
+        H, plan = np.load(self.handeye), self.plan if plan is None else plan
+        if area is None:
+            area = sites.load(self.site, self.area_name)
+            if self.bed:
+                with open(self.bed) as f:
+                    area = sites.register(area, json.load(f))
         tcp = self.read_pose()
         self.log(f"시작 영상={self.topic} 그리퍼 자세={np.round(tcp, 2).tolist()} handeye={self.handeye} 구역={area}")
         kind = CompressedImage if self.topic.endswith("/compressed") else Image
@@ -78,23 +81,29 @@ class GapNode(Node):
             cv2.imwrite(os.path.join(self.out, f"color_{i}.png"), image)
             found, wall = walkway.find(image, self.K, pose @ H, area)
             self.log(f"{i + 1}장: 인도 가운데 {np.round(found.center, 2).tolist()} 각도 {found.yaw:.2f}도, 돌기 {wall['studs']}/{wall['seen']} 어긋남 {wall['miss']:.2f} mm")
+            if not held:
+                each.append((np.array([*found.center, found.yaw]), found, None, wall, None))
+                continue
             tip, edge = blade.find(image, self.K, H)
             each.append((blade.gaps(tip, pose, found), found, tip, wall, edge))
             self.log(f"{i + 1}장: 간격 {np.round(each[-1][0], 2).tolist()} 날끝 {np.round(tip, 2).tolist()} 어긋남 {edge['miss_px']:.2f} 화소")
         gap, spread = np.median([e[0] for e in each], 0), np.ptp([e[0] for e in each], 0)
         _, found, tip, wall, edge = each[int(np.argmin([np.abs(e[0] - gap).max() for e in each]))]
-        result = {"gap_mm": dict(zip(WALLS, gap.tolist())), "spread_mm": spread.tolist(), "tcp": tcp, "tip": tip.tolist(), "K": self.K.tolist(), "handeye": self.handeye,
-                  "center": found.center, "yaw": found.yaw, "studs": [wall["studs"], wall["seen"]], "stud_miss_mm": wall["miss"], "blade_miss_px": edge["miss_px"]}
-        if any(self.plan):
-            new = blade.aim(tip, pose, found, self.plan[:2], self.plan[2])
+        result = {"picture": os.path.join(self.out, "gap.png"), "spread_mm": spread.tolist(), "tcp": tcp, "K": self.K.tolist(), "handeye": self.handeye, "center": found.center, "yaw": found.yaw,
+                  "studs": [wall["studs"], wall["seen"]], "walls": wall["walls"], "stud_miss_mm": wall["miss"]}
+        if held:
+            result |= {"gap_mm": dict(zip(WALLS, gap.tolist())), "tip": tip.tolist(), "blade_miss_px": edge["miss_px"]}
+        if held and any(plan):
+            new = blade.aim(tip, pose, found, plan[:2], plan[2])
             turn = np.degrees(np.arctan2(*(new[:2, :2] @ pose[:2, :2].T)[[1, 0], [0, 0]]))
-            result |= {"plan": self.plan, "move_mm": (new[:2, 3] - pose[:2, 3]).tolist(), "turn_deg": float(turn)}
+            result |= {"plan": list(plan), "move_mm": (new[:2, 3] - pose[:2, 3]).tolist(), "turn_deg": float(turn)}
             self.log(f"계획한 자리까지 BASE X {result['move_mm'][0]:+.2f}, Y {result['move_mm'][1]:+.2f} mm, 회전 {turn:+.2f}도")
         with open(os.path.join(self.out, "gap.json"), "w") as f:
             json.dump(result, f, ensure_ascii=False, indent=1)
-        cv2.imwrite(os.path.join(self.out, "gap.png"), blade.show(self.images[0], self.K, H, pose, found, tip, edge))
-        self.log("그대로 내렸을 때 벽과의 간격 " + ", ".join(f"{n} {g:.2f}" for n, g in zip(WALLS, gap)) + f" mm ({self.frames}장 사이 차이 최대 {spread.max():.2f}) 저장={self.out}")
-        return result
+        cv2.imwrite(result["picture"], blade.show(self.images[0], self.K, H, pose, found, tip, edge))
+        if held:
+            self.log("그대로 내렸을 때 벽과의 간격 " + ", ".join(f"{n} {g:.2f}" for n, g in zip(WALLS, gap)) + f" mm ({self.frames}장 사이 차이 최대 {spread.max():.2f}) 저장={self.out}")
+        return found, tip, result
 
 
 def main():

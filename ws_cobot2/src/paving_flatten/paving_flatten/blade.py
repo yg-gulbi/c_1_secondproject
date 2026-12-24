@@ -12,7 +12,15 @@ from .walkway import TOP, inside, studs
 
 HALF = 37.5                                                             # 날 폭의 절반 (1차 V5 도면)
 EDGE = ((0.0, 0.9), (1.4, 1.6), (7.0, 2.25), (13.0, 3.4))               # 날끝에서 올라간 높이, 두께의 절반. 이 높이까지 폭이 같다
-WEDGE = np.array([(x, s * t, -h) for x in (-HALF, HALF) for s in (-1, 1) for h, t in EDGE])
+
+
+def wedge(deep):
+    """날끝에서 deep mm 위까지의 꼭짓점 (날을 따라, 앞뒤, 아래)."""
+    h = [z for z, _ in EDGE if z < deep] + [deep]
+    return np.array([(x, s * t, -z) for x in (-HALF, HALF) for s in (-1, 1) for z, t in zip(h, np.interp(h, *np.transpose(EDGE)))])
+
+
+WEDGE = wedge(EDGE[-1][0])
 START = (0.0, -2.5, BLADE - CAMERA_HIGH, 0.0, 0.0, 0.0)                 # 공구 좌표의 날끝 가운데와 기울기. 2026-12-24 에 쥔 모양
 SHOULDER = (0.15, 0.85)                                                 # 화면에서 날 윗변의 이 구간은 어깨와 손잡이에 가린다
 SMOOTH = np.exp(-(np.arange(-8, 9) * 0.25 / 0.7) ** 2 / 2)              # 화면 잡음을 고르게 하는 폭 0.7 화소
@@ -21,9 +29,9 @@ HELD = (8.0, 8.0, 8.0, 12.0, 3.0, 6.0)                                 # START �
 FEW, ROUGH = 10, 0.6                                                    # 한쪽 끝에서 찾은 점이 이보다 적거나 오차가 이보다 크면 (화소) 쓰지 않는다
 
 
-def place(p):
+def place(p, points=WEDGE):
     """날의 꼭짓점 (공구 좌표). p: 날끝 가운데 x, y, z 와 x, y, z 축 기울기."""
-    return WEDGE @ Rotation.from_euler("xyz", p[3:], degrees=True).as_matrix().T + p[:3]
+    return points @ Rotation.from_euler("xyz", p[3:], degrees=True).as_matrix().T + p[:3]
 
 
 def outline(p, K, handeye):
@@ -110,9 +118,9 @@ def find(image, K, handeye):
     return p, {"points": len(e), "miss_px": float(np.median(off)), "miss90_px": float(np.percentile(off, 90)), "at": e.tolist()}
 
 
-def gaps(p, pose, area):
-    """그대로 내렸을 때 날과 벽의 간격 (로봇 쪽, 먼 쪽, -Y 쪽, +Y 쪽 벽). 음수면 벽에 닿는다. pose: 그리퍼 자세 4x4."""
-    uv = area.to_local(place(p) @ pose[:3, :3].T + pose[:3, 3])[:, :2] - (area.length / 2, area.width / 2)
+def gaps(p, pose, area, deep=EDGE[-1][0]):
+    """그대로 deep mm 까지 벽 안으로 내렸을 때 날과 벽의 간격 (로봇 쪽, 먼 쪽, -Y 쪽, +Y 쪽 벽). 음수면 벽에 닿는다. pose: 그리퍼 자세 4x4."""
+    uv = area.to_local(place(p, wedge(deep)) @ pose[:3, :3].T + pose[:3, 3])[:, :2] - (area.length / 2, area.width / 2)
     a, b = inside(area)
     return np.array([uv[:, 0].min() + a, a - uv[:, 0].max(), uv[:, 1].min() + b, b - uv[:, 1].max()])
 
@@ -127,8 +135,8 @@ def aim(p, pose, area, uv, yaw):
     return new
 
 
-def show(image, K, handeye, pose, area, p, info):
-    """찾은 돌기 줄과 안쪽 벽면(보라), 날 윤곽(초록), 경계점(빨강)을 그린 그림."""
+def show(image, K, handeye, pose, area, p=None, info=None):
+    """찾은 돌기 줄과 안쪽 벽면(보라), 날 윤곽(초록), 경계점(빨강)을 그린 그림. p 가 없으면 벽만 그린다."""
     out, T = image.copy(), pose @ handeye
     a, b = inside(area)
     half = np.array([area.length, area.width]) / 2
@@ -144,6 +152,8 @@ def show(image, K, handeye, pose, area, p, info):
         q = pixel(c, TOP)
         if q:
             cv2.circle(out, q, 3 * 16, (255, 0, 255), 1, cv2.LINE_AA, 4)
+    if p is None:
+        return out
     cv2.polylines(out, [np.round(outline(p, K, handeye) * 16).astype(np.int32)], True, (0, 255, 0), 1, cv2.LINE_AA, 4)
     for q in info["at"]:
         cv2.circle(out, tuple(np.round(np.array(q) * 16).astype(int).tolist()), 16, (0, 0, 255), -1, cv2.LINE_AA, 4)

@@ -31,12 +31,34 @@ from .height_map_node import HeightMapNode
 PICK = [573.87, -222.85, 55.92, 171.80, 179.02, 82.32]     # 1차 스크래퍼 받침. 높이만 TCP 길이 차이(280 -> 228)만큼 +52
 HELD = 19.6                      # 스크래퍼 손잡이의 홈 사이 폭
 TRAVEL = 182.0                   # 이보다 낮은 곳에서는 옆으로 움직이지 않는다. 1차 130 + 52
+ARM = 637.0                      # TRAVEL 높이에서 로봇 축까지의 수평 거리 상한 (mm). 이때 어깨에서 손목까지 750, 다 편 팔은 779, 실제로 가 본 가장 먼 곳(찍는 자세)은 757
 FORCE = 30.0                     # 힘이 이만큼 넘게 변하면 멈춘다 (N). 1차 한계와 같음. 1차 쓸기 74번의 최대는 18.6
 CLEAR = 5.0                      # 날과 벽 사이. 카메라와 로봇의 옆 방향 차이가 2~3 mm
 LOWEST = 17.0                    # 날끝의 가장 낮은 높이 (카메라 높이). 바닥 돌기 윗면 16 + 1
 PUSH = 15.0                      # 한 번에 미는 양의 상한 (mL)
+UP = 45.0                        # 날을 내리기 전에 멈추는 날끝 높이 (카메라 높이). 벽 돌기보다 약 10 mm 위
+NEAR = 3.0                       # 날 아래에서 가장 높은 것 위로 이만큼 남을 때까지 빠르게 내린다. 날끝이 2.2 mm 낮을 수 있고 지도 오차가 약 1 mm
+FAST, SLOW = 20.0, 2.0           # 빠르게, 천천히 내리는 속도 (mm/s)
 MOVED = 1.5                      # 찍은 벽이 bed 파일의 자리와 이보다 많이 다르면 움직이지 않는다 (mm)
 WAYS = {"": None, "length": (0, 20), "diagonal": (20, 70), "width": (70, 90)}      # 고를 이동 방향. 길이 방향 0도, 폭 방향 90도
+
+
+class Touch(RuntimeError):
+    """힘이 한도보다 많이 변함."""
+
+
+def above(z, act, room=5.0):
+    """쓸기 시작점에서 날끝 가운데를 빠르게 내려도 되는 높이 (카메라 높이). 날 둘레 room mm 안에서 가장 높은 자갈보다 NEAR 위다."""
+    u, v = (np.indices(z.shape) + 0.5) * sim.CELL - np.reshape(act[:2], (2, 1, 1))
+    s, c, half = np.sin(np.radians(act[4])), np.cos(np.radians(act[4])), sim.Params().blade / 2
+    top = z[(np.abs(u * s + v * c) < half + room) & (np.abs(u * c - v * s) < room)].max()
+    return float(np.clip(top + NEAR + half * np.tan(np.radians(abs(act[7]))), act[5], UP))      # 기운 날은 한쪽 끝이 더 낮다
+
+
+def over(pose):
+    """pose 위 TRAVEL 높이의 자세. 먼 쪽 끝처럼 그 높이에 팔이 닿지 않으면 로봇 쪽으로 당긴 자리다."""
+    near = min(1.0, ARM / np.hypot(*pose[:2]))
+    return list(pose) if pose[2] >= TRAVEL else [pose[0] * near, pose[1] * near, TRAVEL, *pose[3:]]
 
 
 def gap(a, b):
@@ -46,15 +68,15 @@ def gap(a, b):
 
 
 class OneStroke(Node):
-    def __init__(self):
-        super().__init__("one_stroke")
+    def __init__(self, name="one_stroke"):
+        super().__init__(name)
         self.act = list(self.declare_parameter("act", [0.0] * 8).value)
         self.way = WAYS[self.declare_parameter("way", "").value]
         self.robot = self.declare_parameter("robot", "/dsr01/dsr_controller2").value
         hand = self.declare_parameter("gripper", "/onrobot").value
         self.pick_pose = [float(v) for v in self.declare_parameter("pick", PICK).value]      # 받침이 1차 자리에서 옮겨졌을 때만 준다
         self.side = [float(v) for v in self.declare_parameter("blade_side", [0.0, 0.0]).value]    # 쥔 날끝이 기준점에서 벗어난 양 (공구 x, y mm)
-        self.out = os.path.join(os.path.expanduser(self.declare_parameter("out", "~/c1_logs/one_stroke").value),
+        self.out = os.path.join(os.path.expanduser(self.declare_parameter("out", "~/c1_logs/" + name).value),
                                 datetime.now().strftime("%Y%m%d_%H%M%S_%f"))
         os.makedirs(self.out)
         self.log_file = open(os.path.join(self.out, "run.log"), "a", buffering=1)
@@ -93,32 +115,33 @@ class OneStroke(Node):
             *self.ask(srv.GetExternalTorque, "aux_control/get_external_torque").ext_torque))])
         return list(x), np.array(f[:3])
 
-    def move(self, pose, speed, rest=None):
-        """직선 이동. 힘이 rest(없으면 출발할 때)보다 FORCE 넘게 변하거나 도착하지 못하면 중단한다."""
+    def move(self, pose, speed, rest=None, limit=FORCE):
+        """직선 이동. 힘이 rest(없으면 출발할 때)보다 limit 넘게 변하거나 도착하지 못하면 중단한다. 반환: 가장 많이 변한 힘 (N)."""
         (now, force), pose = self.state(), [float(v) for v in pose]
         rest = force if rest is None else rest
         far, turn = gap(now, pose)
+        felt = 0.0
         if far < 0.05 and turn < 0.05:
-            return
+            return felt
         end = time.monotonic() + 5 + 2 * max(far / speed, turn / 30)
         self.moved = True
         self.ask(srv.MoveLine, "motion/move_line", pos=pose, vel=[float(speed), 30.0], acc=[2.0 * speed, 60.0], sync_type=1)
         while True:
             busy = self.ask(srv.CheckMotion, "motion/check_motion").status
             now, force = self.state()
-            if np.linalg.norm(force - rest) > FORCE:
-                raise RuntimeError(f"{self.stage}: 힘이 {np.linalg.norm(force - rest):.1f} N 변함, 자세 {np.round(now, 1).tolist()}")
+            felt = max(felt, np.linalg.norm(force - rest))
+            if felt > limit:
+                raise Touch(f"{self.stage}: 힘이 {felt:.1f} N 변함, 자세 {np.round(now, 1).tolist()}")
             far, turn = gap(now, pose)
             if not busy and far < 1 and turn < 1:
-                return
+                return felt
             if time.monotonic() > end:
                 raise RuntimeError(f"{self.stage}: 목표까지 {far:.1f} mm, {turn:.1f}도 남기고 도착하지 못함 {np.round(pose, 1).tolist()}")
 
     def go(self, pose, speed=100.0):
-        """위로, 옆으로, 아래로. 옆으로는 TRAVEL 이상에서만 움직인다."""
-        now = self.state()[0]
-        self.move([*now[:2], max(now[2], TRAVEL), *now[3:]], speed)
-        self.move([*pose[:2], max(pose[2], TRAVEL), *pose[3:]], speed)
+        """위로, 옆으로, 아래로. 옆으로는 TRAVEL 이상에서만 움직인다. 먼 쪽 끝에서만 비스듬히 오르내린다."""
+        self.move(over(self.state()[0]), speed)
+        self.move(over(pose), speed)
         self.move(pose, speed)
 
     # ---- 그리퍼
@@ -161,18 +184,24 @@ class OneStroke(Node):
     def dock(self, up):
         return [*self.pick_pose[:2], self.pick_pose[2] + up, *self.pick_pose[3:]]
 
-    def sweep(self, act, area):
-        self.stage = "쓸기"
-        a, b = gripper.from_stroke(act, area, side=self.side)
-        self.go([*a[:2], a[2] + 45 - act[5], *a[3:]])        # 날끝이 벽보다 약 13 mm 위
+    def still(self):
+        """멈춘 자리에서 잰 힘. 내리는 동안의 변화는 이 값과 비교한다."""
         time.sleep(0.3)
         rest, end = [], time.monotonic() + 0.5               # 로봇의 힘 값은 0.1 초마다 바뀐다 (jhk 실측)
         while time.monotonic() < end:
             rest.append(self.state()[1])
-        rest = np.mean(rest, 0)
-        self.move(a, 2, rest)
+        return np.mean(rest, 0)
+
+    def sweep(self, act, area, z):
+        """z: 쓸기 전의 높이 지도. 자갈이 있는 높이를 알고 있으므로 그 위까지는 빠르게 내린다."""
+        self.stage = "쓸기"
+        a, b = gripper.from_stroke(act, area, side=self.side)
+        self.go([*a[:2], a[2] + UP - act[5], *a[3:]])
+        rest = self.still()
+        self.move([*a[:2], a[2] + above(z, act) - act[5], *a[3:]], FAST, rest)
+        self.move(a, SLOW, rest)
         self.move(b, 10, rest)
-        self.move([*b[:2], TRAVEL, *b[3:]], 50, rest)
+        self.move([*b[:2], b[2] + UP - act[6], *b[3:]], 50, rest)      # 벽 위까지 곧게 올린다. 그 위는 다음 이동의 go 가 맡는다
 
     # ---- 순서
     def check(self):
@@ -241,7 +270,7 @@ class OneStroke(Node):
             return self.log(f"로봇은 움직이지 않음. {self.out}/plan.png 를 확인한 뒤 움직이려면: -p act:=\"{[round(float(v), 4) for v in act]}\"")
 
         self.pick()
-        self.sweep(act, area)
+        self.sweep(act, area, before)
         self.put()
         self.stage = "복귀"
         self.go(view)
@@ -290,11 +319,11 @@ class OneStroke(Node):
         plt.close(fig)
 
 
-def main():
+def main(kind=OneStroke):
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)          # 끄는 도중에도 정지 명령을 보낼 수 있게 직접 처리한다
     for s in (signal.SIGINT, signal.SIGTERM):
         signal.signal(s, signal.default_int_handler)
-    node = OneStroke()
+    node = kind()
     code = 0
     try:
         node.run()

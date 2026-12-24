@@ -52,7 +52,7 @@ class World(Node):
                                    (srv.GetRobotState, "system/get_robot_state", lambda q, r: setattr(r, "robot_state", 1)),
                                    (srv.GetCurrentPosx, "aux_control/get_current_posx", lambda q, r: setattr(r, "task_pos_info", [Float64MultiArray(data=[*self.pose, 2.0])])),
                                    (srv.GetCurrentToolFlangePosx, "aux_control/get_current_tool_flange_posx", lambda q, r: setattr(r, "pos", self.flange())),
-                                   (srv.GetToolForce, "aux_control/get_tool_force", lambda q, r: setattr(r, "tool_force", [self.hit * bool(self.dip and len(self.dip) > 40), 0.0, 5.0, 0.0, 0.0, 0.0])),
+                                   (srv.GetToolForce, "aux_control/get_tool_force", lambda q, r: setattr(r, "tool_force", [self.force(), 0.0, 5.0, 0.0, 0.0, 0.0])),
                                    (srv.GetCurrentPosj, "aux_control/get_current_posj", None), (srv.GetJointTorque, "aux_control/get_joint_torque", None),
                                    (srv.GetExternalTorque, "aux_control/get_external_torque", None), (srv.CheckMotion, "motion/check_motion", self.on_check),
                                    (srv.MoveLine, "motion/move_line", self.on_line), (srv.MoveStop, "motion/move_stop", self.on_stop)):
@@ -62,6 +62,9 @@ class World(Node):
                     answer(q, r)
                 return r
             self.create_service(kind, f"{self.robot}/{path}", reply)
+
+    def force(self):
+        return self.hit * bool(self.dip and len(self.dip) > 40)
 
     def flange(self):
         T = posx_to_matrix(self.pose)

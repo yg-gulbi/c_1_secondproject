@@ -66,7 +66,7 @@ def peak(a):
 
 
 def find(image, K, T, area, reach=REACH, top=TOP):
-    """area 근처에서 인도를 다시 찾는다. 반환 (구역, 기록). 믿을 수 없으면 ValueError.
+    """area 근처에서 인도를 다시 찾는다. 반환 (구역, 기록). 믿을 수 없으면 ValueError. 기록의 walls: 벽마다 보이는 돌기 수 (-Y, +Y, 로봇, 먼 쪽).
 
     image: 색 영상. T: 카메라 -> BASE. reach: area 가 틀릴 수 있는 거리. 크기는 도면 값을 유지하고 위치와 각도만 바꾼다.
     """
@@ -104,7 +104,7 @@ def find(image, K, T, area, reach=REACH, top=TOP):
     good, (a, b) = off < 1.0, grid.max(0)
     side = lambda s: np.array([(s[:, 1] <= -b).sum(), (s[:, 1] >= b).sum(), *(((np.abs(s[:, 1]) < b) & (s[:, 0] * k > 0)).sum() for k in (-1, 1))])
     want, got = side(np.array(view)), side(ref[good])                  # 벽마다 보여야 할 돌기와 맞은 돌기. 한 칸 옆을 인도로 착각하면 벽 하나가 통째로 빈다
-    info = {"studs": int(good.sum()), "seen": len(view), "miss": float(np.median(off)), "scale": float(q[3]),
+    info = {"studs": int(good.sum()), "seen": len(view), "walls": want.tolist(), "miss": float(np.median(off)), "scale": float(q[3]),
             "moved": float(np.hypot(*np.subtract(area.center, first.center))), "at": at[good].tolist()}
     spread = np.ptp(ref[good], 0) if good.any() else np.zeros(2)
     for bad, why in ((good.sum() < FEW or (got[want >= 3] < 0.6 * want[want >= 3]).any(), f"벽마다 보여야 할 돌기 {want.tolist()}개 중 {got.tolist()}개만 맞음"), (info["miss"] > ROUGH, f"맞춘 뒤에도 {info['miss']:.2f} mm 어긋남"),
