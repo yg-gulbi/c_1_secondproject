@@ -28,3 +28,12 @@
 ```
 ros2 topic pub --once /paving/block_defect std_msgs/msg/String "{data: '{\"slot\": 3, \"judge\": \"defect\", \"action\": \"discard\"}'}"
 ```
+
+## 2026-12-24 불량 버리기 (chan, block_place_stock)
+- 적재대 사진에서 칸 맨 위가 불량이면(`defect is True`) 그 한 장을 **긴 변 양 끝으로 잡아 적재대 옆 철판에** 놓고, 다시 찍은 뒤 그 칸 나머지를 평소처럼 씀.
+- 재고 계산(`usable`): 버리기가 켜져 있으면 불량 칸 = `개수 - 1`, 꺼져 있으면 예전처럼 0 (치우기 전에는 못 집음).
+- **기본은 꺼짐** (철판 좌표를 아직 안 잼). 켜기: 실기에서 철판 위 TCP 를 재서
+  `ros2 run paving_task block_place_stock --ros-args -p discard_xy:="[x, y]" -p discard_z:=<철판 윗면 BASE Z>`
+- 철판에는 Y 로 30 mm 씩 옆에 늘어놓음 (최대 4개, 넘으면 HMI 에 "철판 비우기" 물음 → [재시도]). 놓는 높이 = 블록 밑면이 철판 위 3 mm.
+- 잡기는 평소 가로 잡기와 같은 접촉 감지 하강. 못 잡으면 HMI 에 물음.
+- 시험: `test_block_place.py::test_defect_top_discarded_to_plate`.

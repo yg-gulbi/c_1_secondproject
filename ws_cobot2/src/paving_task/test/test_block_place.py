@@ -16,7 +16,8 @@ YAW = math.radians(PL.YAW)
 
 class World:
     """TCP 와 블록. 인도 좌표 u(길이), v(폭)."""
-    def __init__(self, counts=(6, 6, 6, 6), defects=(), droop=0.0, tcp_len=228.0, slip=0, askew=0.0, off=0.0, stuck=False, extra=0, blind=0):
+    def __init__(self, counts=(6, 6, 6, 6), defects=(), droop=0.0, tcp_len=228.0, slip=0, askew=0.0, off=0.0, stuck=False, extra=0, blind=0,
+                 discard=False):
         self.t, self.p, self.out = 0.0, [400.0, 100.0, 300.0, 131.15, 179.97, 131.66], []
         self.cmd = None                     # (시작, 목표, 속도, 시작 시각)
         self.sag = 0.0
@@ -29,6 +30,7 @@ class World:
         self.off, self.stuck = off, stuck       # off: 블록이 손 가운데에서 X 로 치우친 정도, stuck: 놓은 높이에 끼어 안 내려감
         self.extra, self.blind, self.held_photos = extra, blind, 0      # extra: 집을 때 같이 딸려 나온 장수(처음 한 번), blind: 든 채 찍은 사진 중 못 잰 장수
         self.askew, self.photos = askew, 0       # askew: 첫 사진에서 적재대 위치가 틀린 정도
+        self.discard, self.junk = discard, []    # 12-24 chan: 불량 버리기 켬 / 철판에 놓은 자리 (TCP)
 
     # ---- 좌표
     def uv(self, x, y):
@@ -181,6 +183,11 @@ class World:
     def grip(self, w):
         self.sleep(.5)
         if w != "close":
+            if self.held and self.held.get("junk"):          # 12-24: 불량 블록은 인도가 아니라 철판에
+                self.junk.append(tuple(round(v, 1) for v in self.p[:3]))
+                self.held = None
+                self.w = float(w)
+                return self.w
             if self.held:
                 h, (a, u, v), t = self.held, self.uv(*self.p[:2]), self.tilt()
                 if t:
@@ -209,7 +216,13 @@ class World:
                     self.slip -= 1
                     self.w = 3.0
                     return self.w
-                assert i not in self.defects, "불량을 집음"
+                if i in self.defects:                           # 12-24: 버리기가 켜져 있을 때만 맨 위 불량을 집어도 됨
+                    assert self.discard and d == "H", "불량을 집음"
+                    self.defects.discard(i)
+                    self.counts[i] -= 1
+                    self.held = {"d": d, "junk": True}
+                    self.w = 74.5
+                    return self.w
                 assert self.counts[i] == max(c for k, c in enumerate(self.counts) if k not in self.defects), "더 높은 칸이 있음"
                 self.picked.append((i, round(depth, 1)))
                 self.counts[i] -= 1 + self.extra
@@ -377,6 +390,16 @@ def test_both_beds(monkeypatch):
     no_hmi(monkeypatch, w, pattern="1", area="both")
     check(w, "upper", PL.CODES["1"], 1.6)
     check(w, "lower", PL.CODES["1"], 1.6)
+
+
+def test_defect_top_discarded_to_plate(monkeypatch):
+    """12-24 chan: 버리기를 켜면 1번 칸 맨 위 불량 한 장을 철판에 놓고, 그 칸 나머지는 평소처럼 씀."""
+    w = World(defects=[0], discard=True)
+    no_hmi(monkeypatch, w, pattern="3", area="lower", discard_xy=[150.0, 260.0], discard_z=10.0)
+    check(w, "lower", PL.CODES["3"], 1.6)
+    assert len(w.junk) == 1 and abs(w.junk[0][0] - 150.0) < 1 and abs(w.junk[0][1] - 260.0) < 1
+    assert abs(w.junk[0][2] - (10.0 + 15.0 - 2.77 + 3.0)) < 1          # 철판 위 3 mm 에서 벌림
+    assert 0 not in w.defects and sum(w.counts) == 24 - 1 - 12
 
 
 def test_defect_is_never_picked(monkeypatch):
