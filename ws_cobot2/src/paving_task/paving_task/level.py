@@ -6,6 +6,7 @@
 옮겨 올 자갈이 길 위에 없으므로, 그때만 가로로 끌어온다.
 """
 import math
+import os
 
 import numpy as np
 from paving_flatten import gripper, sand_sim as sim
@@ -34,6 +35,34 @@ TRIES = 10              # 한 자리에서 쓰는 횟수의 상한
 STUCK = 3               # 이만큼 이어서 나아지지 않으면 그만
 BLADE_SIDE = (-1.2, -3.9)               # 쥔 날끝이 그리퍼 기준점에서 벗어난 양 (공구 x, y). 2026-12-24 오전에 사진으로 잼
 N = np.array(sim.SHAPE) * sim.CELL
+
+# 다짐판 (ycs tamp_flat, 신유찬. 12-24 사용자: 쓸기는 어느 정도만 하고 두드려 마무리)
+SWEEPS = 3              # 다질 자리가 있으면 한 번에 이만큼까지만 쓸고 다짐
+ROUNDS = 2              # 쓸기 + 다지기를 되풀이하는 횟수
+PLATE = 70.0            # 판의 길이 방향 크기 (폭 방향 76, 인도 안쪽 78~80)
+PLATE_CLEAR = 3.0       # 판 끝과 벽·놓인 블록 사이
+PLATE_STEP = 57.0       # 다지는 자리 사이 간격의 상한
+PLATE_PICK = (289.03, -214.61, 41.26, 6.92, -179.05, 8.25)     # 거치대의 손잡이를 쥐는 자세 (12-15 교시를 TCP 228 로 옮긴 값). 12-24 depth: 손잡이 X 272~297, Y -204~-231, 윗면 73
+PLATE_OPEN = 60.0       # 집고 놓을 때 벌리는 폭
+PLATE_HELD = (8.0, 50.0)                # 쥐었을 때 손끝 폭 (손잡이 폭은 안 재 봄. 비면 0~2)
+PLATE_TCP = 35.0        # 판 바닥이 카메라 높이 h 에 닿을 때 TCP Z = h + 이 값 (ycs: 바닥 -25.5 에서 TCP 57.7, 그 바닥은 카메라로 약 22.7)
+PLATE_ORI = (0.0, 180.0, 0.0)
+TAPS, TAP_LIFT, TAP_DEPTH, TAP_VEL, TAP_ACC = 5, 10.0, 3.0, 50.0, 1000.0               # ycs tamp_flat.yaml 값 그대로
+TAP_STIFF, TAP_ABORT = 10000, 80.0      # [N/m], 이 힘을 넘으면 멈추고 판을 돌려놓음 [N]
+PLATE_HIGH, PLATE_LOW = 5.0, 8.0        # 예상보다 이만큼 위에서 닿으면 경계석·블록에 걸친 것, 이만큼 아래까지 안 닿으면 안 다짐
+TAMP_FROM = -1.0        # 설계보다 이보다 낮은 칸이 있으면 안 다짐 (다지면 1 mm 쯤 더 내려감)
+MARK = os.path.expanduser("~/.ros/paving_tamper_in_hand")      # 다짐판을 쥐고 있는 동안만 있는 파일 (껐다 켜도 스크래퍼와 헷갈리지 않게)
+
+
+def tamp_spots(bed, jobs, front_x):
+    """다짐판 가운데를 댈 자리 [(X, Y)]. front_x: 놓인 블록 뒷면 (없으면 벽) X. 판이 안 들어가면 []."""
+    lo, hi = front_x + PLATE / 2 + PLATE_CLEAR, bed["x"][1] - PLATE / 2 - PLATE_CLEAR
+    if hi < lo:
+        return []
+    end = min(hi, max(lo, max(j["fx"] + HALF[j["dir"]][0] for j in jobs) + 2.0 - PLATE / 2))
+    n = math.ceil((end - lo) / PLATE_STEP - 1e-9) + 1 if end - lo > 1.0 else 1
+    t = math.tan(math.radians(PL.YAW))
+    return [(x, bed["mid"][1] + (x - bed["mid"][0]) * t) for x in np.linspace(lo, end, n).tolist()]
 
 
 def area_of(bed):

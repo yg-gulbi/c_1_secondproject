@@ -1,6 +1,7 @@
 """block_place_stock.py 를 로봇·카메라 없이 끝까지 돌려 봄. 벽·자갈·블록이 부딪히는 것만 간단히 흉내 낸다 (ROS 통신 안 함)."""
 import json
 import math
+import os
 import sys
 import types
 
@@ -38,7 +39,9 @@ class World:
         self.sand, self.strokes, self.tool, self.press = {}, [], False, 0.0     # sand: 인도마다 땅 높이 지도 / press: 쓸 때 걸리는 힘
         self.shows = []                         # 스크래퍼를 든 채 찍은 사진 때마다 그때까지 쓴 횟수
         self.picks = 0
+        self.taps, self.sink, self.plate_err, self.hard, self.no_plate, self.plates = 0, 0.0, 0.0, 1.0, False, 0
         self.no_tool = 0                        # 받침에 스크래퍼가 없는 횟수
+        self.heals = []                         # 쓸 때마다 차례로 쓰는 값 (다 쓰면 heal)
         self.heal = 0.0                         # 한 번 쓸면 남는 높이 오차의 비율
         self.turns, self.prop = [], []          # turns: 민 뒤 틀어진 각 / prop: 놓은 블록이 자갈 위 이만큼에 끼는 높이 (가로만)
         self.slides = []                    # 가로 블록을 놓는 순간 Y 로 미끄러진 거리
@@ -105,10 +108,34 @@ class World:
             if gap > 1.5:
                 self.bad.append(f"순응 없이 {gap:.1f} mm 눌림 {np.round(want, 1)}")
         self.max_force = max(self.max_force, max(map(abs, self.f)))
-        if self.tool and self.p[2] < 75:
+        if self.tool == "tamp":
+            self.plate_down()
+        elif self.tool and self.p[2] < 75:
             self.blade(a0, b0, k >= 1.0)
         if k >= 1.0:
             self.cmd = None
+
+    def plate_down(self):
+        """다짐판: 땅에 닿으면 막히고, 25 N 넘게 눌릴 때마다 조금 가라앉음."""
+        if abs(self.p[0] - LV.PLATE_PICK[0]) < 5:
+            return
+        a, u, v = self.uv(*self.p[:2])
+        h = self.p[2] - LV.PLATE_TCP
+        if h > 40:
+            return
+        assert abs(v) + 38 < 40 and u - 35 > 0 and u + 35 < self.end(a), "판이 벽에 닿음"
+        assert all(b["a"] != a or u - 35 > b["u"] + b["hu"] for b in self.blocks), "판이 놓인 블록에 닿음"
+        m = LV.box(u - 35, u + 35, 0, 90)
+        ground = float(np.mean(self.sand.setdefault(a, np.full(sim.SHAPE, GRAVEL))[m])) + self.plate_err
+        if h < ground:
+            assert self.stx, "순응 없이 누름"
+            self.f = [0.0, 0.0, (ground - h) * self.stx[2] / 1000.0 * self.hard]
+            self.p[2] = ground + LV.PLATE_TCP
+            self.max_force = max(self.max_force, 0.0)
+            if self.f[2] > 25:
+                self.taps += 1
+                self.sand[a][m] -= self.sink
+                self.sink = 0.0
 
     def blade(self, a0, b0, done):
         """쓰는 중: 날이 벽·놓인 블록에 안 닿는지 보고, 다 쓸면 땅이 고르게 됨."""
@@ -124,7 +151,7 @@ class World:
             assert all(b["a"] != a or u - du > b["u"] + b["hu"] for b in self.blocks), "날이 놓인 블록에 닿음"
         if done and math.dist(a0[:2], b0[:2]) > 5:
             self.strokes.append((a, "H" if abs(b0[0] - a0[0]) > abs(b0[1] - a0[1]) else "V", round(u), len(self.blocks)))
-            self.sand[a] = GRAVEL + (self.sand[a] - GRAVEL) * self.heal
+            self.sand[a] = GRAVEL + (self.sand[a] - GRAVEL) * (self.heals.pop(0) if self.heals else self.heal)
 
     def ground(self, ar):
         a = "upper" if ar.center[1] > 0 else "lower"
@@ -251,6 +278,16 @@ class World:
     def grip(self, w):
         self.sleep(.5)
         at = math.dist(self.p[:2], LV.PICK[:2]) < 1
+        if math.dist(self.p[:2], LV.PLATE_PICK[:2]) < 1 and self.p[2] < 60:
+            if w == "close":
+                assert self.w == LV.PLATE_OPEN and self.held is None and abs(self.p[2] - LV.PLATE_PICK[2]) < 1
+                self.tool, self.w = False if self.no_plate else "tamp", 1.4 if self.no_plate else 19.0      # 스크래퍼 폭과 겹쳐도 됨
+                self.plates += not self.no_plate
+            else:
+                assert not self.tool or abs(self.p[2] - LV.PLATE_PICK[2] - 1) < 1, "다짐판을 떨어뜨림"
+                self.tool, self.w = False, float(w)
+            return self.w
+        assert self.tool != "tamp", "다짐판을 떨어뜨림"
         if self.tool and w != "close":
             assert at and abs(self.p[2] - LV.PICK[2] - 5) < 1, "스크래퍼를 떨어뜨림"
             self.tool, self.w = False, float(w)
@@ -949,7 +986,7 @@ def test_measured_droop_still_works(monkeypatch, pid):
 def test_lays_block_down_tilted(monkeypatch, pid):
     """가로만 기울여서, 바닥에 닿은 뒤, 앞 손끝이 앞 블록 위에 있을 때 놓음. 세로와 마지막 줄은 기울이지 않음."""
     w = World(droop=9.6)                                        # 강성 2000 에서 2.4 mm (실측)
-    no_hmi(monkeypatch, w, pattern=pid, area="lower")
+    no_hmi(monkeypatch, w, pattern=pid, area="lower", place_tilt=True)
     check(w, "lower", PL.CODES[pid], 1.6)
     assert [d for d, _, _ in w.tilted] == ["H"] * 3
     assert all(clear > 1.5 and up < 1.5 for _, clear, up in w.tilted), w.tilted
@@ -1043,9 +1080,10 @@ def test_near_wall_is_not_measured_behind_blocks():
     assert trusted_ends("lower", (356.8, 658.6), 0) == (356.8, 658.6)
 
 
-def test_tilt_can_be_turned_off(monkeypatch):
+def test_no_tilt_by_default(monkeypatch):
+    """기울이지 않고 놓는 것이 기본 (2026-12-24 사용자)."""
     w = World()
-    no_hmi(monkeypatch, w, pattern="1", area="lower", place_tilt=False)
+    no_hmi(monkeypatch, w, pattern="1", area="lower")
     check(w, "lower", PL.CODES["1"], 1.6)
     assert not w.tilted
 
@@ -1347,6 +1385,15 @@ def test_relevel_keeps_sweeping_while_holding(monkeypatch):
     assert len(w.blocks) == 12 and not w.tool
 
 
+def test_relevel_stops_when_it_passes_and_no_longer_improves(monkeypatch):
+    """합격 기준에 든 뒤 한 번 더 쓸어도 그대로면 그만둠 (2026-12-24 실제 9번: 계속 쓸다가 +2.2 를 +3.0 으로 망침)."""
+    w = World()
+    w.heals, w.heal = [0.73, 1.0], 1.5                          # +3.0 -> +2.2 -> 그대로 -> 더 쓸면 나빠짐
+    w.dent("lower", "1", 4, 3.0)
+    no_hmi(monkeypatch, w, area="lower", tamp=False)
+    assert len(w.strokes) == 2 and len(w.blocks) == 12 and not w.tool, (w.strokes, w.out[-4:])
+
+
 def test_relevel_flat_ground_no_tool(monkeypatch):
     w = World()
     no_hmi(monkeypatch, w, area="upper")
@@ -1470,3 +1517,66 @@ def test_end_short_is_measured_from_photo(off, gap):
     img, K, T, job = gap_photo(gap, True)                       # 나무 끝 Y = -150
     job.update(fx=520.0, fy=-150 - off + 12.25)
     assert abs(PL.end_short(img, K, T, job) - off) < .3
+
+
+@pytest.fixture(autouse=True)
+def mark(monkeypatch, tmp_path):
+    """다짐판을 쥔 표시 파일이 사용자 폴더에 안 남게."""
+    monkeypatch.setattr(LV, "MARK", str(tmp_path / "tamper"))
+
+
+def test_tamp_after_sweeping(monkeypatch):
+    """쓸어서 합격 기준에 들면 바로 그만 쓸고, 스크래퍼를 돌려놓고 두드린 뒤 다시 재서 놓음 (2026-12-24 사용자)."""
+    w = World()
+    w.heals, w.sink = [0.73], 1.0
+    w.dent("lower", "1", 4, 3.0)
+    no_hmi(monkeypatch, w, area="lower")
+    assert len(w.strokes) == 1 and w.plates == 1 and w.taps > 0 and len(w.blocks) == 12 and not w.tool, w.out[-4:]
+    assert not os.path.exists(LV.MARK) and w.max_force < 60
+
+
+def test_tamp_can_be_turned_off(monkeypatch):
+    w = World()
+    w.dent("lower", "1", 4, 3.0)
+    no_hmi(monkeypatch, w, area="lower", tamp=False)
+    assert w.strokes and not w.plates and len(w.blocks) == 12
+
+
+@pytest.mark.parametrize("kw", [{"no_plate": True}, {"plate_err": 8.0}, {"plate_err": -12.0}, {"hard": 4.0}])
+def test_tamp_trouble_goes_on_with_sweeping(monkeypatch, kw):
+    """못 쥐거나, 걸치거나, 안 닿거나, 힘이 너무 크면 판을 돌려놓고 더는 안 다짐. 쓸기로 합격했으면 이어서 놓음."""
+    w = World()
+    w.dent("lower", "1", 4, 3.0)
+    for k, v in kw.items():
+        setattr(w, k, v)
+    no_hmi(monkeypatch, w, area="lower")
+    assert len(w.blocks) == 12 and not w.tool and w.plates <= 1, w.out[-6:]
+    assert any("다지지 않" in m for m in w.out)
+
+
+def test_low_ground_is_not_tamped(monkeypatch):
+    w = World()
+    w.heals = [0.6]                                             # -3.0 -> -1.8
+    w.dent("lower", "1", 4, -3.0)
+    no_hmi(monkeypatch, w, area="lower")
+    assert w.strokes and not w.plates and len(w.blocks) == 12
+
+
+def test_starts_with_tamper_in_hand(monkeypatch):
+    """다짐판을 쥔 채 꺼졌으면 폭이 스크래퍼와 같아도 거치대에 돌려놓음."""
+    open(LV.MARK, "w").close()
+    w = World()
+    w.tool, w.w = "tamp", 19.0
+    no_hmi(monkeypatch, w, area="lower")
+    assert not w.tool and len(w.blocks) == 12 and not os.path.exists(LV.MARK)
+
+
+@pytest.mark.parametrize("area", ["upper", "lower"])
+def test_tamp_spots_fit(area):
+    b = CL.bed(area)
+    js = CL.cells(CL.CODES["1"], b)
+    for group, back in ((js[:3], b["x"][0]), (js[8:9], js[7]["fx"] + 12.5), (js[9:], js[8]["fx"] + 12.5), (js[3:6], js[2]["fx"] + 12.5)):
+        got = LV.tamp_spots(b, group, back)
+        assert got and all(x - 35 >= back + 2.9 and x + 35 <= b["x"][1] - 2.9 for x, _ in got), (got, back)
+        assert all(q[0] - p[0] <= 57.1 for p, q in zip(got, got[1:]))
+    assert not LV.tamp_spots(b, js[9:], js[8]["fx"] + 20)
