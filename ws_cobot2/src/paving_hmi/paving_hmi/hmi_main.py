@@ -154,6 +154,8 @@ class HmiNode(Node):
         self.guard = Guard(self)          # 사전 차단 감시 (두산 서비스 직접 호출)
         self.dsr_events = []              # ("error", RobotError) / ("disconnect", None)
         self.defects = []                 # 12-24 chan: 블록 불량 기록 (P.DEFECT_TOPIC) → 로그 한 줄씩
+        self.ar_views, self.ar_subs = set(), []             # 12-24 chan: AR 화면이 보일 때만 카메라 구독·TCP 읽기
+        self.ar_jpeg, self.ar_jpeg_t, self.ar_K = None, 0.0, None
         self.create_subscription(String, P.DEFECT_TOPIC, self.on_defect, 50)
         if HAVE_DSR_MSG:
             self.create_subscription(RobotError, DSR_ERROR_TOPIC, lambda m: self.dsr_events.append(("error", m)), 100)
@@ -256,6 +258,31 @@ class HmiNode(Node):
 
     def send_inspect_decision(self, ask_id, cell, choice):
         self.insp_dec_pub.publish(String(data=json.dumps({"id": ask_id, "cell": cell, "choice": choice})))
+
+    def ar_want(self, view, on):
+        """AR 화면이 보이면 카메라 압축 영상·camera_info 구독 + TCP 읽기, 다 숨으면 끔."""
+        (self.ar_views.add if on else self.ar_views.discard)(view)
+        self.guard.want_tcp = bool(self.ar_views)
+        if self.ar_views and not self.ar_subs:
+            from sensor_msgs.msg import CameraInfo, CompressedImage
+            from paving_hmi import ar_view as AR
+            from rclpy.qos import qos_profile_sensor_data
+            qos = qos_profile_sensor_data      # realsense 는 best effort 로 보냄 → 받는 쪽도 best effort 여야 연결됨
+            for t in AR.TOPICS:
+                self.ar_subs.append(self.create_subscription(CompressedImage, t, self.on_ar_image, qos))
+            for t in AR.INFO_TOPICS:
+                self.ar_subs.append(self.create_subscription(CameraInfo, t, self.on_ar_info, qos))
+        elif not self.ar_views and self.ar_subs:
+            for sub in self.ar_subs:
+                self.destroy_subscription(sub)
+            self.ar_subs = []
+
+    def on_ar_image(self, msg):
+        self.ar_jpeg, self.ar_jpeg_t = msg.data, time.time()
+
+    def on_ar_info(self, msg):
+        k = msg.k
+        self.ar_K = (k[0], k[4], k[2], k[5])
 
     def on_defect(self, msg):
         d = self._parse(msg, P.check_defect, "블록 불량")
@@ -1015,7 +1042,7 @@ class MainWindow(QMainWindow):
 
         # ① 적재대
         w = QWidget(); l = QVBoxLayout(w)
-        self.stock_view = DualView(StockView(), lambda: (RealStock3D or Stock3D)())
+        self.stock_view = DualView(StockView(), lambda: (RealStock3D or Stock3D)(), lambda: self.make_ar("stock"))
         l.addWidget(self.stock_view, 1)
         self.lbl_stock = QLabel("-"); self.lbl_stock.setFont(QFont(FONT, 12, QFont.Bold))
         l.addWidget(self.lbl_stock)
@@ -1024,13 +1051,15 @@ class MainWindow(QMainWindow):
         # ② 평탄화
         w = QWidget(); l = QVBoxLayout(w)
         # 12-15 사용자: 위 절반 = 기존 그림, 아래 절반 = 2D 자갈 단면 / 3D 등고선 높이 지도 (등각 시점)
-        self.flat_view = DualView(FlatPanel2D(FlatView()), lambda: FlatPanel3D())
+        self.flat_view = DualView(FlatPanel2D(FlatView()), lambda: FlatPanel3D(),
+                                  lambda: self.make_ar("flat"))      # 12-24: 카메라 영상만 (겹칠 것은 아직 없음)
         l.addWidget(self.flat_view, 1)
         self.tabs.addTab(w, "② 평탄화")
 
         # ③ 설치
         w = QWidget(); l = QVBoxLayout(w)
-        self.place_view = DualView(GridView("시공 계획을 적용하세요"), lambda: (RealPlace3D or Place3D)("시공 계획을 적용하세요"))
+        self.place_view = DualView(GridView("시공 계획을 적용하세요"), lambda: (RealPlace3D or Place3D)("시공 계획을 적용하세요"),
+                                   lambda: self.make_ar("place"))
         l.addWidget(self.place_view, 1)
         l.addWidget(self.legend([(CELL_COLOR[k], t) for k, t in [
             (P.CELL_WAIT, "대기"), (P.CELL_DOING, "작업 중"), (P.CELL_DONE, "완료"),
@@ -1046,7 +1075,8 @@ class MainWindow(QMainWindow):
 
         # ④ 단차
         w = QWidget(); l = QVBoxLayout(w)
-        self.insp_view = DualView(InspectPanel2D(GridView("설치 후 검사합니다")), lambda: (RealInspect3D or Inspect3D)("설치 후 검사합니다"))
+        self.insp_view = DualView(InspectPanel2D(GridView("설치 후 검사합니다")), lambda: (RealInspect3D or Inspect3D)("설치 후 검사합니다"),
+                                  lambda: self.make_ar("inspect"))
         l.addWidget(self.insp_view, 1)
         l.addWidget(self.legend([(GRAY, "미검사"), (GREEN, "합격"), (RED, "불합격"), (ACCEPT_C, "통과(작업자)"),
                                  (MEASFAIL_C, "측정 실패"), (DARK, "미설치")]))
@@ -2082,6 +2112,17 @@ class MainWindow(QMainWindow):
         cur = f"{no[pl['current']]}번 칸 · {pl['phase']}" if pl["current"] in no else "-"
         self.lbl_place.setText(f"현재: {cur}     완료 {s['ok']}   실패 {s['fail']}   건너뜀 {s['skip']}")
         self.update_eta(s)
+
+    def make_ar(self, kind):
+        """12-24 chan: AR 화면 (카메라 영상 + 투영). 상태·TCP·영상은 ar_ctx 로 10 Hz 읽음."""
+        from paving_hmi.ar_view import ArView
+        return ArView(kind, self.ar_ctx, CELL_COLOR, JUDGE_COLOR)
+
+    def ar_ctx(self):
+        n, g = self.node, self.node.guard
+        ok = time.time() - n.status_time < LINK_TIMEOUT
+        return {"status": n.status if ok else None, "tcp": g.tcp, "tcp_t": g.t_tcp, "jpeg": n.ar_jpeg,
+                "jpeg_t": n.ar_jpeg_t, "K": n.ar_K, "node": n}
 
     def update_eta(self, s):
         """12-24 chan: 설치 남은 시간 (eta.py). 계획·속도가 바뀌면 시뮬을 다시 돌림 (1초 안)."""

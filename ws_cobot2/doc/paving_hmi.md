@@ -148,3 +148,12 @@ ros2 run paving_hmi paving_hmi
 ## 2026-12-24 Ctrl+C·종료 신호에 HMI 가 안 꺼지던 것 (chan)
 - 신호가 ROS 처리(spin_once) 도중에 오면 종료 처리 안에서 다시 spin → `Executor is already spinning` 으로 창이 남았음 (가상 실행에서 확인).
 - 신호 처리를 Qt 이벤트로 미룸 → SIGINT·SIGTERM 3번 모두 1초 안에 종료.
+
+## 2026-12-24 AR 보기 (chan)
+- [2D | 3D | AR] 토글 (① 적재대·② 평탄화·③ 설치·④ 검사 탭, 평탄화는 영상만). AR = 손목 D435 컬러 압축 영상(`…/color/image_raw/compressed`) 위에 투영.
+  - 적재대: 칸마다 맨 위 윗면 위에 개수 숫자 (측정 실패는 `?` 빨강)
+  - 설치: 지금 놓을 자리 하나만 반짝임 + `포설 위치 N번 / X Y 각도`
+  - 검사: 지금 재는 자리 하나만 반짝임 + `단차 측정 N번 / X Y / 단차 mm`
+- 투영 = posx_to_T(TCP) @ T_gripper2camera (작업 노드와 같은 hand-eye) + camera_info. 이동 중에도 그대로 그림.
+- AR 이 보일 때만 카메라 구독 + 두산 TCP 읽기(get_current_posx 10 Hz), 숨기면 끔. 뎁스는 아직 안 씀.
+- 실기 확인: 로봇 PC 에 compressed_image_transport 가 있고 realsense 가 압축 토픽을 내는지. 좌표가 맞는지(블록 자리와 겹치는지).
