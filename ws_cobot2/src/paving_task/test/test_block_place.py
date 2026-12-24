@@ -30,6 +30,7 @@ class World:
         self.extra, self.blind, self.held_photos = extra, blind, 0      # extra: 집을 때 같이 딸려 나온 장수(처음 한 번), blind: 든 채 찍은 사진 중 못 잰 장수
         self.front_err, self.fronts, self.looks = 0.0, 0, 0
         self.grips, self.off_v, self.held_err, self.side_seen = [], 0.0, 0.0, True
+        self.lag = None
         self.toppled, self.kind, self.fixes = None, "섬", 0     # grips: 블록마다 Y 로 치우쳐 잡힌 정도
         self.askew, self.photos = askew, 0       # askew: 첫 사진에서 적재대 위치가 틀린 정도
 
@@ -304,7 +305,15 @@ def run(monkeypatch, world, link=None, **params):
     D = types.ModuleType("DSR_ROBOT2")
     D.posx = lambda *a: list(a)
     D.wait = W.sleep
-    D.movel = lambda p, vel, acc, ref, mod: (W.go(p, vel), W.run())
+    def movel(p, vel, acc, ref, mod):
+        """순응 제어 중에는 실제처럼 끝나기 전에 돌아오고, 가속 때문에 천천히 감 (2026-12-24: 12 mm 하강인데 0.3 s 뒤 1.2 mm 만 내려감)."""
+        if not W.stx:
+            W.go(p, vel)
+            return W.run()
+        d = float(np.linalg.norm(np.subtract(p[:3], W.p[:3])))
+        W.go(p, min(vel, max(d, .1) / (2 * math.sqrt(max(d, .1) / acc))))
+        W.lag = (p[2], W.cmd)
+    D.movel = movel
     D.amovel = lambda p, vel, acc, ref, mod: W.go(p, vel)
     D.movej = lambda *a, **k: None
     D.check_motion = lambda: 2 if W.cmd else 0
@@ -322,6 +331,15 @@ def run(monkeypatch, world, link=None, **params):
         s = -1 if ref == 1 else 1
         return [s * v for v in W.f] + [0.0] * 3
     D.get_tool_force = force
+    plain = D.get_tool_force
+
+    def tool_force(*a):
+        """가는 중에 읽으면 아직 못 간 거리 x 강성이 힘으로 나옴 (실제: 10.77 mm 남았을 때 -10.88 N, 강성 1000)."""
+        f = plain(*a)
+        if W.stx and W.lag and W.cmd is W.lag[1] and f != -1:
+            f = [*f[:2], f[2] - (W.p[2] - W.lag[0]) * W.stx[2] / 1000.0, *f[3:]]
+        return f
+    D.get_tool_force = tool_force
     D.set_tcp, D.get_tcp = (lambda n: None), (lambda: "GripperDA_v1")
 
     def comply(stx):
@@ -522,6 +540,16 @@ def test_pushes_front_row_to_make_room(monkeypatch, pid):
     no_hmi(monkeypatch, w, pattern=pid, area="lower")
     check(w, "lower", PL.CODES[pid], 3.5)
     assert any("앞줄을 뒤에서 밀어 자리 만들기" in m for m in w.out) and w.max_force < 25
+
+
+def test_push_goes_down_beside_the_block(monkeypatch):
+    """밀기 전에 손끝이 정말 블록 옆 높이까지 내려감 (실제: 10.8 mm 위에서 밀어 윗면 위로 지나감)."""
+    w = World(droop=10.56)
+    w.front_err = 1.0
+    no_hmi(monkeypatch, w, pattern="1", area="lower")
+    downs = [float(m.split("목표보다 ")[1].split(" mm")[0]) for m in w.out if "밀기 하강: 목표보다" in m]
+    assert downs and all(abs(d) < 1.5 for d in downs), downs
+    assert not any("벽 못 찾음" in m and "-X" in m for m in w.out)
 
 
 def test_upset_blocks_are_found():

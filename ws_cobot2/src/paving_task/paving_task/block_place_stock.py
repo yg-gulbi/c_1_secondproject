@@ -299,6 +299,7 @@ SLIDE_FORCE, SLIDE_STIFFNESS = 8.0, 1000    # 쥔 채 붙이기: 멈추는 힘 [
                            # 4 N 이었을 때 0.3~0.8 mm 만에 4.2~4.6 N 으로 잘못 멈춰 틈이 남음 (2026-12-23 5·11번)
 # 패턴 2 (가로 12장, 남는 틈 0.1~0.3 mm): 누른 뒤 뒤에서 밀어 붙임. 미는 높이는 1차 1~3줄과 같은 TCP Z 34
 PACK_DZ, PACK_UP = 10.8, 25.0       # 미는 TCP Z = 자갈 + PACK_DZ, 그 위로 드는 거리 [mm]
+PACK_LOW_TOL = 3.0         # 밀려고 내려간 손끝이 목표보다 이보다 높으면 블록 위로 지나갈 수 있어 밀지 않음 [mm]
 PACK_CLEAR, PACK_DIST = 5.0, 20.0   # 블록 뒷면에서 떨어져 내려가는 거리, 최대로 미는 거리 [mm] (6 N 이 나오는 거리 6 포함)
 TOP_DZ, TOP_HIGH = 15.8, 3.0        # 다 들어갔을 때 윗면 = 자갈 + TOP_DZ. 이보다 TOP_HIGH 넘게 높으면 덜 들어간 것
                                     # 가운데만 누르므로 (사용자 결정) 5 -> 3: 한쪽 끝만 6 mm 들려도 가운데는 3 mm 만 높음
@@ -1592,6 +1593,22 @@ def main(args=None):
         if w > 5:
             stop_with("GRIP_FAIL", f"그리퍼가 다물어지지 않음 ({w:.1f} mm). 블록이 딸려 올라왔는지 확인하세요")
 
+    def push_down(x, y, z, what):
+        """밀기 전에 다문 손끝을 블록 옆 z 까지 내림. 정말 내려갔을 때만 True.
+        move_down 은 실제 로봇에서 하강이 끝나기 전에 높이를 읽어 허공을 '접촉'으로 봤고, 손끝이 블록 윗면 위로 지나감 (2026-12-24)."""
+        move(x, y, z + COMPLY_DZ, DOWN_VEL, DOWN_ACC)
+        wait(0.3)
+        hit, why = descend_contact(x, y, z + COMPLY_DZ, z + prog["droop"], RZ, PLACE_VEL, STIFF_Z, PLACE_CONTACT_FORCE, PLACE_TIMEOUT, what)
+        if hit is None and "까지 내려가도" not in why:
+            move(x, y, z + PACK_UP, DOWN_VEL, DOWN_ACC)
+            stop_with("ROBOT_ERROR", f"{what} 하강이 멈춤: {why}")
+        at = get_current_posx(ref=DR_BASE)[0][2]
+        log.info(f"  {what} 하강: 목표보다 {at - z:+.1f} mm")
+        if at - z > PACK_LOW_TOL:
+            move(x, y, z + PACK_UP, DOWN_VEL, DOWN_ACC)
+            return False
+        return True
+
     def pack(job, x, y):
         """패턴 2 의 1~3줄: 누른 뒤 뒤에서 -X 로 밀어 앞 블록(벽)에 붙임. 줄마다 1 mm 씩 남으면 마지막 줄이 안 들어감. 손은 다문 채."""
         z = job["gravel"] + PACK_DZ
@@ -1599,10 +1616,14 @@ def main(args=None):
         up = z + PACK_UP
         pos = get_current_posx(ref=DR_BASE)[0]
         move(pos[0], pos[1], max(pos[2], up), DOWN_VEL, DOWN_ACC)
-        move(bx, y, up)
-        move_down(bx, y, z)
+        for extra in (0.0, 3.0, 6.0):                           # 블록 끝에 걸리면 더 뒤에서
+            move(bx + extra, y, up)
+            if push_down(bx + extra, y, z, "뒤에서 밀기"):
+                break
+        else:
+            stop_with("INSERT_FAIL", f"{job['tag']}: 뒤에서 밀 높이까지 손끝이 내려가지 못함. 블록 뒤를 확인하세요")
         hit = push_until_wall(axis=0, sign=-1, label=f"{job['tag']} 붙여 밀기 -X", max_dist=PACK_DIST,
-                              contact_force=ROW_PUSH_FORCE, stiffness=SLIDE_STIFFNESS)
+                              contact_force=ROW_PUSH_FORCE, stiffness=SLIDE_STIFFNESS, hold_z=z)
         pos = get_current_posx(ref=DR_BASE)[0]
         move(pos[0] + BACKOFF, pos[1], pos[2], DOWN_VEL, DOWN_ACC)
         move(pos[0] + BACKOFF, pos[1], up, DOWN_VEL, DOWN_ACC)
@@ -1744,9 +1765,11 @@ def main(args=None):
         z = job["gravel"] + PACK_DZ
         close_above(job, x, y, True)
         move(x, by, z + PACK_UP)
-        move_down(x, by, z)
+        if not push_down(x, by, z, "옆에서 밀기"):
+            log.warn(f"  {job['tag']}: 옆에서 밀 높이까지 못 내려가 밀지 않음")
+            return
         hit = push_until_wall(axis=1, sign=1, label=f"{job['tag']} 자리 만들기 +Y", max_dist=PACK_DIST, contact_force=ROW_PUSH_FORCE,
-                              stiffness=SLIDE_STIFFNESS)
+                              stiffness=SLIDE_STIFFNESS, hold_z=z)
         pos = get_current_posx(ref=DR_BASE)[0]
         move(pos[0], pos[1] - BACKOFF / 2, pos[2], DOWN_VEL, DOWN_ACC)
         move(pos[0], pos[1] - BACKOFF / 2, z + PACK_UP, DOWN_VEL, DOWN_ACC)
