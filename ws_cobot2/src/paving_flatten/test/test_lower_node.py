@@ -167,9 +167,11 @@ def test_f8_10_camera_side(n):
         known = AREA.__class__(AREA.length, AREA.width, (AREA.center[0] + .7 * np.cos(turn), AREA.center[1] + .7 * np.sin(turn)), AREA.yaw + r.uniform(-.1, .1))      # 첫 사진으로 찾은 자리
         tip = np.array([r.uniform(-1.5, 1.5), r.uniform(-5, 0), gripper.BLADE + r.uniform(-1, 3), r.uniform(-4, 4), r.uniform(-.5, .5), r.uniform(-1, 1)])
         (u, v, yaw), (du, dv, dy) = lower_node.spot(known, n), lower_node.OFF
-        pose = posx_to_matrix(gripper.from_stroke((u + du, v + dv, u + du, v + dv, yaw + dy, stroke_node.UP, stroke_node.UP, 0.0), known, side=blade.START[:2])[0])
+        off = lower_node.aside(u, yaw, known.length)                                              # 끝 벽 앞에서는 물러나서 잰다. 옆으로만 옮기므로 간격 오차는 내릴 자리에서도 같다
+        assert (abs(off) > 40) == (n in (5, 6)) and (n not in (5, 6) or 0 < u + off < known.length)
+        pose = posx_to_matrix(gripper.from_stroke((u + off + du, v + dv, u + off + du, v + dv, yaw + dy, stroke_node.UP, stroke_node.UP, 0.0), known, side=blade.START[:2])[0])
         image = scene.draw(AREA, pose, mounted(r.uniform(-1.5, 1.5, 2), r.uniform(-.3, .3, 3)), tip, high=HIGH, seed=seed)
-        found, _ = walkway.find(image, scene.K, pose @ HANDEYE, known)
+        found, _ = walkway.find(image, scene.K, pose @ HANDEYE, known, hide=blade.cover(scene.K, HANDEYE))
         p, _ = blade.find(image, scene.K, HANDEYE)
         error = blade.gaps(p, pose, found) - blade.gaps(tip, pose, AREA)
         assert np.abs(error).max() < 1.0, (seed, np.round(error, 2))

@@ -64,6 +64,37 @@ def test_f7_5_tip_from_one_photo():
         assert np.abs(p[:2] - tip[:2]).max() < 0.5, np.round(p, 2)
 
 
+@pytest.mark.parametrize("u, yaw", [(7.0, -3.0), (6.0, -1.0), (298.0, 3.0)])
+def test_f8_4_studs_behind_the_scraper(u, yaw):
+    """F8-4 (가상): 끝 벽 옆에서 시작하면 끝 벽의 돌기가 쥔 스크래퍼에 가린다. 가린 돌기를 보이지 않는 벽으로 세지 않는다."""
+    pose, tip = posx_to_matrix(gripper.from_stroke((u, 40.0, u, 40.0, yaw, UP, UP, 0.0), DRAWN)[0]), np.array([-.5, -2.5, 47.3, 0, 0, .5])
+    image = scene.draw(DRAWN, pose, scene.HANDEYE, tip)
+    found, _ = walkway.find(image, scene.K, pose @ scene.HANDEYE, DRAWN, hide=blade.cover(scene.K, scene.HANDEYE))
+    assert np.hypot(*np.subtract(found.center, DRAWN.center)) < 0.3
+
+
+@pytest.mark.parametrize("tilt", [-13.5, -9.0, 9.0])
+def test_f8_4_turned_scraper(tilt):
+    """많이 밀어 스크래퍼가 손 안에서 돌아가도 (2026-12-24 20:28 에 -13.5도) 날끝을 찾는다."""
+    E = np.eye(4)
+    E[2, 3] = gripper.CAMERA_HIGH
+    for seed in range(3):
+        pose = posx_to_matrix(gripper.from_stroke((60.0 + 80 * seed, 40.0, 200.0, 40.0, -2.0, UP, UP, 0.0), DRAWN)[0])
+        tip = np.array([-0.8, 3.9 if tilt < -10 else -2.0, 47.3, tilt, 0.1, 0.8])
+        p, _ = blade.find(scene.draw(DRAWN, pose, scene.HANDEYE @ E, tip, high=gripper.CAMERA_HIGH, seed=seed), scene.K, scene.HANDEYE)
+        assert np.hypot(*(p - tip)[:2]) < 0.8 and abs(p[3] - tilt) < 5                                 # 기울기는 화면에 조금만 드러난다. 날끝의 자리가 중요하다
+
+
+def test_f8_4_refuses_gravel_as_blade():
+    """F8-4 (가상): 어느 자리, 어느 방향에서도 자갈과 벽을 쥔 날로 착각하지 않는다."""
+    for du in (0, 40, -60):
+        for yaw in (90.0, 70.0, 0.0):
+            pose = posx_to_matrix(gripper.from_stroke((U + du, V, U + du, V, yaw, UP, UP, 0.0), DRAWN)[0])
+            for seed in (0, 1):
+                with pytest.raises(ValueError):
+                    blade.find(scene.draw(DRAWN, pose, scene.HANDEYE, None, seed=seed), scene.K, scene.HANDEYE)
+
+
 def test_f8_4_refuses_what_it_cannot_see():
     """F8-4 (가상): 스크래퍼가 없거나 벽이 보이지 않으면 간격을 내지 않는다."""
     pose = posx_to_matrix(gripper.from_stroke((U, V, U, V, 90.0, UP, UP, 0.0), DRAWN)[0])

@@ -168,7 +168,8 @@ class HeightMapNode(Node):
         np.savez_compressed(os.path.join(self.out, "raw.npz"), points=pts[near].astype(np.float32))      # 인도 둘레 30 mm 까지의 원본
         hm = hmap.build(local, area.length, area.width, z_max=self.z_max)
         wide = hmap.build(local + [PAD, PAD, 0], area.length + 2 * PAD, area.width + 2 * PAD, margin=0, cell=1.0, z_max=self.z_max)      # 벽 자리는 1 mm 칸으로 본다
-        shift = hmap.bed_shift(wide, PAD, area.length, area.width)
+        faces = hmap.bed_faces(wide, PAD, area.length, area.width)
+        shift = (faces[:, 0] - faces[:, 1]) / 2
         grid = None
         try:
             if not self.bed:
@@ -184,7 +185,7 @@ class HeightMapNode(Node):
                 "points": len(pts), "frames": len(self.clouds), "stamp": [min(stamps), max(stamps)],
                 "cloud_frame": self.clouds[0].header.frame_id, "tcp": self.tcp, "handeye": self.handeye,
                 "T_base_cloud": T.tolist(), "T_color_cloud": T_color_cloud.tolist(), "T_color_cloud_from": source, "area_name": self.area_name, "placed_by": "bed" if self.bed else "site",
-                "size": [area.length, area.width], "center": area.center, "yaw": area.yaw, "cell_mm": hm.cell, "z_max": self.z_max, "bed_shift": shift.tolist()}
+                "size": [area.length, area.width], "center": area.center, "yaw": area.yaw, "cell_mm": hm.cell, "z_max": self.z_max, "bed_shift": shift.tolist(), "bed_faces": faces.tolist()}
         save(hm, wide, area, self.out, info, grid)
         self.log(f"완료 유효={hm.valid} 확인={hm.known:.1%} 계획가능={ready} {why} 벽이 네모에서 옮겨진 양 {np.round(shift, 1).tolist()} mm 저장={self.out}")
         return area, grid, info

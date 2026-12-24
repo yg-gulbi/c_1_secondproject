@@ -25,8 +25,10 @@ START = (0.0, -2.5, BLADE - CAMERA_HIGH, 0.0, 0.0, 0.0)                 # 공구
 SHOULDER = (0.15, 0.85)                                                 # 화면에서 날 윗변의 이 구간은 어깨와 손잡이에 가린다
 SMOOTH = np.exp(-(np.arange(-8, 9) * 0.25 / 0.7) ** 2 / 2)              # 화면 잡음을 고르게 하는 폭 0.7 화소
 SMOOTH /= SMOOTH.sum()
-HELD = (8.0, 8.0, 8.0, 12.0, 3.0, 6.0)                                 # START 에서 이보다 벗어나면 (mm, 도) 잘못 찾은 것이다
+HELD = (8.0, 8.0, 8.0, 20.0, 3.0, 6.0)                                 # START 에서 이보다 벗어나면 (mm, 도) 잘못 찾은 것이다
 FEW, ROUGH = 10, 0.6                                                    # 한쪽 끝에서 찾은 점이 이보다 적거나 오차가 이보다 크면 (화소) 쓰지 않는다
+
+DARK = 110                                                              # 윤곽 안쪽의 가운데 밝기가 이보다 밝으면 날이 아니다. 실제 날 26~46, 날이 없는 자갈 189 이상
 
 
 def place(p, points=WEDGE):
@@ -39,6 +41,12 @@ def outline(p, K, handeye):
     q = (place(p) - handeye[:3, 3]) @ handeye[:3, :3] @ K.T
     q = q[:, :2] / q[:, 2:]
     return q[cv2.convexHull(q.astype(np.float32), returnPoints=False)[:, 0]]
+
+
+def cover(K, handeye):
+    """쥔 스크래퍼가 화면에서 가리는 곳 (왼쪽, 위, 오른쪽 화소). 어깨와 손잡이는 날의 윤곽보다 최대 16 화소 위까지 보인다."""
+    h = outline(np.array(START), K, handeye)
+    return h[:, 0].min() - 12, h[:, 1].min() - 28, h[:, 0].max() + 12
 
 
 def sides(h):
@@ -72,7 +80,8 @@ def edges(gray, h, reach):
                 continue
             w = (q + s[:, None] * out).astype(np.float32)
             e = np.convolve(np.gradient(cv2.remap(gray, w[:, :1], w[:, 1:], cv2.INTER_LINEAR)[:, 0], 0.25), SMOOTH, "same")
-            top = np.flatnonzero((e[1:-1] >= e[:-2]) & (e[1:-1] > e[2:]) & (e[1:-1] > max(6, e.max() / 2))) + 1
+            weak = 2 if abs(out[0]) < 0.5 else 6                        # 날 옆이 어두우면 날 끝이 벽 경계보다 훨씬 흐리다 (2026-12-24 실기)
+            top = np.flatnonzero((e[1:-1] >= e[:-2]) & (e[1:-1] > e[2:]) & (e[1:-1] > max(6, e.max() / weak))) + 1
             if len(top):
                 i = top[0]                                              # 더 밖에 있는 벽과 자갈의 경계를 고르지 않는다
                 fine = (e[i - 1] - e[i + 1]) / (2 * (e[i - 1] - 2 * e[i] + e[i + 1]) - 1e-9)
@@ -102,7 +111,7 @@ def find(image, K, handeye):
     """
     gray = cv2.GaussianBlur(image.max(2).astype(np.float32), (0, 0), 0.8)     # 흑백으로 바꾸면 파란 벽돌이 날만큼 어두워진다
     best, why = None, ""
-    for tilt in (0.0, 5.0, -5.0):
+    for tilt in (0.0, 5.0, -5.0, -10.0, -15.0, 10.0):                         # 많이 밀면 손 안에서 돌아간다. 2026-12-24 실기에서 -5도가 -13.5도로
         try:
             p, e, off = fit(gray, K, handeye, (*START[:3], tilt, 0.0, 0.0))
         except ValueError as bad:
@@ -115,6 +124,10 @@ def find(image, K, handeye):
     p, e, off = best
     if np.median(off) > ROUGH:
         raise ValueError(f"날의 윤곽이 도면과 {np.median(off):.2f} 화소 어긋남")
+    mask = np.zeros(gray.shape, np.uint8)
+    cv2.fillConvexPoly(mask, np.round(outline(p, K, handeye)).astype(np.int32), 1)
+    if not mask.any() or np.median(gray[mask > 0]) > DARK:
+        raise ValueError("날로 본 자리가 밝음. 스크래퍼를 쥐지 않은 것으로 보임")
     return p, {"points": len(e), "miss_px": float(np.median(off)), "miss90_px": float(np.percentile(off, 90)), "at": e.tolist()}
 
 

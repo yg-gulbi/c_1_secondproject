@@ -57,7 +57,7 @@ class GapNode(Node):
             self.images.append(picture(msg))
 
     def run(self, area=None, plan=None, held=True):
-        """반환 (찾은 인도, 날끝, 기록). area: 인도의 대략적인 자리(없으면 site 와 bed 에서 읽음). held 가 False 면 날은 찾지 않는다."""
+        """반환: 기록 (gap.json 과 같음). 찾은 인도와 날끝은 found, tip 에 남긴다. area: 인도의 대략적인 자리(없으면 site 와 bed 에서 읽음). held 가 False 면 날은 찾지 않는다."""
         H, plan = np.load(self.handeye), self.plan if plan is None else plan
         if area is None:
             area = sites.load(self.site, self.area_name)
@@ -79,7 +79,7 @@ class GapNode(Node):
         pose, each = posx_to_matrix(tcp), []
         for i, image in enumerate(self.images):
             cv2.imwrite(os.path.join(self.out, f"color_{i}.png"), image)
-            found, wall = walkway.find(image, self.K, pose @ H, area)
+            found, wall = walkway.find(image, self.K, pose @ H, area, hide=blade.cover(self.K, H) if held else None)
             self.log(f"{i + 1}장: 인도 가운데 {np.round(found.center, 2).tolist()} 각도 {found.yaw:.2f}도, 돌기 {wall['studs']}/{wall['seen']} 어긋남 {wall['miss']:.2f} mm")
             if not held:
                 each.append((np.array([*found.center, found.yaw]), found, None, wall, None))
@@ -89,6 +89,7 @@ class GapNode(Node):
             self.log(f"{i + 1}장: 간격 {np.round(each[-1][0], 2).tolist()} 날끝 {np.round(tip, 2).tolist()} 어긋남 {edge['miss_px']:.2f} 화소")
         gap, spread = np.median([e[0] for e in each], 0), np.ptp([e[0] for e in each], 0)
         _, found, tip, wall, edge = each[int(np.argmin([np.abs(e[0] - gap).max() for e in each]))]
+        self.found, self.tip = found, tip
         result = {"picture": os.path.join(self.out, "gap.png"), "spread_mm": spread.tolist(), "tcp": tcp, "K": self.K.tolist(), "handeye": self.handeye, "center": found.center, "yaw": found.yaw,
                   "studs": [wall["studs"], wall["seen"]], "walls": wall["walls"], "stud_miss_mm": wall["miss"]}
         if held:
@@ -103,7 +104,7 @@ class GapNode(Node):
         cv2.imwrite(result["picture"], blade.show(self.images[0], self.K, H, pose, found, tip, edge))
         if held:
             self.log("그대로 내렸을 때 벽과의 간격 " + ", ".join(f"{n} {g:.2f}" for n, g in zip(WALLS, gap)) + f" mm ({self.frames}장 사이 차이 최대 {spread.max():.2f}) 저장={self.out}")
-        return found, tip, result
+        return result
 
 
 def main():

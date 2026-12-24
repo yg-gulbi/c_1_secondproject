@@ -13,6 +13,7 @@ import numpy as np
 from dsr_msgs2 import srv
 
 from . import blade, gripper, stroke_node, walkway
+from .flatten_node import back
 from .gap_node import WALLS, GapNode
 from .height_map import posx_to_matrix
 from .stroke_node import FAST, NEAR, UP, OneStroke, Touch, gap
@@ -35,6 +36,11 @@ def spot(area, n):
     a, b = walkway.inside(area)
     off = side * ((b if yaw == 90 else a) - room - THICK) if side else 0.0
     return area.length / 2 + off * (yaw != 90), area.width / 2 + off * (yaw == 90), float(yaw)
+
+
+def aside(u, yaw, length):
+    """간격을 재려고 끝 벽에서 물러날 양 (길이 방향 mm). 끝 벽 바로 앞에서는 벽이 쥔 스크래퍼에 가린다. flatten_node 와 같은 규칙이고, 여기서는 180도가 먼 쪽을 본다."""
+    return back((u, 0.0, u, 0.0, -1.0 if yaw == 180 else yaw), length)
 
 
 def passed(row):
@@ -70,7 +76,8 @@ class LowerTest(OneStroke):
     def look(self, name, area=None, plan=None, held=True):
         node = GapNode(os.path.join(self.out, name))
         try:
-            return node.run(area, plan, held)
+            got = node.run(area, plan, held)
+            return node.found, node.tip, got
         finally:
             node.destroy_node()
 
@@ -91,12 +98,13 @@ class LowerTest(OneStroke):
     def one(self, n, area):
         """n 번 자리. 반환: 다음 자리로 가도 되는지."""
         what, (u, v, yaw), self.stage = SPOTS[n][0], spot(area, n), f"{n}번"
-        pose = gripper.from_stroke((u + OFF[0], v + OFF[1], u + OFF[0], v + OFF[1], yaw + OFF[2], UP, UP, 0.0), area, side=self.side)[0]
+        off = aside(u, yaw, area.length)
+        pose = gripper.from_stroke((u + off + OFF[0], v + OFF[1], u + off + OFF[0], v + OFF[1], yaw + OFF[2], UP, UP, 0.0), area, side=self.side)[0]
         if gap(self.state()[0], pose)[1] > 120:
             self.go(self.view)                                # 손목이 반 바퀴 돌 때 어느 쪽으로 돌지 정해지게 찍는 자세를 거친다
         self.go(pose)
         try:
-            seen = self.align(f"spot{n}", area, (u, v, yaw))
+            seen = self.align(f"spot{n}", area, (u + off, v, yaw))
         except ValueError as e:                               # 벽이나 날을 찾지 못함. 내리지 않고 다음 자리로 간다
             self.done.append({"spot": n, "what": what, "reason": str(e)})
             self.log(f"{n}번 {what}: 재지 못해 내리지 않음. {e}")
@@ -105,11 +113,19 @@ class LowerTest(OneStroke):
             return False
         (_, _, before), (found, tip, now) = seen
         self.side = tip[:2].tolist()                          # 다음 자리에는 이번에 잰 날끝으로 간다
-        want = blade.gaps(tip, posx_to_matrix(now["tcp"]), found, DEEP)
+        tcp = now["tcp"]
+        if off:                                               # 같은 자세로 옆으로만 옮기므로 물러난 자리에서 잰 벽과 날끝을 그대로 쓴다
+            dx, dy = np.subtract(*found.to_base([[u, v], [u + off, v]]))
+            tcp = [tcp[0] + dx, tcp[1] + dy, *tcp[2:]]
+            self.move(tcp, FAST)
+        there = lambda g: {w: x - d for (w, x), d in zip(g.items(), (off, -off, 0.0, 0.0))}     # 물러난 자리에서 잰 간격 -> 내릴 자리의 간격
+        before, now = ({**r, "gap_mm": there(r["gap_mm"])} for r in (before, now))
+        want = blade.gaps(tip, posx_to_matrix(tcp), found, DEEP)
         plan = blade.gaps(np.zeros(6), posx_to_matrix(gripper.from_stroke((u, v, u, v, yaw, UP, UP, 0.0), found)[0]), found, DEEP)
         near = [w for w in range(4) if want[w] < 10]
         say = lambda g: ", ".join(f"{WALLS[w]} {g[w]:.1f}" for w in near)
-        self.log(f"{n}번 {what}: {np.hypot(*before['move_mm']):.1f} mm, {before['turn_deg']:+.1f}도 옮김. 옮기기 전 {say(list(before['gap_mm'].values()))} mm, 옮긴 뒤 {say(list(now['gap_mm'].values()))} mm. {DEEP:.0f} mm 내렸을 때 게이지로 잴 값 {say(want)} mm")
+        far = f" (끝 벽에서 {abs(off):.0f} mm 물러나 잼)" if off else ""
+        self.log(f"{n}번 {what}: {np.hypot(*before['move_mm']):.1f} mm, {before['turn_deg']:+.1f}도 옮김{far}. 옮기기 전 {say(list(before['gap_mm'].values()))} mm, 옮긴 뒤 {say(list(now['gap_mm'].values()))} mm. {DEEP:.0f} mm 내렸을 때 게이지로 잴 값 {say(want)} mm")
         if want.min() < 0.5:
             raise RuntimeError(f"내리면 벽과 {want.min():.1f} mm 로 너무 가까움")
         if not self.agree(f"{n}번 {what}. file://{now['picture']} 를 확인했으면 날을 내림"):
@@ -122,7 +138,7 @@ class LowerTest(OneStroke):
                "calculated_mm": {WALLS[w]: float(want[w]) for w in near}, "measured_mm": {}, "deep_by_photo_mm": float(by_photo), "deep_mm": None, "touched": False}
         self.done.append(row)
         try:
-            row["force_N"] = max(self.move(down(STUD + NEAR), FAST, rest, TOUCH), self.move(down(WALL - DEEP), BESIDE, rest, TOUCH))
+            row["force_N"] = max(self.move(down(STUD + NEAR), FAST, rest, stop=TOUCH), self.move(down(WALL - DEEP), BESIDE, rest, stop=TOUCH))
             self.log(f"내림. 힘 변화 최대 {row['force_N']:.1f} N. 로봇은 멈춰 있음")
             for w in near:
                 row["measured_mm"][WALLS[w]] = self.number(f"{WALLS[w]} 벽과 날 사이, 게이지를 날 면에 붙여서 (계산 {want[w]:.1f})")

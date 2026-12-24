@@ -108,7 +108,7 @@ class PickTest(OneStroke):
         self.grip("450")
         self.go(self.dock(70))
         self.move(self.dock(NOT_YET), 50)
-        self.move(self.dock(0), 10, self.still(), TOUCH)
+        self.move(self.dock(0), 10, self.still(), stop=TOUCH)
         width = self.grip("c")
         if abs(width - HELD) > LOOSE:
             raise RuntimeError(f"스크래퍼를 제대로 잡지 못해 들어 올리지 않음: 폭 {width:.1f} mm (정상 {HELD})")

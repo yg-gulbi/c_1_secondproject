@@ -1,4 +1,4 @@
-"""F5-1 ~ F5-6, F5-10 ~ F5-12, F5-14, F5-15: docs/parts/flatten/one-stroke.md"""
+"""F5-1 ~ F5-6, F5-10 ~ F5-12, F5-14 ~ F5-16: docs/parts/flatten/one-stroke.md"""
 import csv
 import json
 import os
@@ -158,8 +158,8 @@ def test_f5_14_fast_only_in_the_air():
 
 
 def test_f5_15_reach():
-    """벽과 1 mm 인 자리에서 시작하고 끝내도 팔을 찍는 자세보다 멀리 뻗지 않고, 비스듬히 오르내리는 동안 날끝이 벽 돌기보다 높다."""
-    rng, p, far, slant = np.random.default_rng(15), sim.Params(clear=1.0), [], 0
+    """벽과 1 mm 인 자리에서 시작하고 끝내도 팔을 REACH 보다 멀리 뻗지 않고, 옆으로 움직이는 높이에서 날끝이 벽 돌기보다 높다."""
+    rng, p, far, low = np.random.default_rng(15), sim.Params(clear=1.0), [], 0
     wrist = lambda q: np.hypot(np.hypot(q[0], q[1]), q[2] + 228 + 121 - 135)                                  # 어깨에서 손목까지. M0609 의 두 팔은 411, 368
     assert abs(wrist(VIEW) - np.sqrt(411 ** 2 + 368 ** 2 + 2 * 411 * 368 * np.cos(np.radians(26.924)))) < 2   # 찍는 자세의 3번 축 각도로 구한 값과 같다
     for area in (AREA, Area(304.79, 80.21, (507.0, 153.85), 0.0)):
@@ -167,8 +167,16 @@ def test_f5_15_reach():
             act = np.array([rng.uniform(-5, 310), rng.uniform(-5, 85), rng.uniform(-5, 310), rng.uniform(-5, 85), rng.choice([0, 90, rng.uniform(-90, 90)]), 22, 22, 0.0])
             act = sim.limit(act, p=p)[0]
             for a in gripper.from_stroke([*act[:5], stroke_node.UP, stroke_node.UP, 0.0], area):
-                up = stroke_node.over(a)
-                far += [wrist(a), wrist(up)]
-                slant += np.hypot(a[0] - up[0], a[1] - up[1]) > 1
-                assert up[2] == stroke_node.TRAVEL and a[2] - gripper.BLADE + gripper.CAMERA_HIGH >= 35 + 9
-    assert max(far) <= 757 and slant > 50 and stroke_node.over(VIEW) == VIEW
+                high = stroke_node.top(a)
+                far += [wrist(a), wrist([*a[:2], high])]
+                low += high < stroke_node.TRAVEL - 1
+                assert high > a[2] and high - gripper.BLADE + gripper.CAMERA_HIGH >= 35 + 9
+    assert max(far) <= stroke_node.REACH + 1e-6 and low > 50 and stroke_node.top(stroke_node.PICK) == stroke_node.TRAVEL
+
+
+@pytest.mark.parametrize("name", ["move", "arrive"])
+def test_f5_16_near_is_not_a_force(name):
+    """도착 허용 거리(near, mm)와 멈추는 힘(stop, N)은 이름으로만 준다. 자리로 주면 둘이 섞여 5 N 정지가 조용히 사라진다."""
+    import inspect
+    sig = inspect.signature(getattr(stroke_node.OneStroke, name)).parameters
+    assert sig["near"].kind is sig["stop"].kind is inspect.Parameter.KEYWORD_ONLY
