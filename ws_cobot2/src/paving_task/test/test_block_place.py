@@ -248,6 +248,11 @@ class Param:
 def run(monkeypatch, world, link=None, **params):
     """main() 을 가짜 두산 함수로 실행. link: HMI 대신 쓸 것 (없으면 HMI 없이)."""
     W = world
+    import os
+    import tempfile
+    home = tempfile.gettempdir() + "/paving_test_home"          # 크래시 기록이 실제 ~/.ros/log 에 섞이지 않게
+    os.makedirs(home + "/.ros/log", exist_ok=True)
+    monkeypatch.setenv("HOME", home)
     log = types.SimpleNamespace(**{k: (lambda m, k=k: W.out.append(f"{W.t:7.1f} {k} {m}")) for k in ("info", "warn", "error", "debug")})
     cli = types.SimpleNamespace(srv_name="x", wait_for_service=lambda timeout_sec=0: True,
                                 call_async=lambda r: types.SimpleNamespace(done=lambda: True, cancel=lambda: None,
@@ -529,6 +534,13 @@ def test_worker_decides_when_pick_is_unclear(monkeypatch):
     assert [a[0] for a in k.asked] == ["GRIP_FAIL"] * 3 and all(a[1] == (0, None) for a in k.asked), k.asked
     check(w, "lower", PL.CODES["3"], 1.6)
     assert len(w.picked) == 12
+
+
+def test_plan_applied_before_node_is_ready(monkeypatch):
+    """노드가 준비되기 전에 HMI 에서 기본값(위쪽)과 다른 인도로 계획을 적용해도 죽지 않음 (2026-12-24 실기)."""
+    w = World()
+    run(monkeypatch, w, link=Answers(), hmi=True, wait_hmi=True)
+    check(w, "lower", PL.CODES["3"], 1.6)
 
 
 # ---- HMI 연결

@@ -40,6 +40,7 @@ from paving_task.hmi_link import (HmiLink, NullLink, StopJob, CELL_WAIT, CELL_DO
 # ===================================== 0. 로봇 설정 =====================================
 ROBOT_ID = "dsr01"
 ROBOT_MODEL = "m0609"
+NO_SERVICE = "set_singularity_handling_force"      # 2차 드라이버에 없고 쓰지도 않음. 기다리면 켤 때마다 20 s 걸림 (2026-12-24)
 
 DR_init.__dsr__id = ROBOT_ID
 DR_init.__dsr__model = ROBOT_MODEL
@@ -396,7 +397,7 @@ def main(args=None):
     # 12-14: DSR_ROBOT2 는 서비스를 찾기 전에 바로 요청을 보냄 -> 디스커버리 서버를 쓰면 찾는 데 약 0.8 s 걸려서
     #        첫 요청(set_robot_mode)이 사라지고 응답을 영원히 기다림 ([시작]을 눌러도 안 움직임).
     #        두산 서비스를 다 찾을 때까지 먼저 기다린다
-    t_wait, dsr_clients = time.monotonic(), list(node.clients)
+    t_wait, dsr_clients = time.monotonic(), [c for c in node.clients if not c.srv_name.endswith(NO_SERVICE)]
     missing = [c.srv_name for c in dsr_clients if not c.wait_for_service(
         timeout_sec=max(0.1, 20.0 - (time.monotonic() - t_wait)))]
     if missing:
@@ -1592,7 +1593,9 @@ def main(args=None):
     # 놓을 순서: 인도마다 (양쪽이면 위쪽 먼저) 패턴 코드 순서. 가로 묶음은 +Y 쪽부터 3장
     def build_jobs(area):
         codes = link.codes() if use_hmi else None
-        if not codes:
+        if codes:                       # 준비 중에 HMI 계획이 먼저 올 수 있음 -> area 인자가 아니라 계획에 있는 인도로
+            area = "both" if len(codes) > 1 else next(iter(codes))
+        else:
             codes = {a: PL.CODES[pattern0] for a in (["upper", "lower"] if area == "both" else [area])}
         out = []
         for a in (["upper", "lower"] if area == "both" else [area]):
