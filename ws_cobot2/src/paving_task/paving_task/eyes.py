@@ -8,6 +8,7 @@ import time
 import numpy as np
 
 from paving_task import cells as CL
+from paving_task import level as LV
 from paving_task import plan as PL
 
 
@@ -41,6 +42,7 @@ class Eyes:
         self.defect = defect.make("auto")
         (logger.info if self.defect.yolo.ready() else logger.warn)(self.defect.status())
         self.K, self.color, self.j, self.depths = None, None, None, None
+        self.relevel = False                                    # True: 빈 자리가 솟아 있어도 멈추지 않음 (놓기 전에 스크래퍼로 고름)
         self.node = rclpy.create_node("paving_place_eyes")
         self.cli = self.node.create_client(SetCommand, "/onrobot/sendCommand")
         self.node.create_subscription(CameraInfo, "/camera/color/camera_info",
@@ -159,7 +161,8 @@ class Eyes:
         frames, bgr = self._grab()
         depth, K, T = median_depth(frames), self.K, posx_to_T(tcp) @ self.g2c
         P = points_in_base(depth, (K[0, 0], K[1, 1], K[0, 2], K[1, 2]), T)
-        return read_bed(area, code, bgr, P, depth > 0, K, T)
+        self.last_ground = (P, depth > 0)
+        return read_bed(area, code, bgr, P, depth > 0, K, T, self.relevel)
 
     def look(self, job, placed, tcp, near=None):
         """작업면 한 장: (놓을 칸 바로 앞 블록의 뒷면 X, 제대로 누워 있지 않은 블록들, 옆 블록 near 의 다음 칸 쪽 옆면 Y).
@@ -169,6 +172,7 @@ class Eyes:
         depth, K, T = median_depth(frames), self.K, posx_to_T(tcp) @ self.g2c
         self.last_bed = (bgr, K, T)
         P = points_in_base(depth, (K[0, 0], K[1, 1], K[0, 2], K[1, 2]), T)
+        self.last_ground = (P, depth > 0)
         bad = PL.upset(P, depth > 0, placed, placed[0]["gravel"]) if placed else []
         for n, (i, kind) in enumerate(bad):
             if kind.startswith("걸침") and not PL.outside_clear(P, depth > 0, placed[i], kind[2:], CL.wall_at(placed[i], kind[2:]), placed[i]["gravel"]):
@@ -182,6 +186,10 @@ class Eyes:
             return None, bad, side
         x = job["x"] - CL.HALF[job["dir"]] - CL.GAP_LINE
         return PL.measure_front(bgr, K, T, x, job["y"], job["dir"], job["gravel"]), bad, side
+
+    def ground(self, area):
+        """마지막 작업면 사진(look, bed)의 땅 높이 지도. 못 재면 None. area: level.area_of"""
+        return LV.height_map(*self.last_ground, area)
 
     def side_angle(self, job):
         """바로 앞의 look() 사진에서 가로 블록이 벽과 틀어진 각 [deg] (다음 칸 쪽 옆면으로 잼). 못 재면 None."""
@@ -217,7 +225,7 @@ def trusted_ends(area, ends, done):
 HUMP_MAX = 2.5      # 빈 자리 자갈이 놓인 블록 밑보다 이만큼 넘게 높으면 고르라고 함 [mm]
 
 
-def read_bed(area, code, bgr, P, valid, K, T):
+def read_bed(area, code, bgr, P, valid, K, T, relevel=False):
     name = PL.NAMES[area]
     gravel = CL.gravel_z(P, valid, area)
     if gravel is not None and not 18 <= gravel <= 29:
@@ -235,7 +243,7 @@ def read_bed(area, code, bgr, P, valid, K, T):
         raise EyeError(f"{name}의 {order[k] + 1}번 자리에 블록이나 물건이 있는데 그 앞이 비어 있음. 치운 뒤 다시 시작하세요")
     if done >= 2:                                       # 땅 높이는 놓인 블록 윗면에서 구함. 남은 칸의 자갈만 보면 거기만 솟았을 때 멀쩡한 블록을 기운 것으로 봄 (12-24 실제 +3.7)
         under = float(np.median([PL.top(P, valid, {"x": guess[k]["fx"], "y": guess[k]["fy"]}) for k in order[:done]])) - 15.8
-        if gravel is not None and gravel - under > HUMP_MAX:
+        if gravel is not None and gravel - under > HUMP_MAX and not relevel:
             raise EyeError(f"{name}의 빈 자리 자갈이 놓인 블록 밑보다 {gravel - under:.1f} mm 높음. 자갈을 고르게 편 뒤 다시 시작하세요")
         g = under
     if area == "lower":

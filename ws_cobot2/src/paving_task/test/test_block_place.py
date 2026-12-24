@@ -8,7 +8,9 @@ import numpy as np
 import pytest
 
 from paving_task import cells as CL
+from paving_task import level as LV
 from paving_task import plan as PL
+from paving_flatten import sand_sim as sim
 
 GRAVEL, WALL, T = 23.2, 33.0, 15.0
 YAW = math.radians(PL.YAW)
@@ -33,6 +35,9 @@ class World:
         self.grips, self.off_v, self.held_err, self.side_seen = [], 0.0, 0.0, True
         self.jam, self.backs = 0, 0             # jam: 마지막 줄 첫 블록이 걸리는 횟수 (돌려놓을 때마다 하나씩 줄어듦)
         self.gap_seen, self.gap_err = True, 0.0
+        self.sand, self.strokes, self.tool, self.press = {}, [], False, 0.0     # sand: 인도마다 땅 높이 지도 / press: 쓸 때 걸리는 힘
+        self.no_tool = 0                        # 받침에 스크래퍼가 없는 횟수
+        self.heal = 0.0                         # 한 번 쓸면 남는 높이 오차의 비율
         self.turns, self.prop = [], []          # turns: 민 뒤 틀어진 각 / prop: 놓은 블록이 자갈 위 이만큼에 끼는 높이 (가로만)
         self.slides = []                    # 가로 블록을 놓는 순간 Y 로 미끄러진 거리
         self.wedge = 0.0                    # 한번 걸친 블록은 벽 안쪽으로 이만큼 더 밀어야 떨어짐
@@ -96,8 +101,36 @@ class World:
             if gap > 1.5:
                 self.bad.append(f"순응 없이 {gap:.1f} mm 눌림 {np.round(want, 1)}")
         self.max_force = max(self.max_force, max(map(abs, self.f)))
+        if self.tool and self.p[2] < 75:
+            self.blade(a0, b0, k >= 1.0)
         if k >= 1.0:
             self.cmd = None
+
+    def blade(self, a0, b0, done):
+        """쓰는 중: 날이 벽·놓인 블록에 안 닿는지 보고, 다 쓸면 땅이 고르게 됨."""
+        a, u, v = self.uv(*self.p[:2])
+        if abs(v) > 60:                                         # 받침
+            return
+        self.f = [self.press, 0.0, 0.0]
+        t = math.radians(self.p[3] - self.p[5] - PL.YAW)        # 날 방향 (공구 x)
+        du, dv = abs(37.5 * math.cos(t)) + 2.5 * abs(math.sin(t)), abs(37.5 * math.sin(t)) + 2.5 * abs(math.cos(t))
+        if self.p[2] - 47.3 + 9.7 < 33:
+            assert self.p[2] - 47.3 + 9.7 >= LV.LOWEST - .1, "날이 너무 낮음"
+            assert abs(v) + dv < PL.HALF_WIDTH + 4 and -4 < u - du and u + du < self.end(a) + 4, "날이 벽에 닿음"        # 4: 쥔 날끝이 벗어난 만큼
+            assert all(b["a"] != a or u - du > b["u"] + b["hu"] for b in self.blocks), "날이 놓인 블록에 닿음"
+        if done and math.dist(a0[:2], b0[:2]) > 5:
+            self.strokes.append((a, "H" if abs(b0[0] - a0[0]) > abs(b0[1] - a0[1]) else "V", round(u), len(self.blocks)))
+            self.sand[a] = GRAVEL + (self.sand[a] - GRAVEL) * self.heal
+
+    def ground(self, ar):
+        a = "upper" if ar.center[1] > 0 else "lower"
+        return self.sand.setdefault(a, np.full(sim.SHAPE, GRAVEL)).copy()
+
+    def dent(self, area, code, k, h):
+        """k번(0부터) 칸의 땅을 h 만큼 높이거나 낮춤."""
+        bed = self.beds[area]
+        self.sand[area] = np.full(sim.SHAPE, GRAVEL)
+        self.sand[area][LV.cell_box(LV.area_of(bed), CL.cells(CL.CODES[code], bed)[k], 0.0)] += h
 
     def block_motion(self, old, want):
         x, y, z = want
@@ -213,6 +246,16 @@ class World:
 
     def grip(self, w):
         self.sleep(.5)
+        at = math.dist(self.p[:2], LV.PICK[:2]) < 1
+        if self.tool and w != "close":
+            assert at and abs(self.p[2] - LV.PICK[2] - 5) < 1, "스크래퍼를 떨어뜨림"
+            self.tool, self.w = False, float(w)
+            return self.w
+        if w == "close" and at and abs(self.p[2] - LV.PICK[2]) < 1:
+            assert self.w == 45 and self.held is None
+            self.tool, self.w = not self.no_tool, 1.4 if self.no_tool else 19.6
+            self.no_tool = max(self.no_tool - 1, 0)
+            return self.w
         if w != "close":
             if self.held and self.held.get("junk"):          # 12-24: 불량 블록은 인도가 아니라 철판에
                 self.junk.append(tuple(round(v, 1) for v in self.p[:3]))
@@ -333,6 +376,9 @@ class World:
         return lim - s * b["v"] - b["hv"] + self.gap_err
 
     def look(self, job, placed, tcp, near=None):
+        self.looks += not placed
+        if not placed:
+            return None, [], None
         area = placed[0]["area"]
         assert self.held is None and np.allclose(tcp[:2], PL.BEDS[area]["view"], atol=.5)
         self.looks += 1
@@ -1258,3 +1304,56 @@ def test_ground_height_comes_from_placed_blocks(monkeypatch, ground, ok):
     else:
         with pytest.raises(E.EyeError, match="4.3 mm 높음"):
             read()
+
+
+# ---- 05-8: 놓을 자리만 다시 평탄화
+@pytest.mark.parametrize("k,h,way", [(1, -6, None), (4, -7, "H"), (5, 6, "H"), (6, -8, None), (8, 5, None)])
+def test_relevel(monkeypatch, k, h, way):
+    """땅이 파이거나 솟은 칸 앞에서만 스크래퍼로 쓸고, 돌려놓고, 그대로 이어서 다 놓음."""
+    w = World()
+    w.dent("lower", "1", k, h)
+    no_hmi(monkeypatch, w, area="lower")
+    check(w, "lower", CL.CODES["1"], 2.5)                       # 끝줄은 남은 틈을 나눠 가짐
+    assert w.strokes and not w.tool and all(s[0] == "lower" for s in w.strokes)
+    assert way is None or {s[1] for s in w.strokes} == {way}
+    assert all(s[3] <= k for s in w.strokes)                    # 그 줄에 놓기 전에
+
+
+def test_relevel_flat_ground_no_tool(monkeypatch):
+    w = World()
+    no_hmi(monkeypatch, w, area="upper")
+    assert not w.strokes and len(w.blocks) == 12
+
+
+def test_relevel_off(monkeypatch):
+    w = World()
+    w.dent("lower", "1", 4, -7)
+    no_hmi(monkeypatch, w, area="lower", relevel=False)
+    assert not w.strokes and len(w.blocks) == 12
+
+
+@pytest.mark.parametrize("kw", [{"heal": 1.0}, {"press": 40.0}, {"no_tool": 1}])
+def test_relevel_gives_up(monkeypatch, kw):
+    """몇 번 쓸어도 안 되거나, 힘이 걸리거나, 스크래퍼가 없으면 놓지 않고 멈춤. 스크래퍼는 돌려놓음."""
+    w = World()
+    for n, v in kw.items():
+        setattr(w, n, v)
+    w.dent("lower", "1", 4, -7)
+    no_hmi(monkeypatch, w, area="lower")
+    assert len(w.blocks) == 3 and not w.tool and w.held is None
+    assert any("고르지 않음" in o or "못 쥠" in o for o in w.out)
+
+
+def test_relevel_last_block_in_row_asks(monkeypatch):
+    """줄에 이미 놓은 블록이 있으면 날이 안 들어가므로 쓸지 않고 멈춤."""
+    w = World()
+    w.dent("lower", "1", 3, -7)                                 # 아래쪽은 6, 5, 4 순서
+    grid = w.ground
+    monkeypatch.setattr(w, "ground", lambda ar: grid(ar) if len(w.blocks) == 5 else np.full(sim.SHAPE, GRAVEL))
+    no_hmi(monkeypatch, w, area="lower")
+    assert len(w.blocks) == 5 and not w.strokes
+
+
+def test_last_one_of_a_stack_counts_as_one():
+    from paving_task.block_place_stock import layers_gone
+    assert layers_gone({"count": 1, "ok": True, "layers": 1.0}, {"count": 0, "ok": True, "layers": 0.6}) == 1.0
