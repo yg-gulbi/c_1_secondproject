@@ -12,7 +12,7 @@ import numpy as np
 
 from paving_stock.stock_depth import points_in_base
 
-HSV_LO, HSV_HI = (118, 25, 90), (165, 140, 255)   # 연보라 (OpenCV H 0~180). 실기 사진으로 다시 맞출 것
+HSV_LO, HSV_HI = (108, 30, 100), (140, 120, 255)  # 연보라 (OpenCV H 0~180). 2026-12-24 실제 판: H 109~113, S 75~100, V 144~175 (전 118~165 로는 못 찾음)
 PLANE_TOL = 2.5             # [mm] 판 높이에서 이만큼 안이어야 판 윗면
 MIN_SIDE, MAX_SIDE = 90.0, 260.0   # [mm] 판으로 볼 덩어리 크기 (긴 변). 종이 텐트는 이보다 작음
 BLOCK_L, BLOCK_W = 75.0, 24.0

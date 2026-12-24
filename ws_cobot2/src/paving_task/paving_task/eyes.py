@@ -136,6 +136,13 @@ class Eyes:
             self.log.warn(info["handeye_warn"])
         return [judge(r) for r in add_defect(slots, self.defect, bgr, K, posx_to_T(tcp) @ self.g2c)]
 
+    def shoot(self, tcp):
+        """지금 자세에서 한 장 찍어 plate() 가 쓰게 함 (적재대 자세에서는 판이 일부만 보임)."""
+        from paving_stock.stock_depth import posx_to_T
+        frames, bgr = self._grab()
+        K = self.K
+        self.last_rack = (frames, bgr, (K[0, 0], K[1, 1], K[0, 2], K[1, 2]), posx_to_T(tcp) @ self.g2c)
+
     def plate(self):
         """12-24 chan: 마지막 적재대 사진에서 연보라 테이프 판의 빈 자리 → ({"x","y","z",...} | None, 이유).
         사진에 판이 안 들어오면 None, "연보라 판을 못 찾음"."""

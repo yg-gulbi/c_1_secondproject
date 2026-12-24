@@ -90,7 +90,7 @@ H_DEPTH = 20.3              # 지금 방식의 가로 블록 잡는 깊이 [mm] 
 #   (Y 로 DISCARD_STEP 씩 늘어놓음)
 DISCARD_STEP = 30.0       # [mm] 버린 블록끼리 간격 (블록 폭 24 + 여유)
 DISCARD_MAX = 4           # 철판에 늘어놓을 수 있는 수. 넘으면 작업자에게 비워 달라고 물음
-DISCARD_RELEASE_DZ = 3.0  # 놓을 때 블록 밑면이 철판 위 이만큼 [mm] 에서 벌림
+DISCARD_TIP_DZ = 4.0      # 놓을 때 손끝이 판 위 이만큼 [mm]. 손끝이 블록 밑면보다 약 5 mm 아래라 블록은 약 9 mm 위에서 놓임
 PICK_LIFT_DZ, PICK_LIFT_VEL = 12.0, 60      # 잡은 뒤 이만큼은 천천히 올림 (아래·옆 블록을 건드리지 않게) [mm], [mm/s]
 PICK_VEL = 15.0             # 잡기 하강 속도 [mm/s]
 PICK_STIFF_Z = 500.0        # 잡기 하강 중 Z 강성 [N/m]
@@ -763,7 +763,7 @@ def main(args=None):
         log.info(f"  놓는 Z {landed:.2f} (기준 대비 {landed - z_nom:+.2f})")
         return landed
 
-    prog = {"holding": False, "grip_up": 0.0, "tilt_offs": [], "bed": None, "droop": 0.0, "off_y": 0.0,
+    prog = {"holding": False, "grip_up": 0.0, "tilt_offs": [], "bed": None, "droop": 0.0, "off_y": 0.0, "junk": None,
             "picked": None}     # picked: 집었지만 적재대가 한 장 줄었는지 아직 확인 못 한 것 (칸 번호 0부터, 집기 전 값)
     # 이어서 하기용 진행 상황 (9. 작업에서 채움)
 
@@ -971,6 +971,13 @@ def main(args=None):
             dx, dy, dz = discard_xy[0], discard_xy[1] + n * DISCARD_STEP, discard_z
         else:
             spot, why = eyes.plate()
+            if spot is None:                                    # 적재대 자세에서는 판이 일부만 보임 -> 판이 다 보이는 자세에서 한 번 더
+                log.info(f"  불량 버릴 곳: {why} -> 판이 다 보이는 곳에서 다시 찍음")
+                go_travel(*get_current_posx(ref=DR_BASE)[0][:2])
+                move(*PL.BEDS["lower"]["view"], RACK_VIEW[2], ori=PLACE_ORI)
+                wait(0.3)
+                eyes.shoot(list(get_current_posx(ref=DR_BASE)[0])[:6])
+                spot, why = eyes.plate()
             if spot is None:
                 link.ask("STOCK_SHORT", f"적재대 {i + 1}번 칸 맨 위 불량을 버릴 곳: {why}. "
                                         "보라 판을 비우거나(또는 맨 위 한 장을 손으로 치운) 뒤 [재시도]", ["retry", "stop"])
@@ -980,7 +987,7 @@ def main(args=None):
             dx, dy, dz = spot["x"], spot["y"], spot["z"]
         x, y, top_z, angle = r["pick"]
         top, rz = top_z + K_TOP, pick_rz(angle, "H")
-        grip_z = top - grip_depth
+        grip_z = top - (grip_depth if old_way else H_DEPTH)     # 평소 가로 잡기와 같은 깊이
         log.warn(f"--- 불량 버리기: 적재대 {i + 1}번 칸 맨 위 ({x:.1f}, {y:.1f}), 각 {angle:.1f}° -> 보라 판 ({dx:.1f}, {dy:.1f}) ---")
         notice_id[0] += 1                                       # HMI 에 알림 팝업만 (멈추지 않음, 자동으로 버림)
         link.update(notice={"id": notice_id[0], "title": "불량 블록 버리기",
@@ -1004,16 +1011,20 @@ def main(args=None):
             if not use_hmi:
                 raise StopJob("불량 블록 잡기 실패")
             return
-        prog["holding"] = True
+        prog["holding"], prog["junk"] = True, (dx, dy, dz, i)   # junk: 정지했다 이어서 해도 인도에 놓지 않고 마저 버림
         move(x, y, grip_z + PICK_LIFT_DZ, PICK_LIFT_VEL, DOWN_ACC, rz=rz)
-        go_travel(dx, dy, rz=RZ_PICK)                           # 판에서는 긴 변이 X (find_spot 도 긴 변 X 로 자리를 찾음)
-        # 잡은 깊이만큼 블록 밑면이 손끝 아래에 있음: 밑면 = TCP - (grip_depth - K_TOP) - (두께 - grip_depth) ≈ TCP - (두께 - K_TOP)
-        rel_z = dz + BLOCK_H - K_TOP + DISCARD_RELEASE_DZ
-        move(dx, dy, rel_z, DOWN_VEL, DOWN_ACC, rz=RZ_PICK)
+        drop_junk()
+
+    def drop_junk():
+        """들고 있는 불량 블록을 보라 판에 놓음 (정지했다 이어서 할 때도 여기부터)."""
+        dx, dy, dz, i = prog["junk"]
+        go_travel(dx, dy, rz=pick_rz(0.0, "H"))                           # 판에서는 긴 변이 X (find_spot 도 긴 변 X 로 자리를 찾음)
+        check_held("H")
+        move(dx, dy, dz + K_TOP + DISCARD_TIP_DZ, DOWN_VEL, DOWN_ACC, rz=pick_rz(0.0, "H"))
         release(OPEN["H"])
-        prog["holding"] = False
-        go_travel(dx, dy, rz=RZ_PICK)
-        slot_state["discarded"] = n + 1
+        prog["holding"], prog["junk"] = False, None
+        go_travel(dx, dy, rz=pick_rz(0.0, "H"))
+        slot_state["discarded"] = slot_state.get("discarded", 0) + 1
         log.warn(f"  불량 버림: 적재대 {i + 1}번 칸 -> 보라 판 ({dx:.1f}, {dy:.1f})")
 
     def confirm_pick(d):
@@ -1064,7 +1075,7 @@ def main(args=None):
         """옮기는 중 떨어뜨리지 않았는지."""
         w, (lo, hi) = eyes.width(), HELD[d]
         if not lo < w < hi:
-            prog["holding"] = False
+            prog["holding"], prog["junk"] = False, None
             stop_with("GRIP_FAIL", f"옮기는 중 블록을 떨어뜨림 (폭 {w:.1f} mm). 떨어진 블록을 치운 뒤 [정지] -> [시작]")
 
     # ===================================== 7. 벽까지 밀기 (순응제어 + 접촉 감지 정지) =====================================
@@ -2019,6 +2030,8 @@ def main(args=None):
         elif not row4:
             grip_up = TILT_GRIP_UP                              # 1차 1~3줄에서 잡던 깊이 (평소보다 5 mm 위)
         slot = results.get(n, (None, None))[1]
+        if prog["junk"]:                                        # 불량을 버리러 가다 멈췄음: 마저 버리고 새로 집음
+            drop_junk()
         if prog["step"] != "push" and not prog["holding"]:
             prog["step"] = "pick"
             look_front(n)

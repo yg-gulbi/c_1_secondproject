@@ -267,6 +267,9 @@ class World:
                               "pick": [*self.slot_xy(i), top, 90.0] if n else None}))
         return out
 
+    def shoot(self, tcp):
+        self.shots = getattr(self, "shots", 0) + 1
+
     def plate(self):
         """12-24: 보라 판 빈 자리 (가짜). 버린 블록마다 Y 로 40 mm 옆."""
         return {"x": 150.0, "y": 260.0 + 40.0 * len(self.junk), "z": 10.0}, ""
@@ -474,7 +477,7 @@ def test_defect_top_discarded_to_plate(monkeypatch):
     no_hmi(monkeypatch, w, pattern="3", area="lower")          # 자리는 사진(가짜 plate)에서
     check(w, "lower", PL.CODES["3"], 1.6)
     assert len(w.junk) == 1 and abs(w.junk[0][0] - 150.0) < 1 and abs(w.junk[0][1] - 260.0) < 1
-    assert abs(w.junk[0][2] - (10.0 + 15.0 - 2.77 + 3.0)) < 1          # 철판 위 3 mm 에서 벌림
+    assert abs(w.junk[0][2] - (10.0 + 2.77 + 4.0)) < 1          # 손끝이 판 위 4 mm 에서 벌림
     assert 0 not in w.defects and sum(w.counts) == 24 - 1 - 12
 
 
@@ -907,6 +910,33 @@ def test_defect_auto_discard_only_notifies(monkeypatch):
     check(w, "lower", PL.CODES["3"], 1.6)
     assert not k.asked and len(w.junk) == 1
     assert len(k.notices) == 1 and "1번 칸" in k.notices[0]["msg"] and "5개" in k.notices[0]["msg"]
+
+
+def test_stop_while_carrying_defect_still_discards_it(monkeypatch):
+    """불량을 든 채 정지했다 이어서 해도 인도에 놓지 않고 판에 버림."""
+    from paving_task.hmi_link import StopJob
+    w = World(defects=[0], discard=True)
+
+    class K(Notices):
+        stopped = False
+
+        def checkpoint(self):
+            if w.held and w.held.get("junk") and w.p[2] > 200 and not self.stopped:
+                self.stopped = True
+                raise StopJob("정지")
+    k = K()
+    run(monkeypatch, w, link=k, hmi=True, wait_hmi=True, area="lower")
+    assert k.stopped and len(w.junk) == 1 and abs(w.junk[0][0] - 150.0) < 1
+    check(w, "lower", PL.CODES["3"], 1.6)
+
+
+def test_plate_is_looked_for_again_from_the_wide_view(monkeypatch):
+    w = World(defects=[0], discard=True)
+    real = w.plate
+    w.plate = lambda: real() if getattr(w, "shots", 0) else (None, "연보라 판을 못 찾음")
+    no_hmi(monkeypatch, w, pattern="3", area="lower")
+    assert w.shots == 1 and len(w.junk) == 1
+    check(w, "lower", PL.CODES["3"], 1.6)
 
 
 def test_defect_without_plate_asks_to_remove_top_only(monkeypatch):
