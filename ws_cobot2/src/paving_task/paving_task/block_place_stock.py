@@ -2104,6 +2104,7 @@ def main(args=None):
             return
         link.action(f"{n + 1}번 칸 ({job['tag']}): 앞 블록 위치 재기")
         measure = job["unit"] > 0 and not job["tight"]
+        job["rear"] = None
         near = next((k for k, j in enumerate(jobs) if j["area"] == job["area"] and j["unit"] == job["unit"] and j["cell"] == job["cell"] - job.get("pack", 1)), None)
         side = jobs[near] if near is not None and job["dir"] == "H" else None
         want = job["x"] - W_HALF[job["dir"]] - CL.GAP_LINE
@@ -2144,6 +2145,7 @@ def main(args=None):
             job["found"] = False
             log.warn(f"  {job['tag']}: 앞 블록 뒷면을 사진으로 못 잼 ({'경계 없음' if front is None else f'{front - want:+.1f} mm'}) -> 떨어져 내려서 밀어 찾음")
             return
+        job["rear"] = front                                     # 다짐판 자리도 이 값으로 (계산값은 12-24 실제로 2.3 mm 달라 블록을 건드림)
         x, gap, direct = fit_x(front, job)
         log.info(f"  {job['tag']}: 앞 블록 뒷면 X {front:.1f} (계산보다 {front - want:+.1f} mm) -> 틈 {gap:.1f} mm, 놓는 X {x:.2f}"
                  + ("" if direct else ", 남은 틈이 모자라 살짝 밀어 붙임"))
@@ -2306,7 +2308,7 @@ def main(args=None):
         move(*plate_dock(80)[:3], DOWN_VEL, DOWN_ACC, ori=LV.PLATE_PICK[3:])
 
     def tap(x, y, z):
-        """닿은 높이 z 에서 두드리기 (ycs tamp_flat 과 같은 값: 위 10 -> 아래 3 mm, 5번). 반환: (가장 큰 힘, 한도 안인지)."""
+        """닿은 높이 z 에서 두드리기 (위 10 -> 아래 3 mm, 순응 제어로 약하게 여러 번). 반환: (가장 큰 힘, 한도 안인지)."""
         up, down = [x, y, z + LV.TAP_LIFT, *LV.PLATE_ORI], [x, y, z - LV.TAP_DEPTH, *LV.PLATE_ORI]
         move(*up[:3], 30, DOWN_ACC, ori=LV.PLATE_ORI)
         set_ref_coord(DR_BASE)
@@ -2416,8 +2418,14 @@ def main(args=None):
             """다짐판을 댈 자리. 안 쓰거나 안 들어가면 []."""
             if not tamp_on or prog["no_tamp"] or started:
                 return []
-            back = max(((jobs[k].get("at") or (jobs[k]["fx"],))[0] + LV.HALF[jobs[k]["dir"]][0] for k in done), default=beds[job["area"]]["x"][0])
-            return LV.tamp_spots(beds[job["area"]], group, back)
+            back = job.get("rear") if done else beds[job["area"]]["x"][0]
+            if back is None:
+                log.info("  놓인 블록 뒷면을 사진으로 못 재서 다지지 않음 (쓸기만)")
+                return []
+            got, wall = LV.tamp_spots(beds[job["area"]], group, back), beds[job["area"]]["x"][1]
+            log.info(f"  다짐판 자리: 블록 뒷면 X {back:.1f} ~ 끝 벽 X {wall:.1f} -> " + (", ".join(
+                f"X {x:.1f} (블록 쪽 {x - LV.PLATE / 2 - back:.1f}, 벽 쪽 {wall - x - LV.PLATE / 2:.1f} mm)" for x, _ in got) or "판이 안 들어감, 쓸기만"))
+            return got
 
         z, rounds = eyes.ground(ar) if done else see(), 0       # 놓은 블록이 있으면 look_front 가 방금 찍었음
         while True:

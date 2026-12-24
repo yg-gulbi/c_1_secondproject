@@ -132,7 +132,7 @@ class World:
             self.f = [0.0, 0.0, (ground - h) * self.stx[2] / 1000.0 * self.hard]
             self.p[2] = ground + LV.PLATE_TCP
             self.max_force = max(self.max_force, 0.0)
-            if self.f[2] > 25:
+            if self.f[2] > 10:
                 self.taps += 1
                 self.sand[a][m] -= self.sink
                 self.sink = 0.0
@@ -1577,6 +1577,29 @@ def test_tamp_spots_fit(area):
     js = CL.cells(CL.CODES["1"], b)
     for group, back in ((js[:3], b["x"][0]), (js[8:9], js[7]["fx"] + 12.5), (js[9:], js[8]["fx"] + 12.5), (js[3:6], js[2]["fx"] + 12.5)):
         got = LV.tamp_spots(b, group, back)
-        assert got and all(x - 35 >= back + 2.9 and x + 35 <= b["x"][1] - 2.9 for x, _ in got), (got, back)
+        assert got and all(x - 35 >= back + 3.9 and x + 35 <= b["x"][1] - 2.9 for x, _ in got), (got, back)
         assert all(q[0] - p[0] <= 57.1 for p, q in zip(got, got[1:]))
     assert not LV.tamp_spots(b, js[9:], js[8]["fx"] + 20)
+
+
+def test_tamp_spot_last_row_real_numbers():
+    """2026-12-24 실제: 뒷면 579.5, 끝 벽 658.7. 두 번 나눠 대다 블록을 건드림 -> 가운데 한 번."""
+    b = CL.bed("lower", (357.5, 658.7), -1.3, 22.5)
+    got = LV.tamp_spots(b, CL.cells(CL.CODES["1"], b)[9:], 579.5)
+    assert len(got) == 1 and got[0][0] - 35 - 579.5 >= 4 and 658.7 - got[0][0] - 35 >= 3
+    assert LV.TAP_ABORT * 0.65 < 17 and LV.TAP_STIFF * LV.TAP_DEPTH / 1000 < LV.TAP_ABORT      # 2번 관절 한도 20 Nm
+
+
+def test_tamp_uses_measured_rear(monkeypatch):
+    """다짐판 자리는 계산값이 아니라 사진으로 잰 뒷면에서 잡음."""
+    w, seen, real = World(), [], LV.tamp_spots
+    w.dent("lower", "1", 6, 3.0)
+
+    def spy(bed, group, back):
+        a = [b["u"] + b["hu"] for b in w.blocks]
+        if a:
+            seen.append(back - CL.to_base(w.beds["lower"], max(a), 0)[0])
+        return real(bed, group, back)
+    monkeypatch.setattr(LV, "tamp_spots", spy)
+    no_hmi(monkeypatch, w, area="lower")
+    assert seen and max(map(abs, seen)) < 0.6 and len(w.blocks) == 12, seen
