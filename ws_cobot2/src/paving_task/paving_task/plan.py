@@ -198,6 +198,26 @@ def measure_front(bgr, K, T, x, y, d, gravel, reach=9.0):
     return max(got)
 
 
+def measure_side(bgr, K, T, x, y, gravel, reach=9.0):
+    """가로 블록의 -Y 쪽 옆면 Y (가운데 x 에서). 나무에서 자갈로 바뀌는 곳을 y ± reach 에서 찾음. 못 찾으면 None."""
+    import cv2
+    lab = cv2.GaussianBlur(cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB), (5, 5), 0)
+    z = gravel if T[1, 3] < y else gravel + 15.8                # 카메라가 -Y 쪽이면 옆면까지 보이므로 아래 모서리
+    ay, t, got = np.arange(reach, -reach, -.1), math.tan(math.radians(YAW)), []
+    for dx in range(-28, 29, 4):
+        ys = y + dx * t + ay
+        c = (np.stack([np.full(len(ys), x + dx), ys, np.full(len(ys), z)], 1) - T[:3, 3]) @ T[:3, :3]
+        u, v = ((K[i, i] * c[:, i] / c[:, 2] + K[i, 2]).astype(np.float32)[None] for i in (0, 1))
+        if u.min() < 1 or v.min() < 1 or u.max() > bgr.shape[1] - 2 or v.max() > bgr.shape[0] - 2:
+            continue
+        i, step = step_at(cv2.remap(lab, u, v, 1)[0][:, 2].astype(float))
+        if step >= 25 and 10 < i < len(ay) - 10:
+            got.append(y + ay[i])
+    if len(got) < 8 or np.percentile(got, 80) - np.percentile(got, 20) > 2.5:
+        return None
+    return float(np.median(got))
+
+
 def measure_lower(bgr, K, T, gravel):
     """아래쪽 인도: ((왼쪽 X, 오른쪽 X), +Y 벽 [(x, y)], -Y 벽 [(x, y)]). 벽마다 색이 달라서 벽 색 -> 자갈 색의 중간을 찾고,
     자갈과 비슷한 노란 벽(색 차이 60 미만)은 버린다. 못 찾으면 None."""

@@ -143,17 +143,22 @@ class Eyes:
         P = points_in_base(depth, (K[0, 0], K[1, 1], K[0, 2], K[1, 2]), T)
         return read_bed(area, code, bgr, P, depth > 0, K, T)
 
-    def look(self, job, placed, tcp):
-        """작업면 한 장: (놓을 칸 바로 앞 블록의 뒷면 X, 제대로 누워 있지 않은 블록 번호들). job 이 None 이거나 못 재면 뒷면은 None."""
+    def look(self, job, placed, tcp, near=None):
+        """작업면 한 장: (놓을 칸 바로 앞 블록의 뒷면 X, 제대로 누워 있지 않은 블록들, 옆 블록 near 의 -Y 쪽 옆면 Y).
+        job·near 가 없거나 못 재면 그 값은 None."""
         from paving_stock.stock_depth import median_depth, points_in_base, posx_to_T
         frames, bgr = self._grab()
         depth, K, T = median_depth(frames), self.K, posx_to_T(tcp) @ self.g2c
         P = points_in_base(depth, (K[0, 0], K[1, 1], K[0, 2], K[1, 2]), T)
         bad = PL.upset(P, depth > 0, placed, placed[0]["gravel"]) if placed else []
+        side = None
+        if near:
+            nx, ny = near.get("at") or (near["x"], near["y"])
+            side = PL.measure_side(bgr, K, T, nx, ny - 12.25, near["gravel"])
         if job is None:
-            return None, bad
+            return None, bad, side
         x = job["x"] - CL.HALF[job["dir"]] - CL.GAP_LINE
-        return PL.measure_front(bgr, K, T, x, job["y"], job["dir"], job["gravel"]), bad
+        return PL.measure_front(bgr, K, T, x, job["y"], job["dir"], job["gravel"]), bad, side
 
     def held_offset(self, d, b):
         """바로 앞의 rack() 사진에서 쥔 블록이 손 가운데에서 +Y 로 벗어난 거리. 못 재면 None."""

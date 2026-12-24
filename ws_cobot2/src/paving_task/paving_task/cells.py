@@ -49,7 +49,7 @@ def cells(code, b, old_way=False):
         out.append({"area": b["area"], "dir": c["dir"], "unit": c["unit"], "cell": row + 1, "last": c["last"], "x": x, "y": y, "fx": x, "fy": y,
                     "side": (0.0, -3.0, -1.5)[row],
                     "far_x": b["x"][1] - ((W + GAP) * (1 - row) if c["dir"] == "H" else 0.0) * math.sin(math.radians(YAW)),
-                    "rest": sum(v for k, v in sizes.items() if k >= c["unit"]), "rows_left": len(sizes) - c["unit"], "found": False, "direct": False, "tight": code == CODES["2"], "place_z": b["place_z"], "gravel": b["gravel"], "angle": c["angle"]})
+                    "rest": sum(v for k, v in sizes.items() if k >= c["unit"]), "rows_left": len(sizes) - c["unit"], "shift": shift, "found": False, "direct": False, "tight": code == CODES["2"], "place_z": b["place_z"], "gravel": b["gravel"], "angle": c["angle"]})
     return out
 
 

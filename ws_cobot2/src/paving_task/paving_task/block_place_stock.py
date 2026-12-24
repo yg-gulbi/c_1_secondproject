@@ -286,6 +286,8 @@ DROP_DX_LAST = (1.5, 2.2, 0.8)      # 마지막 자리는 먼 쪽 벽 때문에 
 FRONT_MAX = 7.0            # 잰 뒷면이 계산과 이보다 다르면 안 믿음 [mm]
 NEAR_DX, NEAR_OVER, NEAR_BACK = (PLACE_RETRY_SHIFT,), 6.0, 0.2     # 쟀을 때: 닿으면 옮기는 거리 (1차와 같은 5), 계산한 자리보다 더 밀어 보는 거리
                            # (12-24: 3 -> 6, 약 6 N. 3 N 으로는 줄마다 틈이 남아 6장 뒤에 약 2.5 mm 밀림), 물러나는 거리 [mm]
+WOOD_W, TIP_HALF_Y = 24.5, 10.2      # 블록의 실제 폭 (사진에서 간격 24.8, 1차 24.7), 다문 손끝의 Y 반폭 [mm]
+SIDE_ROOM = 1.5            # 옆 블록 때문에 이 블록을 -Y 로 비켜 놓을 수 있는 최대 거리 [mm]
 OFF_MAX = 5.0              # 쥔 블록이 손 가운데에서 이보다 벗어났다고 나오면 안 믿음 [mm]
 SHIFT_DY = {"H": 1.5, "V": 0.8}     # X 로 옮겨도 닿으면 Y 로도 옮겨 볼 거리 (블록을 가운데로 못 잡은 경우. 옆 벽까지 1.4~2.2 mm 뿐이라 5 는 안 됨) [mm]
 FAR_DX = (8.0, 10.0, 6.0)  # 못 쟀을 때: 앞 블록에서 떨어지는 거리. 자리가 5 mm 틀려도 앞 블록 위로 내려가지 않음 [mm]
@@ -1707,17 +1709,17 @@ def main(args=None):
             pack(job, x, y)
         press_in(job, x, y, resume=True)
 
-    def look_placed(area, job=None):
-        """작업면을 찍어 이미 놓은 블록이 서거나 기울지 않았는지 확인 (12-24: 11번이 10번을 넘어뜨렸는데 모르고 계속함). 반환: job 앞 블록의 뒷면 X."""
+    def look_placed(area, job=None, near=None):
+        """작업면을 찍어 이미 놓은 블록이 서거나 기울지 않았는지 확인 (12-24: 11번이 10번을 넘어뜨렸는데 모르고 계속함). 반환: (job 앞 블록의 뒷면 X, near 의 -Y 쪽 옆면 Y)."""
         fixes = 0
         while True:
             ks = [k for k, j in enumerate(jobs) if prog["done"][k] and j["area"] == area]
             go_travel(*get_current_posx(ref=DR_BASE)[0][:2])
             move(*PL.BEDS[area]["view"], RACK_VIEW[2], ori=PLACE_ORI)
             wait(0.3)
-            front, bad = eyes.look(job, [jobs[k] for k in ks], list(get_current_posx(ref=DR_BASE)[0])[:6])
+            front, bad, edge = eyes.look(job, [jobs[k] for k in ks], list(get_current_posx(ref=DR_BASE)[0])[:6], near)
             if not bad:
-                return front
+                return front, edge
             text = ", ".join(f"{jobs[ks[i]]['tag']} {kind}" for i, kind in bad)
             log.warn(f"  놓인 블록 이상: {text}")
             if fixes < 2 and len(bad) == 1 and bad[0][1] == "기욺":     # 기울기만 했으면 스스로 고쳐 봄 (12-24 사용자). 섰거나 빠졌으면 사람이
@@ -1729,6 +1731,37 @@ def main(args=None):
             if not use_hmi:
                 raise StopJob("놓인 블록이 바르지 않음")
 
+    def push_side(k):
+        """자리 만들기: 가로 블록 k 를 -Y 쪽 옆에서 다문 손끝으로 +Y 로 밀어 벽·옆 블록에 붙임. 손끝이 들어갈 자리가 없으면 안 함."""
+        job = jobs[k]
+        x, y = job.get("at") or (job["x"], job["y"])
+        mid = PL.BEDS[job["area"]]["mid"]
+        wall = mid[1] + job["shift"] + (x - mid[0]) * math.tan(math.radians(PL.YAW)) - PL.HALF_WIDTH       # -Y 쪽 벽
+        by = max(y - WOOD_W / 2 - TIP_HALF_Y - PACK_CLEAR, wall + TIP_HALF_Y + 1.0)
+        if y - WOOD_W / 2 - TIP_HALF_Y - by < 1.0:
+            log.warn(f"  {job['tag']}: 옆에 손끝이 들어갈 자리가 없어 못 밂")
+            return
+        z = job["gravel"] + PACK_DZ
+        close_above(job, x, y, True)
+        move(x, by, z + PACK_UP)
+        move_down(x, by, z)
+        hit = push_until_wall(axis=1, sign=1, label=f"{job['tag']} 자리 만들기 +Y", max_dist=PACK_DIST, contact_force=ROW_PUSH_FORCE,
+                              stiffness=SLIDE_STIFFNESS)
+        pos = get_current_posx(ref=DR_BASE)[0]
+        move(pos[0], pos[1] - BACKOFF / 2, pos[2], DOWN_VEL, DOWN_ACC)
+        move(pos[0], pos[1] - BACKOFF / 2, z + PACK_UP, DOWN_VEL, DOWN_ACC)
+        if hit is not None:
+            job["at"] = (x, hit + TIP_HALF_Y + WOOD_W / 2)
+
+    def make_room(n):
+        """이 칸 앞줄을 뒤에서 -X 로 밀어 붙여 틈을 없앰 (줄의 첫 블록을 놓기 전, 뒤가 비어 있을 때만)."""
+        for k, j in enumerate(jobs):
+            if j["area"] == jobs[n]["area"] and j["unit"] == jobs[n]["unit"] - 1:
+                x, y = j.get("at") or (j["x"], j["y"])
+                close_above(j, x, y, True)
+                hit = pack(j, x, y)
+                j["at"] = (hit - TIP_HALF_X - W_HALF[j["dir"]], y)
+
     def look_front(n):
         """집기 전(빈손): 작업면을 찍어 앞 블록 뒷면을 재고 이 칸의 놓을 자리를 거기에 맞춤. 첫 줄(벽)과 패턴 2(누른 뒤 밀어 붙임)는 안 함."""
         job = jobs[n]
@@ -1736,10 +1769,29 @@ def main(args=None):
             return
         link.action(f"{n + 1}번 칸 ({job['tag']}): 앞 블록 위치 재기")
         measure = job["unit"] > 0 and not job["tight"]
-        front = look_placed(job["area"], job if measure else None)
+        near = next((k for k, j in enumerate(jobs) if j["area"] == job["area"] and j["unit"] == job["unit"] and j["cell"] == job["cell"] - 1), None)
+        side = jobs[near] if near is not None and job["dir"] == "H" else None
+        want = job["x"] - W_HALF[job["dir"]] - CL.GAP_LINE
+        y0 = job["y"]
+        for again in (False, True):                             # 자리가 모자라면 이미 놓인 블록을 밀어 자리를 만들고 다시 찍음 (12-24 사용자)
+            front, edge = look_placed(job["area"], job if measure else None, side)
+            pushed = False
+            if not again and edge is not None and edge - WOOD_W / 2 < y0:
+                log.info(f"  {job['tag']}: 옆 블록이 {y0 + WOOD_W / 2 - edge:.1f} mm 들어와 있음 -> 벽 쪽으로 밀어 자리 만들기")
+                push_side(near)
+                pushed = True
+            if (not again and measure and job["cell"] == 1 and front is not None and abs(front - want) <= FRONT_MAX
+                    and not job["last"] and not fit_x(front, job)[2]):
+                log.info(f"  {job['tag']}: 남은 틈이 모자람 -> 앞줄을 뒤에서 밀어 자리 만들기")
+                make_room(n)
+                pushed = True
+            if not pushed:
+                break
+        if edge is not None and edge - WOOD_W / 2 - 0.3 < y0:   # 밀어도 모자라면 이 블록이 비켜 놓임 (남은 폭 안에서만)
+            job["y"] = max(edge - WOOD_W / 2 - 0.3, y0 - SIDE_ROOM)
+            log.info(f"  {job['tag']}: 옆 블록 옆면 Y {edge:.1f} -> 놓는 Y 를 {job['y'] - y0:+.1f} mm 옮김")
         if not measure:
             return
-        want = job["x"] - W_HALF[job["dir"]] - CL.GAP_LINE
         if front is None or abs(front - want) > FRONT_MAX:
             job["found"] = False
             log.warn(f"  {job['tag']}: 앞 블록 뒷면을 사진으로 못 잼 ({'경계 없음' if front is None else f'{front - want:+.1f} mm'}) -> 떨어져 내려서 밀어 찾음")
