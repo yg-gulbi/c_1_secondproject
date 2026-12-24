@@ -16,7 +16,7 @@ YAW = math.radians(PL.YAW)
 
 class World:
     """TCP 와 블록. 인도 좌표 u(길이), v(폭)."""
-    def __init__(self, counts=(6, 6, 6, 6), defects=(), droop=0.0, tcp_len=228.0, slip=0, askew=0.0, off=0.0, stuck=False):
+    def __init__(self, counts=(6, 6, 6, 6), defects=(), droop=0.0, tcp_len=228.0, slip=0, askew=0.0, off=0.0, stuck=False, extra=0, blind=0):
         self.t, self.p, self.out = 0.0, [400.0, 100.0, 300.0, 131.15, 179.97, 131.66], []
         self.cmd = None                     # (시작, 목표, 속도, 시작 시각)
         self.sag = 0.0
@@ -27,6 +27,7 @@ class World:
         self.max_force = 0.0
         self.early, self.picked, self.tilted = [], [], []
         self.off, self.stuck = off, stuck       # off: 블록이 손 가운데에서 X 로 치우친 정도, stuck: 놓은 높이에 끼어 안 내려감
+        self.extra, self.blind, self.held_photos = extra, blind, 0      # extra: 집을 때 같이 딸려 나온 장수(처음 한 번), blind: 든 채 찍은 사진 중 못 잰 장수
         self.askew, self.photos = askew, 0       # askew: 첫 사진에서 적재대 위치가 틀린 정도
 
     # ---- 좌표
@@ -211,7 +212,8 @@ class World:
                 assert i not in self.defects, "불량을 집음"
                 assert self.counts[i] == max(c for k, c in enumerate(self.counts) if k not in self.defects), "더 높은 칸이 있음"
                 self.picked.append((i, round(depth, 1)))
-                self.counts[i] -= 1
+                self.counts[i] -= 1 + self.extra
+                self.extra = 0
                 self.held = {"d": d, "hu": CL.HALF[d], "hv": 12.0 if d == "H" else 37.5, "b": top - T - self.p[2]}
                 self.w = 74.5 if d == "H" else 23.7
                 return self.w
@@ -220,8 +222,12 @@ class World:
 
     def rack(self, tcp):
         from paving_task.eyes import judge
-        assert np.allclose(tcp[:3], (320, 15, 275), atol=.5) and self.held is None
+        assert np.allclose(tcp[:3], (320, 15, 275), atol=.5)
         self.photos += 1
+        self.held_photos += self.held is not None
+        if self.held and self.blind:
+            self.blind -= 1
+            return [judge({"slot": i + 1, "count": 0, "ok": False, "why": "안 보임", "defect": None, "pick": None}) for i in range(4)]
         out = []
         for i, n in enumerate(self.counts):
             top = 11.0 + T * n
@@ -366,7 +372,7 @@ def test_blocked_pick_takes_a_new_photo(monkeypatch):
     w = World(askew=5.0)
     no_hmi(monkeypatch, w, pattern="3", area="lower")
     check(w, "lower", PL.CODES["3"], 1.6)
-    assert w.photos == 14 and any("걸림" in m for m in w.out)
+    assert w.photos - w.held_photos == 14 and w.held_photos == 12 and any("걸림" in m for m in w.out)
 
 
 def test_no_sideways_push_by_default(monkeypatch):
@@ -429,6 +435,80 @@ def test_missed_grip_stops_without_hmi(monkeypatch):
     w = World(slip=1)
     no_hmi(monkeypatch, w, pattern="3")
     assert not w.blocks and any("잡기 실패" in m for m in w.out)
+
+
+def test_two_blocks_lifted_are_not_placed(monkeypatch):
+    """폭은 정상인데 적재대가 두 장 줄면 놓지 않음."""
+    w = World(extra=1)
+    no_hmi(monkeypatch, w, pattern="3", area="lower")
+    assert w.held and not w.blocks and w.held_photos == 2 and any("2.0층 낮아짐" in m for m in w.out)
+
+
+def test_unclear_photo_is_taken_again(monkeypatch):
+    w = World(blind=1)
+    no_hmi(monkeypatch, w, pattern="3", area="lower")
+    check(w, "lower", PL.CODES["3"], 1.6)
+    assert w.held_photos == 13
+
+
+def test_pick_check_can_be_turned_off(monkeypatch):
+    w = World()
+    no_hmi(monkeypatch, w, pattern="3", area="lower", pick_check=False)
+    check(w, "lower", PL.CODES["3"], 1.6)
+    assert w.held_photos == 0
+
+
+def test_layers_gone(monkeypatch):
+    w = World()
+    B = no_hmi(monkeypatch, w, pattern="3", area="lower")
+    r = lambda n, layers, ok=True: {"count": n, "layers": layers, "ok": ok}
+    assert B.layers_gone(r(6, 6.02), r(5, 4.98, ok=False)) == pytest.approx(1.04)     # 크기만 안 맞음: 높이는 씀
+    assert B.layers_gone(r(1, 1.0), r(0, 0.0)) == 1 and B.layers_gone(r(1, 1.0), r(0, 0.0, ok=False)) is None
+
+
+class Answers:
+    """HMI 대신: 물으면 차례로 답하고 재고 표시를 기억함. "stop" 이면 멈춘 뒤 한 번 더 시작."""
+    def __init__(self, *answers):
+        self.answers, self.asked, self.counts, self.starts = list(answers), [], [], 0
+
+    def __getattr__(self, name):
+        return lambda *a, **k: None
+
+    def codes(self):
+        return {"lower": PL.CODES["3"]}
+
+    def area(self):
+        return "lower"
+
+    def wait_start(self, manual):
+        self.starts += 1
+        if self.starts > 2:
+            raise KeyboardInterrupt
+
+    def serve_controls(self, manual):
+        raise KeyboardInterrupt             # 다 끝난 뒤 명령을 기다리는 곳에서 끝냄
+
+    def stock(self, i=None, count=None, failed=None, **k):
+        if i is not None:
+            self.counts.append((i, count))
+
+    def ask(self, code, msg, actions):
+        from paving_task.hmi_link import StopJob
+        self.asked.append((code, self.counts[-1], actions))
+        a = self.answers.pop(0)
+        assert a in actions
+        if a == "stop":
+            raise StopJob("정지")
+        return a
+
+
+def test_worker_decides_when_pick_is_unclear(monkeypatch):
+    """재고는 답할 때까지 비워 둠. 정지했다 이어서 하면 놓지 않고 확인부터 다시."""
+    w, k = World(extra=1), Answers("redo", "stop", "use")
+    run(monkeypatch, w, link=k, hmi=True, wait_hmi=True, area="lower")
+    assert [a[0] for a in k.asked] == ["GRIP_FAIL"] * 3 and all(a[1] == (0, None) for a in k.asked), k.asked
+    check(w, "lower", PL.CODES["3"], 1.6)
+    assert len(w.picked) == 12
 
 
 # ---- HMI 연결

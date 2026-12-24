@@ -71,6 +71,7 @@ launch와 같이 켜지 마세요. 작업 노드가 둘이면 HMI 명령을 둘 
 ```bash
 ros2 run paving_task block_place_stock                                       # 작업 노드 (실제 로봇)
 ros2 run paving_task block_place_stock --ros-args -p place_tilt:=false       # 기울이지 않고 놓기
+ros2 run paving_task block_place_stock --ros-args -p pick_check:=false       # 집은 뒤 적재대를 다시 찍지 않기
 ros2 run paving_hmi paving_hmi                                               # HMI
 ros2 run paving_hmi paving_db_logger                                         # DB 기록
 ```

@@ -15,6 +15,7 @@
   - 놓는 방법 (사용자 결정): 앞 블록에서 3 mm 떨어진 곳에 자갈 위 약 9 mm 까지 내림 -> 쥔 채 제자리로 옮겨 붙임 -> 놓음 -> 누름.
     놓기: 붙인 뒤 1차처럼 앞을 들어 기울이고, 뒤쪽 모서리가 자갈에 닿으면 놓음 (끝줄 제외). -p place_tilt:=false 면 기울이지 않고 자갈 바로 위에서 놓음
     1차처럼 멀리 놓고 뒤에서 -X 로 밀지 않음. 닿는 동작은 모두 1차의 순응 제어 + 접촉 감지
+  - 집기 확인 (05-1): 잡은 폭을 본 뒤, 든 채로 적재대를 다시 찍어 한 장만 줄었을 때 놓으러 감 (-p pick_check:=false 면 폭만 봄)
   - 뺀 것: 기본으로 꺼져 있던 시험 동작 두 가지 (떨어뜨리기, 누른 채 끌기)
 
 실행 (paving_task 노드와 같이 켜지 말 것. 둘 다 HMI 명령을 받는다):
@@ -86,6 +87,7 @@ PICK_STIFF_Z = 500.0        # 잡기 하강 중 Z 강성 [N/m]
 PICK_CONTACT_FORCE = 5.0    # 반력이 이만큼 늘면 걸림 [N] (윗면 측정 2 N 보다 크게: 기둥 가이드에 스치는 정도는 무시)
 PICK_TIMEOUT = 15.0         # [s]
 PICK_Z_TOL = 1.5            # 5 N 이 안 됐어도 잡는 Z 보다 이만큼 넘게 덜 내려갔으면 걸린 것 [mm] (2차 추가)
+PICK_DROP_TOL = 0.4         # 집은 뒤 그 칸이 1층 ± 이만큼 낮아져야 한 장만 집은 것 (05-1). 높이로 ±6 mm
 PICK_RETRIES = 2            # 걸렸을 때 옮겨서 다시 내려가는 최대 횟수
 PICK_RETRY_SHIFT = 5.0      # 한 번에 옮기는 거리 [mm] (12-18 사용자 "5mm로", 전 3)
 PICK_SHIFT_SIGN = +1        # +1: 닿은 쪽으로 옮김, -1: 반대쪽 (실기 로그로 정할 것)
@@ -308,6 +310,15 @@ def tilt_ori(ori, deg):
             ori[2] + (math.degrees(math.atan2(n32, -n31)) - ori[2] + 180.0) % 360.0 - 180.0)      # 원래 RZ 와 가까운 쪽 값
 
 
+def layers_gone(before, after):
+    """집기 전후 사진에서 그 칸이 몇 층 낮아졌는지 (eyes.rack 의 칸 값 둘). 못 쟀으면 None.
+    크기만 안 맞아 ok 가 아닌 칸도 높이는 믿을 수 있으므로 씀. 블록도 적재판도 안 보이면(0층, ok 아님) 모름."""
+    if after["count"] is None or (after["count"] == 0 and not after["ok"]):
+        return None
+    a, b = (r["count"] if r.get("layers") is None else r["layers"] for r in (before, after))
+    return a - b
+
+
 def wrap_deg(a):
     """각도를 (-180, 180] 으로."""
     while a > 180.0:
@@ -366,6 +377,7 @@ def main(args=None):
     wait_hmi = bool(node.declare_parameter("wait_hmi", True).value)
     use_flat = bool(node.declare_parameter("flat", False).value)        # false: ② 평탄화 건너뜀
     place_tilt = bool(node.declare_parameter("place_tilt", True).value)     # 기울여서 바닥에 닿으면 놓기. false: 카메라로 잰 자갈 바로 위에서 놓기
+    pick_check = bool(node.declare_parameter("pick_check", True).value)     # 집은 뒤 사진을 다시 찍어 한 장 줄었는지 확인 (05-1)
     old_way = tilt_test = bool(node.declare_parameter("old_way", False).value)  # true: 1차처럼 기울이고 옆으로도 밂
     tamp_only = bool(node.declare_parameter("tamp_only", False).value)  # true: [시작]을 누르면 다지기만 (launch tamp_only:=true)
     use_inspect = bool(node.declare_parameter("inspect", False).value)  # false: ④ 단차 검사 건너뜀
@@ -717,7 +729,9 @@ def main(args=None):
         log.info(f"  놓는 Z {landed:.2f} (기준 대비 {landed - z_nom:+.2f})")
         return landed
 
-    prog = {"holding": False, "grip_up": 0.0, "tilt_offs": [], "bed": None, "droop": 0.0}            # 이어서 하기용 진행 상황 (9. 작업에서 채움)
+    prog = {"holding": False, "grip_up": 0.0, "tilt_offs": [], "bed": None, "droop": 0.0,
+            "picked": None}     # picked: 집었지만 적재대가 한 장 줄었는지 아직 확인 못 한 것 (칸 번호 0부터, 집기 전 값)
+    # 이어서 하기용 진행 상황 (9. 작업에서 채움)
 
     slot_state = {"next": 0, "seen": [None] * N_SLOTS}      # seen: 칸마다 이번 사진에서 잰 값 (eyes.rack)
 
@@ -878,17 +892,48 @@ def main(args=None):
                 continue
             prog["grip_up"] = grip_up
             prog["holding"] = True                              # 여기서부터 블록을 들고 있음 (이어서 하기용)
+            prog["picked"] = (i, r)
             slot_state["next"] = (i + 1) % N_SLOTS
-            if not old_way:
-                r["count"] -= 1                                 # 다음 칸 표시용. 실제로는 다음 사진으로 다시 정함
-                slot_state["next"] = next((k for k in tallest() if slot_state["seen"][k]["usable"] and slot_state["seen"][k]["count"]), i)
-                r["count"] += 1
-            link.stock(i, count=r["count"] - 1, height=(r["count"] - 1) * BLOCK_H, failed=False, current=-1, nxt=slot_state["next"])
             if not old_way:
                 move(x, y, grip_z + PICK_LIFT_DZ, PICK_LIFT_VEL, DOWN_ACC, rz=rz)
             move(x, y, TRAVEL_Z, AIR_VEL, AIR_ACC, rz=rz)
-            check_held(d)
+            confirm_pick(d)
             return i + 1
+
+    def confirm_pick(d):
+        """05-1: 블록을 든 채 적재대를 다시 찍어, 집은 칸이 한 장만 줄었는지 확인. 확인될 때까지 재고를 빼지 않고 놓으러 가지 않음.
+        든 블록은 화면 아래쪽에 있어 네 칸을 가리지 않음. 정지했다 이어서 할 때도 여기부터 다시."""
+        check_held(d)
+        i, before = prog["picked"]
+        if pick_check:
+            tries = 0
+            while True:
+                link.action(f"적재대 {i + 1}번 칸: 한 장만 집었는지 확인")
+                count_stock()
+                check_held(d)
+                gone = layers_gone(before, slot_state["seen"][i])
+                if gone is not None and abs(gone - 1) <= PICK_DROP_TOL:
+                    log.info(f"  집기 확인: {i + 1}번 칸이 {gone:.2f}층 낮아짐")
+                    break
+                link.stock(i, count=None, failed=True)          # 확인 전에는 개수를 알 수 없음으로 둠
+                why = "높이를 못 잼" if gone is None else f"{gone:.1f}층 낮아짐 (한 장이면 1층)"
+                log.warn(f"  집기 확인 안 됨: {i + 1}번 칸 {why}")
+                tries += 1
+                if tries < 2:                                   # 한 번은 그냥 다시 찍어 봄
+                    continue
+                choice = link.ask("GRIP_FAIL", f"적재대 {i + 1}번 칸: 블록을 집었지만 {why}. 손에 든 블록이 한 장인지 보고, "
+                                               "맞으면 [그대로 사용], 적재대를 고쳤으면 [재측정]", ["redo", "use", "stop"])
+                if choice == "use":
+                    log.warn("  작업자 확인: 한 장이 맞음")
+                    break
+                if choice != "redo":                            # HMI 없음(NullLink)
+                    raise StopJob("집기 확인 안 됨")
+        prog["picked"] = None
+        n = before["count"] - 1
+        if not old_way:                                         # 다음 칸 표시용. 실제로는 다음 사진으로 다시 정함
+            left = {k: n if k == i and not pick_check else q["count"] or 0 for k, q in enumerate(slot_state["seen"]) if q["usable"]}
+            slot_state["next"] = max(left, key=left.get) if any(left.values()) else i
+        link.stock(i, count=n, height=n * BLOCK_H, failed=False, current=-1, nxt=slot_state["next"])
 
     def check_held(d):
         """옮기는 중 떨어뜨리지 않았는지."""
@@ -1570,7 +1615,7 @@ def main(args=None):
         cur_area[0] = area
         beds.clear()
         prog.update(done=[False] * len(jobs), cur=None, step=None, landed=None, placed=None,
-                    measured=False, flat_done=False, inspected=False, reset=True, tilt_offs=[], bed=None)
+                    measured=False, flat_done=False, inspected=False, reset=True, tilt_offs=[], bed=None, picked=None)
         results.clear()
         log.info(f"HMI [계획 적용]: 진행 상황 초기화, 처음부터 ({AREA_KO[area]} {len(jobs)}개)")
 
@@ -1621,6 +1666,8 @@ def main(args=None):
                 slot = pick_block(d, grip_up)
             log.info(f"{tag}: 적재대 {slot}번 칸에서 잡음")
             results[n] = (tag, slot, None, None, False)
+        elif prog["holding"] and prog["picked"]:                # 집기 확인 중에 멈췄던 블록: 확인부터 다시
+            confirm_pick(d)
 
         if prog["step"] != "push":
             prog["step"] = "place"
