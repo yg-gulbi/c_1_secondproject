@@ -1284,11 +1284,11 @@ def main(args=None):
                         move(x, y, z, DOWN_VEL, DOWN_ACC)
                     if abs(dy) > 0.01:
                         push_until_wall(axis=1, sign=1 if dy < 0 else -1, label=f"{tag} 붙이기 Y",
-                                        max_dist=abs(dy) + (SIDE_OVER if job.get("pack") == -1 and job["cell"] < 3 and dy > 0 and not job["tight"] else 0.0),
+                                        max_dist=abs(dy) + (SIDE_OVER if job["dir"] == "H" and job["nth"] > 0 and job["pack"] * dy < 0 and not job["tight"] else 0.0),
                                         contact_force=SLIDE_FORCE, stiffness=SLIDE_STIFFNESS, aim=True, hold_z=max(at, z))
-                        if job.get("pack") == -1:               # 옆 블록에 닿은 채 기울이지 않게 조금 물러남
+                        if job["dir"] == "H":                   # 옆 블록에 닿은 채 기울이지 않게 조금 물러남
                             q = get_current_posx(ref=DR_BASE)[0]
-                            move(q[0], q[1] + NEAR_BACK, max(q[2], z), DOWN_VEL, DOWN_ACC)
+                            move(q[0], q[1] - job["pack"] * NEAR_BACK, max(q[2], z), DOWN_VEL, DOWN_ACC)
                     if dx > 0:
                         push_until_wall(axis=0, sign=-1, label=f"{tag} 붙이기 X", max_dist=dx + (over if seek else 0.0),
                                         contact_force=SLIDE_FORCE, stiffness=SLIDE_STIFFNESS, aim=True, hold_z=max(at, z))
@@ -1967,7 +1967,7 @@ def main(args=None):
         move(pos[0], pos[1] - s * BACKOFF / 2, pos[2], DOWN_VEL, DOWN_ACC)
         move(pos[0], pos[1] - s * BACKOFF / 2, z + PACK_UP, DOWN_VEL, DOWN_ACC)
         if hit is not None:
-            job["at"] = (x, hit + need if s > 0 else job["fy"] + (x - job["fx"]) * math.tan(math.radians(PL.YAW)))
+            job["at"] = (x, job["fy"] + (x - job["fx"]) * math.tan(math.radians(PL.YAW)))
 
     def make_room(n, force=ROW_PUSH_FORCE):
         """이 칸 앞줄을 뒤에서 -X 로 밀어 붙여 틈을 없앰 (줄의 첫 블록을 놓기 전, 뒤가 비어 있을 때만)."""
@@ -1993,7 +1993,7 @@ def main(args=None):
             front, edge = look_placed(job["area"], job if measure else None, side)
             pushed = False
             s = job.get("pack", 1)
-            if not again and edge is not None and s * (edge - y0) < WOOD_W / 2 - (0.0 if s > 0 else SIDE_TOL):     # -Y 쪽은 누른 뒤 이미 밀었음
+            if not again and edge is not None and s * (edge - y0) < WOOD_W / 2 - SIDE_TOL:         # 누른 뒤 이미 밀었으므로 사진 오차보다 클 때만
                 log.info(f"  {job['tag']}: 옆 블록이 {WOOD_W / 2 - s * (edge - y0):.1f} mm 들어와 있음 -> 벽 쪽으로 밀어 자리 만들기")
                 push_side(near)
                 pushed = True
@@ -2007,7 +2007,7 @@ def main(args=None):
                 pushed = True
             if not pushed:
                 break
-        if edge is not None and s * (edge - y0) < WOOD_W / 2 + (0.3 if s > 0 else -SIDE_TOL):     # 밀어도 모자라면 이 블록이 비켜 놓임 (남은 폭 안에서만)
+        if edge is not None and s * (edge - y0) < WOOD_W / 2 - SIDE_TOL:     # 밀어도 모자라면 이 블록이 비켜 놓임 (남은 폭 안에서만)
             job["y"] = y0 - s * min(WOOD_W / 2 + 0.3 - s * (edge - y0), SIDE_ROOM)
             log.info(f"  {job['tag']}: 옆 블록 옆면 Y {edge:.1f} -> 놓는 Y 를 {job['y'] - y0:+.1f} mm 옮김")
         if not measure:
@@ -2142,12 +2142,11 @@ def main(args=None):
                 if hit_x is not None:
                     px = hit_x - TIP_HALF_X - half
             press_in(job, px, py, resume)
-            if job.get("pack") == -1 and cell > 1:              # 아래쪽 인도 6·5번: 누른 뒤 -Y 로 밀어 줄을 맞춤 (12-24 사용자). 4번은 경계석 위에서 밂
+            if d == "H" and job["nth"] < 2:                     # 누른 뒤 벽 쪽으로 밀어 줄을 맞춤 (12-24 사용자: 아래쪽 -Y, 위쪽 +Y)
                 push_side(n)
-                px, py = job["at"]
-            elif job.get("pack") == -1:
-                off_curb(n, "+Y", snug=True)
-                px, py = job["at"]
+            else:                                               # 세로와 줄의 마지막 칸은 옆에 손끝이 들어갈 자리가 없어 도로 쪽 경계석 위에서 밂
+                off_curb(n, "+Y" if job["pack"] < 0 else "-Y", snug=True)
+            px, py = job["at"]
             if job["tight"] and not row4:
                 hit_x = pack(job, px, py)
         elif row4:

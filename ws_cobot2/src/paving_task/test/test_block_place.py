@@ -586,12 +586,14 @@ def test_tilted_block_is_fixed_by_robot(monkeypatch, fixes, ok):
 
 @pytest.mark.parametrize("pid", ["1", "3"])
 def test_pushes_neighbour_to_make_room(monkeypatch, pid):
-    """옆 블록이 자리로 들어와 있으면 벽 쪽으로 밀고 놓음. 쥔 치우침을 못 재서 비뚤게 놓인 경우."""
+    """쥔 치우침을 못 재서 비뚤게 놓여도, 누른 뒤 밀어서 줄이 맞음."""
     w = World(droop=10.56)
     w.grips, w.held_err = [-1.4, 0.0, 0.0, -1.4, 0.0, 0.0], None
     no_hmi(monkeypatch, w, pattern=pid, area="upper")
     check(w, "upper", PL.CODES[pid], 2.0)
-    assert any("벽 쪽으로 밀어 자리 만들기" in m for m in w.out) and w.max_force < 25
+    v = [b["v"] for b in w.blocks if b["d"] == "H"]
+    assert all(v[k] + 12 > PL.HALF_WIDTH - 0.3 and v[k] - v[k + 1] < 24.3 and v[k + 1] - v[k + 2] < 24.3 for k in (0, 3)), v
+    assert w.max_force < 25
 
 
 @pytest.mark.parametrize("pid", ["1", "3"])
@@ -633,8 +635,8 @@ def test_block_on_curb_with_equipment_outside_calls_person(monkeypatch):
 
 
 @pytest.mark.parametrize("pid", ["1", "2", "3"])
-def test_lower_rows_go_from_minus_y_wall(monkeypatch, pid):
-    """아래쪽 인도의 가로 줄: 6 -> 5 -> 4 순서로, -Y 벽에 붙음. 위쪽 인도는 그대로 +Y 쪽부터."""
+def test_blocks_line_up_with_the_outer_wall(monkeypatch, pid):
+    """아래쪽 인도는 -Y 벽, 위쪽 인도는 +Y 벽에 세로·가로 모두 맞춤. 가로는 그 벽 쪽 칸부터 놓음."""
     for area, s in (("lower", -1), ("upper", 1)):
         w = World(droop=10.56)
         no_hmi(monkeypatch, w, pattern=pid, area=area)
@@ -643,10 +645,10 @@ def test_lower_rows_go_from_minus_y_wall(monkeypatch, pid):
         for i in range(0, len(h), 3):
             v = [s * b["v"] for b in h[i:i + 3]]
             assert v[0] > v[1] > v[2]                           # 붙이는 벽 쪽부터 놓음
-            if s < 0:
-                assert v[0] + 12.0 > PL.HALF_WIDTH - 0.3 and v[0] - v[1] < 24.3 and v[1] - v[2] < 24.3     # 셋이 서로 붙음 (폭 24)
+            assert v[0] + 12.0 > PL.HALF_WIDTH - 0.3 and v[0] - v[1] < 24.3 and v[1] - v[2] < 24.3     # 셋이 서로 붙음 (폭 24)
         assert w.max_force < 25
-        assert sum("경계석에서 붙이기" in m and "처음 힘" in m for m in w.out) == (len(h) // 3 if s < 0 else 0)     # 헛밀지 않음
+        assert sum("경계석에서 붙이기" in m and "처음 힘" in m for m in w.out) == len(h) // 3 + len(w.blocks) - len(h)     # 헛밀지 않음
+        assert all(s * b["v"] + 37.5 > PL.HALF_WIDTH - 0.3 for b in w.blocks if b["d"] == "V")          # 세로도 같은 벽에 맞음
 
 
 @pytest.mark.parametrize("area", ["upper", "lower"])
@@ -704,7 +706,7 @@ def test_upset_blocks_are_found():
 def test_no_sideways_push_by_default(monkeypatch):
     w = World()
     no_hmi(monkeypatch, w, pattern="1", area="upper")
-    assert not any("+Y" in m or "기울여 놓기" in m or "올라와서" in m for m in w.out)
+    assert not any("기울여 놓기" in m or "올라와서" in m for m in w.out)
     assert sum("-X 밀기 시작" in m for m in w.out) == 1          # 마지막 줄 앞에서 한 번만 (손가락 자리)
 
 
