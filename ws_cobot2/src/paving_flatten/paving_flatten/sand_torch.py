@@ -3,6 +3,7 @@
 지형은 [B, u 칸, v 칸], 쓸기는 [B, 8]. 자갈 값은 지형마다 달라도 된다. 모양과 단위는 sand_sim 과 같다.
 """
 import copy
+import functools
 
 import numpy as np
 import torch
@@ -39,9 +40,33 @@ def relax(z, p, iters=300, floor=None, free=None, old=None):
     z = z.clone()
     hi, lo = p.slope(False), p.slope(True)
     going = torch.ones(len(z), dtype=torch.bool, device=z.device)
-    for k in range(iters):
+    free_u, free_v = free or (None, None)
+    settle = _fused() if z.is_cuda else _settle
+    done, at = z, None                                                 # at: 아직 계산하는 지형의 번호 (None 이면 모두)
+    for k in range(0, iters, 4):
+        z, going = settle(z, going, hi, lo, old, floor, free_u, free_v)
+        if at is None:
+            done = z
+        n = int(going.sum())                                           # 매번 물으면 GPU 가 기다리게 되므로 네 번에 한 번 묻는다
+        if not n:
+            break
+        if n <= 0.7 * len(z):                                          # 다 무너진 지형을 빼고 계산한다. 지형끼리는 영향을 주지 않아 결과가 같다
+            i = going.nonzero()[:, 0]
+            if at is not None:
+                done[at] = z
+            at = i if at is None else at[i]
+            z, going, hi, lo, old, floor, free_u, free_v = (None if x is None else x[i] for x in (z, going, hi, lo, old, floor, free_u, free_v))
+    if at is not None:
+        done[at] = z
+    return done
+
+
+def _settle(z, going, hi, lo, old, floor, free_u, free_v):
+    """relax 의 되풀이 네 번. 반환 (지형, 아직 무너지는 지형인지)."""
+    z = z.clone()
+    for _ in range(4):
         worst = z.new_zeros(len(z))
-        for axis in (1, 2):
+        for axis, free in ((1, free_u), (2, free_v)):
             n = z.shape[axis] - 1
             a, b = z.narrow(axis, 0, n), z.narrow(axis, 1, n)
             d = b - a
@@ -55,15 +80,19 @@ def relax(z, p, iters=300, floor=None, free=None, old=None):
                 q = torch.minimum(q, top - high(floor))
             q = q / 4
             if free is not None:
-                q = q * free[axis - 1]
+                q = q * free
             worst = torch.maximum(worst, q.amax((1, 2)))
             q = torch.where(up, q, -q) * going[:, None, None]
             a += q
             b -= q
         going = going & (worst >= 0.01)
-        if k % 4 == 3 and not going.any():                             # 매번 물으면 GPU 가 기다리게 된다
-            break
-    return z
+    return z, going
+
+
+@functools.cache
+def _fused():
+    """_settle 의 작은 계산들을 묶은 것 (GPU 전용). 처음 부를 때 잠깐 멈춘다."""
+    return torch.compile(_settle, dynamic=True)
 
 
 def limit(acts, p, shape=sim.SHAPE):

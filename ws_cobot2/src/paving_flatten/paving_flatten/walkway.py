@@ -30,14 +30,17 @@ def inside(area):
     return studs(area).max(0) - WALL
 
 
-def above(image, K, T, area, z):
-    """높이 z 인 평면을 위에서 본 그림과, 영상 안에 있는 칸."""
+def above(image, K, T, area, z, hide=None):
+    """높이 z 인 평면을 위에서 본 그림과, 영상 안에 있고 hide (왼쪽, 위, 오른쪽 화소: 쥔 스크래퍼가 가리는 곳. 아래는 끝까지) 밖에 있는 칸."""
     u, v = np.meshgrid(np.arange(-PAD, area.length + PAD, 1 / RES), np.arange(-PAD, area.width + PAD, 1 / RES))
     p = np.column_stack([area.to_base(np.column_stack([u.ravel(), v.ravel()])), np.full(u.size, z)])
     q = (p - T[:3, 3]) @ T[:3, :3] @ K.T
     x, y = ((q[:, i] / q[:, 2]).reshape(u.shape).astype(np.float32) for i in (0, 1))
     h, w = image.shape[:2]
-    return cv2.remap(image, x, y, cv2.INTER_CUBIC), (x > 3) & (x < w - 4) & (y > 3) & (y < h - 4)
+    seen = (x > 3) & (x < w - 4) & (y > 3) & (y < h - 4)
+    if hide is not None:
+        seen &= ~((x > hide[0]) & (y > hide[1]) & (x < hide[2]))
+    return cv2.remap(image, x, y, cv2.INTER_CUBIC), seen
 
 
 def votes(gray, seen):
@@ -65,15 +68,16 @@ def peak(a):
     return i + fit(a[i - 1, j], a[i, j], a[i + 1, j]), j + fit(a[i, j - 1], a[i, j], a[i, j + 1])
 
 
-def find(image, K, T, area, reach=REACH, top=TOP):
+def find(image, K, T, area, reach=REACH, top=TOP, hide=None):
     """area 근처에서 인도를 다시 찾는다. 반환 (구역, 기록). 믿을 수 없으면 ValueError.
 
     image: 색 영상. T: 카메라 -> BASE. reach: area 가 틀릴 수 있는 거리. 크기는 도면 값을 유지하고 위치와 각도만 바꾼다.
+    hide: 쥔 스크래퍼에 가린 곳 (blade.cover). 그 안의 돌기는 보여야 할 돌기로 세지 않는다.
     """
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
     grid, half, first = studs(area), np.array([area.length, area.width]) / 2, area
     for reach in (reach, 3.0, 2.0):
-        flat, seen = above(gray, K, T, area, top)
+        flat, seen = above(gray, K, T, area, top, hide)
         near = np.zeros(seen.shape, np.uint8)                          # 돌기가 있을 수 있는 곳만 본다. 자갈의 잔무늬는 뺀다
         for x, y in np.round((grid + half + PAD) * RES).astype(int).tolist():
             cv2.circle(near, (x, y), int((reach + STUD + 1.5) * RES), 1, -1)

@@ -76,7 +76,7 @@ class GapNode(Node):
         pose, each = posx_to_matrix(tcp), []
         for i, image in enumerate(self.images):
             cv2.imwrite(os.path.join(self.out, f"color_{i}.png"), image)
-            found, wall = walkway.find(image, self.K, pose @ H, area)
+            found, wall = walkway.find(image, self.K, pose @ H, area, hide=blade.cover(self.K, H))
             self.log(f"{i + 1}장: 인도 가운데 {np.round(found.center, 2).tolist()} 각도 {found.yaw:.2f}도, 돌기 {wall['studs']}/{wall['seen']} 어긋남 {wall['miss']:.2f} mm")
             tip, edge = blade.find(image, self.K, H)
             each.append((blade.gaps(tip, pose, found), found, tip, wall, edge))

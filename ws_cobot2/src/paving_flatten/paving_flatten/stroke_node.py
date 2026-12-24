@@ -30,7 +30,9 @@ from .height_map_node import HeightMapNode
 
 PICK = [573.87, -222.85, 55.92, 171.80, 179.02, 82.32]     # 1차 스크래퍼 받침. 높이만 TCP 길이 차이(280 -> 228)만큼 +52
 HELD = 19.6                      # 스크래퍼 손잡이의 홈 사이 폭
-TRAVEL = 182.0                   # 이보다 낮은 곳에서는 옆으로 움직이지 않는다. 1차 130 + 52
+TRAVEL = 182.0                   # 이보다 낮은 곳에서는 옆으로 움직이지 않는다. 1차 130 + 52. 팔이 닿지 않는 먼 쪽은 top 이 낮춘다
+REACH = 757.0                    # 어깨에서 손목까지 이보다 멀리 펴지 않는다 (mm). 찍는 자리가 756. 다 펴면 779 이고, 2026-12-24 실제로 772 인 자리에 1.3 mm 를 남기고 가지 못했다
+AIR = 5.0                        # 공중에서 지나가기만 하는 자리는 이만큼 못 미쳐도 도착으로 본다 (mm)
 FORCE = 30.0                     # 힘이 이만큼 넘게 변하면 멈춘다 (N). 1차 한계와 같음. 1차 쓸기 74번의 최대는 18.6
 CLEAR = 5.0                      # 날과 벽 사이. 카메라와 로봇의 옆 방향 차이가 2~3 mm
 LOWEST = 17.0                    # 날끝의 가장 낮은 높이 (카메라 높이). 바닥 돌기 윗면 16 + 1
@@ -45,16 +47,27 @@ def gap(a, b):
     return np.linalg.norm(A[:3, 3] - B[:3, 3]), np.degrees(Rotation.from_matrix(A[:3, :3].T @ B[:3, :3]).magnitude())
 
 
+def top(pose):
+    """그 자리에서 옆으로 움직이는 높이. TRAVEL 이고, 팔이 REACH 넘게 펴지는 먼 쪽에서는 그만큼 낮다 (인도의 먼 모서리에서 118. 그쪽에는 벽보다 높은 것이 없다)."""
+    return min(TRAVEL, float(np.sqrt(max(REACH ** 2 - pose[0] ** 2 - pose[1] ** 2, 0.0))) - 214.0)       # 214: 손목이 손끝보다 228 + 121 높고 어깨 높이가 135
+
+
+class Late(RuntimeError):
+    """힘은 그대로인데 제때 도착하지 못했다."""
+
+
 class OneStroke(Node):
-    def __init__(self):
-        super().__init__("one_stroke")
+    force = FORCE
+
+    def __init__(self, name="one_stroke"):
+        super().__init__(name)
         self.act = list(self.declare_parameter("act", [0.0] * 8).value)
         self.way = WAYS[self.declare_parameter("way", "").value]
         self.robot = self.declare_parameter("robot", "/dsr01/dsr_controller2").value
         hand = self.declare_parameter("gripper", "/onrobot").value
         self.pick_pose = [float(v) for v in self.declare_parameter("pick", PICK).value]      # 받침이 1차 자리에서 옮겨졌을 때만 준다
         self.side = [float(v) for v in self.declare_parameter("blade_side", [0.0, 0.0]).value]    # 쥔 날끝이 기준점에서 벗어난 양 (공구 x, y mm)
-        self.out = os.path.join(os.path.expanduser(self.declare_parameter("out", "~/c1_logs/one_stroke").value),
+        self.out = os.path.join(os.path.expanduser(self.declare_parameter("out", f"~/c1_logs/{name}").value),
                                 datetime.now().strftime("%Y%m%d_%H%M%S_%f"))
         os.makedirs(self.out)
         self.log_file = open(os.path.join(self.out, "run.log"), "a", buffering=1)
@@ -93,32 +106,35 @@ class OneStroke(Node):
             *self.ask(srv.GetExternalTorque, "aux_control/get_external_torque").ext_torque))])
         return list(x), np.array(f[:3])
 
-    def move(self, pose, speed, rest=None):
-        """직선 이동. 힘이 rest(없으면 출발할 때)보다 FORCE 넘게 변하거나 도착하지 못하면 중단한다."""
+    def move(self, pose, speed, rest=None, near=1.0):
+        """직선 이동. 힘이 rest(없으면 출발할 때)보다 FORCE 넘게 변하거나 near mm 안에 도착하지 못하면 중단한다."""
         (now, force), pose = self.state(), [float(v) for v in pose]
-        rest = force if rest is None else rest
         far, turn = gap(now, pose)
         if far < 0.05 and turn < 0.05:
             return
-        end = time.monotonic() + 5 + 2 * max(far / speed, turn / 30)
         self.moved = True
         self.ask(srv.MoveLine, "motion/move_line", pos=pose, vel=[float(speed), 30.0], acc=[2.0 * speed, 60.0], sync_type=1)
+        self.arrive(pose, force if rest is None else rest, 5 + 2 * max(far / speed, turn / 30), near)
+
+    def arrive(self, pose, rest, limit, near=1.0):
+        """pose 에 near mm 안으로 도착할 때까지 힘을 본다. 힘이 rest 보다 FORCE 넘게 변하면 RuntimeError, limit 초 안에 도착하지 못하면 Late."""
+        end = time.monotonic() + limit
         while True:
             busy = self.ask(srv.CheckMotion, "motion/check_motion").status
             now, force = self.state()
-            if np.linalg.norm(force - rest) > FORCE:
+            if np.linalg.norm(force - rest) > self.force:
                 raise RuntimeError(f"{self.stage}: 힘이 {np.linalg.norm(force - rest):.1f} N 변함, 자세 {np.round(now, 1).tolist()}")
             far, turn = gap(now, pose)
-            if not busy and far < 1 and turn < 1:
+            if not busy and far < near and turn < 1:
                 return
             if time.monotonic() > end:
-                raise RuntimeError(f"{self.stage}: 목표까지 {far:.1f} mm, {turn:.1f}도 남기고 도착하지 못함 {np.round(pose, 1).tolist()}")
+                raise Late(f"{self.stage}: 목표까지 {far:.1f} mm, {turn:.1f}도 남기고 도착하지 못함 {np.round(pose, 1).tolist()}")
 
     def go(self, pose, speed=100.0):
-        """위로, 옆으로, 아래로. 옆으로는 TRAVEL 이상에서만 움직인다."""
+        """위로, 옆으로, 아래로. 옆으로는 top 이상에서만 움직인다."""
         now = self.state()[0]
-        self.move([*now[:2], max(now[2], TRAVEL), *now[3:]], speed)
-        self.move([*pose[:2], max(pose[2], TRAVEL), *pose[3:]], speed)
+        self.move([*now[:2], max(now[2], top(now)), *now[3:]], speed, near=AIR)
+        self.move([*pose[:2], max(pose[2], top(pose)), *pose[3:]], speed, near=AIR)
         self.move(pose, speed)
 
     # ---- 그리퍼
@@ -172,11 +188,11 @@ class OneStroke(Node):
         rest = np.mean(rest, 0)
         self.move(a, 2, rest)
         self.move(b, 10, rest)
-        self.move([*b[:2], TRAVEL, *b[3:]], 50, rest)
+        self.move([*b[:2], top(b), *b[3:]], 50, rest)
 
     # ---- 순서
-    def check(self):
-        """움직여도 되는 상태인지. 아니면 RuntimeError."""
+    def check(self, holding=False, high=True):
+        """움직여도 되는 상태인지. 아니면 RuntimeError. holding: 스크래퍼를 쥐고 있어야 하는 때. high: 이미 찍는 자리의 높이여야 하는 때."""
         name = self.ask(srv.GetCurrentTcp, "tcp/get_current_tcp").info
         tcp, flange = self.state()[0], list(self.ask(srv.GetCurrentToolFlangePosx, "aux_control/get_current_tool_flange_posx").pos)
         far = gap(gripper.from_flange(flange), tcp)[0]
@@ -186,8 +202,9 @@ class OneStroke(Node):
             rclpy.spin_once(self, timeout_sec=0.1)
         self.log(f"TCP {name!r} 기준 228 mm 와 차이 {far:.2f} mm, 모드 {mode}, 상태 {state}, 그리퍼 폭 {self.width}, 자세 {np.round(tcp, 1).tolist()}")
         for bad, why in ((name != "GripperDA_v1" or far > 0.5, "TCP 가 GripperDA_v1, 228 mm 가 아님"), (mode != 1 or state != 1, "로봇이 자동 모드의 대기 상태가 아님"),
-                         (self.width is None, "그리퍼 신호 없음"), (self.width and (15 < self.width < 30 or 70 < self.width < 79), "그리퍼가 무엇을 쥐고 있는 폭"),
-                         (tcp[2] < TRAVEL, f"높이 {TRAVEL:.0f} mm 이상인 찍는 자리에서 시작해야 함")):
+                         (self.width is None, "그리퍼 신호 없음"), (self.width and not holding and (15 < self.width < 30 or 70 < self.width < 79), "그리퍼가 무엇을 쥐고 있는 폭. 블록이면 빼고 다시 실행할 것"),
+                         (holding and abs(self.width - HELD) > 2, "스크래퍼를 쥐고 있는 폭이 아님"),
+                         (high and tcp[2] < TRAVEL, f"높이 {TRAVEL:.0f} mm 이상인 찍는 자리에서 시작해야 함")):
             if bad:
                 raise RuntimeError(why)
         return tcp
@@ -203,9 +220,8 @@ class OneStroke(Node):
             raise RuntimeError(f"{name} 지도를 쓸 수 없음: {info['reason']}")
         return area, z, info, node.got
 
-    def run(self):
-        view = self.check()
-        area, before, info, got = self.see("before")
+    def place(self, name, area, info):
+        """찍은 벽이 bed 파일의 자리에 있는지. 아니면 RuntimeError."""
         shift = np.array(info["bed_shift"])
         if np.isnan(shift).any():
             raise RuntimeError("벽 옆 자갈이 높아 인도 위치를 확인하지 못함. 벽보다 5 mm 넘게 낮추고 다시 할 것")
@@ -215,7 +231,37 @@ class OneStroke(Node):
             with open(os.path.join(self.out, "bed_found.json"), "w") as f:
                 json.dump(found, f, indent=1)
             raise RuntimeError(f"벽이 bed 파일의 자리와 {np.round(shift, 1).tolist()} mm 다름 (u, 로봇 쪽 v, 먼 쪽 v. {MOVED} mm 까지). "
-                               f"before/map.png 에서 벽을 확인하고 bed 를 {self.out}/bed_found.json 으로 바꿔 다시 실행할 것")
+                               f"{name}/map.png 에서 벽을 확인하고 bed 를 {self.out}/bed_found.json 으로 바꿔 다시 실행할 것")
+
+    def allow(self, before, act, p):
+        """한도 안의 쓸기인지. 아니면 RuntimeError. 반환 (날끝의 가장 낮은 높이, 미는 양)."""
+        low = act[5:7].min() - p.blade / 2 * np.tan(np.radians(abs(act[7])))
+        push = sim.sweep(before, act, p)[1][0]
+        for bad, why in ((not sim.fits(act[None], p=p)[0] or np.abs(sim.limit(act, p=p)[0] - act).max() > 0.01, f"날과 벽 사이가 {p.clear} mm 보다 좁음"),
+                         (low < LOWEST, f"날끝 {low:.1f} mm 가 {LOWEST} mm 보다 낮음"), (push > PUSH, f"미는 양 {push:.1f} mL 가 {PUSH} mL 보다 많음"),
+                         (np.abs(self.side).max() > 10, f"날끝이 {self.side} mm 벗어남. 10 mm 를 넘으면 다시 쥘 것")):
+            if bad:
+                raise RuntimeError(why)
+        return low, push
+
+    def stroke(self, act, area, view, info, got, name):
+        """집기, 쓸기, 반납, 처음 자세에서 다시 찍기. 반환은 see 와 같다."""
+        self.pick()
+        self.sweep(act, area)
+        self.put()
+        self.stage = "복귀"
+        self.go(view)
+        stopped = time.monotonic()
+        time.sleep(0.5)
+        new = self.see(name)
+        if new[2]["stamp"][0] - info["stamp"][1] < stopped - got:             # 카메라 시계끼리, 이 PC 시계끼리 비교한다
+            raise RuntimeError("로봇이 멈추기 전에 찍힌 영상이라 비교하지 않음")
+        return new
+
+    def run(self):
+        view = self.check()
+        area, before, info, got = self.see("before")
+        self.place("before", area, info)
         p = sim.Params(clear=CLEAR)
         bed = sim.Bed(before, WALLS, p)
         go = any(self.act)
@@ -225,31 +271,19 @@ class OneStroke(Node):
                 return self.log("쓸 필요가 없거나 고를 쓸기가 없음")
             self.act = acts[0].tolist()
         act = np.array(self.act)
-        low = act[5:7].min() - p.blade / 2 * np.tan(np.radians(abs(act[7])))
-        push = sim.sweep(before, act, p)[1][0]
-        for bad, why in ((not sim.fits(act[None], p=p)[0] or np.abs(sim.limit(act, p=p)[0] - act).max() > 0.01, f"날과 벽 사이가 {CLEAR} mm 보다 좁음"),
-                         (low < LOWEST, f"날끝 {low:.1f} mm 가 {LOWEST} mm 보다 낮음"), (push > PUSH, f"미는 양 {push:.1f} mL 가 {PUSH} mL 보다 많음")):
-            if bad:
-                raise RuntimeError(why)
+        low, push = self.allow(before, act, p)
         expect = bed.push(act).z
-        if np.abs(self.side).max() > 10:
-            raise RuntimeError(f"날끝이 {self.side} mm 벗어남. 10 mm 를 넘으면 다시 쥘 것")
         poses = gripper.from_stroke(act, area, side=self.side)
         self.save("plan", {"act": act.tolist(), "gripper_poses": poses, "blade_side": self.side, "push_mL": push, "lowest_blade": low}, area, act, before=before, expect=expect)
         self.log(f"쓸기 {np.round(act, 1).tolist()} 미는 양 {push:.1f} mL, 그리퍼 {np.round(poses, 1).tolist()}")
         if not go:
             return self.log(f"로봇은 움직이지 않음. {self.out}/plan.png 를 확인한 뒤 움직이려면: -p act:=\"{[round(float(v), 4) for v in act]}\"")
 
-        self.pick()
-        self.sweep(act, area)
-        self.put()
-        self.stage = "복귀"
-        self.go(view)
-        stopped = time.monotonic()
-        time.sleep(0.5)
-        _, after, new, _ = self.see("after")
-        if new["stamp"][0] - info["stamp"][1] < stopped - got:                # 카메라 시계끼리, 이 PC 시계끼리 비교한다
-            raise RuntimeError("로봇이 멈추기 전에 찍힌 영상이라 비교하지 않음")
+        _, after, *_ = self.stroke(act, area, view, info, got, "after")
+        self.compare("result", before, after, expect, act, area, p)
+
+    def compare(self, name, before, after, expect, act, area, p):
+        """쓸고 난 지도를 예상과 비교해 저장한다."""
         dig = planner.fit_dig(before, after, act, WALLS, p)
         fitted = sim.Bed(before, WALLS, replace(p, dig=dig)).push(act).z
         cells = np.abs(expect - before) > 0.5                # 바뀔 것으로 예상한 칸
@@ -257,7 +291,7 @@ class OneStroke(Node):
         result = {"act": act.tolist(), "dig": dig, "error_fitted": rms(after - fitted), "error_expected": rms(after - expect), "error_unchanged": rms(after - before),
                   "volume_change_mL": float((after - before).sum() * sim.CELL ** 2 / 1000),
                   "flat_before": [float(x) for x in planner.score(before)[:2]], "flat_after": [float(x) for x in planner.score(after)[:2]]}
-        self.save("result", result, area, act, before=before, after=after, expect=expect, fitted=fitted)
+        self.save(name, result, area, act, before=before, after=after, expect=expect, fitted=fitted)
         self.log(f"파고든 깊이 {dig:.1f} mm (예상 {p.dig}), 바뀐 칸의 오차 {result['error_expected']:.2f} mm, 깊이를 맞추면 {result['error_fitted']:.2f} mm (그대로라고 보면 {result['error_unchanged']:.2f}), "
                  f"블록 폭으로 평균 낸 높이의 (평균, 최대) 차이 {np.round(result['flat_before'], 2).tolist()} -> {np.round(result['flat_after'], 2).tolist()} mm")
 
@@ -290,11 +324,11 @@ class OneStroke(Node):
         plt.close(fig)
 
 
-def main():
+def main(kind=OneStroke):
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)          # 끄는 도중에도 정지 명령을 보낼 수 있게 직접 처리한다
     for s in (signal.SIGINT, signal.SIGTERM):
         signal.signal(s, signal.default_int_handler)
-    node = OneStroke()
+    node = kind()
     code = 0
     try:
         node.run()
