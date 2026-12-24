@@ -1,0 +1,275 @@
+{
+ "area": "upper",
+ "level": {
+  "status": "OK",
+  "reason": null,
+  "road_gap_mm": 15.6,
+  "coef": [
+   0.013493228787882906,
+   -0.005138550251466284,
+   32.570707173062694
+  ],
+  "slope_deg": 0.83
+ },
+ "cells": [
+  {
+   "cell_id": 1,
+   "status": "OK",
+   "reason": null,
+   "dev_mm": 0.29
+  },
+  {
+   "cell_id": 2,
+   "status": "OK",
+   "reason": null,
+   "dev_mm": 0.12
+  },
+  {
+   "cell_id": 3,
+   "status": "OK",
+   "reason": null,
+   "dev_mm": -0.11
+  },
+  {
+   "cell_id": 4,
+   "status": "OK",
+   "reason": null,
+   "dev_mm": -0.29
+  },
+  {
+   "cell_id": 5,
+   "status": "OK",
+   "reason": null,
+   "dev_mm": -0.32
+  },
+  {
+   "cell_id": 6,
+   "status": "OK",
+   "reason": null,
+   "dev_mm": -0.4
+  },
+  {
+   "cell_id": 7,
+   "status": "OK",
+   "reason": null,
+   "dev_mm": -0.41
+  },
+  {
+   "cell_id": 8,
+   "status": "OK",
+   "reason": null,
+   "dev_mm": -0.02
+  },
+  {
+   "cell_id": 9,
+   "status": "OK",
+   "reason": null,
+   "dev_mm": 0.59
+  },
+  {
+   "cell_id": 10,
+   "status": "OK",
+   "reason": null,
+   "dev_mm": 0.15
+  },
+  {
+   "cell_id": 11,
+   "status": "OK",
+   "reason": null,
+   "dev_mm": 0.72
+  },
+  {
+   "cell_id": 12,
+   "status": "OK",
+   "reason": null,
+   "dev_mm": -0.25
+  }
+ ],
+ "joints": [
+  {
+   "cell_a": 1,
+   "cell_b": 4,
+   "status": "OK",
+   "step_mm": 0.2,
+   "worst_mm": 0.4,
+   "spread_mm": 0.4,
+   "frames": 10,
+   "reason": null
+  },
+  {
+   "cell_a": 2,
+   "cell_b": 5,
+   "status": "OK",
+   "step_mm": 0.24,
+   "worst_mm": 0.39,
+   "spread_mm": 0.31,
+   "frames": 10,
+   "reason": null
+  },
+  {
+   "cell_a": 2,
+   "cell_b": 1,
+   "status": "OK",
+   "step_mm": -0.32,
+   "worst_mm": -0.94,
+   "spread_mm": 0.33,
+   "frames": 10,
+   "reason": null
+  },
+  {
+   "cell_a": 3,
+   "cell_b": 6,
+   "status": "OK",
+   "step_mm": 1.17,
+   "worst_mm": 1.29,
+   "spread_mm": 0.46,
+   "frames": 10,
+   "reason": null
+  },
+  {
+   "cell_a": 3,
+   "cell_b": 2,
+   "status": "OK",
+   "step_mm": -0.11,
+   "worst_mm": -0.12,
+   "spread_mm": 0.29,
+   "frames": 10,
+   "reason": null
+  },
+  {
+   "cell_a": 4,
+   "cell_b": 7,
+   "status": "OK",
+   "step_mm": 0.18,
+   "worst_mm": 0.47,
+   "spread_mm": 0.24,
+   "frames": 10,
+   "reason": null
+  },
+  {
+   "cell_a": 5,
+   "cell_b": 8,
+   "status": "OK",
+   "step_mm": -1.07,
+   "worst_mm": -1.17,
+   "spread_mm": 0.24,
+   "frames": 10,
+   "reason": null
+  },
+  {
+   "cell_a": 5,
+   "cell_b": 4,
+   "status": "OK",
+   "step_mm": -0.65,
+   "worst_mm": -0.96,
+   "spread_mm": 0.38,
+   "frames": 10,
+   "reason": null
+  },
+  {
+   "cell_a": 6,
+   "cell_b": 9,
+   "status": "OK",
+   "step_mm": -0.44,
+   "worst_mm": -0.86,
+   "spread_mm": 0.31,
+   "frames": 10,
+   "reason": null
+  },
+  {
+   "cell_a": 6,
+   "cell_b": 5,
+   "status": "OK",
+   "step_mm": 0.16,
+   "worst_mm": 1.0,
+   "spread_mm": 0.29,
+   "frames": 10,
+   "reason": null
+  },
+  {
+   "cell_a": 7,
+   "cell_b": 10,
+   "status": "OK",
+   "step_mm": -0.04,
+   "worst_mm": -0.48,
+   "spread_mm": 0.23,
+   "frames": 10,
+   "reason": null
+  },
+  {
+   "cell_a": 8,
+   "cell_b": 11,
+   "status": "UNCERTAIN",
+   "step_mm": -0.93,
+   "worst_mm": -1.04,
+   "spread_mm": 0.54,
+   "frames": 10,
+   "reason": "spread"
+  },
+  {
+   "cell_a": 8,
+   "cell_b": 7,
+   "status": "OK",
+   "step_mm": 0.01,
+   "worst_mm": 0.37,
+   "spread_mm": 0.2,
+   "frames": 10,
+   "reason": null
+  },
+  {
+   "cell_a": 9,
+   "cell_b": 12,
+   "status": "UNCERTAIN",
+   "step_mm": 1.19,
+   "worst_mm": 1.81,
+   "spread_mm": 0.56,
+   "frames": 10,
+   "reason": "spread"
+  },
+  {
+   "cell_a": 9,
+   "cell_b": 8,
+   "status": "OK",
+   "step_mm": 0.25,
+   "worst_mm": 0.31,
+   "spread_mm": 0.31,
+   "frames": 10,
+   "reason": null
+  },
+  {
+   "cell_a": 11,
+   "cell_b": 10,
+   "status": "UNCERTAIN",
+   "step_mm": -0.18,
+   "worst_mm": -0.35,
+   "spread_mm": 0.59,
+   "frames": 10,
+   "reason": "spread"
+  },
+  {
+   "cell_a": 12,
+   "cell_b": 11,
+   "status": "UNCERTAIN",
+   "step_mm": -0.18,
+   "worst_mm": -0.48,
+   "spread_mm": 0.81,
+   "frames": 10,
+   "reason": "spread"
+  }
+ ],
+ "surface": {
+  "expected_top_z": 27.0,
+  "missing_below": 8.0,
+  "blocked_above": 8.0,
+  "edge_mm": 5.0,
+  "min_valid": 0.7,
+  "min_pixels": 200,
+  "inlier_mm": 2.0,
+  "min_inlier": 0.8
+ },
+ "joint": {
+  "limit_mm": 2.0,
+  "max_spread_mm": 0.5,
+  "min_frames": 0.6
+ }
+}

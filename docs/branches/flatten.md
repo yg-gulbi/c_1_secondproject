@@ -15,9 +15,48 @@
 | `evaluate.py`의 결과 열과 그림 제목 | `ok_before`, `ok_after`, `ok_worst` | `mean_before`, `mean_after`, `mean_max`, `strokes_max`. 제목은 가장 튀는 곳(mm) | 위와 같음 |
 | `stroke_node.py`의 `result.json` | `inside_before`, `inside_after` (±1.5 mm 안 비율) | `flat_before`, `flat_after` ([평균, 최대] mm) | 위와 같음. 이전 기록을 읽을 때 이름이 다름 |
 | `test_sand_sim.py`의 F3-6, F6-1 | 칸 비율을 `score`에서 읽음. F6-1 없음 | 비율을 시험에서 직접 계산. F6-1 추가 | `score`의 반환값이 바뀜 |
+| `height_map_node.py`의 `extrinsics`, `extrinsics_to_matrix`, `package.xml` | 깊이 → 색 카메라 변환을 TF에서 읽음 | 카메라 드라이버의 공장 보정값(`/camera/extrinsics/depth_to_color`)을 씀. 드라이버 토픽이 없을 때만 TF. `realsense2_camera_msgs` 필요 | 로봇 모형과 카메라가 같은 이름의 TF를 1.66° 다르게 내보내 벽이 약 2 mm 옮겨져 보임 (`flatten-log` `9aae6a0`에서 가져옴) |
+| `stroke_node.py`의 `pick`, `blade_side`, `gripper.from_stroke`의 `side` | 없음 | 옮겨진 받침의 집는 자세, 쥔 날끝의 어긋남 보정(10 mm 초과면 중단). 기본값은 이전과 같음 | 받침이 옮겨졌고 스크래퍼가 기울어 잡힘 (같은 커밋) |
+| `sand_sim.py`의 `Params`, `relax`, `sweep`, `_push`, `step`, `Bed.push`, 새 함수 `ahead` | 옮겨진 자갈도 멈춘 자갈처럼 32°까지 버팀. 자갈이 닿는 면은 날 중심 | 옮겨진 자갈은 `moving` 14°, 멈춘 자갈은 `repose` 32°. 닿는 면은 날 중심보다 `shift` 2.5 mm 앞. `relax`는 쓸기 전 지형 `old`를 주지 않으면 전과 같음. `moving` 90, `shift` 0, `dig` 1.5면 이전 모델과 똑같음 | 실제 쓸기 4번에 맞춘 값(F12-1). 이전 값으로 시작하면 실제 같은 자갈에서 140번 중 56번 밖으로 흘림 |
+| `sand_torch.py`, `test/test_sand_torch.py` | 없음 | `sand_sim.py`의 쓸기를 여러 지형에 한꺼번에 계산(PyTorch). `Beds.push`, `sweep`, `limit`, `fits`, `score`. 시험 F12-2 | 강화학습을 GPU 서버에서 돌리기 위함. 로봇 코드는 쓰지 않음 |
+| `sand_torch.py`의 `relax`, 새 함수 `_settle`, `_fused` | 가장 늦게 멈추는 지형이 끝날 때까지 모든 지형을 계산. 작은 GPU 명령을 하나씩 보냄 | 다 무너진 지형은 계산에서 뺌. 되풀이 네 번을 `torch.compile`로 묶음(GPU에서만). 계산식은 같음 | RTX 4060에서 PPO 한 걸음(지형 1024개)이 약 45초라 200만 번에 하루가 넘음. 바꾼 뒤 약 12초. 결과는 CPU에서 비트까지 같고 GPU에서는 차이 1e-5 mm(전에도 두 번 돌리면 이만큼 다름). `safe`가 고친 쓸기 256개도 같음. F12-2, F14 다시 합격 |
+| `blade.py`의 `edges`, `find` | 날 양옆도 가장 뚜렷한 경계의 1/2이 넘는 것만 봄. 날이 있는지는 확인하지 않음 | 양옆은 1/6까지 봄. 윤곽 안쪽이 밝으면(110 초과) 날이 아니라고 봄 | 2026-12-24 실기에서 날과 파란 벽 사이가 어두워 벽 경계를 날 끝으로 잡음(날끝 거리 35.5 mm, 앞뒤 측정은 39.3과 39.9). 고친 뒤 같은 사진에서 40.2 mm. 스크래퍼가 없는 가상 화면 18장 중 날로 착각한 것이 4장에서 0장. F8-4 시험에 추가 |
+| `walkway.py`의 `above`, `find`에 `hide`, `blade.py`의 새 함수 `cover`, `gap_node.py` | 화면 안에 있어야 할 돌기를 모두 셈 | 쥔 스크래퍼가 가리는 곳의 돌기는 세지 않음 | 끝 벽 옆에서 시작하면 끝 벽의 돌기가 스크래퍼에 가려 간격을 재지 못함. 정책이 고른 쓸기 200개의 가상 영상에서 실패 34개 → 5개. 아래 `LOOK`까지 넣어 330개 중 0개, 간격 오차 최대 0.53 mm. 2026-12-24 실제 영상 10장도 모두 잼 |
+| 새 파일 `flatten_node.py`(실행 이름 `flatten`), `choose.py`, `setup.py` | 없음. 한 번 쓰는 `one_stroke`만 있음 | 학습한 정책(`ppo.pt`)이 고른 쓸기를 평평해질 때까지 이어서 씀. 스크래퍼는 처음에 한 번 집어 끝까지 쥐고, 쥔 채로 찍는 자리에서 찍음. 벽에서 2 mm보다 가까우면 안쪽으로 옮겨 씀. 카메라가 보는 쪽 끝 벽이 50 mm(`LOOK`)보다 가까우면 물러나서 간격을 잼. 할 수 없는 쓸기면 지도를 뒤집어 다른 쓸기를 고름. `view`(찍는 자리의 관절 각도)를 주면 시작할 때 곧게 182 mm 로 올라간 뒤 스스로 그 자리로 감. 그리퍼가 블록을 쥔 폭이면 움직이지 않음 | 사용자 결정(2026-12-24): 실제 로봇을 PPO로 끝까지 쓺, 찍을 때마다 스크래퍼를 내려놓지 않음, 필요 없는 멈춤은 기록만 함. 처음 만든 것은 실제 실행 4번이 모두 힘이나 로봇 이상이 아닌 확인 조건 때문에 멈췄음 |
+| `stroke_node.py`의 `OneStroke`, `main` | `one_stroke`에만 쓰는 구조 | `flatten`이 이어받아 쓰게 나눔. `check(holding)` 추가. `one_stroke`의 동작은 같음(F5 시험 17개 통과) | 이동, 잡기, 반납 코드를 두 번 만들지 않으려고 |
+| `stroke_node.py`의 `top`, `REACH`, `AIR`, `Late` | 옆으로는 늘 182 mm 위에서만 움직임. 1 mm 안에 도착하지 못하면 멈춤 | 팔이 어깨에서 손목까지 757 mm 넘게 펴지는 먼 쪽에서는 그만큼 낮게(인도의 먼 모서리에서 118 mm) 지나감. 공중에서 지나가기만 하는 자리는 5 mm 안이면 도착으로 봄 | 2026-12-24 20:07 실제 실행이 먼 쪽 끝 위 182 mm(팔 772 mm, 3번 관절 14.6도)에 1.26 mm 를 남기고 멈춤. 모자란 방향이 팔이 펴지는 방향과 1.4도 차이. 정책이 고르는 쓸기 636개 중 33%가 이런 자리를 지남 |
+| `flatten_node.py`의 `shoot`, `WAIT`, `CALM` | 지도를 세 번 찍어 못 쓰면 끝냄 | 60초까지 기다리며 다시 찍음. 쓸 수 있게 된 뒤 5초 동안 그대로여야 움직임 | 2026-12-24 20:04 실제 실행이 사람 손이 인도를 가려 3초 만에 끝남 |
+| `height_map.py`의 `bed_faces`, `flatten_node.py`의 `settle` | 마주 보는 두 벽이 옮겨진 양의 평균만 봄 | 두 벽을 따로 읽고, 자갈은 벽을 안쪽으로 들어와 보이게만 한다는 것을 써서 있을 수 있는 범위 안에서 앞에서 본 자리를 믿음. `bed_shift` 값은 앞과 같음 | 끝 벽 옆에 자갈이 쌓인 실제 지도에서 시작한 가상 실행 3번 중 2번이 벽을 3~4.5 mm 잘못 읽어, 1.6 mm 튀어나왔는데 평평하다고 끝냄. 고친 뒤 5번에서 남은 최대 차이 0.75~1.03 mm |
+| `choose.py`의 `cut_depth`, `DEPTH`, `flatten_node.py`의 `loop`, `SURE`, `DEEP` | 자갈이 날끝보다 더 파이는 깊이를 2.9 mm에서 시작해 `planner.dig_error`로 맞춤 | 날이 깎고 지나간 가운데 면이 날끝보다 얼마나 낮은지 전후 지도에서 바로 잼. 3.2 mm에서 시작해 잰 값과 평균 냄(2.5~3.8 mm 안) | 2026-12-24 실제 쓸기 11번의 깊이는 3.0~3.3 mm인데 `dig_error`는 2.3~2.6으로 재서 날을 너무 낮게 내림. 20:24 실행에서 쓸기 끝에 쌓인 자갈이 14.8, 25.4 mL(계획 9.3, 9.4)였고 벽 위에 1.25 mL가 남음. 시뮬레이션에서 0.7 mm 얕게 믿게 하면 24번 중 12번만 평평해지고 벽 위 1.27 mL, 3.2 mm로 믿으면 24번 모두와 0.33 mL |
+| `choose.py`의 `gentle`, `LEAST`, `GENTLE`, `RISK`, `SPILT` | 정책이 고른 쓸기를 그대로 씀(15 mL까지) | 한 번에 10 mL보다 많이 밀거나, 믿은 것보다 0.4 mm 더 파였을 때 벽 위나 밖으로 0.1 mL 넘게 넘칠 쓸기는 날끝을 올려 씀. 넘칠 것 같아도 5 mL는 밂 | 학습의 보상(`ppo.py`의 `LOSS`)은 밖으로 떨어진 자갈만 벌하고 벽 위에 남은 것은 벌하지 않음. 실제 깊이는 쓸기마다 0.4 mm쯤 다름. 이 차이를 넣은 시뮬레이션 21번(실제 지도 2개, 거친 지형 5개)이 모두 평평해짐. 쓸기 중앙값 9번(최대 14), 벽 위 중앙값 0.24 mL(최대 0.79), 밖 최대 0.60 mL. 쓸기 횟수는 늘어남 |
+| `flatten_node.py`의 `grasp`, `Turned`, `TURN`, `blade.py`의 `find`, `HELD` | 쥔 날의 기울기를 -5~5도에서 시작해 찾고 12도까지만 받음. 날을 못 찾으면 네 쓸기를 다 포기하고 반납 | -15~10도에서 시작해 찾고 20도까지 받음. 쓸고 난 뒤 처음보다 5도 넘게 돌아갔거나 날을 못 찾으면 받침에 꽂았다가 다시 쥐고 같은 쓸기를 이어서 함 | 2026-12-24 20:28 실제 쓸기에서 스크래퍼가 손 안에서 9도 돌아가(-4.6 → -13.5도) 날을 찾지 못하고 끝남. 고친 뒤 그때 찍은 사진 9장 중 7장에서 찾음. 실제 로봇에서 다시 쥐는 것은 아직 해 보지 않음 |
+| `test/test_flatten_node.py`, `test/test_gap.py`, `test/world.py` | 없음 | F15-1 한 번 집어 끝까지 쓰고 한 번 놓음, F15-2 간격을 못 재면 다른 쓸기, F15-3 네 쓸기를 다 못 하면 내리지 않고 반납, F15-4 힘 20 N이면 그 자리에 멈춤, F15-5 기록이 실패해도 계속함, F15-6 안쪽으로 옮기기와 뒤집기, F15-7 낮은 곳에서 시작하면 곧게 올라간 뒤 찍는 자리로 가고, 블록을 쥐었거나 가는 길이 낮으면 가지 않음. F15-8 공중에서 닿지 못하면 멈추지 않고 다른 쓸기, F15-9 인도가 손에 가리면 기다림, F15-10 끝 벽 옆에 쌓인 자갈을 벽으로 보지 않음, F15-11 파인 깊이를 바로 재고 많이 미는 쓸기의 날을 올림, F15-12 스크래퍼가 손 안에서 돌아가면 다시 쥐고 이어서 함. `world.py`의 로봇도 팔이 770.5 mm 넘게는 펴지지 않게 함(고치기 전 코드는 여기서 실제와 같이 멈춤). F8-4에 가린 돌기, 쥐지 않은 화면, 돌아간 스크래퍼 추가 | 가상 로봇·가상 영상에 실제로 잰 오차를 넣은 전체 실행 12번도 모두 평평해짐 (11번은 4~6번, 1번은 14번 쓸기). 깊이와 넘침을 고친 뒤에는 4번 모두 평평하다고 끝남(8~15번 쓸기, 실제로 남은 최대 차이 0.70~1.10 mm, 그중 2번은 도중에 스크래퍼를 돌려 놓음). 실제 로봇에서는 20:05(2번 쓸고 멈춤)와 20:24(3번 쓸고 반납)에 썼고, 1 mm까지 편 적은 아직 없음 |
+| `planner.py`의 `rough` | 없음 | 지형의 높낮이를 키우거나 줄여 최대 차이를 정한 값에 맞춤 | 연습 지형(중앙값 4.0 mm)이 실제 자갈(11.9 mm)보다 완만함 |
+| `evaluate.py`의 `--moving`, `--shift`, `--rough`, 결과 열 `moving`, `shift` | 없음 | 계획이 모르는 자갈 값과 거칠기의 범위. 주지 않으면 시작값 그대로. 지형과 `dig`, `repose`의 난수는 전과 같음 | 연습 범위를 넓혀 시험(F12-3) |
+| `learn.py` | 없음 | 쓸기 선택 학습. `play`는 새 지형을 끝까지 쓸어 본 기록을 모으고, `fit`은 앞으로 남은 쓸기 횟수를 신경망에 가르침. 시험 지형 0~1099번은 쓰지 않음. PyTorch 필요 | 강화학습 시작(2026-12-24 사용자 결정: 지금 시뮬레이션으로 먼저 학습) |
+| `planner.py`의 `plan`에 `judge`, `run`에 `**how` | 마지막 후보를 `cost`로 고르고, 모두 나빠지면 멈춤 | `judge`를 주면 후보를 추리는 것은 그대로 두고 마지막 선택만 신경망 값으로 함. 멈추지 않음. 주지 않으면 전과 같음 | 쓸기를 고르는 방식만 바꿔 끼우기 위함(팀 노션 03-5) |
+| `ppo.py`, `test/test_ppo.py`, [learning.md](../parts/flatten/learning.md) | 없음 | 다음 쓸기 하나를 고르는 정책의 모방학습(`imitate`)과 PPO(`train`). `Policy`(신경망), `Env`(학습용 환경), `safe`(한도를 넘는 쓸기의 날을 올림), `decode`/`encode`(정책의 출력 ↔ 쓸기 8개 값), `picker`(`planner.run`에 끼우는 함수). 시험 F14. **학습은 하지 않음** | 사용자가 승인한 PPO 설계(2026-12-24). 벽 높이는 입력에 넣지 않음 |
+| `planner.py`의 `run`에 `pick`, `evaluate.py`의 `--policy` | 없음 | `pick(찍은 Bed, 쓴 횟수)`를 주면 그것이 쓸기를 고름. 주지 않으면 전과 같음 | 학습한 정책을 지금 방식과 같은 조건으로 시험하기 위함(F14-6) |
+| `learn.py`의 `left`, `logger` | `judge` 안에서 지도 한 장씩 계산, 로그는 `main` 안 | 지도 여러 장을 한꺼번에 계산하는 `left`와 로그 함수로 나눔. `judge`의 값은 같음(지형 40개, 차이 1e-5번 이하) | `ppo.py`의 보상과 로그에 씀 |
+| `evaluate.py`의 `--net`, `--look` | 없음 | 신경망 파일과, 벽까지 넣어 다시 계산할 후보 수(기본 6) | F13-1 |
+| `test_sand_sim.py`의 F12-4, F12-5 | 없음 | 거칠기 맞추기, 두 비탈과 닿는 면 시험 | 위 변경 확인 |
 | `gripper.py` | 없음 | `from_flange`: 플랜지 자세 → 그리퍼 자세. `from_stroke`: 쓸기 → 시작·끝 그리퍼 자세 | 그리퍼 기준으로 한다는 사용자 결정. 날끝용 TCP는 만들지 않음 |
 | `gripper.py`의 `from_stroke` | `drop`을 직접 넣음(기본값 없음). 높이를 로봇 높이로 봄. 날 방향은 한 가지 | `blade` 47.3 mm, `high` 9.7 mm가 기본값. 카메라 높이를 받아 로봇 높이로 바꿈. 6번 축이 덜 도는 쪽으로 날을 쥠 | 스크래퍼는 우선 1차와 같다는 사용자 결정. 카메라 높이가 로봇보다 약 9.7 mm 큼 |
 | `stroke_node.py`, [one-stroke.md](../parts/flatten/one-stroke.md) | 없음 | 한 번 쓸고 전후 지도를 예상과 비교하는 노드 `one_stroke`. `act`를 주지 않으면 로봇을 움직이지 않음 | 팀 노션 03의 4단계 |
+| [design.md](../parts/flatten/design.md) | 없음 | 평탄화 시스템 설계 초안. 스크래퍼 인식과 잡기, 인도 인식, 승인 반복, 전체 계획, 안전기능, 예외처리, 시험 F7~F11. 코드는 바꾸지 않음. 첫 촬영은 스크래퍼 없이, 그 뒤는 쥔 채 촬영. 벽 간격은 날을 내리기 직전에 카메라로 재고 옮겨 1 mm | 2026-12-24 사용자 결정을 한 문서로 정리. 팀 노션 03-5~03-11과 대응 |
+| `walkway.py`, `blade.py`, `gap_node.py`(실행 이름 `measure_gap`), `setup.py`, `package.xml`의 `python3-opencv` | 없음. 벽 자리는 깊이 지도(`bed_shift`), 날끝은 사람이 잰 `blade_side` | 색 영상 한 장에서 벽 돌기와 쥔 날끝을 찾아 간격과 옮길 양을 계산. `measure_gap`은 로봇을 움직이지 않음. `one_stroke`와 `CLEAR` 5 mm는 그대로 | 날과 벽의 간격이 1~2 mm여야 합격(3 mm 12/24, 5 mm 1/24). [크리티컬 포인트](../parts/flatten/design.md#크리티컬-포인트) |
+| `test/scene.py`, `test/test_gap.py`, `test/test_gap_node.py` | 없음 | 간격을 정확히 아는 가상 영상과 F7-5, F8-4, F8-6의 가상 시험 46개 | 실제 로봇 시험 전에 확인 |
+| [design.md](../parts/flatten/design.md)의 크리티컬 포인트, 모듈 4와 5, 시험, 구현 순서 | 크리티컬 포인트 없음. 벽은 깊이 영상의 가장자리. 날끝 앞뒤 -3.9 mm | 간격별 합격 수와 측정 결과 추가. 벽은 색 영상의 돌기. 날끝 앞뒤 -2.5 mm, 높이는 가정보다 약 2.2 mm 낮음 | 2026-12-24 실제 사진과 가상 영상으로 확인 |
+| [design.md](../parts/flatten/design.md)의 결정한 것, 아직 정하지 않은 것 | 첫 시연 구역을 정하지 않음 | 아래쪽 인도 | 2026-12-24 사용자 결정. 코드는 바꾸지 않음. `height_map_node.py`와 `gap_node.py`의 `area` 기본값은 아직 `upper`이므로 실행할 때 `area:=lower`와 `bed:=config/bed_lower.json`을 함께 넣음. 팀 노션은 위쪽 보도로 적혀 있어 팀에서 고쳐야 함 |
+| `lower_node.py`(실행 이름 `lower_test`), `setup.py`, `test/test_lower_node.py`, [lower-test.md](../parts/flatten/lower-test.md), `evidence/20261224-lower-test-view.jpg` | 없음 | 쥔 날을 여섯 자리에서 벽 안으로 5 mm만 내리고, 카메라로 계산한 간격과 깊이를 사람이 잰 값과 비교. 자리마다 사진 → 옆으로 옮김 → 승인 → 내림 → 잰 값 입력 → 승인 → 올림. 시험 F8-8, F8-10 | F8-4를 카메라로 20번 재는 대신 직접 내려 보자는 2026-12-24 사용자 의견 |
+| `grasp.py`, `pick_node.py`(실행 이름 `pick_test`, `find_scraper`), `setup.py`, `test/dock_scene.py`, `test/test_grasp.py`, `test/test_pick_node.py`, [pick-test.md](../parts/flatten/pick-test.md), `evidence/20261224-pick-near.jpg` | 정해진 자리에서만 잡음(`stroke_node.pick`) | 카메라로 손잡이 윗면을 찾아 자리와 각도를 맞춰 잡고, 3 cm 들어 폭을 확인한 뒤 돌려놓음. 시험 F7-1, F7-2, F7-4, F7-6~F7-8 | 스크래퍼가 조금 틀어져도 잡기 위함(2026-12-24 사용자 결정, 팀 노션 03-6). `stroke_node.py`, `lower_node.py`는 바꾸지 않아 `one_stroke`와 `lower_test`는 전처럼 정해진 자리에서 잡음 |
+| [design.md](../parts/flatten/design.md)의 모듈 1~3, 잡을 위치 찾기, F7-6~F7-8, 구현 순서, 파일 | 깊이 영상으로 위치와 기울기를 구함. `grasp.py` 없음 | 깊이로는 대략적인 자리만, 바로 위의 색 영상으로 자리와 각도를 정함. 높이와 기울기는 `pick` 값 | 깊이로 잰 각도는 최대 4.7°, 자리는 약 4 mm 틀림 |
+| `stroke_node.py`의 `sweep`, 새 함수 `above`, `still` | `sweep(act, area)`. 벽 위에서 자갈까지 모두 2 mm/s | `sweep(act, area, z=None)`. `z`는 쓸기 전 높이 지도이고, 주지 않으면 전과 같음. 주면 날 아래 가장 높은 자갈 3 mm 위까지 20 mm/s, 그 아래 2 mm/s | 자갈 높이를 아는데 너무 느리다는 2026-12-24 사용자 지적. 실제 쓸기 4번 기준 10.2~10.9 → 3.8~5.9초(F5-14) |
+| `stroke_node.py`의 `move`, `Touch`, `OneStroke`의 `name`, `main`의 `kind` | 힘 한도는 `FORCE` 하나. 넘으면 `RuntimeError`. 반환값 없음 | 한도 `stop`을 받을 수 있고 가장 많이 변한 힘을 돌려줌. 넘으면 `Touch`(`RuntimeError`의 한 종류). 노드 이름과 실행할 종류를 받음. 주지 않으면 전과 같음 | `lower_test`가 이동, 잡기, 정지를 그대로 씀 |
+| `blade.py`의 `wedge`, `place`의 `points`, `gaps`의 `deep`, `show` | 끝까지(13 mm) 내렸을 때의 간격만 계산 | 벽 안으로 `deep` mm 내렸을 때의 간격. 날 없이 벽만 그릴 수 있음. 주지 않으면 전과 같음 | 날이 위로 갈수록 두꺼워 5 mm만 내리면 간격이 약 1.4 mm 넓음 |
+| `gap_node.py`의 `GapNode`의 `out`, `run(area, plan, held)`과 반환값, `gap.json`의 `picture`, `walls`, `walkway.find`의 `walls` | 파라미터로만 받고 기록 하나를 돌려줌 | 기록을 돌려주고 찾은 인도와 날끝은 `found`, `tip`에 남김. `held=False`면 벽만 찾음. `walls`는 벽마다 보이는 돌기 수(-Y, +Y, 로봇, 먼 쪽). `measure_gap`의 동작은 같음 | `lower_test`가 자리마다 다시 씀 |
+| `test/world.py`의 `force`, `test_stroke_node.py`의 F5-14, F5-15 | 힘은 `hit` 하나로 정함 | 시험마다 힘을 바꿀 수 있음. 빠른 내리기와 팔 길이 시험 추가 | 위 변경 확인 |
+| [design.md](../parts/flatten/design.md)의 시험 F8-4, F8-6~F8-10, 날을 내리는 순서, 이동 높이, 날의 기울기. [one-stroke.md](../parts/flatten/one-stroke.md)의 값, F5-2, F5-14, F5-15 | F8-4는 20번 비교. 카메라 방향 규칙 없음. 기다리는 높이는 벽보다 약 13 mm 위로 적음 | F8-4는 여섯 자리에 내림. **카메라가 가까운 벽을 보게 쥠.** 기다리는 높이는 벽 블록 윗면보다 약 15 mm 위(값 45 mm는 그대로) | 가상 영상에서 반대쪽을 보면 먼 쪽 끝은 모두 실패, +Y 쪽은 12번 중 4번이 1 mm 넘게 틀림 |
 | `planner.py`의 `fit_dig` | 없음. `dig_error`로 빠르게 구함 | 벽과 비탈까지 계산해 파고든 깊이를 구함(약 3초). `one_stroke`만 씀. `run`은 그대로 `dig_error` | 쓸기 한 번으로 구할 때 오차 최대 0.47 → 0.07 mm |
 | `sand_sim.py`의 `fits`, `planner.py`의 `plan` | 벽 간격 `clear`를 띄울 수 없는 날 각도도 고름 | 고르지 않음. 고른 쓸기는 간격을 지킨 위치로 돌려줌 | 첫 실기에서 벽과 5 mm 띄우기 위함. 기본값 1 mm에서는 결과가 전과 같음(지형 12개 확인) |
 | `height_map_node.py`의 `__init__`, `run` | 저장만 하고 반환값 없음 | 저장 폴더 `out`을 받을 수 있고 (구역, 지도, 기록)을 돌려줌. 인도 둘레 30 mm까지의 원본 점을 `raw.npz`로 저장 | `one_stroke`에서 다시 씀. 팀 노션 03이 원본 깊이 보관을 요구함 |
@@ -30,6 +69,70 @@
 | `package.xml`, `setup.py` | - | `dsr_msgs2`, `onrobot_rg_msgs`, 실행 이름 `one_stroke` 추가 | 로봇 자세 조회와 이동, 그리퍼 열고 닫기 |
 | `height_map.py`의 `PROBE_X`, `profile`, `plan_points` | X 30곳의 중앙값 | 삭제. `plan_grid`가 152×40칸 전체를 넘김 | Y 방향 높낮이 유지 |
 | [flatten/height-map.md](../parts/flatten/height-map.md), `evidence/20261223-lower-gravel.jpg` | 없음 | 계산 순서, 시험 기준과 결과, 실제 자갈 측정 | 접촉 30점 대신 포인트클라우드로 높이 확인 |
+
+
+## `flatten-ppo` 병합 (2026-12-24)
+
+`flatten` `6730e35`에 `flatten-ppo` `35bebc2`를 합쳤습니다. **기준은 PPO 실험입니다(2026-12-24 사용자 결정).** 실험에 쓴 코드는 그대로 두고, `flatten`에만 있는 도구(`lower_test`, `pick_test`, `one_stroke`의 빠른 하강)를 거기에 맞췄습니다. 합친 코드는 실제 로봇에서 아직 실행하지 않았습니다.
+
+### 기준이 된 실험
+
+마지막 실기는 2026-12-24 21:14~21:30입니다(`flatten-log` 브랜치의 `flatten_log/c1_logs/flatten/20261224_211407_312691`). 15번을 쓸어 블록 폭 평균 높이의 최대 차이가 6.08 → 2.22 mm가 됐고, 가장 좋을 때는 13번째 뒤의 1.23 mm였습니다. 합격 기준 1.0 mm에는 아직 닿지 않았습니다.
+
+| 실행 값 | 실험 | 저장소에 있는 값 |
+| --- | --- | --- |
+| `bed` | `bed_final4.json`: x0 355.791, x1 660.581, y0 -160.465, y1 -80.255, yaw 0.291 | `config/bed_lower.json`(12-23 20:47): x0 357.235, x1 662.025, y0 -156.225, y1 -76.015, yaw 1.1. **가운데가 4.5 mm, 각도가 0.8° 다름.** 두 브랜치 모두 이 파일을 고치지 않아 그대로 둠 |
+| `pick` | (573.4, -222.3, 55.92, 170.6, 179.02, 82.32) | `stroke_node.PICK`은 1차 받침 자리. 실행할 때 `pick`으로 줌 |
+| `blade_side` | (-0.3, -2.5) | 기본값 (0, 0). 실행할 때 줌 |
+| `view` (찍는 자리의 관절 각도) | (-21.386, 37.004, 26.924, 0.307, 116.135, -21.147) | 기본값 없음. 실행할 때 줌 |
+| `policy`, `handeye` | `flatten_log/c1_logs/real_ppo/ppo_best.pt`, `flatten_log/c1_logs/T_gripper2camera.npy` | 코드 브랜치에 없음. `flatten-log`에서 받음 |
+
+### 파일마다 합친 방법
+
+`flatten_node.py`, `choose.py`, `ppo.py`, `sand_torch.py`, `sand_sim.py`, `planner.py`, `height_map.py`, `height_map_node.py`, `gripper.py`와 `test_flatten_node.py`, `test_gap.py`는 `flatten-ppo`와 똑같습니다. 나머지는 아래와 같습니다.
+
+| 파일 | `flatten` | `flatten-ppo` | 합친 뒤 | 이유 |
+| --- | --- | --- | --- | --- |
+| `stroke_node.py`의 `go`, `sweep`의 마지막 이동 | `ARM` 637 mm, `over`: 먼 쪽 끝에서 로봇 쪽으로 당겨 비스듬히 오르내림. 쓸고 나서 45 mm까지만 올림 | `REACH` 757 mm, `top`: 먼 쪽에서는 낮은 높이로 곧게 오르내림. 쓸고 나서 `top`까지 올림 | `flatten-ppo`. `ARM`과 `over`는 삭제 | 20:07 실기가 팔 772 mm에서 멈춘 뒤 고친 방식이고, 21:14 실기에서 15번 모두 도착함 |
+| `stroke_node.py`의 `move`, `arrive` | `move(pose, speed, rest, limit)`: 네 번째 값은 힘 한도(N). 가장 많이 변한 힘을 돌려주고 넘으면 `Touch` | `move(pose, speed, rest, near)`: 네 번째 값은 도착 허용 거리(mm). 한도는 `self.force` | `flatten-ppo`에 선택 인자 `stop`(N)을 더함. 주지 않으면 `self.force`(`one_stroke` 30 N, `flatten` 20 N). `near`와 `stop`은 이름으로만 줌. 돌려주는 힘과 `Touch`(`RuntimeError`의 한 종류)는 남김 | 그대로 합치면 `lower_test`와 `pick_test`의 5 N 정지가 오류 없이 30 N으로 바뀜(F5-16) |
+| `lower_node.py`, `pick_node.py`의 `move` 호출 | `move(..., TOUCH)` | 없음 | `move(..., stop=TOUCH)` | 위 변경에 맞춤 |
+| `stroke_node.py`의 `sweep`, `stroke` | `sweep(act, area, z)`: 자갈 3 mm 위까지 20 mm/s | `sweep(act, area)`: 모두 2 mm/s | `flatten-ppo`에 선택 인자 `z`를 더함. `one_stroke`만 `z`를 줌. `flatten` 노드는 자기 `sweep`(2 mm/s)을 그대로 씀 | 빠른 하강은 `flatten`의 사용자 결정. 실험한 동작은 바꾸지 않음 |
+| `gap_node.py`의 `GapNode.run` | (찾은 인도, 날끝, 기록)을 돌려줌 | 기록 하나를 돌려줌 | `flatten-ppo`. 찾은 인도와 날끝은 `found`, `tip`에 남기고 `lower_node.look`이 읽음 | 자동 병합만 하면 `flatten` 노드가 간격을 잰 뒤 `TypeError`로 멈춤(F15-1) |
+| `gap_node.py`가 `walkway.find`에 주는 `hide` | 없음 | 쥔 스크래퍼에 가린 곳을 늘 뺌 | 쥐고 있을 때는 `flatten-ppo`. 집기 전에 찍을 때(`held=False`)만 빼지 않음 | 집기 전에는 가리는 것이 없음 |
+| `lower_node.py`의 `one`, 새 함수 `aside`, F8-10 | 끝 벽 바로 앞(5, 6번 자리)에서 간격을 잼 | `flatten_node.back`: 끝 벽이 50 mm(`LOOK`)보다 가까우면 물러나서 재고, 같은 자세로 옆으로만 옮김 | `flatten-ppo`의 `back`을 씀. `result.json`의 `before_mm`, `after_mm`은 전처럼 내릴 자리의 간격 | 끝 벽 앞에서는 벽 돌기가 쥔 스크래퍼에 가림. 아래 실제 사진 비교 |
+| `walkway.py`의 `find` | 기록에 `walls` | `hide` 추가 | 둘 다 | 서로 다른 기능 |
+| `blade.py` | `wedge`, `place`의 `points`, `gaps`의 `deep`, `show`의 `p=None` | `edges`, `find`의 어두운 벽 처리, `cover`, `HELD` 20도 | 둘 다. `flatten`의 인자를 주지 않으면 `flatten-ppo`와 같은 값 | 서로 다른 기능 |
+| `setup.py` | `lower_test`, `find_scraper`, `pick_test` | `flatten` | 네 개와 `one_stroke`, `measure_gap`, `height_map` | 실행 이름이 서로 다름 |
+| `test/world.py` | `force()`로 힘을 바꿈 | 팔 길이 한계, `Fkin`, `MoveJoint` | 둘 다 | 두 브랜치의 시험을 모두 돌리기 위함 |
+| `test_stroke_node.py`의 F5-15, F5-16 | F5-15는 `over`를 시험. F5-16 없음 | 없음 | F5-15는 `top`을 시험. F5-16은 `near`와 `stop`을 이름으로만 받는지 확인 | 위 변경 확인 |
+
+### 실험과 같은지 확인한 것
+
+실제 로봇은 움직이지 않았습니다. 로그 `log/flatten_merge_20261224`. 시험한 코드는 `ws_cobot2/src/paving_flatten`에서 `cat paving_flatten/*.py test/*.py setup.py | sha1sum`의 앞 12자리가 `4315835a6731`입니다.
+
+| 확인 | 결과 | 로그 |
+| --- | --- | --- |
+| 21:14 실기의 높이 지도 15장과 간격 사진 34번을 원래 PPO 코드와 합친 코드에 다시 넣음 | 두 코드의 결과가 완전히 같음. 로봇이 남긴 기록과도 쓸기 15개는 0.000002(mm, 도), 간격 33번은 0.004 mm 안에서 같음. 나머지 1번은 그때처럼 벽을 찾지 못함 | `replay.log` |
+| 스크래퍼를 쥐고 찍은 실제 사진 60장에서 벽 찾기 | 가린 곳을 빼면(`flatten-ppo`) 60장, 빼지 않으면(`flatten`) 50장 성공. 둘 다 성공한 50장의 차이는 최대 0.17 mm | `hide_compare.log` |
+| 시험 전체 | 194개 통과, 1개 건너뜀(GPU 없음) | `all.log`와 묶음별 로그 |
+| `lower_test`를 두산 가상 로봇에서 끝까지 실행(F8-9) | 여섯 자리 모두 도달. 실제 간격과 계획의 차이 최대 0.28 mm, 6번 축 -111~78°. 일부러 2.2 mm 낮게 숨긴 날끝은 여섯 자리 모두 깊이 7.2 mm로 드러남. 합치기 전과 같음 | `virtual/run.log`, `virtual/check.log` |
+
+- 합친 뒤 `flatten`과 `one_stroke`는 시험용 로봇에서만 돌렸습니다. 두산 가상 로봇에서는 다시 돌리지 않았습니다.
+- 끝 벽에서 44 mm보다 가까이 찍은 실제 사진은 없습니다. 5, 6번 자리에서 물러나야 한다는 것은 시험용 영상에서만 확인했습니다.
+- 로봇을 쓰는 시험은 다른 시험과 겹쳐 돌리지 않습니다. 겹쳐 돌렸을 때 `lower_test`가 서비스 응답을 2초 안에 받지 못해 한 번 실패했고(`overloaded/`), 같은 코드를 따로 돌리면 통과했습니다.
+
+### 함께 옮길 항목
+
+- `move`나 `arrive`를 부르는 새 코드는 `near=`(mm)와 `stop=`(N)을 이름으로 적습니다.
+- `lower_node.py`는 이제 `flatten_node.py`의 `back`을 씁니다. 함께 옮겨야 합니다.
+- `flatten-repair`는 F15 시험 번호가 `flatten` 노드의 시험과 겹칩니다. 합칠 때 번호를 바꿔야 합니다.
+
+## 브랜치 관리 (2026-12-24 사용자 결정)
+
+- 평탄화 코드는 `flatten` 하나로 모읍니다. 실험은 `flatten`에서 브랜치를 만들어 하고, 시험을 통과하면 바로 합친 뒤 지웁니다. 이번 충돌은 `flatten`과 `flatten-ppo`가 같은 파일 4개를 따로 고쳐서 생겼습니다.
+- 로그는 `flatten-log` 하나로 모읍니다. `flatten`을 `flatten-log`에 합치고, 용량이 크므로 반대 방향으로는 합치지 않습니다.
+- 충돌이 없어도 시험을 돌린 뒤 푸시합니다. 인자의 뜻이 바뀐 것은 Git이 알려 주지 않습니다(위 표의 `move`).
+- `main`은 시험을 통과한 통합본으로 씁니다. 언제 합칠지는 팀과 정해야 합니다.
 
 ## 주요 값
 
@@ -46,18 +149,33 @@
 | `gripper.CAMERA_HIGH` | 없음 → 9.7 mm | 카메라 높이 - 로봇 높이. 세 가지로 구한 8.7, 9.8, 10.7의 평균. 카메라 보정이 바뀌면 다시 구해야 함 |
 | `stroke_node.PICK` | (573.87, -222.85, 55.92, 171.80, 179.02, 82.32) | 1차 스크래퍼 받침. Z만 3.92 + 52 mm. 받침을 옮기면 바꿔야 함 |
 | `stroke_node.HELD` | 19.6 mm ± 2 | 스크래퍼를 쥐었을 때의 폭. 다르면 들어 올리지 않음 |
-| `stroke_node.TRAVEL` | 182 mm | 이보다 낮으면 옆으로 움직이지 않음. 1차 130 + 52 mm |
+| `stroke_node.TRAVEL` | 182 mm | 이보다 낮으면 옆으로 움직이지 않음. 1차 130 + 52 mm. 먼 쪽 끝은 `top`이 낮춤 |
+| `stroke_node.REACH`, `AIR` | 757, 5 mm | 어깨에서 손목까지의 상한(다 편 팔 779)과, 공중에서 지나가기만 하는 자리의 도착 허용 거리. 먼 쪽에서 옆으로 움직이는 높이는 `top`이 `REACH`로 계산 |
+| `stroke_node.UP`, `NEAR` | 45 mm(코드에 숫자로 있던 값과 같음), 없음 → 3 mm | 내리기 전에 멈추는 날끝 높이(카메라 높이), 빠르게 내리기를 멈추는 자갈 위 거리. 날끝이 2.2 mm 낮고 지도 오차가 약 1 mm인 것에 맞춤 |
+| `lower_node`의 `WALL`, `STUD`, `DEEP` | 30.3, 35.0, 5.0 mm | 벽 블록 윗면, 돌기 윗면(카메라 높이), 내리는 깊이. 벽 높이는 1~2 mm 틀릴 수 있음 |
+| `lower_node`의 `TOUCH`, `BESIDE` | 5 N, 5 mm/s | 닿은 것으로 보는 힘, 벽 옆을 지나며 내리는 속도. 공중에서 내릴 때 힘 변화는 실제 쓸기 4번에서 최대 1.8 N |
+| `lower_node`의 `OFF`, `FAR`, `LIMIT` | (1.4, 1.4) mm와 0.5°, 5 mm, 1 mm | 일부러 틀리게 시작하는 양, 이보다 많이 옮겨야 하면 다시 물음, 합격 기준 |
+| `lower_node.SPOTS` | 여섯 자리의 날 각도, 다가갈 벽, 간격 | 각도 180은 카메라가 먼 쪽을, 90은 +Y 쪽을, 0은 로봇 쪽을 봄 |
+| `lower_test`의 `spots`, `out` | 1~6번 모두, `~/c1_logs/lower_test` | 나머지는 `one_stroke`(`pick`, `robot`, `gripper`), `measure_gap`(`image`, `info`, `area`, `bed`, `handeye`)과 같음 |
+| `grasp.SEEN` | 없음 → (-0.1, 0.8 mm, 1.5°) | 잘 잡힌 자리를 바로 위에서 찍었을 때 나오는 어긋남(공구 x, y, 각도). 사진 한 장으로 구한 임시값. 카메라 보정(`handeye`), `CAMERA_HIGH`, `pick`의 기울기가 바뀌면 다시 구함 |
+| `grasp.REACH`, `BAND`, `LOOSE`, `TURN`, `APART` | 20 mm, ±4 mm, 4.5 mm, 10°, 6 mm | 찾는 거리, 윗면 높이 폭, 크기 허용차, 각도 한도, 두 번 찾은 자리와 깊이·색 자리의 허용차 |
+| `grasp.FEW`, `ROUGH`, `EDGE`, `ENOUGH`, `SPREAD` | 한 변 40개 중 12개, 1.0 화소, 3%, 60%, 1.0 | 모서리를 믿을 수 있는지 판단하는 값 |
+| `pick_test`, `find_scraper`의 `depth`, `frames`, `out` | `/camera/aligned_depth_to_color/image_raw`, 10장, `~/c1_logs/pick_test`(`find_scraper`) | 나머지는 `one_stroke`(`pick`, `robot`, `gripper`), `measure_gap`(`image`, `info`, `handeye`)과 같음 |
 | `stroke_node.FORCE` | 20 → 30 N | 힘이 이만큼 넘게 변하면 정지. 1차 한계와 같은 값(2026-12-24 사용자 결정). 1차 쓸기 74번의 최대 18.6 N. `test_stroke_node.py`의 F5-3도 21 → 31 N으로 함께 옮김 |
 | `stroke_node.CLEAR`, `LOWEST`, `PUSH` | 벽과 5 mm, 날끝 17 mm 이상(카메라 높이), 15 mL 이하 | 어긋나면 움직이기 전에 중단 |
-| `sweep`의 속도 | 내리기 2, 쓸기 10, 올리기 50 mm/s | 쓸기 10은 힘 한계와 `dig`를 구한 1차 실기의 속도. 1차 마지막 설정은 30(`prec_drag_vel`, 2026-12-18 사용자 결정). 30으로 올리면 두 값을 다시 확인해야 함 |
+| `sweep`의 속도 | 내리기 2 → `FAST` 20 다음 `SLOW` 2, 쓸기 10, 올리기 50 mm/s | 쓸기 10은 힘 한계와 `dig`를 구한 1차 실기의 속도. 1차 마지막 설정은 30(`prec_drag_vel`, 2026-12-18 사용자 결정). 30으로 올리면 두 값을 다시 확인해야 함 |
 | `one_stroke`의 `act`, `robot`, `gripper`, `out` | 비움, `/dsr01/dsr_controller2`, `/onrobot`, `~/c1_logs/one_stroke` | 나머지 파라미터는 `height_map`과 같음 |
 | `one_stroke`의 `way` | 비움. `length` 0~20°, `diagonal` 20~70°, `width` 70~90° | `act`를 주면 쓰지 않음 |
+| `walkway.WALL`, `TOP`, `REACH` | 7.9, 33.0, 7.0 mm | 돌기 중심에서 안쪽 벽면까지, 돌기 윗면의 카메라 높이, 저장된 자리가 틀릴 수 있는 거리. F8-4에서 간격이 한쪽으로 치우치면 `WALL`부터 확인 |
+| `blade.START`, `HELD` | (0, -2.5, 37.6) mm, 8 mm와 20도 | 쥔 날끝을 찾기 시작하는 자리와 허용 범위. 스크래퍼가 바뀌면 `EDGE`, `HALF`와 함께 바꿔야 함 |
+| `measure_gap`의 `image`, `info`, `frames`, `plan`, `out` | `/camera/color/image_raw`, `/camera/color/camera_info`, 5장, 비움, `~/c1_logs/measure_gap` | 무선으로 연결된 PC에서는 `image`에 `/camera/color/image_raw/compressed`를 줌(원본은 초당 약 80 MB). 나머지(`area`, `bed`, `site`, `handeye`, `robot`)는 `height_map`과 같음 |
 | `stroke_node.MOVED` | 1.5 mm | 실제 영상에서 확인한 오차가 최대 1.5 mm |
 | `margin` | 벽에서 3 mm | 임시 |
 | `register`의 `tol` | 5 mm | 임시. 측정 차이는 위쪽 3.1, 아래쪽 3.5 mm |
 | `cell` | 2 mm | 임시 |
-| `Params.dig` (`sand_sim.py`) | 0 → 1.5 mm | 1차 실기 6번에 맞춤. 계획의 날 높이도 이만큼 올라감. `run`에서는 시작값일 뿐이고 쓸 때마다 다시 맞춤 |
-| `Params.repose` | 32° | 재지 않음. 실제 더미가 31~33°까지 버티는 것만 확인 |
+| `Params.dig` (`sand_sim.py`) | 0 → 1.5 → 2.9 mm | 1.5는 1차 실기 6번, 2.9는 2026-12-24 실제 쓸기 4번에 맞춤. 계획의 날 높이도 이만큼 올라가므로 `one_stroke`의 첫 계획은 전보다 1.4 mm 높음. `run`에서는 시작값일 뿐이고 쓸 때마다 다시 맞춤 |
+| `Params.moving`, `Params.shift` | 없음 → 14°, 2.5 mm | 같은 실제 쓸기 4번에 맞춤. 쓰는 동안 다시 맞추지 않음 |
+| `Params.repose` | 32° | 멈춰 있는 자갈에만 씀. 재지 않음. 실제 더미가 31~33°까지 버티는 것만 확인 |
 | `Params.rim` | 16 mm | 벽돌 한 줄 |
 | `plan`의 `push_max` | 30 → 15 mL | 1차 로봇이 실제로 민 최대량(계산 15.1 mL). 30 mL에서는 더미가 판 높이 31 mm를 넘음 |
 | `evaluate.py`의 `WALLS` | BASE 29.1, 30.8, 29.9, 30.4 mm (로봇 쪽, 먼 쪽, v 작은 쪽, v 큰 쪽). 이전 표기는 자갈 평균 + 6.6, 8.3, 7.4, 7.9로 같은 값 | 2026-12-23 위·아래 인도에서 잰 값 중 낮은 쪽 |
@@ -69,28 +187,41 @@
 
 ## 함께 옮길 항목
 
-- 실행 로그는 `flatten-log` 브랜치의 `flatten_log/`에 있습니다. 문서의 `log/<폴더>`는 그곳의 같은 이름 폴더입니다.
+- `sand_torch.py`는 `sand_sim.py`의 상수와 `Params`를 씁니다. 한쪽의 계산을 고치면 다른 쪽도 고치고 F12-2로 확인합니다. PyTorch가 필요하지만 로봇 코드에는 필요 없어 `package.xml`에 넣지 않았습니다. PyTorch가 없으면 F12-2와 F14는 건너뜁니다.
+- `ppo.py`는 `learn.py`(`RANGE`, `HEIGHT`, `ROUGH`, `left`, `logger`), `sand_torch.py`, `planner.py`, `evaluate.py`의 `WALLS`와 `NOISE`를 씁니다. 함께 옮깁니다. 한도 17 mm와 15 mL는 `stroke_node.py`의 `LOWEST`, `PUSH`와 같은 값으로 따로 적었으므로(ROS 없이 돌리기 위함) 한쪽을 바꾸면 다른 쪽도 바꿉니다.
+- 실행 로그는 모두 `flatten-log` 브랜치의 `flatten_log/`에 있습니다. 문서의 `log/<폴더>`는 그곳의 같은 이름 폴더입니다. 일부러 뺀 것(`laptop_check_20261224_0945` 등)은 그 브랜치의 `docs/branches/flatten-log.md`에 적었습니다.
 - 카메라 보정 행렬은 복사하지 않았습니다. `CHAN` 또는 `jhk`의 `T_gripper2camera.npy` 경로를 `handeye`로 지정합니다. TCP 228 mm 기준이며 컬러 카메라 좌표계로 간주했습니다.
 - `gripper.py`는 `height_map.py`의 `posx_to_matrix`와 `site.py`의 `Area`를 씁니다. 함께 옮깁니다. 노드는 `dsr_msgs2`가 있어야 자세를 읽습니다.
 - `stroke_node.py`는 이 패키지의 모든 파일과 `dsr_msgs2`, `onrobot_rg_msgs`를 씁니다. 그리퍼는 `/onrobot/sendCommand` 서비스와 `/onrobot_joint_states` 토픽으로 움직이고 읽습니다. 쥐는 힘 설정은 바꾸지 않습니다.
+- `gap_node.py`는 `blade.py`, `walkway.py`, `gripper.py`, `site.py`와 `height_map_node.py`의 `log`, `read_pose`를 씁니다. `blade.py`는 `walkway.py`와 `gripper.py`를 씁니다. OpenCV가 필요합니다.
+- `lower_node.py`는 `stroke_node.py`, `gap_node.py`, `blade.py`, `walkway.py`, `gripper.py`를 씁니다. `gap_node.py`의 반환값과 `stroke_node.py`의 `move`, `sweep` 인자가 바뀌었으므로 다섯 파일을 함께 옮깁니다. `test_lower_node.py`는 `test/world.py`와 `test/scene.py`를 씁니다.
+- `pick_node.py`는 `grasp.py`, `stroke_node.py`, `lower_node.py`(`answer`, `agree`, `TOUCH`), `gap_node.py`(`picture`, `STILL`), `height_map_node.py`(`log`, `read_pose`)를 씁니다. 함께 옮깁니다. 시험은 `test/dock_scene.py`, `test/world.py`를 씁니다.
+- `test_gap.py`와 `test_gap_node.py`는 `test/scene.py`를 씁니다.
 - `test_stroke_node.py`는 `test/world.py`와 `test_height_map.py`의 `PKG`를 씁니다.
 - `config/bed_lower.json`은 이 자리에만 맞습니다. 다른 PC로 옮길 때는 함께 옮기고, 인도를 옮겼으면 새로 잰 값으로 바꿉니다.
 - `bed` 입력은 `jhk`의 `paving_vision/bed.py` `find_bed` 결과(x0, x1, y0, y1, yaw)와 같은 이름을 씁니다. 그 이름이 바뀌면 `site.register`도 고칩니다.
 
 ## 남은 일
 
+- **실제 로봇에서 F8-4, F8-6, F8-7.** 로봇 PC에서 `lower_test`를 [순서](../parts/flatten/lower-test.md#실제-로봇에서-실행하기)대로 실행. 여섯 자리의 간격과 날끝 높이를 함께 확인(사진에서는 가정보다 약 2.2 mm 낮음)
+- **실제 로봇에서 F7-1, F7-3.** [순서](../parts/flatten/pick-test.md#실제-로봇에서-실행하기)대로 바로 위에서 10번 찍어 `grasp.SEEN`을 확인한 뒤 잡음. 통과하면 `one_stroke`와 `lower_test`의 `pick`을 `pick_node.py`의 찾기로 바꿈
+- **통과한 뒤 쓸기에 연결.** `sweep`에 네 가지를 함께 넣음: 내리기 직전에 재고 옮기기, 날의 기울기 보정(2° 기울면 1 mm 간격이 0.3~0.6 mm로 줄어듦), 카메라가 가까운 벽을 보게 쥐기, 벽 옆에서는 20 → 5 mm/s로 내리기
+- **`stroke_node.CLEAR` 5 → 1 mm (사용자 결정, 아직 바꾸지 않음).** 날을 내리기 직전에 카메라로 간격을 재고 옮기는 기능을 넣고 [F8-4, F8-6](../parts/flatten/design.md#시험)을 통과한 뒤 바꿈. 지금 바꾸면 옆 방향 오차 2~3 mm 때문에 날이 벽에 닿을 수 있음
 - **자갈 높이는 나중에 정함(사용자 결정, 지금은 평탄화만).** 정할 때 참고: 지금 양을 그대로 펴면 22.5 mm이고 블록이 벽보다 약 8 mm 높아짐. 벽과 같은 높이는 자갈이 돌기보다 낮아야 해서 불가능. 돌기 위 3 mm(19 mm)로 낮추면 약 5 mm 높고 자갈 약 85 mL를 덜어내야 함. 알갱이가 3~7 mm라 얇게 고르기 어려울 수 있음
 - 정한 높이가 24 mm와 다르면 `jhk`의 `paving_task`도 함께 바꿔야 함(담당 팀원 작업): `robots.py:11` `GRAVEL = 24.0`, `sequence.py:14` `RELEASE = 32.5`, `sequence.py:15` `TOP = 39.0`, `node.py:274` `floor_z` 24.0
 - **실제 로봇에서 `one_stroke` 실행(F5-9).** 사용자가 [실행 순서](../parts/flatten/one-stroke.md#실제-로봇에서-실행하기-f5-9)대로 진행. 로봇과 카메라가 연결된 PC에 이 패키지가 있어야 함
 - 날을 벽 윗면에 대어 카메라 높이와 로봇 높이의 차이(지금 9.7 ± 1 mm) 측정. 옆 방향 2~3 mm 차이가 카메라 오차인지 물건이 옮겨진 것인지 확인
-- **옆 방향 차이 2~3 mm를 줄여야 전체 평탄화가 가능함.** 같은 지형 12개를 시뮬레이션하면 벽과 1 mm는 11개, 3 mm는 3개, 5 mm는 0개 합격(2026-12-23 기준. 새 기준으로는 아직 돌리지 않음)
-- 여러 번 쓰는 로봇 코드. 지금은 한 번만 쓸고 끝남
+- **옆 방향 차이 2~3 mm를 줄여야 전체 평탄화가 가능함.** 같은 지형 12개를 시뮬레이션하면 벽과 1 mm는 11개, 3 mm는 3개, 5 mm는 0개 합격(2026-12-23 기준). 새 기준으로 지형 24개를 돌린 결과는 1 mm 24개, 2 mm 24개, 3 mm 12개, 5 mm 1개. 날을 내리기 직전에 간격을 재서 없앰([크리티컬 포인트](../parts/flatten/design.md#크리티컬-포인트))
+- 여러 번 쓰는 로봇 코드(`flatten`)로 실제 인도를 1 mm까지 펴는 것 확인
 - 새 기준(최대 1 mm)을 실물에서 지키는지 확인. 1차 실기 6번은 최대 1.11~3.14 mm로 모두 넘음. 지도 기울기 1.44 mm가 카메라 오차인지 벽 양 끝에 날을 대어 확인해야 함
 - 벽 옆 6 mm 안에 남는 좁은 둔덕 처리. 지금 합격 기준은 이것을 놓침([한계](../parts/flatten/sand-sim.md#결과))
-- 알갱이 요철을 넣은 시험, 강화학습과 규칙 방식 비교. 이 PC에는 GPU와 PyTorch가 없음
+- 알갱이 요철을 넣은 시험, 강화학습과 규칙 방식 비교. 이 PC에는 PyTorch 2.14.0이 있고 GPU는 없음
+- F12-3(88 / 100)은 고치지 않았음. 거친 지형에서 쓸 것이 없다고 멈추는 경우가 100개 중 2개. 신경망으로 고를 때는 멈추지 않음(`plan`의 `judge`)
+- GPU에서 `sand_torch.py`의 결과(F12-2의 `cuda`)와 속도 확인. 코드를 만든 PC에는 GPU가 없어 하지 못함
+- PPO 학습 실행과 F14-6([순서](../parts/flatten/learning.md#실행-순서)). 사용자 지시가 있을 때 함. 팀 노션 03의 6단계는 모의 담금질과 PPO의 비교로 적혀 있음
 - 날 두께와 판 높이 실측 (현재 두께 5 mm로 가정, 1차 판 높이는 날끝 위 31 mm)
-- 경계 자동 찾기. `find_bed`는 새 보정 행렬에서 실패하고, 지금은 손으로 읽은 모서리를 씀
+- 경계 자동 찾기. 대략적인 자리(7 mm 안)를 주면 `walkway.find`가 찾음. `one_stroke`에는 아직 연결하지 않아 손으로 읽은 모서리(`bed`)를 씀. `find_bed`는 새 보정 행렬에서 실패
 
-03-3 재측정, 03-4 보충·제거량, 03-2 쓸기 선택. 실제 로봇은 아직 움직이지 않았습니다.
+03-3 재측정, 03-4 보충·제거량, 03-2 쓸기 선택.
 
 `ws_cobot2/build`, `install`, `log`는 이 노트북에서 만든 빌드 결과이며 Git에 올리지 않습니다. 다른 PC에서는 다시 빌드합니다.

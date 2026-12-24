@@ -53,6 +53,14 @@ def score(z):
     return b.mean((-2, -1)), b.max((-2, -1)), np.sqrt((e ** 2).mean((-2, -1)))
 
 
+def rough(z, top):
+    """높낮이를 키우거나 줄여 블록 폭으로 평균 낸 높이의 최대 차이를 top (mm) 에 맞춘 지형. 안식각을 넘는 곳은 무너져 조금 작을 수 있다."""
+    mean = z.mean()
+    for _ in range(5):
+        z = sim.relax(mean + (z - mean) * top / score(z)[1])
+    return z - z.mean() + mean
+
+
 def flat(z, tol=LIMIT):
     """합격: 블록 폭으로 평균 낸 높이가 모두 제 평균 높이에서 tol 안이다. 그러면 평균도 저절로 tol 안이다. 높이 자체는 보지 않는다."""
     return bool(score(z)[1] <= tol)
@@ -68,13 +76,14 @@ def cost(z, wide=3.0):
     return c
 
 
-def plan(bed, rng, free=True, max_strokes=15, push_max=15.0, wide=3.0, look=6, way=None):
+def plan(bed, rng, free=True, max_strokes=15, push_max=15.0, wide=3.0, look=6, way=None, judge=None):
     """반환 (쓸기 목록, 단계별 Bed). 평평해지거나 횟수가 차면 멈춘다.
 
     빠른 계산(sweep)으로 후보를 추리고, 좋은 것 look 개는 벽까지 넣어(Bed.push) 다시 계산해 고른다.
     push_max: 한 번에 미는 양(mL)의 상한. 1차 로봇이 실제로 민 최대량이다.
     날과 벽 사이를 bed.p.clear 만큼 띄울 수 없는 각도는 고르지 않는다.
     way: 이동 방향의 범위 (길이 방향 0도, 폭 방향 90도). 주면 그 안에서만 고른다.
+    judge: Bed 를 받아 앞으로 더 쓸 횟수를 돌려주는 함수 (learn.judge). 주면 마지막에 이 값으로 고르고, 점수가 나빠져도 멈추지 않는다.
     """
     def rate(acts):
         out, peak = sim.sweep(beds[-1].z, acts, bed.p)
@@ -87,6 +96,8 @@ def plan(bed, rng, free=True, max_strokes=15, push_max=15.0, wide=3.0, look=6, w
 
     def worth(b):
         rim, lost = b.amount()
+        if judge:
+            return judge(b) + 10 * lost
         return float(cost(b.z, wide)) + rim + 10 * lost        # 벽 위 1 mL 를 오차 1 mm, 밖 1 mL 를 10 mm 로 본다
 
     acts, beds = [], [bed]
@@ -107,7 +118,7 @@ def plan(bed, rng, free=True, max_strokes=15, push_max=15.0, wide=3.0, look=6, w
         k = min(range(len(new)), key=lambda k: worth(new[k]))
         acts.append(sim.limit(a[pick[k]], p=bed.p)[0])
         beds.append(new[k])
-    n = max(range(len(beds)), key=lambda i: (flat(beds[i].z, STOP), -worth(beds[i])))
+    n = len(acts) if judge else max(range(len(beds)), key=lambda i: (flat(beds[i].z, STOP), -worth(beds[i])))
     return acts[:n], beds[:n + 1]
 
 
@@ -127,14 +138,16 @@ def fit_dig(before, after, act, walls, p):
     return float(min(np.arange(best - 0.4, best + 0.41, 0.1), key=miss))
 
 
-def run(world, see, walls, rng, max_strokes=15):
+def run(world, see, walls, rng, max_strokes=15, pick=None, **how):
     """한 번 쓸 때마다 다시 찍어 다음 쓸기를 정한다. 반환 (쓸기 목록, 끝난 world, 맞춘 파고드는 깊이).
 
     world.push(쓸기) 는 쓸고 난 뒤의 world, see(world) 는 찍은 높이 지도다. 자갈 성질은 모르는 채 시작한다.
+    pick(Bed, 지금까지 쓴 횟수) → 쓸기 하나 (ppo.picker). 주지 않으면 plan 이 고르고, how 는 plan 에 넘긴다.
     """
     p, z, acts, err = sim.Params(), see(world), [], 0.0
     while not flat(z, STOP) and len(acts) < max_strokes:
-        new, _ = plan(sim.Bed(z, walls, p), rng, max_strokes=1)
+        bed = sim.Bed(z, walls, p)
+        new = [pick(bed, len(acts))] if pick else plan(bed, rng, max_strokes=1, **how)[0]
         if not new:
             break
         world = world.push(new[0])

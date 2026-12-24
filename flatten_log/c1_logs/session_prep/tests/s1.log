@@ -1,0 +1,5 @@
+.........                                                                [100%]
+============================= slowest 2 durations ==============================
+3.57s call     test/test_stroke_node.py::test_f5_11_way[diagonal]
+2.70s call     test/test_height_map_node.py::test_f1_5_f4_4_node[input]
+9 passed in 9.65s

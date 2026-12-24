@@ -1,0 +1,2 @@
+area,spot,x,y,method,z_before,z_after,settle_mm,taps,push_mm,peak_force_n,over_force,reason
+upper,1,392.6,153.11,tap,-24.0,-25.0,1.0,5,,10.0,0,done

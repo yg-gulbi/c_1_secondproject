@@ -1,0 +1,9 @@
+test/test_gripper.py::test_f4_3_stroke_as_gripper_pose
+test/test_height_map.py::test_f1_1_plane_and_slope[<lambda>0-0.5-10-0.5]
+test/test_height_map.py::test_f1_6_rotated_bed_has_no_wall
+test/test_height_map_node.py::test_f1_5_f4_4_node[input]
+test/test_sand_sim.py::test_f2_4_tilt
+test/test_sand_sim.py::test_f3_3_only_steep_gravel_passes_the_wall[60-True]
+test/test_sand_sim.py::test_f4_5_learns_how_deep_the_blade_digs[0.5]
+test/test_stroke_node.py::test_f5_4_refuses[\uc950\uace0 \uc788\ub294 \ud3ed-act3-kw3]
+test/test_stroke_node.py::test_f5_11_way[diagonal]

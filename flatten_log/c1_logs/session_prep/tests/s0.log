@@ -1,0 +1,5 @@
+........                                                                 [100%]
+============================= slowest 2 durations ==============================
+3.97s call     test/test_sand_sim.py::test_f4_1_no_fixed_height
+3.97s call     test/test_stroke_node.py::test_f5_11_way[length]
+8 passed in 9.37s

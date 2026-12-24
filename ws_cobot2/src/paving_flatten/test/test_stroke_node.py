@@ -1,4 +1,4 @@
-"""F5-1 ~ F5-6, F5-10 ~ F5-12: docs/parts/flatten/one-stroke.md"""
+"""F5-1 ~ F5-6, F5-10 ~ F5-12, F5-14 ~ F5-16: docs/parts/flatten/one-stroke.md"""
 import csv
 import json
 import os
@@ -13,9 +13,10 @@ pytest.importorskip("dsr_msgs2.srv")
 pytest.importorskip("onrobot_rg_msgs.srv")
 from rclpy.executors import SingleThreadedExecutor
 
-from paving_flatten import sand_sim as sim, stroke_node
+from paving_flatten import gripper, sand_sim as sim, stroke_node
+from paving_flatten.site import Area
 from test_height_map import PKG
-from world import BED, HANDEYE, VIEW, World
+from world import AREA, BED, HANDEYE, VIEW, World
 
 Z = sim.terrain(np.random.default_rng(3), 22.5)
 ACT = [60.0, 40.0, 200.0, 42.0, 40.0, 23.0, 23.5, 0.5]                  # 날을 비스듬히 두고 길이 방향으로
@@ -132,3 +133,50 @@ def test_f5_12_bed_moved(tmp_path, monkeypatch):
     assert found == pytest.approx(BED, abs=0.5)                                                               # 새로 저장한 자리가 실제 자리와 같고
     code, w, _ = run(tmp_path / "b", monkeypatch, bed=found)
     assert code == 0 and not w.calls                                                                          # 그것으로 다시 실행하면 통과한다
+
+
+def test_f5_14_fast_only_in_the_air():
+    """날끝이 2.2 mm 낮고 옆으로 3 mm 틀려도, 빠르게 내리는 동안에는 자갈에 닿지 않는다."""
+    rng, p, saved = np.random.default_rng(14), sim.Params(clear=stroke_node.CLEAR), []
+    for _ in range(100):
+        z = sim.terrain(rng, rng.uniform(19, 27)) + rng.normal(0, 0.3, sim.SHAPE)
+        while True:
+            act = np.array([rng.uniform(5, 299), rng.uniform(5, 75), 0, 0, rng.uniform(-90, 90), 0, 0, rng.uniform(-3, 3)])
+            act[2:4] = act[:2]
+            if sim.fits(act[None], p=p)[0]:
+                break
+        act = sim.limit(act, p=p)[0]
+        act[5:7] = max(z.mean() - 1, stroke_node.LOWEST + 2)
+        near, turn, side = stroke_node.above(z, act), rng.uniform(0, 2 * np.pi), np.radians(act[4])
+        s = np.linspace(-37.5, 37.5, 151)
+        u, v = (act[i] + 3 * f(turn) + s * f2(side) for i, f, f2 in ((0, np.cos, np.sin), (1, np.sin, np.cos)))
+        i, j = np.floor(u / sim.CELL).astype(int), np.floor(v / sim.CELL).astype(int)
+        ok = (i >= 0) & (j >= 0) & (i < sim.SHAPE[0]) & (j < sim.SHAPE[1])
+        assert (near - 2.2 + s * np.tan(np.radians(act[7])) - z[i.clip(0, sim.SHAPE[0] - 1), j.clip(0, sim.SHAPE[1] - 1)])[ok].min() > 0
+        saved.append(near)
+    assert np.median(saved) < 35                                                                             # 대부분 벽 높이 아래까지 빠르게 내린다
+
+
+def test_f5_15_reach():
+    """벽과 1 mm 인 자리에서 시작하고 끝내도 팔을 REACH 보다 멀리 뻗지 않고, 옆으로 움직이는 높이에서 날끝이 벽 돌기보다 높다."""
+    rng, p, far, low = np.random.default_rng(15), sim.Params(clear=1.0), [], 0
+    wrist = lambda q: np.hypot(np.hypot(q[0], q[1]), q[2] + 228 + 121 - 135)                                  # 어깨에서 손목까지. M0609 의 두 팔은 411, 368
+    assert abs(wrist(VIEW) - np.sqrt(411 ** 2 + 368 ** 2 + 2 * 411 * 368 * np.cos(np.radians(26.924)))) < 2   # 찍는 자세의 3번 축 각도로 구한 값과 같다
+    for area in (AREA, Area(304.79, 80.21, (507.0, 153.85), 0.0)):
+        for k in range(400):
+            act = np.array([rng.uniform(-5, 310), rng.uniform(-5, 85), rng.uniform(-5, 310), rng.uniform(-5, 85), rng.choice([0, 90, rng.uniform(-90, 90)]), 22, 22, 0.0])
+            act = sim.limit(act, p=p)[0]
+            for a in gripper.from_stroke([*act[:5], stroke_node.UP, stroke_node.UP, 0.0], area):
+                high = stroke_node.top(a)
+                far += [wrist(a), wrist([*a[:2], high])]
+                low += high < stroke_node.TRAVEL - 1
+                assert high > a[2] and high - gripper.BLADE + gripper.CAMERA_HIGH >= 35 + 9
+    assert max(far) <= stroke_node.REACH + 1e-6 and low > 50 and stroke_node.top(stroke_node.PICK) == stroke_node.TRAVEL
+
+
+@pytest.mark.parametrize("name", ["move", "arrive"])
+def test_f5_16_near_is_not_a_force(name):
+    """도착 허용 거리(near, mm)와 멈추는 힘(stop, N)은 이름으로만 준다. 자리로 주면 둘이 섞여 5 N 정지가 조용히 사라진다."""
+    import inspect
+    sig = inspect.signature(getattr(stroke_node.OneStroke, name)).parameters
+    assert sig["near"].kind is sig["stop"].kind is inspect.Parameter.KEYWORD_ONLY

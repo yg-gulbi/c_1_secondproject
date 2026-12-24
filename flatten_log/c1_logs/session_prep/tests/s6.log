@@ -1,0 +1,5 @@
+........                                                                 [100%]
+============================= slowest 2 durations ==============================
+14.89s call     test/test_stroke_node.py::test_f5_6_old_picture
+0.14s call     test/test_stroke_node.py::test_f5_4_refuses[228 mm \uac00 \uc544\ub2d8-act0-kw0]
+8 passed in 15.76s
