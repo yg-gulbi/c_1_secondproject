@@ -124,6 +124,8 @@ class World:
                     if abs(b["u"] - uo) < gu - .05:
                         if b["v"] > vo and b["v"] - gv > vo - near:
                             vmax = min(vmax, b["v"] - gv)
+                        if b["v"] < vo and b["v"] + gv < vo + near:
+                            vmin = max(vmin, b["v"] + gv)
                 nu, nv = min(max(u, min(umin, uo)), max(umax, uo)), min(max(v, min(vmin, vo)), max(vmax, vo))
                 x += (nu - u) * math.cos(YAW) - (nv - v) * math.sin(YAW)
                 y += (nu - u) * math.sin(YAW) + (nv - v) * math.cos(YAW)
@@ -547,7 +549,7 @@ def test_off_centre_grip_is_corrected(monkeypatch, pid, err):
     no_hmi(monkeypatch, w, pattern=pid, area="lower")
     check(w, "lower", PL.CODES[pid], 2.0)
     v = sorted(round(b["v"], 1) for b in w.blocks if b["d"] == "H")
-    assert all(min(abs(x - c) for c in (24.9, 0.0, -24.9)) < 3.1 for x in v), v     # 옆 벽까지 밀어 붙이면 +26.9
+    assert all(min(abs(x - c) for c in (-26.9, -2.9, 21.1)) < 0.5 for x in v), v       # -Y 벽부터 셋이 붙음 (폭 24)
 
 
 def test_toppled_block_stops_the_job(monkeypatch):
@@ -632,8 +634,9 @@ def test_lower_rows_go_from_minus_y_wall(monkeypatch, pid):
             v = [s * b["v"] for b in h[i:i + 3]]
             assert v[0] > v[1] > v[2]                           # 붙이는 벽 쪽부터 놓음
             if s < 0:
-                assert v[0] + 12.0 > PL.HALF_WIDTH - 0.3 and v[0] - v[1] < 24.6
+                assert v[0] + 12.0 > PL.HALF_WIDTH - 0.3 and v[0] - v[1] < 24.3 and v[1] - v[2] < 24.3     # 셋이 서로 붙음 (폭 24)
         assert w.max_force < 25
+        assert sum("경계석에서 붙이기" in m and "처음 힘" in m for m in w.out) == (len(h) // 3 if s < 0 else 0)     # 헛밀지 않음
 
 
 def test_upset_blocks_are_found():

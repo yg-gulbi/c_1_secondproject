@@ -295,6 +295,7 @@ FRONT_MAX = 7.0            # 잰 뒷면이 계산과 이보다 다르면 안 믿
 NEAR_DX, NEAR_OVER, NEAR_BACK = (PLACE_RETRY_SHIFT,), 6.0, 0.2     # 쟀을 때: 닿으면 옮기는 거리 (1차와 같은 5), 계산한 자리보다 더 밀어 보는 거리
                            # (12-24: 3 -> 6, 약 6 N. 3 N 으로는 줄마다 틈이 남아 6장 뒤에 약 2.5 mm 밀림), 물러나는 거리 [mm]
 WOOD_W, TIP_HALF_Y = 24.5, 10.2      # 블록의 실제 폭 (사진에서 간격 24.8, 1차 24.7), 다문 손끝의 Y 반폭 [mm]
+SIDE_OVER = 3.0            # 아래쪽 인도 5·4번: 쥔 채 옆으로 붙일 때 계산한 자리보다 더 가 보는 거리 (이만큼 세게만 눌림: 1 mm 에 1 N) [mm]
 SIDE_TOL = 1.0             # 옆면 사진이 이만큼은 틀릴 수 있어, 이미 밀어 둔 블록은 이보다 더 들어왔을 때만 다시 밂 [mm]
 SIDE_ROOM = 1.5            # 옆 블록 때문에 이 블록을 -Y 로 비켜 놓을 수 있는 최대 거리 [mm]
 OFF_MAX_V = 1.0            # 세로 블록을 놓을 때 치우침 때문에 옮기는 최대 거리 [mm]
@@ -1278,8 +1279,12 @@ def main(args=None):
                     if at < z - 0.3:                            # 그래도 낮으면 붙이기 전에 수직으로 올림
                         move(x, y, z, DOWN_VEL, DOWN_ACC)
                     if abs(dy) > 0.01:
-                        push_until_wall(axis=1, sign=1 if dy < 0 else -1, label=f"{tag} 붙이기 Y", max_dist=abs(dy),
+                        push_until_wall(axis=1, sign=1 if dy < 0 else -1, label=f"{tag} 붙이기 Y",
+                                        max_dist=abs(dy) + (SIDE_OVER if job.get("pack") == -1 and job["cell"] < 3 and dy > 0 and not job["tight"] else 0.0),
                                         contact_force=SLIDE_FORCE, stiffness=SLIDE_STIFFNESS, aim=True, hold_z=max(at, z))
+                        if job.get("pack") == -1:               # 옆 블록에 닿은 채 기울이지 않게 조금 물러남
+                            q = get_current_posx(ref=DR_BASE)[0]
+                            move(q[0], q[1] + NEAR_BACK, max(q[2], z), DOWN_VEL, DOWN_ACC)
                     if dx > 0:
                         push_until_wall(axis=0, sign=-1, label=f"{tag} 붙이기 X", max_dist=dx + (over if seek else 0.0),
                                         contact_force=SLIDE_FORCE, stiffness=SLIDE_STIFFNESS, aim=True, hold_z=max(at, z))
@@ -1834,9 +1839,10 @@ def main(args=None):
             pack(job, x, y)
         press_in(job, x, y, resume=True)
 
-    def off_curb(k, side):
+    def off_curb(k, side, snug=False):
         """경계석에 걸친 블록: 다문 손끝을 바깥에서 경계석 위까지 내린 뒤 안쪽으로 밀어 떨어뜨리고 누름 (12-24 사용자).
-        손끝이 벽 안쪽 CURB_IN 까지만 가므로 제자리에 들어간 블록은 더 밀리지 않음."""
+        손끝이 벽 안쪽 CURB_IN 까지만 가므로 제자리에 들어간 블록은 더 밀리지 않음.
+        snug: 걸친 것이 아니라 옆 블록에 붙이기 (아래쪽 인도 4번. 경계석 위로 나온 윗부분을 옆 블록에 닿을 때까지 밂)."""
         job = jobs[k]
         x, y = job.get("at") or (job["x"], job["y"])
         axis, s = "XY".index(side[1]), 1 if side[0] == "+" else -1
@@ -1845,8 +1851,11 @@ def main(args=None):
         p[axis] = wall + s * (tip + CURB_OUT)
         top = job["gravel"] + PACK_DZ + PACK_UP
         low = job["gravel"] + 6.0 + K_TOP                       # 경계석 윗면은 자갈보다 9~11 mm 위
-        log.warn(f"  {job['tag']}: {side} 쪽 경계석에 걸침 -> 바깥에서 안으로 밂")
-        link.action(f"{job['tag']}: 경계석에 걸친 블록 밀어 넣기")
+        if snug:
+            link.action(f"{job['tag']}: 옆 블록에 붙이기")
+        else:
+            log.warn(f"  {job['tag']}: {side} 쪽 경계석에 걸침 -> 바깥에서 안으로 밂")
+            link.action(f"{job['tag']}: 경계석에 걸친 블록 밀어 넣기")
         close_above(job, x, y, True)
         go_travel(*p)
         move(*p, top)
@@ -1860,13 +1869,17 @@ def main(args=None):
             move(*p, top, DOWN_VEL, DOWN_ACC)
             log.warn(f"  {job['tag']}: 경계석보다 높은 곳에 닿아 밀지 않음")
             return
-        move(*p, z, DOWN_VEL, DOWN_ACC)
-        push_until_wall(axis=axis, sign=-s, label=f"{job['tag']} 경계석에서 밀기 {'XY'[axis]}", max_dist=CURB_OUT + CURB_IN,
-                        contact_force=CURB_FORCE, stiffness=SLIDE_STIFFNESS, aim=True, hold_z=z)
+        move(*p, z + prog["droop"] * STIFF_Z / 3000.0, DOWN_VEL, DOWN_ACC)      # 순응을 켜면 처지는 만큼 더 띄움 (안 하면 경계석을 긁음)
+        push_until_wall(axis=axis, sign=-s, label=f"{job['tag']} 경계석에서 {'붙이기' if snug else '밀기'} {'XY'[axis]}",
+                        max_dist=PACK_DIST if snug else CURB_OUT + CURB_IN, contact_force=ROW_PUSH_FORCE if snug else CURB_FORCE,
+                        stiffness=SLIDE_STIFFNESS, aim=True, hold_z=z)
         q = list(get_current_posx(ref=DR_BASE)[0][:3])
         q[axis] += s * BACKOFF
         move(*q, DOWN_VEL, DOWN_ACC)
         move(q[0], q[1], top, DOWN_VEL, DOWN_ACC)
+        if snug:
+            job["at"] = (x, job["fy"] + (x - job["fx"]) * math.tan(math.radians(PL.YAW)))
+            return
         press_in(job, x, y, resume=True)
 
     def look_placed(area, job=None, near=None):
@@ -1959,7 +1972,7 @@ def main(args=None):
                 pushed = True
             if not pushed:
                 break
-        if edge is not None and s * (edge - y0) < WOOD_W / 2 + 0.3:     # 밀어도 모자라면 이 블록이 비켜 놓임 (남은 폭 안에서만)
+        if edge is not None and s * (edge - y0) < WOOD_W / 2 + (0.3 if s > 0 else -SIDE_TOL):     # 밀어도 모자라면 이 블록이 비켜 놓임 (남은 폭 안에서만)
             job["y"] = y0 - s * min(WOOD_W / 2 + 0.3 - s * (edge - y0), SIDE_ROOM)
             log.info(f"  {job['tag']}: 옆 블록 옆면 Y {edge:.1f} -> 놓는 Y 를 {job['y'] - y0:+.1f} mm 옮김")
         if not measure:
@@ -2088,8 +2101,11 @@ def main(args=None):
                 if hit_x is not None:
                     px = hit_x - TIP_HALF_X - half
             press_in(job, px, py, resume)
-            if job.get("pack") == -1 and cell > 1:              # 아래쪽 인도 6·5번: 누른 뒤 -Y 로 밀어 줄을 맞춤 (12-24 사용자). 4번은 손끝이 들어갈 자리가 없음
+            if job.get("pack") == -1 and cell > 1:              # 아래쪽 인도 6·5번: 누른 뒤 -Y 로 밀어 줄을 맞춤 (12-24 사용자). 4번은 경계석 위에서 밂
                 push_side(n)
+                px, py = job["at"]
+            elif job.get("pack") == -1:
+                off_curb(n, "+Y", snug=True)
                 px, py = job["at"]
             if job["tight"] and not row4:
                 hit_x = pack(job, px, py)
