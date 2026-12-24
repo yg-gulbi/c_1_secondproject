@@ -20,5 +20,7 @@ setup(
     entry_points={'console_scripts': ['height_map = paving_flatten.height_map_node:main',
                                       'one_stroke = paving_flatten.stroke_node:main',
                                       'measure_gap = paving_flatten.gap_node:main',
-                                      'lower_test = paving_flatten.lower_node:main']},
+                                      'lower_test = paving_flatten.lower_node:main',
+                                      'find_scraper = paving_flatten.pick_node:look',
+                                      'pick_test = paving_flatten.pick_node:main']},
 )
