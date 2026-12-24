@@ -77,7 +77,11 @@ ros2 run paving_hmi paving_hmi
 
 **시공 계획 창이 떠 있을 때** 말 전체를 계획 키워드로 바꿉니다(`plan_voice.py`, 수업 예시 keyword_extraction 방식). GPT(gpt-4o-mini)가 `area=both upper=1 lower=3 flat=precise passes=4 tol=1.5 steps=0011 do=apply` 같은 키워드만 뽑고, 목록 밖 값은 버립니다. 키나 네트워크가 없으면 낱말 맞추기로 대신합니다. 예: "양쪽 하고 위쪽 패턴 1 아래쪽 패턴 3", "고속 네 번", "단차 1.5", "평탄화 빼고 설치랑 검사만", "적용".
 
-**음성 안내 (TTS)** 공정이 끝나거나 알람이 나면 결과를 말합니다(`tts.py`, OpenAI gpt-4o-mini-tts, 같은 문장은 캐시). 상태 줄 [음성 안내]로 켜고 끕니다. 기록: `~/c1_logs/tts/announce.jsonl`.
+**음성 안내 (TTS)** 공정이 끝나거나 알람이 나면 결과를 말합니다(`tts.py`, 같은 문장은 캐시). 상태 줄 [음성 안내]로 켜고 끕니다. 기록: `~/c1_logs/tts/announce.jsonl`.
+
+- 12-24: 엔진을 **edge-tts**(키 없음, 한국어 `ko-KR-SunHiNeural`)로 바꿨습니다. OpenAI gpt-4o-mini-tts는 이 키의 프로젝트에 모델 권한이 없어 403이 났습니다(whisper-1 STT는 같은 키로 됨). 설치: `python3 -m venv ~/.venvs/edge-tts && ~/.venvs/edge-tts/bin/pip install edge-tts` (mp3 → `ffmpeg` → wav). 문장이 인터넷으로 나갑니다. 예전 방식은 `PAVING_TTS_ENGINE=openai`.
+- 12-24: 실패 기록의 OpenAI 프로젝트 ID는 `proj_***`로 가립니다.
+- 12-24: 마이크 녹음이 무음(최대 크기 < 300)이면 인식에 보내지 않습니다. whisper가 무음에 힌트 문장을 지어내 시공 계획 창이 바뀌고 닫힌 일이 있었습니다(모의).
 
 오른쪽 아래 **마이크 아이콘 버튼**을 누르고 말한 뒤 다시 누르면(최대 6초) 이 PC 엔진(faster-whisper/vosk)이 있으면 이 PC 안에서, 없으면 OpenAI whisper-1(키 `ws_cobot2/.env`)로 글자로 바꾸고 명령을 찾습니다.
 

@@ -1,21 +1,36 @@
 """H-5 공정별 완료 작업과 결과 음성 안내 (TTS). 12-23 chan
 
-OpenAI TTS (gpt-4o-mini-tts) 로 문장을 wav 로 받아 aplay 로 재생. 같은 문장은 ~/c1_logs/tts/cache 에 두고 다시 씀 (토큰 아낌).
-키: 환경변수 OPENAI_API_KEY → 없으면 .env 파일 (PAVING_TTS_ENV, ws_cobot2/.env). 키 파일은 .gitignore (절대 커밋 금지).
+12-24 chan: 엔진을 edge-tts 로 바꿈 (사용자 "다른 방식 쓰자"). OpenAI TTS 는 이 키의 프로젝트에 모델 권한이 없어 403.
+  edge  (기본) 마이크로소프트 Edge 음성, 키 없음. 문장을 인터넷으로 보냄. 한국어 목소리 ko-KR-SunHiNeural
+        설치: python3 -m venv ~/.venvs/edge-tts && ~/.venvs/edge-tts/bin/pip install edge-tts  (시스템 파이썬은 안 건드림)
+        mp3 를 받아 ffmpeg 로 wav 로 바꿔 캐시에 둠
+  openai  예전 방식 (PAVING_TTS_ENGINE=openai, 모델 권한이 열리면). 키: OPENAI_API_KEY → .env
+같은 문장은 ~/c1_logs/tts/cache 에 두고 다시 씀 (인터넷이 끊겨도 들어본 문장은 나옴). 재생은 aplay.
 안내 기록: ~/c1_logs/tts/announce.jsonl {"t", "text", "played", "why"}  (노션 H-5 전달 결과: 문장, 재생 여부, 시각)
 """
 import hashlib
 import json
 import os
 import queue
+import re
 import subprocess
 import threading
 import time
 from pathlib import Path
 
 LOG_DIR = Path.home() / "c1_logs" / "tts"
-MODEL = os.environ.get("PAVING_TTS_MODEL", "gpt-4o-mini-tts")
-VOICE = os.environ.get("PAVING_TTS_VOICE", "alloy")
+ENGINE = os.environ.get("PAVING_TTS_ENGINE", "edge")         # 12-24 chan: edge | openai
+MODEL = os.environ.get("PAVING_TTS_MODEL", "gpt-4o-mini-tts")  # openai 일 때만
+VOICE = os.environ.get("PAVING_TTS_VOICE", "ko-KR-SunHiNeural" if ENGINE == "edge" else "alloy")
+EDGE_BIN = os.environ.get("PAVING_EDGE_TTS", str(Path.home() / ".venvs" / "edge-tts" / "bin" / "edge-tts"))
+
+
+def edge_bin():
+    """edge-tts 실행 파일 (venv → PATH). 없으면 None."""
+    import shutil
+    if os.path.exists(EDGE_BIN):
+        return EDGE_BIN
+    return shutil.which("edge-tts")
 
 
 def _env_files():
@@ -44,7 +59,11 @@ class Speaker:
 
     def __init__(self, on_error=None):
         self.key = api_key()
-        self.enabled = self.key is not None
+        self.edge = edge_bin()
+        # 12-24 chan: 쓸 수 있는지 (edge: 실행 파일, openai: 키). hmi_main 체크박스가 이걸 봄
+        self.ready = (self.edge is not None) if ENGINE == "edge" else (self.key is not None)
+        self.why_off = "" if self.ready else ("edge-tts 없음 (~/.venvs/edge-tts)" if ENGINE == "edge" else "OPENAI_API_KEY 없음")
+        self.enabled = self.ready
         self.on_error = on_error or (lambda m: None)
         self.q = queue.Queue(maxsize=8)
         (LOG_DIR / "cache").mkdir(parents=True, exist_ok=True)
@@ -64,26 +83,37 @@ class Speaker:
                                 "played": played, "why": why}, ensure_ascii=False) + "\n")
 
     def _wav(self, text):
-        p = LOG_DIR / "cache" / (hashlib.sha1(f"{MODEL}|{VOICE}|{text}".encode()).hexdigest()[:16] + ".wav")
-        if not p.exists():
-            from openai import OpenAI
-            r = OpenAI(api_key=self.key, timeout=20).audio.speech.create(
-                model=MODEL, voice=VOICE, input=text, response_format="wav",
-                instructions="한국어로 또박또박, 현장 안내 방송처럼 차분하게.")
-            p.write_bytes(r.content)
+        p = LOG_DIR / "cache" / (hashlib.sha1(f"{ENGINE}|{MODEL if ENGINE == 'openai' else ''}|{VOICE}|{text}".encode()).hexdigest()[:16] + ".wav")
+        if p.exists():
+            return p
+        if ENGINE == "edge":                     # 12-24 chan: edge-tts → mp3 → ffmpeg → wav
+            mp3 = p.with_suffix(".mp3")
+            subprocess.run([self.edge, "--voice", VOICE, "--text", text, "--write-media", str(mp3)],
+                           timeout=30, check=True, capture_output=True)
+            subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", str(mp3), "-ar", "24000", "-ac", "1", str(p)],
+                           timeout=30, check=True, capture_output=True)
+            mp3.unlink(missing_ok=True)
+            return p
+        from openai import OpenAI
+        kw = dict(model=MODEL, voice=VOICE, input=text, response_format="wav")
+        if MODEL.startswith("gpt-4o"):           # 12-24 chan: instructions 는 gpt-4o 계열만 받음 (tts-1·tts-1-hd 는 넣으면 실패)
+            kw["instructions"] = "한국어로 또박또박, 현장 안내 방송처럼 차분하게."
+        r = OpenAI(api_key=self.key, timeout=20).audio.speech.create(**kw)
+        p.write_bytes(r.content)
         return p
 
     def _run(self):
         while True:
             text = self.q.get()
             if not self.enabled:
-                self._record(text, False, "꺼짐" if self.key else "키 없음")
+                self._record(text, False, "꺼짐" if self.ready else self.why_off)
                 continue
             try:
                 subprocess.run(["aplay", "-q", str(self._wav(text))], timeout=60, check=True)
                 self._record(text, True)
             except Exception as e:               # noqa: BLE001  네트워크·키·스피커 무엇이든 안내만 실패
-                self._record(text, False, f"{type(e).__name__}: {e}"[:200])
+                why = re.sub(r"proj_[A-Za-z0-9]+", "proj_***", f"{type(e).__name__}: {e}")   # 12-24 chan: 프로젝트 ID 가림
+                self._record(text, False, why[:200])
                 self.on_error(f"음성 안내 실패: {type(e).__name__}")
 
 
