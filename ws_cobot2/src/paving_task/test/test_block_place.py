@@ -45,6 +45,7 @@ class World:
         self.wedge = 0.0                    # 한번 걸친 블록은 벽 안쪽으로 이만큼 더 밀어야 떨어짐
         self.stud = 1.2                     # 경계석 윗면보다 이만큼은 떠야 옆으로 밀 때 안 걸림
         self.lag, self.grips_v, self.curb_note = None, [], ""
+        self.end_seen = True
         self.end_stuck = 0                                      # 마지막 줄 블록이 끝 벽에 걸친 것으로 보이는 사진 수
         self.toppled, self.kind, self.fixes = None, "섬", 0     # grips: 블록마다 Y 로 치우쳐 잡힌 정도
         self.askew, self.photos = askew, 0       # askew: 첫 사진에서 적재대 위치가 틀린 정도
@@ -378,6 +379,14 @@ class World:
         s = job["pack"]
         lim = min([PL.HALF_WIDTH] + [s * c["v"] - c["hv"] for c in mine if c is not b and s * c["v"] > s * b["v"] + 5 and abs(c["u"] - b["u"]) < c["hu"] + b["hu"] - .05])
         return lim - s * b["v"] - b["hv"] + self.gap_err
+
+    def end_short(self, job):
+        """벽에 맞추는 블록의 끝이 벽에 붙인 자리에서 모자란 거리."""
+        assert self.held is None
+        x, y = job.get("at") or (job["x"], job["y"])
+        a, u, v = self.uv(x, y)
+        b = min((b for b in self.blocks if b["a"] == job["area"]), key=lambda b: abs(b["u"] - u) + abs(b["v"] - v))
+        return PL.HALF_WIDTH - job["pack"] * b["v"] - b["hv"] if self.end_seen else None
 
     def look(self, job, placed, tcp, near=None):
         if self.tool:
@@ -795,7 +804,7 @@ def test_only_blocks_with_a_gap_are_pushed(monkeypatch):
     n = {}
     for name, seen, err in (("보통", True, 0.0), ("늘 붙어 보임", True, -9.0), ("못 잼", False, 0.0)):
         w = World(droop=10.56)
-        w.gap_seen, w.gap_err = seen, err
+        w.gap_seen, w.gap_err, w.end_seen = seen, err, name == "보통"       # 블록 끝을 못 재면 빈틈으로만 판단
         no_hmi(monkeypatch, w, pattern="1", area="lower")
         assert len(w.blocks) == 12 and w.max_force < 25
         n[name] = sum("옆에서 붙이기" in m and "밀기 시작" in m or "경계석에서 붙이기" in m and "밀기 시작" in m for m in w.out)
@@ -1430,12 +1439,34 @@ def test_end_walls_are_known_for_every_cell(area, pid):
 
 
 @pytest.mark.parametrize("area", ["upper", "lower"])
-@pytest.mark.parametrize("n", [1, 2])
-def test_last_row_block_on_end_wall_is_pushed_in(monkeypatch, area, n):
-    """마지막 줄 블록이 끝 벽에 걸치면 벽 바깥에서 안쪽으로 밀고 이어서 끝까지 놓음."""
+@pytest.mark.parametrize("n", [1, 2, 3])
+def test_risen_last_row_block_is_pressed_again(monkeypatch, area, n):
+    """옆으로 민 뒤 떠오른 마지막 줄 블록 (사진으로는 끝 벽에 걸친 것과 같음): 두 번까지 누르고 다시 찍음. 팔이 안 닿는 끝 벽 바깥으로는 안 감."""
     w = World(droop=10.56)
     w.end_stuck = n
     no_hmi(monkeypatch, w, pattern="1", area=area)
-    assert sum("+X 쪽 경계석에 걸침 -> 바깥에서" in m for m in w.out) == n, w.out[-8:]
-    check(w, area, PL.CODES["1"], 2.0)
-    assert w.max_force < 25
+    assert sum("기울어 있음 -> 누름" in m for m in w.out) == min(n, 2), w.out[-8:]
+    assert not any("X 쪽 경계석에 걸침" in m for m in w.out) and w.max_force < 25
+    if n < 3:
+        check(w, area, PL.CODES["1"], 2.0)
+    else:
+        assert len(w.blocks) == 10                              # 그래도 떠 있으면 다음 블록을 안 놓고 사람에게
+
+
+@pytest.mark.parametrize("area", ["upper", "lower"])
+def test_ends_line_up_even_when_the_gap_is_misread(monkeypatch, area):
+    """빈틈을 0 으로 잘못 재도 블록 끝이 모자라면 밀어서 맞춤 (2026-12-24 실제 1·2번)."""
+    for seen in (True, False):
+        w = World(droop=10.56)
+        w.gap_err, w.end_seen = -9.0, seen
+        no_hmi(monkeypatch, w, pattern="1", area=area)
+        short = [PL.HALF_WIDTH - abs(b["v"]) - b["hv"] for b in w.blocks if b["hv"] > 30]
+        assert len(short) == 6 and (max(short) < .8) == seen, short
+
+
+@pytest.mark.parametrize("off", [-1.0, 0.0, 1.5, 3.0])
+@pytest.mark.parametrize("gap", [0.0, 2.0])
+def test_end_short_is_measured_from_photo(off, gap):
+    img, K, T, job = gap_photo(gap, True)                       # 나무 끝 Y = -150
+    job.update(fx=520.0, fy=-150 - off + 12.25)
+    assert abs(PL.end_short(img, K, T, job) - off) < .3

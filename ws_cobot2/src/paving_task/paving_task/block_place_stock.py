@@ -1957,11 +1957,13 @@ def main(args=None):
                 return front, edge
             text = ", ".join(f"{jobs[ks[i]]['tag']} {kind}" for i, kind in bad)
             log.warn(f"  놓인 블록 이상: {text}")
+            # 양 끝 벽(X) 쪽으로 들린 것도 기욺과 같이 누름: 끝 벽 바깥은 팔이 안 닿고, 실제로는 옆으로 밀 때 떠오른 것이었음 (12-24 12번)
+            bad = [(i, "기욺" if kind[:4] in ("걸침+X", "걸침-X") else kind) for i, kind in bad]
             if fixes < 2 and len(bad) == 1 and bad[0][1] == "기욺":     # 기울기만 했으면 스스로 고쳐 봄 (12-24 사용자). 섰거나 빠졌으면 사람이
                 fixes += 1
                 fix_tilted(ks[bad[0][0]], push=fixes == 2)
                 continue
-            if fixes < CURB_TRIES and all(kind in ("걸침+Y", "걸침-Y", "걸침+X", "걸침-X") for _, kind in bad):
+            if fixes < CURB_TRIES and all(kind in ("걸침+Y", "걸침-Y") for _, kind in bad):
                 for i, kind in bad:
                     off_curb(ks[i], kind[2:], more=CURB_MORE * fixes)
                     jobs[ks[i]]["loose"] = True
@@ -2020,6 +2022,10 @@ def main(args=None):
                 continue
             wall = job["dir"] == "V" or job["nth"] == 0
             gap, what = eyes.side_gap(job), "바깥벽" if wall else "옆 블록"
+            short = eyes.end_short(job) if wall else None       # 벽에 맞추는 블록은 끝이 기준선에 닿았는지로 봄 (12-24 사용자: 1·2번이 안 맞는데 안 밂)
+            if short is not None:
+                log.info(f"  {job['tag']}: 블록 끝이 기준선보다 {short:+.1f} mm 모자람 (빈틈 " + ("못 잼" if gap is None else f"{gap:.1f}") + ")")
+                gap = short if job["dir"] == "V" else max(short, gap or 0.0)
             if gap is not None and gap <= GAP_MIN:
                 x = (job.get("at") or (job["x"], job["y"]))[0]
                 log.info(f"  {job['tag']}: {what}과 빈틈 {max(gap, 0.0):.1f} mm -> 안 밂")

@@ -202,6 +202,10 @@ class Eyes:
         at_wall = job["dir"] == "V" or job["nth"] == 0
         return PL.side_gap(*self.last_bed, job, CL.wall_at(job, "+Y" if job["pack"] > 0 else "-Y") if at_wall else None)
 
+    def end_short(self, job):
+        """바로 앞의 look() 사진에서 벽에 맞추는 블록의 끝이 벽에 붙인 자리보다 모자란 거리 [mm]. 못 재면 None."""
+        return PL.end_short(*self.last_bed, job)
+
     def held_offset(self, d, b):
         """바로 앞의 rack() 사진에서 쥔 블록이 손 가운데에서 +Y 로 벗어난 거리. 못 재면 None."""
         return PL.held_offset(self.rack_bgr, self.K, self.g2c, d, b)

@@ -303,6 +303,26 @@ def side_points(bgr, K, T, x, y, gravel, reach, side):
 GAP_FAR = 3.2       # 사진에서 나무 끝이 벽에서 이보다 멀면 띠가 안 보여도 빈틈 [mm]
 
 
+def end_short(bgr, K, T, job):
+    """놓인 블록의 벽 쪽(pack) 끝이 벽에 붙였을 때 자리(fy)보다 모자란 거리 [mm] (음수: 더 나감). 못 재면 None.
+    2026-12-24 실제: side_gap 은 1.2~1.9 mm 떨어진 1·2번을 0.0~0.3 으로 재서 안 밀었음. 밀어 붙인 세로 블록은 이 값이 -0.1~0.2 (7번 중 6번)."""
+    import cv2
+    s, half, t = job["pack"], (37.5 if job["dir"] == "V" else 12.25), math.tan(math.radians(YAW))
+    a, C, got = np.arange(-7.0, 9.0, .1), np.linalg.inv(T), []          # 나무 끝에서: 안쪽 -, 바깥 +
+    lab = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB).astype(np.float32)
+    for dx in np.arange(-9, 9.1, 1.5) if job["dir"] == "V" else np.arange(-28, 28.1, 4):
+        c = np.stack([np.full(len(a), job["fx"] + dx), job["fy"] + s * (half + a) + dx * t, np.full(len(a), job["gravel"] + 15.8)], 1) @ C[:3, :3].T + C[:3, 3]
+        u, v = ((K[i, i] * c[:, i] / c[:, 2] + K[i, 2]).astype(np.float32)[None] for i in (0, 1))
+        if u.min() < 1 or v.min() < 1 or u.max() > bgr.shape[1] - 2 or v.max() > bgr.shape[0] - 2:
+            continue
+        m = cv2.remap(lab, u, v, 1)[0]
+        q = np.linalg.norm((m - np.median(m[:25], 0)) * [.6, 1, 1], axis=1) > 22       # 나무색에서 벗어난 첫 자리
+        k = np.nonzero(q[:-2] & q[1:-1] & q[2:])[0]
+        if len(k):
+            got.append(a[k[0]])
+    return None if len(got) < 5 else -float(np.median(got))
+
+
 def side_gap(bgr, K, T, job, wall=None):
     """놓인 블록과 맞추는 쪽(pack) 벽·옆 블록 사이의 빈틈 [mm]. 못 재면 None (12-24 사용자: 빈틈이 있을 때만 밀기).
     나무 끝 바로 밖의 어두운 띠의 폭. 띠 = 나무와 바깥 것 중 어두운 쪽 밝기의 절반보다 어두움 (12-24 실제: 떨어진 블록 0.36~0.45, 붙은 블록 0.56~0.8).
