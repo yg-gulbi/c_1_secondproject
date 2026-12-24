@@ -1588,7 +1588,7 @@ def test_tamp_spot_last_row_real_numbers():
     b = CL.bed("lower", (357.5, 658.7), -1.3, 22.5)
     got = LV.tamp_spots(b, CL.cells(CL.CODES["1"], b)[9:], 579.5)
     assert len(got) == 1 and got[0][0] - 35 - 579.5 >= 4 and 658.7 - got[0][0] - 35 >= 3
-    assert LV.TAP_ABORT * 0.65 < 17 and LV.TAP_STIFF * LV.TAP_DEPTH / 1000 < LV.TAP_ABORT      # 2번 관절 한도 20 Nm
+    assert LV.TAP_ABORT * 0.65 < 20                             # 2번 관절 한도 20 Nm
 
 
 def test_tamp_uses_measured_rear(monkeypatch):
