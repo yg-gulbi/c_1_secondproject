@@ -157,14 +157,11 @@ def target(z, area, jobs, front):
 
 
 def plan(z, area, jobs, front, rng, dig=DIG):
-    """다음 쓸기 하나. 그 칸 방향으로 먼저 찾고, 모자라면 다른 방향도 넣음. 반환: (act 8개 값 또는 None, 예상 지도)."""
+    """다음 쓸기 하나. 길이·폭 방향을 모두 비교해 더 나은 쪽 (12-24 yg-gulbi flatten-repair 의 choose).
+    반환: (act 8개 값 또는 None, 예상 지도)."""
     d, (lo, hi) = jobs[0]["dir"], region(area, jobs, front)
     tight = N[0] - hi <= 40 and hi - lo < 100                   # 앞은 블록, 뒤는 벽: 가로로는 20~30 mm 밖에 못 움직임
-    act, out, gain = search(z, area, jobs, front, rng, d + ("X" if tight else ""), dig)
-    if d == "V" and gain < 0.4:
-        more = search(z, area, jobs, front, rng, "VH", dig)
-        if more[2] > gain + 0.1:
-            act, out, gain = more
+    act, out, _ = search(z, area, jobs, front, rng, d + "X" if tight else "VH", dig)
     return act, out
 
 

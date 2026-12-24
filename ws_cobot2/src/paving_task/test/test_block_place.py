@@ -1363,15 +1363,14 @@ def test_ground_height_comes_from_placed_blocks(monkeypatch, ground, ok):
 
 
 # ---- 05-8: 놓을 자리만 다시 평탄화
-@pytest.mark.parametrize("k,h,way", [(1, -6, None), (4, -7, "H"), (5, 6, "H"), (6, -8, None), (8, 5, None)])
-def test_relevel(monkeypatch, k, h, way):
+@pytest.mark.parametrize("k,h", [(1, -6), (4, -7), (5, 6), (6, -8), (8, 5)])
+def test_relevel(monkeypatch, k, h):
     """땅이 파이거나 솟은 칸 앞에서만 스크래퍼로 쓸고, 돌려놓고, 그대로 이어서 다 놓음."""
     w = World()
     w.dent("lower", "1", k, h)
     no_hmi(monkeypatch, w, area="lower")
     check(w, "lower", CL.CODES["1"], 2.5)                       # 끝줄은 남은 틈을 나눠 가짐
     assert w.strokes and not w.tool and all(s[0] == "lower" for s in w.strokes)
-    assert way is None or {s[1] for s in w.strokes} == {way}
     assert all(s[3] <= k for s in w.strokes)                    # 그 줄에 놓기 전에
 
 
