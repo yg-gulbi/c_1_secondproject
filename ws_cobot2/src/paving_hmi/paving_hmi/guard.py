@@ -62,6 +62,8 @@ FORCE_FRESH = 1.0                         # [s]
 #   (동기 이동 중 두산이 늦게 답한 값 = 지난 힘). 화면은 force_stale 로 "값 지연" 0 N
 LATE_S = 0.3                              # [s]
 # 12-16 사용자 선택 "누르는 동안만 60 N": 다짐판 누르기(40 N, 12-15 실기 최대 42~46 N) 동안만 정지 기준. 그 밖은 force_stop
+FORCE_START = 1.5                         # [s] 12-23 chan (리뷰 8): 힘 측정을 켠 뒤 이 시간 안에 첫 값이 와야 함
+STATE_FRESH = 1.0                         # [s] 로봇 상태 값이 이보다 오래되면 '응답 없음'
 TAMP_PRESS_FORCE_STOP = 80.0              # [N] 12-18 60 → 80 (다지기 abort_force_n 80 과 같게). 두산 일반 한계 96 N 보다 낮음
 
 
@@ -75,7 +77,11 @@ class Guard:
         self.force_stop = DEFAULT_FORCE_STOP
         self.torque_stop = DEFAULT_TORQUE_STOP
         self.force = self.torque = None
-        self.force_vec, self.t_force = None, 0.0   # 툴 힘 [Fx, Fy, Fz] 원래 값과 받은 시각 (HMI 힘 그래프용, 2026-12-14)
+        self.force_vec, self.t_force = None, 0.0
+        self.t_torque = self.t_state = 0.0      # 12-23 chan (리뷰 8): 값마다 받은 시각 (상태만 와도 '연결됨'이던 것)
+        self.t_on = 0.0                         # 힘 측정을 켠 시각 (첫 값이 안 오는 것도 지연으로)
+        self.gen = 0                            # 측정 세션 번호. 끄고 켜기 전 요청의 늦은 답은 버림
+        self.stop_fut, self.stop_ok = None, None   # 12-23 chan (리뷰 5): 급정지 요청 결과 (보냄 ≠ 멈춤)   # 툴 힘 [Fx, Fy, Fz] 원래 값과 받은 시각 (HMI 힘 그래프용, 2026-12-14)
         # 기록용 (2026-12-14, DB 성능 지표): 관절별 외력 [Nm]. jts·tcp 는 읽지 않아 항상 None
         self.ext_torque = self.jts = self.tcp = None
         self._t_extra = 0.0
@@ -113,13 +119,24 @@ class Guard:
 
     # ------------------------------------------------------------------ 읽기
     def connected(self):
-        return time.time() - self.t_data < 1.0
+        return time.time() - self.t_state < STATE_FRESH      # 12-23 chan: 로봇 상태 값 기준
 
     def force_stale(self, limit=0.3):
         """관절 값은 들어오는데 힘/외력 값만 limit 초 넘게 안 들어옴 (동기 이동 중이면 두산이 답을 안 함).
         12-16: 힘 시각(t_force)으로 판단. 전엔 아무 값(t_data, 로봇 상태 포함) 시각이라 상태만 오면 힘이 멈춰도 '정상'이었음"""
         joint_alive = self._jprev is not None and time.time() - self._jprev[0] < 0.5
-        return joint_alive and self.force_on and self.t_force > 0 and time.time() - self.t_force > limit
+        return joint_alive and self.force_on and self._stale(self.t_force, limit)
+
+    def torque_stale(self, limit=0.3):
+        """12-23 chan (리뷰 8): 외력도 같은 기준."""
+        joint_alive = self._jprev is not None and time.time() - self._jprev[0] < 0.5
+        return joint_alive and self.force_on and self._stale(self.t_torque, limit)
+
+    def _stale(self, t, limit):
+        now = time.time()
+        if t > 0:
+            return now - t > limit
+        return self.t_on > 0 and now - self.t_on > FORCE_START       # 켠 뒤 한 번도 안 옴
 
     def state_text(self):
         return ROBOT_STATE.get(self.state, "-") if self.state is not None else "-"
@@ -156,7 +173,7 @@ class Guard:
             if not cli.service_is_ready():
                 continue
             fut = cli.call_async(req())
-            self._busy[key] = (now, fut)
+            self._busy[key] = (now, fut, self.gen)
             fut.add_done_callback(lambda f, k=key: self._on_result(k, f))
 
     def force_fresh(self):
@@ -178,7 +195,7 @@ class Guard:
             return
         if r is None or not r.success:
             return
-        if key in ("force", "torque") and not self.force_on:    # 끄기 전에 보낸 요청의 늦은 답은 버림
+        if key in ("force", "torque") and (not self.force_on or b[2] != self.gen):   # 끄기 전(지난 세션) 요청의 늦은 답
             return
         if key in ("jts", "posx"):              # 기록용 값은 연결 판단·안전 판단에 안 씀
             self._on_extra(key, r)
@@ -193,7 +210,9 @@ class Guard:
             self.torque_joint = max(range(6), key=lambda i: t[i])
             self.torque = t[self.torque_joint] + self.test_torque
             self.ext_torque = [float(x) for x in r.ext_torque]
+            self.t_torque = time.time()
         else:
+            self.t_state = time.time()
             prev, self.state = self.state, r.robot_state
             if self.state in FAULT_STATES and prev not in FAULT_STATES:
                 self.events.append(("fault", self.state_text()))
@@ -251,28 +270,49 @@ class Guard:
         stop = max(self.force_stop, TAMP_PRESS_FORCE_STOP) if self.pressing else self.force_stop
         if self.force is not None and self.force_fresh() and self.force > stop:   # 12-16: 멈춘 값으로는 판단 안 함
             self.trip("툴 힘" + (" (다짐판 누르는 중)" if self.pressing else ""), self.force, stop, "N")
-        elif self.torque is not None and self.torque > self.torque_stop:
+        elif self.torque is not None and self.torque_fresh() and self.torque > self.torque_stop:
             self.trip(f"관절 {self.torque_joint + 1} 외력", self.torque, self.torque_stop, "Nm")
 
+    def torque_fresh(self):
+        return self.torque is not None and time.time() - self.t_torque < FORCE_FRESH
+
     def set_force_on(self, on):
-        """툴 힘·관절 외력 읽기 켜고 끄기 (작업 중일 때만 켬, 2026-12-14). 끌 때는 옛 값을 지움."""
+        """툴 힘·관절 외력 읽기 켜고 끄기 (작업 중일 때만 켬, 2026-12-14). 끌 때는 옛 값을 지움.
+        12-23 chan (리뷰 8): 켤 때마다 세션 번호를 올리고 시각을 지움 → 첫 값이 FORCE_START 안에 안 오면 지연으로 봄."""
         self.force_on = bool(on)
-        if not on:
-            self.force = self.torque = self.force_vec = self.ext_torque = None
-            self.t_force = 0.0
+        self.gen += 1
+        self.force = self.torque = self.force_vec = self.ext_torque = None
+        self.t_force = self.t_torque = 0.0
+        self.t_on = time.time() if on else 0.0
 
     def stop_robot(self):
-        """두산 급정지 요청만 보냄 (HMI 종료 때, 2026-12-14). 보냈으면 True."""
+        """두산 급정지 요청 (HMI 종료 때, 2026-12-14). 보냈으면 True. 12-23 chan (리뷰 5): 보냄 ≠ 멈춤 →
+        결과는 stop_ok (None = 아직, True/False) 와 이벤트 ("stop_result", ok) 로 알림."""
         if self.available and self.cli_stop.service_is_ready():
-            self.cli_stop.call_async(MoveStop.Request(stop_mode=DR_QSTOP))
+            self._send_stop()
             return True
+        self.events.append(("stop_result", False))
         return False
+
+    def _send_stop(self):
+        self.stop_ok = None
+        self.stop_fut = self.cli_stop.call_async(MoveStop.Request(stop_mode=DR_QSTOP))
+
+        def done(f):
+            try:
+                r = f.result()
+                ok = bool(r is not None and getattr(r, "success", True))
+            except Exception:      # noqa: BLE001
+                ok = False
+            self.stop_ok = ok
+            self.events.append(("stop_result", ok))
+        self.stop_fut.add_done_callback(done)
 
     def trip(self, reason, value, limit, unit):
         self.tripped = {"reason": reason, "value": value, "limit": limit, "unit": unit, "time": time.time()}
         sent = False
         if self.available and self.cli_stop.service_is_ready():
-            self.cli_stop.call_async(MoveStop.Request(stop_mode=DR_QSTOP))
+            self._send_stop()
             sent = True
         self.events.append(("trip", dict(self.tripped, sent=sent)))
 

@@ -109,9 +109,16 @@ class RealRobot:
         from onrobot_rg_msgs.srv import SetCommand
         from sensor_msgs.msg import CameraInfo, Image, JointState
         from ament_index_python.packages import get_package_share_directory
+        from paving_stock import defect
         self.node, self.ctl, self.speed, self.force = node, ctl, speed, 0.0
         self.bridge, self.K, self.j, self.color, self.depths = CvBridge(), None, None, None, None
         self.g2c = np.load(get_package_share_directory("paving_vision") + "/config/T_gripper2camera.npy")
+        self.defect = defect.make("auto")
+        log = node.get_logger()
+        if self.defect.yolo.ready():
+            log.info(self.defect.status())
+        else:
+            log.warning(self.defect.status())
         names = {"check": (CheckMotion, "motion/check_motion"), "posj": (GetCurrentPosj, "aux_control/get_current_posj"),
                  "posx": (GetCurrentPosx, "aux_control/get_current_posx"), "tcp": (GetCurrentTcp, "tcp/get_current_tcp"),
                  "flange": (GetCurrentToolFlangePosx, "aux_control/get_current_tool_flange_posx"),
@@ -173,7 +180,10 @@ class RealRobot:
         t = time.monotonic()
         while self.j is None or self.K is None or self.color is None:
             if time.monotonic() - t > 5:
-                raise Alarm("ROBOT_LINK", "그리퍼 또는 카메라 신호가 없음")
+                # 12-23 chan: 어느 신호가 없는지 알려줌 (와이파이에서 컬러 원본 영상만 안 오던 경우를 구분)
+                miss = [n for n, v in (("그리퍼 관절(/onrobot_joint_states)", self.j), ("카메라 정보(camera_info)", self.K),
+                                       ("카메라 컬러 영상", self.color)) if v is None]
+                raise Alarm("ROBOT_LINK", "신호가 없음: " + ", ".join(miss))
             time.sleep(0.05)
         if hand_only:
             return
@@ -347,13 +357,14 @@ class RealRobot:
         return self.depths, self.bridge.imgmsg_to_cv2(self.color, "bgr8"), self.posx()[:6]
 
     def scan(self):
-        from paving_stock.stock_depth import RACK_CAPTURE, measure_rack
-        from paving_task.eyes import red_defect
+        from paving_stock.stock_depth import RACK_CAPTURE, measure_rack, posx_to_T
+        from paving_task.eyes import add_defect
         self.go(RACK_CAPTURE, 250)
         depths, bgr, tcp = self.grab()
         K = self.K
         K = (K[0, 0], K[1, 1], K[0, 2], K[1, 2])
-        return [red_defect(r) for r in measure_rack(depths, bgr, K, tcp, self.g2c)[0]]
+        slots = measure_rack(depths, bgr, K, tcp, self.g2c)[0]
+        return add_defect(slots, self.defect, bgr, K, posx_to_T(tcp) @ self.g2c)
 
     def view(self, area="upper"):
         self.go([*PL.BEDS[area]["view"], Z_HIGH, *VIEW_ORI], 250)

@@ -54,3 +54,18 @@ def test_inspector_plugs_into_judge_shape():
     bgr, r, K, T = scene(82)
     inspect = D.make("rgb").inspector(bgr, K, T)
     assert inspect(r) is True and inspect({"slot": 1}) is None
+
+
+def test_auto_prefers_yolo_and_falls_back_to_rgb():
+    bgr, r, K, T = scene(82)
+    a = D.make("auto", "/nonexistent/best.pt")
+    assert a.check(bgr, r, K, T)["defect"] is True          # YOLO 없음 → RGB
+    a.yolo.model = object()
+    box = lambda c: [(np.float32([[0, 0], [640, 0], [640, 480], [0, 480]]), c, 0.9)]
+    a.yolo._detect = lambda _: box(0)
+    assert a.check(bgr, r, K, T)["defect"] is False         # YOLO 가 답하면 그 답
+    a.yolo._detect = lambda _: []
+    assert a.check(bgr, r, K, T)["defect"] is True          # 검출 없음 → RGB
+    a.yolo._detect = lambda _: 1 / 0
+    assert a.check(bgr, r, K, T)["defect"] is True          # 추론 오류 → RGB
+    assert a.inspector(bgr, K, T)({"slot": 1}) is None

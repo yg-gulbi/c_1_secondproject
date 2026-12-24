@@ -493,6 +493,26 @@ def test_hmi_plan_locked_while_holding():
     assert not k.st["plan_result"]["accepted"] and len(k.order) == 24
 
 
+def test_hmi_plan_request_number_comes_back():
+    """HMI 는 요청 번호가 돌아와야 시작함. 같은 계획을 다시 보내도, 거절해도 답해야 함."""
+    k = make_link()
+    for req in (1, 2):
+        k.send(**dict(PLAN, req=req))
+        assert k.st["plan_result"]["accepted"] and k.st["plan_result"]["req"] == req
+    k.st["state"] = "RUNNING"
+    k.send(**dict(PLAN, req=3))
+    assert not k.st["plan_result"]["accepted"] and k.st["plan_result"]["req"] == 3
+
+
+def test_hmi_answer_to_old_alarm_is_ignored():
+    k = make_link()
+    k.st.update(state="ALARM", alarm={"id": 2, "actions": ["retry", "stop"]})
+    k.send(cmd="action", name="retry", id=1)
+    assert k.st["state"] == "ALARM" and k.ask_answer is None
+    k.send(cmd="action", name="retry", id=2)
+    assert k.st["state"] == "RUNNING" and k.ask_answer == "retry"
+
+
 def test_hmi_silence_pauses():
     import time
     k = make_link()

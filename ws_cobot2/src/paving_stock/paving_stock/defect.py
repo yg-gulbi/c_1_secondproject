@@ -5,12 +5,15 @@
 두 가지 방법, 같은 모양으로 씀:
   RgbDefect   윗면 안 빨간(LAB a > 145) 픽셀 비율 > 0.15 → 불량. 모델 없이 바로 씀 (빨간 표시 불량 전용)
   YoloDefect  Colab 에서 학습한 YOLO (classes 0 normal, 1 defect) → 블록 가운데를 덮는 검출 박스의 클래스.
-              가중치: 인자 → 환경변수 PAVING_YOLO_MODEL → ~/c1_logs/yolo/best.pt. 없거나 ultralytics 없으면 None (판정 못 함)
+              가중치: 인자 → 환경변수 PAVING_YOLO_MODEL → ~/c1_logs/yolo/best.pt (다시 학습한 것) → 패키지 models/block_defect_yolo11n.pt
+              (12-23 Colab 학습, 실제 사진 210장 mAP50 0.999, 불량 P 0.995·R 0.987). ultralytics 없으면 None (판정 못 함)
+  확인: ros2 run paving_stock defect_check <사진> [--yolo]   (사진 전체 검출 결과만 출력, 로봇·카메라 안 씀)
 공통
   det = make("rgb" | "yolo" | "both")
   r = det.check(bgr, block, K, T)   # block: x, y, top_z, angle, length, width (BASE mm), K=(fx,fy,cx,cy), T=BASE->카메라
       → {"defect": True/False/None, "score": 0~1, "method": ..., "why": ...}
   inspect = det.inspector(bgr, K, T)   # paving_task sequence.judge(slots, inspect=inspect) 에 그대로
+auto: 집을 때 쓰는 것 (paving_task). YOLO 로 판정하고, YOLO 가 답을 못 하면 (설치 안 됨·검출 없음·오류) RGB 로.
 both: 둘 중 하나라도 불량이면 불량, 둘 다 판정 못 하면 None.
 """
 import os
@@ -20,7 +23,18 @@ import numpy as np
 RED_A = 145            # LAB a 채널: 이보다 크면 빨강
 RED_RATIO = 0.15       # 윗면 중 빨강 비율이 이보다 크면 불량 (합성 데이터: 정상 0.00, 불량 0.45~0.55)
 YOLO_CONF = 0.5
-YOLO_DEFAULT = os.path.expanduser("~/c1_logs/yolo/best.pt")
+YOLO_LOCAL = os.path.expanduser("~/c1_logs/yolo/best.pt")
+
+
+def yolo_default():
+    """다시 학습한 로컬 가중치가 있으면 그것, 없으면 패키지에 든 가중치."""
+    if os.path.exists(YOLO_LOCAL):
+        return YOLO_LOCAL
+    try:
+        from ament_index_python.packages import get_package_share_directory
+        return os.path.join(get_package_share_directory("paving_stock"), "models", "block_defect_yolo11n.pt")
+    except Exception:
+        return os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "models", "block_defect_yolo11n.pt")
 
 
 def top_face_pixels(block, K, T, shrink=0.9):
@@ -73,7 +87,7 @@ class YoloDefect:
     method = "yolo"
 
     def __init__(self, model=None, conf=YOLO_CONF):
-        self.path = model or os.environ.get("PAVING_YOLO_MODEL") or YOLO_DEFAULT
+        self.path = model or os.environ.get("PAVING_YOLO_MODEL") or yolo_default()
         self.conf = conf
         self.model, self.err = None, None
         try:
@@ -139,5 +153,55 @@ class BothDefect:
         return lambda slot: self.check(bgr, slot if slot.get("x") is not None else None, K, T)["defect"]
 
 
+class AutoDefect:
+    """YOLO 우선, YOLO 가 답을 못 한 블록만 RGB. YOLO 를 못 쓴다고 불량 확인 없이 집지 않게 함."""
+    method = "auto"
+
+    def __init__(self, model=None):
+        self.rgb, self.yolo = RgbDefect(), YoloDefect(model)
+
+    def status(self):
+        """시작할 때 로그에 남길 문구."""
+        return (f"불량 판정: YOLO ({self.yolo.path})" if self.yolo.ready()
+                else f"불량 판정: YOLO 를 못 써서 빨간 비율로 대신함 ({self.yolo.err})")
+
+    def check(self, bgr, block, K, T):
+        try:
+            y = self.yolo.check(bgr, block, K, T)
+        except Exception as e:          # noqa: BLE001  추론 오류로 작업이 죽지 않게
+            y = {"defect": None, "why": f"{type(e).__name__}: {e}"}
+        if y["defect"] is not None:
+            return y
+        r = self.rgb.check(bgr, block, K, T)
+        return dict(r, why=f"{r['why']} / yolo: {y['why']}")
+
+    def inspector(self, bgr, K, T):
+        return lambda slot: self.check(bgr, slot if slot.get("x") is not None else None, K, T)["defect"]
+
+
 def make(kind="rgb", model=None):
-    return {"rgb": RgbDefect, "yolo": lambda: YoloDefect(model), "both": lambda: BothDefect(model)}[kind]()
+    return {"auto": lambda: AutoDefect(model), "rgb": RgbDefect, "yolo": lambda: YoloDefect(model), "both": lambda: BothDefect(model)}[kind]()
+
+
+def main(argv=None):
+    """사진 파일 하나에 YOLO 를 돌려 검출 목록을 출력 (가중치·설치 확인용). 블록 위치를 모르니 RGB 판정은 하지 않음."""
+    import argparse
+    import cv2
+    ap = argparse.ArgumentParser(description="블록 불량 YOLO 확인")
+    ap.add_argument("image")
+    ap.add_argument("--model", default=None)
+    ap.add_argument("--conf", type=float, default=YOLO_CONF)
+    a = ap.parse_args(argv)
+    y = YoloDefect(a.model, a.conf)
+    print("가중치:", y.path)
+    if not y.ready():
+        print("YOLO 못 씀:", y.err)
+        return 1
+    img = cv2.imread(a.image)
+    if img is None:
+        print("사진을 못 읽음:", a.image)
+        return 1
+    for poly, c, s in y._detect(img):
+        cx, cy = poly.mean(0)
+        print(f"{'defect' if c == 1 else 'normal'} {s:.2f}  가운데 ({cx:.0f}, {cy:.0f}) px")
+    return 0

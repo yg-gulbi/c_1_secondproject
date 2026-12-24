@@ -362,8 +362,8 @@ if V3.HAVE_3D:
             return (BLOCK[1], BLOCK[0]) if b and b.get("dir") == "V" else (BLOCK[0], BLOCK[1])
 
         def _layout(self, rows, cols, sides, shift):
-            # 12-23 chan (사용자 "패턴마다 HMI 에도 반영… 2D 3D 전부"): 계획에 패턴이 있으면 칸 자리·방향 = pattern.layout
-            #   (protocol.plan_blocks, BASE mm, paving_task 가 놓는 자리와 같은 규칙). 없으면 예전 격자 (cell_xy)
+            # 12-23 chan: 블록 자리·방향 = 작업 노드가 실제로 놓는 좌표 (protocol.plan_blocks). 세로 블록을 예전 칸 자리에서
+            #   돌리기만 하면 겹쳤음 (사용자 "456 왜 저따구로 놓음? 10 11 12도"). 패턴이 없으면 예전 격자 (cell_xy)
             blocks = self.extra.get("blocks")
             n = rows * cols * len(sides)
             self.blocks = blocks if blocks and len(blocks) == n and all(blocks) else None
@@ -484,6 +484,8 @@ if V3.HAVE_3D:
             live = bool(self.arm and self.arm.live)
             if self.arm:
                 self.arm.hold = live and self.working() and self.phase in ("이동", "내려놓기")
+                b = self.blocks[self.current] if self.blocks and 0 <= self.current < len(self.blocks) else None
+                self.arm.hold_dir = b["dir"] if b else "H"          # 12-23 chan: 쥔 블록 방향 = 지금 놓는 블록
             if not self.working() or live:
                 self.fly.hide()
                 self.fly_cell = -1

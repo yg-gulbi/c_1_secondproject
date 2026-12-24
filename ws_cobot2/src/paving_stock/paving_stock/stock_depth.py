@@ -222,7 +222,8 @@ RACK_BASE_Z = 11.0             # 적재판 BASE Z (카메라로 잰 값. 1차 -3
 BLOCK_LEN, BLOCK_WID = (70.0, 79.0), (22.0, 28.5)
 TOP_TOL_MM = 6.0               # 윗면 Z 가 적재판 + 15 x 개수에서 이만큼 넘게 벗어나면 집지 않음
 PLATE_TOL_MM = 4.0             # 이번에 잰 적재판이 11.0 에서 이만큼 넘게 다르면 hand-eye 어긋남 경고
-DARK_L = (90, 110, 130)        # 이보다 어두우면 (LAB L) 바닥·옆면으로 보고 뺌. 크기가 맞을 때까지 차례로
+DARK_L = (90, 110, 130, 70, 50)  # 이보다 어두우면 (LAB L) 바닥·옆면으로 보고 뺌. 크기가 맞을 때까지 차례로
+                               #   올리기: 옆면 빼기 / 내리기: 불량 블록의 어두운 빨간 띠(L 약 82)가 빠져 토막 난 것 되살리기
 PICK_DX = -1.7                 # 집는 위치 X 보정 (첫 블록 놓고 잰 오차 1회)
 
 
@@ -258,9 +259,9 @@ def plate_z(P, valid, slot_xy, expect=RACK_BASE_Z):
 
 
 def find_top_block(bgr, depth, K, T, slot_xy, P=None):
-    """칸 하나의 맨 위 블록 (rack-vision.md 3). 못 찾으면 None. bgr 이 None 이면 색 거르기·빨강 비율 없이.
-    12-23 jhk: 깊이만 쓰면 블록 옆면·가장자리까지 윗면으로 잡혀 폭이 37 mm 로 나와 (실제 25) 4칸 중 3칸을 못 셌음 → 색 거르기를 되돌림.
-      그래도 크기가 안 맞으면 (비스듬히 보여 옆면이 섞임) 더 어두운 곳까지 빼고 다시 잼."""
+    """칸 하나의 맨 위 블록 (rack-vision.md 3). 못 찾으면 None. bgr 이 None 이면 밝기 거르기 없이.
+    색은 밝기(LAB L)만 씀. 빨간 조건·빨간 비율은 쓰지 않음 (12-23 chan). 불량은 defect.py 가 판정.
+    크기가 블록과 안 맞으면 밝기 기준을 DARK_L 차례로 바꿔 다시 잼 (12-23 jhk: 옆면이 섞이면 폭이 29~39 mm 로 나왔음)."""
     b = None
     for dark in DARK_L if bgr is not None else DARK_L[:1]:
         r = _top_block(bgr, depth, K, T, slot_xy, P, dark)
@@ -283,11 +284,8 @@ def _top_block(bgr, depth, K, T, slot_xy, P, dark):
     d32 = np.asarray(depth, np.float32)
     smooth = abs(d32 - cv2.medianBlur(d32, 3)) < 3.0                              # 가장자리 튀는 점 빼기
     m = near & smooth & (abs(P[..., 2] - top) < 6)
-    lab = None
     if bgr is not None:
-        lab = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB)
-        # 검은 바닥이 아닌 곳. 불량 블록의 빨간 띠는 어두워서(L 약 82) 빠지면 블록이 토막 남 → 빨간색은 밝기와 상관없이 포함
-        m &= (lab[..., 0] > dark) | (lab[..., 1] > 145)
+        m &= cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB)[..., 0] > dark                  # 검은 바닥이 아닌 곳 (밝기만)
     m = m.astype(np.uint8)
     m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((7, 7)))
     m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((9, 9)))
@@ -301,19 +299,16 @@ def _top_block(bgr, depth, K, T, slot_xy, P, dark):
     if np.linalg.norm(a) < np.linalg.norm(b):
         a, b = b, a
     x, y = q.mean(0)
-    red = None
-    if lab is not None and (m > 0).any():
-        red = float((lab[..., 1][m > 0] > 145).mean())
     M = cv2.moments(big)
     uv = (M["m10"] / M["m00"], M["m01"] / M["m00"]) if M["m00"] else tuple(box.mean(0))
     return {"x": float(x), "y": float(y), "top_z": top, "uv": [float(uv[0]), float(uv[1])],
             "angle": float(np.degrees(np.arctan2(a[1], a[0])) % 180),             # 긴 변과 BASE X 사이 각
-            "length": float(np.linalg.norm(a)), "width": float(np.linalg.norm(b)), "red": red}
+            "length": float(np.linalg.norm(a)), "width": float(np.linalg.norm(b))}
 
 
 def measure_rack(frames, color, K, tcp, T_tc, block_h=15.0, max_stack=6, slots=None, base_z=RACK_BASE_Z):
     """기준 파일 없이 4칸을 셈. frames: 깊이 N 장 (8 장 이상 권장), tcp: 찍을 때 TCP posx.
-    칸마다 {slot, count, layers, x, y, top_z, plate_z, angle, length, width, red, defect, pick, ok, why}
+    칸마다 {slot, count, layers, x, y, top_z, plate_z, angle, length, width, defect, pick, ok, why}
     + 정보 {plate_z 칸별, plate_dz (이번에 잰 적재판 - 11.0), handeye_warn}."""
     T = posx_to_T(tcp) @ T_tc
     depth = median_depth(frames) if len(frames) > 1 else np.asarray(frames[0], np.float32)
@@ -340,12 +335,11 @@ def measure_rack(frames, color, K, tcp, T_tc, block_h=15.0, max_stack=6, slots=N
             out.append(r)
             continue
         if b["top_z"] - ref < 0.5 * block_h:
-            # 12-23 chan: 순수 깊이에선 빈 칸이면 가장 높은 면 = 적재판 → 판을 블록으로 잡아 "크기 104x52" 재확인이 떴음
-            #   (예전엔 컬러로 검은 판을 뺐음). 윗면이 적재판에서 반 층도 안 높으면 빈 칸
+            # 윗면이 적재판에서 반 층도 안 높으면 빈 칸 (12-23 chan). 밝기 기준을 낮춰 다시 재면 적재판이 잡힐 수 있어 필요함
             r.update(count=0, layers=round((b["top_z"] - ref) / block_h, 3), ok=True, top_z=b["top_z"])
             out.append(r)
             continue
-        r.update({k2: b[k2] for k2 in ("x", "y", "top_z", "angle", "length", "width", "red")})
+        r.update({k2: b[k2] for k2 in ("x", "y", "top_z", "angle", "length", "width")})
         layers = (b["top_z"] - ref) / block_h
         cnt = max(int(round(layers)), 0)
         r.update(layers=round(layers, 3), count=cnt)
@@ -358,7 +352,7 @@ def measure_rack(frames, color, K, tcp, T_tc, block_h=15.0, max_stack=6, slots=N
             why.append(f"층 {layers:.2f}")
         if not 0 <= cnt <= max_stack:
             why.append(f"{cnt}개 > 최대 {max_stack}")
-        r["defect"] = None              # 12-23: 불량 판정은 YOLO 쪽 (포설 중 상시 검출)
+        r["defect"] = None              # 12-23: 불량 판정은 YOLO/RGB 모듈 (포설 때). 여기선 개수만
         r["ok"] = not why
         r["why"] = ", ".join(why)
         if r["ok"]:

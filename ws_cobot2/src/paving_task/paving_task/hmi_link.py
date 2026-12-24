@@ -217,6 +217,13 @@ class HmiLink:
             c = json.loads(msg.data)
         except json.JSONDecodeError:
             return
+        self._handle(c)
+        if c.get("cmd") == "plan" and "req" in c:   # HMI 는 자기 요청 번호가 돌아와야 계획이 적용된 것으로 봄
+            with self.lock:
+                if self.st["plan_result"] is not None:
+                    self.st["plan_result"] = dict(self.st["plan_result"], req=c["req"])
+
+    def _handle(self, c):
         cmd = c.get("cmd")
         if cmd == "heartbeat":
             self.hb = time.monotonic()
@@ -281,6 +288,8 @@ class HmiLink:
                 s["alarm"] = None
                 s["state"] = STOPPED
                 self.ask_answer = "stop"
+            elif cmd == "action" and s["alarm"] and c.get("id", s["alarm"].get("id")) != s["alarm"].get("id"):
+                self.log.warn(f"[HMI] 지난 알람({c['id']})에 대한 답이라 무시")      # 새 알람에 잘못 적용되지 않게
             elif (cmd == "action" and s["state"] == ALARM and s["alarm"]
                   and c.get("name") in s["alarm"].get("actions", [])):
                 # ask() 로 물은 알람의 선택지 (정지 외): 답을 넘기고 작업을 계속

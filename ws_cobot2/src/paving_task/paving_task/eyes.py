@@ -16,13 +16,10 @@ class EyeError(Exception):
     """작업자가 봐야 하는 문제."""
 
 
-RED = 0.15                      # 윗면의 빨간 비율이 이보다 크면 불량
-
-
-def red_defect(r):
-    """측정값의 빨간 비율로 불량 여부를 더함. 색을 못 봤으면 None."""
-    red = r.get("red")
-    return dict(r, defect=None if red is None else red > RED)
+def add_defect(slots, det, bgr, K, T):
+    """칸마다 맨 위 블록의 불량 여부를 더함 (det: paving_stock.defect). 블록이 없거나 못 봤으면 None."""
+    inspect = det.inspector(bgr, K, T)
+    return [dict(r, defect=inspect(r)) for r in slots]
 
 
 def judge(r):
@@ -36,10 +33,13 @@ class Eyes:
         from ament_index_python.packages import get_package_share_directory
         from cv_bridge import CvBridge
         from onrobot_rg_msgs.srv import SetCommand
+        from paving_stock import defect
         from rclpy.executors import SingleThreadedExecutor
         from sensor_msgs.msg import CameraInfo, Image, JointState
         self.log, self.bridge, self.SetCommand = logger, CvBridge(), SetCommand
         self.g2c = np.load(get_package_share_directory("paving_vision") + "/config/T_gripper2camera.npy")
+        self.defect = defect.make("auto")
+        (logger.info if self.defect.yolo.ready() else logger.warn)(self.defect.status())
         self.K, self.color, self.j, self.depths = None, None, None, None
         self.node = rclpy.create_node("paving_place_eyes")
         self.cli = self.node.create_client(SetCommand, "/onrobot/sendCommand")
@@ -126,14 +126,14 @@ class Eyes:
 
     def rack(self, tcp):
         """적재대 4칸: 갯수, 윗면 높이, 집을 자리와 각도, 불량."""
-        from paving_stock.stock_depth import measure_rack
+        from paving_stock.stock_depth import measure_rack, posx_to_T
         frames, bgr = self._grab()
         K = self.K
         K = (K[0, 0], K[1, 1], K[0, 2], K[1, 2])
         slots, info = measure_rack(frames, bgr, K, tcp, self.g2c)
         if info.get("handeye_warn"):
             self.log.warn(info["handeye_warn"])
-        return [judge(red_defect(r)) for r in slots]
+        return [judge(r) for r in add_defect(slots, self.defect, bgr, K, posx_to_T(tcp) @ self.g2c)]
 
     def bed(self, area, code, tcp):
         """인도 하나: (잰 위치, 앞에서부터 이미 놓인 블록 수). 믿을 수 없으면 EyeError."""

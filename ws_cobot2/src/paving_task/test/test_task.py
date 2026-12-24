@@ -110,10 +110,14 @@ def test_dark_red_band_still_counts_as_one_defective_block(red_l):
     lab[block] = (140, 130, 145)
     lab[on(27.0, 12, 25) & ~on(27.0, 12, 8)] = (red_l, 175, 155)
     K = (f, f, 320.0, 240.0)
-    r = measure_rack([depth], cv2.cvtColor(lab, cv2.COLOR_LAB2BGR), K, tcp, np.eye(4), slots={4: (229.0, 40.0)})[0]
+    bgr = cv2.cvtColor(lab, cv2.COLOR_LAB2BGR)
+    r = measure_rack([depth], bgr, K, tcp, np.eye(4), slots={4: (229.0, 40.0)})[0]
     assert r[0]["ok"] and r[0]["count"] == 1 and 70 <= r[0]["length"] <= 79, r[0]
-    from paving_task.eyes import judge, red_defect
-    s, best = SQ.judge([red_defect(r[0])])
+    from paving_stock import defect
+    from paving_stock.stock_depth import posx_to_T
+    from paving_task.eyes import add_defect, judge
+    det = defect.make("auto", "/nonexistent/best.pt")          # YOLO 를 못 써도 불량은 걸러야 함
+    s, best = SQ.judge(add_defect(r, det, bgr, K, posx_to_T(tcp)))
     assert s[0]["defect"] and best is None and not judge(s[0])["usable"]
 
 
