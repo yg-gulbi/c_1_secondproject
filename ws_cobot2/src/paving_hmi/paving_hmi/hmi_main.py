@@ -55,12 +55,17 @@ from PyQt5.QtWidgets import (
 )
 
 from paving_hmi import protocol as P
+from paving_hmi import eta as ETA               # 12-24 chan: 설치 남은 시간 (시뮬 초기값 + RLS 보정 + 몬테카를로 구간)
+try:
+    from paving_task import eta_sim as ETA_SIM  # 실제 설치 순서 코드를 시간만 세며 돌림
+except Exception:                               # noqa: BLE001  작업 노드 패키지가 없으면 ETA 없이
+    ETA_SIM = None
 from paving_hmi import stt as STT
 from paving_hmi import tts as TTS
 from paving_hmi import plan_voice as PV
 from paving_hmi.plan_editor import PlanEditor, set_mic_button
 FLAT_FORCE_FIXED = 20.0   # 평탄화 힘 (화면에서 없앰, 작업 노드 plan 형식 호환용)
-from paving_hmi.guard import Guard
+from paving_hmi.guard import Guard, TAMP_PRESS_FORCE_STOP
 from paving_hmi import auth
 from paving_hmi.view3d import DualView, Flat3D, Inspect3D, Place3D, Stock3D      # V2: 단계별 탭 2D/3D 전환
 from paving_hmi.real3d import RealInspect3D, RealPlace3D, RealStock3D            # 12-15 V3: ①③④ 3D 도 실제 좌표 작업장
@@ -148,6 +153,10 @@ class HmiNode(Node):
         self.joint_deg, self.joint_time = None, 0.0
         self.guard = Guard(self)          # 사전 차단 감시 (두산 서비스 직접 호출)
         self.dsr_events = []              # ("error", RobotError) / ("disconnect", None)
+        self.defects = []                 # 12-24 chan: 블록 불량 기록 (P.DEFECT_TOPIC) → 로그 한 줄씩
+        self.ar_views, self.ar_subs = set(), []             # 12-24 chan: AR 화면이 보일 때만 카메라 구독·TCP 읽기
+        self.ar_jpeg, self.ar_jpeg_t, self.ar_K = None, 0.0, None
+        self.create_subscription(String, P.DEFECT_TOPIC, self.on_defect, 50)
         if HAVE_DSR_MSG:
             self.create_subscription(RobotError, DSR_ERROR_TOPIC, lambda m: self.dsr_events.append(("error", m)), 100)
             self.create_subscription(RobotDisconnection, DSR_DISCONN_TOPIC,
@@ -249,6 +258,41 @@ class HmiNode(Node):
 
     def send_inspect_decision(self, ask_id, cell, choice):
         self.insp_dec_pub.publish(String(data=json.dumps({"id": ask_id, "cell": cell, "choice": choice})))
+
+    def ar_want(self, view, on):
+        """AR 화면이 보이면 카메라 압축 영상·camera_info 구독 + TCP 읽기, 다 숨으면 끔."""
+        (self.ar_views.add if on else self.ar_views.discard)(view)
+        want = bool(self.ar_views)
+        if want != self.guard.want_tcp:              # 12-24 Codex P0: 켜고 끌 때 지난 TCP·영상 버림
+            self.guard.want_tcp, self.guard.t_want = want, time.time()
+            self.guard.tcp, self.guard.t_tcp = None, 0.0
+            self.ar_jpeg, self.ar_jpeg_t = None, 0.0
+        if self.ar_views and not self.ar_subs:
+            from sensor_msgs.msg import CameraInfo, CompressedImage
+            from paving_hmi import ar_view as AR
+            from rclpy.qos import qos_profile_sensor_data
+            qos = qos_profile_sensor_data      # realsense 는 best effort 로 보냄 → 받는 쪽도 best effort 여야 연결됨
+            for t in AR.TOPICS:
+                self.ar_subs.append(self.create_subscription(CompressedImage, t, self.on_ar_image, qos))
+            for t in AR.INFO_TOPICS:
+                self.ar_subs.append(self.create_subscription(CameraInfo, t, self.on_ar_info, qos))
+        elif not self.ar_views and self.ar_subs:
+            for sub in self.ar_subs:
+                self.destroy_subscription(sub)
+            self.ar_subs = []
+
+    def on_ar_image(self, msg):
+        self.ar_jpeg, self.ar_jpeg_t = msg.data, time.time()
+
+    def on_ar_info(self, msg):
+        k = msg.k
+        self.ar_K = (k[0], k[4], k[2], k[5])
+
+    def on_defect(self, msg):
+        d = self._parse(msg, P.check_defect, "블록 불량")
+        if d is not None:
+            self.defects.append(d)
+            del self.defects[:-50]
 
     def on_joint(self, msg):
         if len(msg.position) >= 6:
@@ -867,7 +911,9 @@ class MainWindow(QMainWindow):
         for w in (title,):
             h.addWidget(w)
         h.addStretch(1)
-        for w in (self.lbl_state, self.led_task, self.led_robot, self.btn_estop):
+        self.lbl_eta_top = QLabel("")               # 12-24 chan: 남은 시간·끝 시각 (자세한 건 ③ 설치 탭)
+        self.lbl_eta_top.setFont(QFont(FONT, 13, QFont.Bold))
+        for w in (self.lbl_eta_top, self.lbl_state, self.led_task, self.led_robot, self.btn_estop):
             h.addWidget(w)
         return h
 
@@ -1000,7 +1046,7 @@ class MainWindow(QMainWindow):
 
         # ① 적재대
         w = QWidget(); l = QVBoxLayout(w)
-        self.stock_view = DualView(StockView(), lambda: (RealStock3D or Stock3D)())
+        self.stock_view = DualView(StockView(), lambda: (RealStock3D or Stock3D)(), lambda: self.make_ar("stock"))
         l.addWidget(self.stock_view, 1)
         self.lbl_stock = QLabel("-"); self.lbl_stock.setFont(QFont(FONT, 12, QFont.Bold))
         l.addWidget(self.lbl_stock)
@@ -1009,13 +1055,15 @@ class MainWindow(QMainWindow):
         # ② 평탄화
         w = QWidget(); l = QVBoxLayout(w)
         # 12-15 사용자: 위 절반 = 기존 그림, 아래 절반 = 2D 자갈 단면 / 3D 등고선 높이 지도 (등각 시점)
-        self.flat_view = DualView(FlatPanel2D(FlatView()), lambda: FlatPanel3D())
+        self.flat_view = DualView(FlatPanel2D(FlatView()), lambda: FlatPanel3D(),
+                                  lambda: self.make_ar("flat"))      # 12-24: 카메라 영상만 (겹칠 것은 아직 없음)
         l.addWidget(self.flat_view, 1)
         self.tabs.addTab(w, "② 평탄화")
 
         # ③ 설치
         w = QWidget(); l = QVBoxLayout(w)
-        self.place_view = DualView(GridView("시공 계획을 적용하세요"), lambda: (RealPlace3D or Place3D)("시공 계획을 적용하세요"))
+        self.place_view = DualView(GridView("시공 계획을 적용하세요"), lambda: (RealPlace3D or Place3D)("시공 계획을 적용하세요"),
+                                   lambda: self.make_ar("place"))
         l.addWidget(self.place_view, 1)
         l.addWidget(self.legend([(CELL_COLOR[k], t) for k, t in [
             (P.CELL_WAIT, "대기"), (P.CELL_DOING, "작업 중"), (P.CELL_DONE, "완료"),
@@ -1024,11 +1072,15 @@ class MainWindow(QMainWindow):
         l.addWidget(self.progress)
         self.lbl_place = QLabel("-")
         l.addWidget(self.lbl_place)
+        self.lbl_eta = QLabel("남은 시간: -")         # 12-24 chan
+        self.lbl_eta.setFont(QFont(FONT, 12, QFont.Bold))
+        l.addWidget(self.lbl_eta)
         self.tabs.addTab(w, "③ 설치")
 
         # ④ 단차
         w = QWidget(); l = QVBoxLayout(w)
-        self.insp_view = DualView(InspectPanel2D(GridView("설치 후 검사합니다")), lambda: (RealInspect3D or Inspect3D)("설치 후 검사합니다"))
+        self.insp_view = DualView(InspectPanel2D(GridView("설치 후 검사합니다")), lambda: (RealInspect3D or Inspect3D)("설치 후 검사합니다"),
+                                  lambda: self.make_ar("inspect"))
         l.addWidget(self.insp_view, 1)
         l.addWidget(self.legend([(GRAY, "미검사"), (GREEN, "합격"), (RED, "불합격"), (ACCEPT_C, "통과(작업자)"),
                                  (MEASFAIL_C, "측정 실패"), (DARK, "미설치")]))
@@ -1818,6 +1870,7 @@ class MainWindow(QMainWindow):
     # ---------------------------------------------------------------- 갱신
     def refresh(self):
         self.inspect_queue_tick()
+        self.defect_tick()
         now = time.time()
         task_ok = now - self.node.status_time < LINK_TIMEOUT
         robot_ok = now - self.node.joint_time < LINK_TIMEOUT
@@ -2062,6 +2115,63 @@ class MainWindow(QMainWindow):
         self.progress.setValue(s["ok"] + s["skip"])
         cur = f"{no[pl['current']]}번 칸 · {pl['phase']}" if pl["current"] in no else "-"
         self.lbl_place.setText(f"현재: {cur}     완료 {s['ok']}   실패 {s['fail']}   건너뜀 {s['skip']}")
+        self.update_eta(s)
+
+    def make_ar(self, kind):
+        """12-24 chan: AR 화면 (카메라 영상 + 투영). 상태·TCP·영상은 ar_ctx 로 10 Hz 읽음."""
+        from paving_hmi.ar_view import ArView
+        return ArView(kind, self.ar_ctx, CELL_COLOR, JUDGE_COLOR)
+
+    def ar_ctx(self):
+        n, g = self.node, self.node.guard
+        ok = time.time() - n.status_time < LINK_TIMEOUT
+        return {"status": n.status if ok else None, "tcp": g.tcp, "tcp_t": g.t_tcp, "jpeg": n.ar_jpeg,
+                "jpeg_t": n.ar_jpeg_t, "K": n.ar_K, "node": n}
+
+    def update_eta(self, s):
+        """12-24 chan: 설치 남은 시간 (eta.py). 계획·속도가 바뀌면 시뮬을 다시 돌림 (1초 안)."""
+        if ETA_SIM is None:
+            self.lbl_eta.setText("남은 시간: 작업 노드 패키지(paving_task)가 없어 계산 못 함")
+            return
+        if not hasattr(self, "eta"):
+            self.eta, self.eta_key, self.eta_saved = ETA.Eta.load(), None, True
+        plan = s.get("plan")
+        if not plan:
+            self.lbl_eta.setText("남은 시간: 계획 없음")
+            self.lbl_eta_top.setText("")
+            return
+        key = (json.dumps(plan, sort_keys=True), s.get("speed_pct"))
+        if key != self.eta_key:
+            try:
+                counts = (s.get("stock") or {}).get("counts")
+                self.eta.set_sim(ETA_SIM.simulate(plan, counts, float(s.get("speed_pct") or 100.0)))
+                self.eta_key = key
+            except Exception as e:                  # noqa: BLE001  ETA 가 화면을 멈추면 안 됨
+                self.eta_key = key
+                self.eta.sim = None
+                self.log("WARN", f"남은 시간 계산 실패: {e!r}")
+        r = self.eta.update(s, time.monotonic())
+        self.lbl_eta.setText(ETA.text(r))
+        if not r:
+            self.lbl_eta_top.setText("")
+        elif r["mode"] == "done":
+            self.lbl_eta_top.setText("설치 끝")
+        else:
+            end = time.strftime("%H:%M", time.localtime(r["end"])) if r.get("end") else "미정"
+            self.lbl_eta_top.setText(f"남은 {ETA.fmt(r['remain'])} · 끝 {end}")
+        real = not str(s.get("action", "")).startswith("[모의]")
+        if r and r["mode"] == "done" and self.eta.learned and not self.eta_saved:
+            self.eta_saved = True
+            if real and self.eta.save():                # 실기 실행만 다음 초기값으로 저장
+                self.log("INFO", f"설치 시간 모델 저장 ({ETA.MODEL_PATH}) · {ETA.text(r)}")
+        elif r and r["mode"] != "done":
+            self.eta_saved = False
+
+    def defect_tick(self):
+        """12-24 chan: 불량 판정 담당 노드가 보낸 블록 불량 기록을 로그에 (DB 는 db_logger 가 따로 저장)."""
+        while self.node.defects:
+            d = self.node.defects.pop(0)
+            self.log("WARN" if d["judge"] == "defect" else "INFO", P.defect_text(d))
 
     INSP_STATE = {"idle": "요청 대기", "measuring": "측정 중", "deciding": "작업자 선택 대기", "done": "검사 끝"}
 
@@ -2705,13 +2815,13 @@ class MainWindow(QMainWindow):
             if on:
                 self.force_rezero("작업 시작 (힘 측정 켬)")
             self.log("INFO", "힘 측정 켬 (작업 중)" if on else "힘 측정 끔 (작업 중 아님, 0 N 표시)")
-        ts = getattr(self.node, "tamp_st", None) or {}     # 12-16: 다짐판 누르는 중이면 정지 기준 60 N (guard.TAMP_PRESS_FORCE_STOP)
+        ts = getattr(self.node, "tamp_st", None) or {}     # 12-16: 다짐판 누르는 중이면 정지 기준 guard.TAMP_PRESS_FORCE_STOP (12-24: 80 N)
         # 12-23 chan (리뷰 9): 다짐 노드 소식이 2 s 넘게 없으면 누르는 중으로 안 봄 (마지막 press 로 80 N 기준이 남던 것)
         pressing = (ts.get("state") == "running" and ts.get("phase") == "press"
                     and time.time() - getattr(self.node, "tamp_time", 0.0) < 2.0)
         if self.changed("tamp_pressing", pressing):
             g.pressing = pressing
-            self.log("INFO", "다짐판 누르기: 힘 정지 기준 60 N" if pressing else f"힘 정지 기준 {g.force_stop:.0f} N")
+            self.log("INFO", f"다짐판 누르기: 힘 정지 기준 {max(g.force_stop, TAMP_PRESS_FORCE_STOP):.0f} N" if pressing else f"힘 정지 기준 {g.force_stop:.0f} N")
         g.poll()
         if g.available and not on:
             self.force_idle()
@@ -2992,7 +3102,8 @@ def main(args=None):
     app = QApplication(sys.argv)
     win = MainWindow(node)
     # 12-23 chan (리뷰 5): Ctrl+C·종료 신호도 창 닫기와 같은 종료 경로 (로봇 정지 후 끝). 전엔 바로 quit
-    # 12-24 jhk: 신호가 spin_once 도중에 오면 shutdown 안의 spin_once 와 겹쳐 "Executor is already spinning" 으로 죽고 창이 남았음 → 다음 차례에 실행
+    # 12-24 chan: 신호는 ROS 처리(drain 의 spin_once) 도중에 올 수 있음 → 거기서 바로 shutdown(안에서 다시 spin) 하면
+    #   "Executor is already spinning" 으로 창이 안 꺼졌음 (가상 실행에서 확인). Qt 이벤트로 미뤄서 drain 이 끝난 뒤 실행
     signal.signal(signal.SIGINT, lambda *_: QTimer.singleShot(0, lambda: win.shutdown("Ctrl+C")))
     signal.signal(signal.SIGTERM, lambda *_: QTimer.singleShot(0, lambda: win.shutdown("종료 신호")))
     win.show()                                              # 12-23 chan: 일반 창으로 시작, 최대화·F11 전체화면 가능

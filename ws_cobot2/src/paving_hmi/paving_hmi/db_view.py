@@ -1,7 +1,10 @@
-"""DB 열람 창 (12-23 chan, 사용자 "DB 저장하잖아 그거 DB 열람 버튼 하나 만들어놔라, HMI에도").
+"""DB 열람 창 (12-23 chan, 사용자 "DB 열람 버튼 하나 만들어놔라, HMI에도").
 
-db_logger 가 쓰는 SQLite(기본 ~/ws_cobot_pjt/paving_logs/paving.db)를 읽기 전용으로 열어 표로 보여 줌.
-표 고르기 · 작업(run) 번호로 거르기 · 최근 N줄 · 새로고침 · CSV 저장. 쓰기는 하지 않음 (기록 중인 DB 를 막지 않게 ro).
+12-24 chan (사용자 "DB 저렇게 만들지 말고 파트별로 각각 표시, 불량률까지 같이 / 버튼으로 전체 기록 확인, 부분 csv"):
+  탭 = 파트별 (실행 요약 · 자재·블록 불량 · 평탄화 · 다짐 · 설치 · 검사 · 알람·명령). 탭 위에 그 파트 지표(불량률·성공률·합격률 등).
+  [전체 기록] 버튼 = DB 표 그대로 보기. [이 표 CSV] = 지금 보는 탭만, [전체 CSV] = 모든 탭을 폴더에 파일 하나씩.
+  작업(run) 번호로 거르기. 읽기 전용 (기록 중인 DB 를 막지 않게 mode=ro).
+지표 계산은 Qt 없이 part_* 함수 (시험: test/test_db_view.py).
 """
 import csv
 import os
@@ -9,47 +12,280 @@ import sqlite3
 
 from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import (QComboBox, QDialog, QFileDialog, QHBoxLayout, QHeaderView, QLabel, QPushButton, QSpinBox,
-                             QTableWidget, QTableWidgetItem, QVBoxLayout)
+                             QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
 
 DEFAULT_DB = os.path.expanduser("~/ws_cobot_pjt/paving_logs/paving.db")
 TABLES = [("runs", "작업(run)"), ("alarms", "알람"), ("events", "이벤트·로그"), ("block_results", "블록 결과"),
-          ("cycle_times", "공정 시간"), ("robot_samples", "로봇 값 (10 Hz)")]
+          ("cycle_times", "공정 시간"), ("block_defects", "블록 불량"), ("robot_samples", "로봇 값 (10 Hz)")]
+FLAT_NODES = ("paving_flat", "paving_scraper", "scraper_pick", "scraper_sweep")
+
+
+def pct(a, b):
+    return f"{100.0 * a / b:.1f}%" if b else "-"
+
+
+def has_table(con, t):
+    return bool(con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (t,)).fetchone())
+
+
+def _run(rid, col="run_id"):
+    return (f" AND {col} = ?", [rid]) if rid is not None else ("", [])
+
+
+# ---------------------------------------------------------------- 파트별 (반환: 지표 문구, 칸 이름, 줄)
+def part_runs(con, rid=None, lim=500):
+    """실행마다 한 줄: 패턴·설치 성공률·블록 불량률·검사 합격률·알람 수."""
+    import json
+    w, a = _run(rid, "id")
+    rows = []
+    for r in con.execute(f"SELECT id, started_at, ended_at, result, duration_s, plan, ok, fail, skip FROM runs "
+                         f"WHERE 1=1{w} ORDER BY id DESC LIMIT ?", a + [lim]).fetchall():
+        try:
+            pl = json.loads(r[5] or "null") or {}
+        except ValueError:
+            pl = {}
+        pats = ", ".join(f"{'위' if k == 'upper' else '아래'} {v.get('id')}" for k, v in (pl.get("patterns") or {}).items()) \
+            or str(pl.get("pattern") or "")
+        d = defect_counts(con, r[0])
+        j = judge_counts(con, r[0])
+        n_al = con.execute("SELECT COUNT(*) FROM alarms WHERE run_id = ?", (r[0],)).fetchone()[0]
+        done = (r[6] or 0) + (r[7] or 0) + (r[8] or 0)
+        rows.append((r[0], (r[1] or "")[:19], r[3] or "", None if r[4] is None else round(r[4] / 60, 1), pats,
+                     r[6], r[7], r[8], pct(r[6] or 0, done), pct(d["불량"], d["불량"] + d["정상"]),
+                     pct(j["pass"], j["judged"]), n_al))
+    n = len(rows)
+    tot = con.execute(f"SELECT COUNT(*), SUM(ok), SUM(fail), SUM(skip), AVG(duration_s) FROM runs WHERE 1=1{w}", a).fetchone()
+    d, j = defect_counts(con, rid), judge_counts(con, rid)
+    allp = (tot[1] or 0) + (tot[2] or 0) + (tot[3] or 0)
+    summ = (f"실행 {tot[0]}회 · 평균 {((tot[4] or 0) / 60):.1f}분 · 설치 성공률 {pct(tot[1] or 0, allp)} · "
+            f"블록 불량률 {pct(d['불량'], d['불량'] + d['정상'])} · 검사 합격률 {pct(j['pass'], j['judged'])}")
+    cols = ["실행", "시작", "결과", "걸린 분", "패턴", "완료", "실패", "건너뜀", "설치 성공률", "블록 불량률", "검사 합격률", "알람"]
+    return summ + ("" if n else " (기록 없음)"), cols, rows
+
+
+def defect_counts(con, rid=None):
+    out = {"불량": 0, "정상": 0, "재확인": 0, "버림": 0}
+    if not has_table(con, "block_defects"):
+        return out
+    w, a = _run(rid)
+    for judge, act, n in con.execute(f"SELECT judge, action, COUNT(*) FROM block_defects WHERE 1=1{w} GROUP BY judge, action", a):
+        out[judge] = out.get(judge, 0) + n
+        if act == "버림":
+            out["버림"] += n
+    return out
+
+
+def part_defects(con, rid=None, lim=500):
+    """자재·블록 불량: 불량률 = 불량 / (불량 + 정상), 재확인은 따로. 칸별 불량률."""
+    cols = ["시각", "실행", "칸", "층", "판정", "방법", "점수", "조치", "사진", "메모"]
+    if not has_table(con, "block_defects"):
+        return "블록 불량 기록 표가 아직 없음 (불량 판정 노드가 /paving/block_defect 를 보내면 생김)", cols, []
+    w, a = _run(rid)
+    d = defect_counts(con, rid)
+    per = []
+    for slot, bad, n in con.execute(f"SELECT slot, SUM(judge='불량'), SUM(judge IN ('불량','정상')) FROM block_defects "
+                                    f"WHERE slot IS NOT NULL{w} GROUP BY slot ORDER BY slot", a):
+        per.append(f"{slot}번 {pct(bad or 0, n or 0)}")
+    stock = con.execute(f"SELECT COUNT(*) FROM events WHERE kind='node' AND message LIKE '[%paving_task] 적재대:%'{w}", a).fetchone()[0]
+    summ = (f"판정 {d['불량'] + d['정상'] + d['재확인']}개 · 불량 {d['불량']} · 정상 {d['정상']} · 재확인 {d['재확인']} · "
+            f"<b>불량률 {pct(d['불량'], d['불량'] + d['정상'])}</b> · 버림 {d['버림']}"
+            + (f" · 칸별 불량률 {', '.join(per)}" if per else "") + f" · 적재대 측정 {stock}회")
+    rows = con.execute(f"SELECT ts, run_id, slot, layer, judge, method, score, action, image, msg FROM block_defects "
+                       f"WHERE 1=1{w} ORDER BY id DESC LIMIT ?", a + [lim]).fetchall()
+    return summ, cols, rows
+
+
+def _events(con, rid, lim, cond, args=()):
+    w, a = _run(rid)
+    return con.execute(f"SELECT ts, run_id, level, kind, message FROM events WHERE ({cond}){w} ORDER BY id DESC LIMIT ?",
+                       list(args) + a + [lim]).fetchall()
+
+
+def _count(con, rid, cond, args=()):
+    w, a = _run(rid)
+    return con.execute(f"SELECT COUNT(*) FROM events WHERE ({cond}){w}", list(args) + a).fetchone()[0]
+
+
+def _stage_time(con, rid, name):
+    w, a = _run(rid)
+    r = con.execute(f"SELECT COUNT(*), AVG(duration_s) FROM cycle_times WHERE kind='stage' AND name=? "
+                    f"AND duration_s IS NOT NULL{w}", [name] + a).fetchone()
+    return r[0], r[1]
+
+
+def part_flat(con, rid=None, lim=500):
+    node = " OR ".join(f"message LIKE '[%{n}]%'" for n in FLAT_NODES)
+    cond = f"kind='flat' OR (kind='node' AND ({node}))"
+    n, avg = _stage_time(con, rid, "바닥 평탄화")
+    warn = _count(con, rid, f"({cond}) AND level IN ('WARN','ERROR')")
+    summ = f"평탄화 {n}번 · 평균 {(avg or 0) / 60:.1f}분 · 경고·오류 {warn}건"
+    return summ, ["시각", "실행", "수준", "종류", "내용"], _events(con, rid, lim, cond)
+
+
+def part_tamp(con, rid=None, lim=500):
+    cond = "message LIKE '%다짐%' OR message LIKE '%tamp%'"
+    warn = _count(con, rid, f"({cond}) AND level IN ('WARN','ERROR')")
+    summ = f"다짐 기록 {_count(con, rid, cond)}줄 · 경고·오류 {warn}건 (다짐은 전용 표가 없어 로그로만 남음)"
+    return summ, ["시각", "실행", "수준", "종류", "내용"], _events(con, rid, lim, cond)
+
+
+def part_install(con, rid=None, lim=500):
+    """설치: 칸별 결과 + 칸마다 걸린 시간. 성공률 = 완료 / (완료 + 실패 + 건너뜀)."""
+    w, a = _run(rid, "b.run_id")
+    st = dict(con.execute(f"SELECT state, COUNT(*) FROM block_results b WHERE 1=1{w} GROUP BY state", a).fetchall())
+    ok, fail, skip = st.get("완료", 0), st.get("실패", 0), st.get("건너뜀", 0)
+    w2, a2 = _run(rid)
+    cell = con.execute(f"SELECT COUNT(*), AVG(duration_s), MIN(duration_s), MAX(duration_s) FROM cycle_times "
+                       f"WHERE kind='cell' AND duration_s IS NOT NULL{w2}", a2).fetchone()
+    summ = (f"완료 {ok} · 실패 {fail} · 건너뜀 {skip} · <b>설치 성공률 {pct(ok, ok + fail + skip)}</b> · "
+            f"칸 시간 평균 {cell[1] or 0:.1f}초 (최소 {cell[2] or 0:.1f} · 최대 {cell[3] or 0:.1f}, {cell[0]}칸)")
+    rows = con.execute(
+        f"SELECT b.run_id, b.install_no, b.state, "
+        f"(SELECT ROUND(c.duration_s, 1) FROM cycle_times c WHERE c.run_id = b.run_id AND c.kind = 'cell' "
+        f" AND c.name = b.install_no || '번 칸' ORDER BY c.id DESC LIMIT 1), b.updated_at "
+        f"FROM block_results b WHERE 1=1{w} ORDER BY b.run_id DESC, b.install_no LIMIT ?", a + [lim]).fetchall()
+    return summ, ["실행", "칸 번호", "상태", "걸린 초", "갱신"], rows
+
+
+def judge_counts(con, rid=None):
+    w, a = _run(rid)
+    c = dict(con.execute(f"SELECT judge, COUNT(*) FROM block_results WHERE 1=1{w} GROUP BY judge", a).fetchall())
+    p, f, acc, mf = c.get("합격", 0), c.get("불합격", 0), c.get("통과(작업자)", 0), c.get("측정 실패", 0)
+    return {"pass": p + acc, "fail": f, "accept": acc, "meas_fail": mf, "judged": p + f + acc + mf}
+
+
+def part_inspect(con, rid=None, lim=500):
+    """검사: 합격률 = (합격 + 작업자 통과) / 판정한 칸 (측정 실패 포함). 불합격률 따로."""
+    j = judge_counts(con, rid)
+    w, a = _run(rid)
+    dz = con.execute(f"SELECT COUNT(dz_mm), AVG(ABS(dz_mm)), MAX(ABS(dz_mm)) FROM block_results WHERE dz_mm IS NOT NULL{w}", a).fetchone()
+    summ = (f"판정 {j['judged']}칸 · <b>합격률 {pct(j['pass'], j['judged'])}</b> · 불합격률 {pct(j['fail'], j['judged'])} · "
+            f"작업자 통과 {j['accept']} · 측정 실패 {j['meas_fail']} · 단차 평균 {dz[1] or 0:.2f} mm (최대 {dz[2] or 0:.2f})")
+    rows = con.execute(f"SELECT run_id, install_no, ROUND(dz_mm, 2), judge, updated_at FROM block_results "
+                       f"WHERE judge IS NOT NULL AND judge != ''{w} ORDER BY run_id DESC, install_no LIMIT ?", a + [lim]).fetchall()
+    return summ, ["실행", "칸 번호", "단차 mm", "판정", "갱신"], rows
+
+
+def part_alarms(con, rid=None, lim=500):
+    w, a = _run(rid)
+    by = con.execute(f"SELECT code, COUNT(*) FROM alarms WHERE 1=1{w} GROUP BY code ORDER BY COUNT(*) DESC", a).fetchall()
+    cmds = _count(con, rid, "kind='command'")
+    summ = f"알람 {sum(n for _, n in by)}건" + (f" ({', '.join(f'{c} {n}' for c, n in by[:6])})" if by else "") + f" · 작업자 명령 {cmds}건"
+    rows = con.execute(
+        f"SELECT * FROM (SELECT raised_at, run_id, '알람' AS t, code || ' ' || COALESCE(message, '') || "
+        f"CASE WHEN action IS NOT NULL THEN ' → ' || action ELSE '' END FROM alarms WHERE 1=1{w} "
+        f"UNION ALL SELECT ts, run_id, '명령', message FROM events WHERE kind='command'{w}) ORDER BY 1 DESC LIMIT ?",
+        a + a + [lim]).fetchall()
+    return summ, ["시각", "실행", "종류", "내용"], rows
+
+
+PARTS = [("실행 요약", part_runs), ("자재·블록 불량", part_defects), ("평탄화", part_flat), ("다짐", part_tamp),
+         ("설치", part_install), ("검사", part_inspect), ("알람·명령", part_alarms)]
+
+
+def raw_table(con, table, rid=None, lim=500):
+    cols = [r[1] for r in con.execute(f"PRAGMA table_info({table})")]
+    if not cols:
+        return f"{table} 표가 아직 없음", [], []
+    key = "id" if table == "runs" else "run_id"
+    where, args = (f" WHERE {key} = ?", [rid]) if rid is not None and key in cols else ("", [])
+    rows = con.execute(f"SELECT * FROM {table}{where} ORDER BY rowid DESC LIMIT ?", args + [lim]).fetchall()
+    total = con.execute(f"SELECT COUNT(*) FROM {table}{where}", args).fetchone()[0]
+    return f"{table}: {len(rows)} / {total} 줄 (최근 것부터, DB 표 그대로)", cols, rows
+
+
+# ---------------------------------------------------------------- 창
+class Page(QWidget):
+    def __init__(self):
+        super().__init__()
+        v = QVBoxLayout(self)
+        self.lbl = QLabel("")
+        self.lbl.setWordWrap(True)
+        self.lbl.setTextFormat(Qt.RichText)
+        self.lbl.setStyleSheet("font-size: 13px; padding: 4px;")
+        self.tbl = QTableWidget()
+        self.tbl.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.tbl.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
+        v.addWidget(self.lbl)
+        v.addWidget(self.tbl, 1)
+        self.cols, self.rows = [], []
+
+    def show_data(self, summ, cols, rows):
+        self.lbl.setText(summ)
+        self.cols, self.rows = cols, rows
+        t = self.tbl
+        t.setSortingEnabled(False)
+        t.clear()
+        t.setColumnCount(len(cols))
+        t.setRowCount(len(rows))
+        t.setHorizontalHeaderLabels(cols)
+        for r, row in enumerate(rows):
+            for c, val in enumerate(row):
+                it = QTableWidgetItem()
+                if isinstance(val, (int, float)):
+                    it.setData(Qt.DisplayRole, round(val, 3) if isinstance(val, float) else val)
+                else:
+                    it.setText("" if val is None else str(val))
+                t.setItem(r, c, it)
+        t.setSortingEnabled(True)
+        t.resizeColumnsToContents()
+
+
+def write_csv(path, cols, rows):
+    with open(path, "w", newline="", encoding="utf-8-sig") as f:
+        w = csv.writer(f)
+        w.writerow(cols)
+        w.writerows(rows)
 
 
 class DbViewer(QDialog):
     def __init__(self, parent=None, path=None):
         super().__init__(parent)
         self.path = path or os.environ.get("PAVING_DB", DEFAULT_DB)
-        self.setWindowTitle("DB 열람")
-        self.resize(1100, 620)
+        self.setWindowTitle("DB 열람 · 파트별 기록")
+        self.resize(1200, 680)
         v = QVBoxLayout(self)
         top = QHBoxLayout()
-        self.cb_table = QComboBox()
-        for t, name in TABLES:
-            self.cb_table.addItem(name, t)
         self.cb_run = QComboBox()
         self.sp_limit = QSpinBox()
         self.sp_limit.setRange(10, 20000); self.sp_limit.setValue(500); self.sp_limit.setSuffix(" 줄")
-        b_reload, b_csv = QPushButton("새로고침"), QPushButton("CSV 저장")
-        for w in (QLabel("표"), self.cb_table, QLabel("작업 번호"), self.cb_run, QLabel("최근"), self.sp_limit):
+        self.btn_raw = QPushButton("전체 기록")
+        self.btn_raw.setCheckable(True)
+        self.btn_raw.setToolTip("DB 표를 그대로 보기 (파트별 정리 전 원본)")
+        self.cb_table = QComboBox()
+        for t, name in TABLES:
+            self.cb_table.addItem(name, t)
+        self.cb_table.setVisible(False)
+        b_reload, b_csv, b_all = QPushButton("새로고침"), QPushButton("이 표 CSV"), QPushButton("전체 CSV")
+        b_csv.setToolTip("지금 보는 탭(또는 원본 표)만 CSV 로")
+        b_all.setToolTip("파트별 탭 전부를 고른 폴더에 파일 하나씩 (작업 번호 거르기 적용)")
+        for w in (QLabel("작업 번호"), self.cb_run, QLabel("최근"), self.sp_limit, self.btn_raw, self.cb_table):
             top.addWidget(w)
         top.addStretch(1)
-        top.addWidget(b_reload); top.addWidget(b_csv)
+        for w in (b_reload, b_csv, b_all):
+            top.addWidget(w)
         v.addLayout(top)
         self.lbl = QLabel("")
         self.lbl.setStyleSheet("color: #5d6d7e;")
         v.addWidget(self.lbl)
-        self.tbl = QTableWidget()
-        self.tbl.setEditTriggers(QTableWidget.NoEditTriggers)
-        self.tbl.setSortingEnabled(True)
-        self.tbl.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
-        v.addWidget(self.tbl, 1)
-        self.cols, self.rows = [], []
-        self.cb_table.currentIndexChanged.connect(self.load)
+        self.tabs = QTabWidget()
+        self.pages = []
+        for name, _ in PARTS:
+            p = Page()
+            self.pages.append(p)
+            self.tabs.addTab(p, name)
+        self.raw = Page()
+        self.raw_idx = self.tabs.addTab(self.raw, "전체 기록 (원본)")
+        self.tabs.setTabVisible(self.raw_idx, False)
+        v.addWidget(self.tabs, 1)
         self.cb_run.currentIndexChanged.connect(self.load)
         self.sp_limit.editingFinished.connect(self.load)
+        self.cb_table.currentIndexChanged.connect(self.load)
+        self.tabs.currentChanged.connect(self.load)
+        self.btn_raw.toggled.connect(self.toggle_raw)
         b_reload.clicked.connect(self.reload)
         b_csv.clicked.connect(self.save_csv)
+        b_all.clicked.connect(self.save_all)
         self.reload()
 
     def _conn(self):
@@ -57,8 +293,12 @@ class DbViewer(QDialog):
             return None
         return sqlite3.connect(f"file:{self.path}?mode=ro", uri=True, timeout=2.0)
 
+    def toggle_raw(self, on):
+        self.cb_table.setVisible(on)
+        self.tabs.setTabVisible(self.raw_idx, on)
+        self.tabs.setCurrentIndex(self.raw_idx if on else 0)
+
     def reload(self):
-        """작업 번호 목록을 다시 읽고 표를 다시 그림."""
         keep = self.cb_run.currentData()
         self.cb_run.blockSignals(True)
         self.cb_run.clear()
@@ -67,8 +307,7 @@ class DbViewer(QDialog):
             con = self._conn()
             if con:
                 with con:
-                    for rid, st, res in con.execute(
-                            "SELECT id, started_at, result FROM runs ORDER BY id DESC LIMIT 200"):
+                    for rid, st, res in con.execute("SELECT id, started_at, result FROM runs ORDER BY id DESC LIMIT 200"):
                         self.cb_run.addItem(f"{rid}  ({(st or '')[:19]} {res or ''})", rid)
                 con.close()
         except sqlite3.Error:
@@ -78,61 +317,67 @@ class DbViewer(QDialog):
         self.cb_run.blockSignals(False)
         self.load()
 
+    def current(self):
+        i = self.tabs.currentIndex()
+        return self.raw if i == self.raw_idx else self.pages[max(0, i)]
+
+    def compute(self, con, i, rid, lim):
+        if i == self.raw_idx:
+            return raw_table(con, self.cb_table.currentData(), rid, lim)
+        return PARTS[i][1](con, rid, lim)
+
     def load(self):
-        table, rid, lim = self.cb_table.currentData(), self.cb_run.currentData(), self.sp_limit.value()
-        self.cols, self.rows = [], []
+        i, rid, lim = self.tabs.currentIndex(), self.cb_run.currentData(), self.sp_limit.value()
+        page = self.current()
         try:
             con = self._conn()
             if con is None:
                 self.lbl.setText(f"DB 파일 없음: {self.path} (DB 기록 노드 paving_db_logger 가 켜져야 쌓임)")
-                self._fill()
+                page.show_data("", [], [])
                 return
             with con:
-                cols = [r[1] for r in con.execute(f"PRAGMA table_info({table})")]
-                if not cols:
-                    self.lbl.setText(f"{table} 표가 아직 없음")
-                    self._fill()
-                    return
-                key = "id" if table == "runs" else "run_id"
-                where, args = ("", [])
-                if rid is not None and key in cols:
-                    where, args = f" WHERE {key} = ?", [rid]
-                order = "rowid DESC"
-                self.rows = con.execute(f"SELECT * FROM {table}{where} ORDER BY {order} LIMIT ?", args + [lim]).fetchall()
-                total = con.execute(f"SELECT COUNT(*) FROM {table}{where}", args).fetchone()[0]
+                page.show_data(*self.compute(con, i, rid, lim))
             con.close()
-            self.cols = cols
-            self.lbl.setText(f"{self.path} · {table}: {len(self.rows)} / {total} 줄 (최근 것부터, 읽기 전용)")
+            self.lbl.setText(f"{self.path} · 읽기 전용" + (f" · 작업 {rid}" if rid is not None else " · 전체 작업"))
         except sqlite3.Error as e:
             self.lbl.setText(f"DB 읽기 실패: {e}")
-        self._fill()
+            page.show_data("", [], [])
 
-    def _fill(self):
-        self.tbl.setSortingEnabled(False)
-        self.tbl.clear()
-        self.tbl.setColumnCount(len(self.cols))
-        self.tbl.setRowCount(len(self.rows))
-        self.tbl.setHorizontalHeaderLabels(self.cols)
-        for r, row in enumerate(self.rows):
-            for c, val in enumerate(row):
-                it = QTableWidgetItem()
-                if isinstance(val, (int, float)):
-                    it.setData(Qt.DisplayRole, round(val, 3) if isinstance(val, float) else val)
-                else:
-                    it.setText("" if val is None else str(val))
-                self.tbl.setItem(r, c, it)
-        self.tbl.setSortingEnabled(True)
-        self.tbl.resizeColumnsToContents()
+    def _tag(self):
+        rid = self.cb_run.currentData()
+        return f"run{rid}" if rid is not None else "all"
 
     def save_csv(self):
-        if not self.cols:
+        page = self.current()
+        if not page.cols:
             return
-        name, _ = QFileDialog.getSaveFileName(self, "CSV 저장", os.path.expanduser(
-            f"~/paving_{self.cb_table.currentData()}.csv"), "CSV (*.csv)")
-        if not name:
-            return
-        with open(name, "w", newline="", encoding="utf-8-sig") as f:
-            w = csv.writer(f)
-            w.writerow(self.cols)
-            w.writerows(self.rows)
-        self.lbl.setText(f"저장함: {name} ({len(self.rows)} 줄)")
+        i = self.tabs.currentIndex()
+        name = self.cb_table.currentData() if i == self.raw_idx else PARTS[i][0].replace("·", "_").replace(" ", "")
+        path, _ = QFileDialog.getSaveFileName(self, "이 표 CSV 저장",
+                                              os.path.expanduser(f"~/paving_{name}_{self._tag()}.csv"), "CSV (*.csv)")
+        if path:
+            write_csv(path, page.cols, page.rows)
+            self.lbl.setText(f"저장함: {path} ({len(page.rows)} 줄)")
+
+    def save_all(self):
+        folder = QFileDialog.getExistingDirectory(self, "전체 CSV 저장 폴더", os.path.expanduser("~"))
+        if folder:
+            n = export_all(self.path, folder, self.cb_run.currentData(), self.sp_limit.value())
+            self.lbl.setText(f"저장함: {folder} 에 {n}개 파일")
+
+
+def export_all(db_path, folder, rid=None, lim=20000):
+    """파트별 탭 전부 + 파트 지표 요약(summary.csv). 반환: 파일 수."""
+    con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=2.0)
+    tag = f"run{rid}" if rid is not None else "all"
+    summ = []
+    try:
+        for name, fn in PARTS:
+            s, cols, rows = fn(con, rid, lim)
+            safe = name.replace("·", "_").replace(" ", "")
+            write_csv(os.path.join(folder, f"paving_{safe}_{tag}.csv"), cols, rows)
+            summ.append((name, s.replace("<b>", "").replace("</b>", "")))
+        write_csv(os.path.join(folder, f"paving_summary_{tag}.csv"), ["파트", "지표"], summ)
+    finally:
+        con.close()
+    return len(PARTS) + 1

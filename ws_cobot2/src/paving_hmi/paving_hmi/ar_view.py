@@ -1,0 +1,260 @@
+"""AR 화면 (12-24 chan, 사용자 "2D / 3D / AR 토글, 뎁스 카메라 컴프레스로 받아서 / 적재대도 위에 숫자 뜨게").
+
+손목 D435 컬러 영상(압축 JPEG 토픽)을 배경으로, 로봇 좌표의 물체를 화면에 투영해서 겹쳐 그린다.
+  투영: 카메라 자세 = posx_to_T(TCP) @ T_gripper2camera (작업 노드와 같은 hand-eye), 내부 파라미터 = camera_info.
+  적재대: 칸마다 맨 위 윗면(적재판 Z + 15 × 개수) 위에 개수 숫자 (실패는 '?', 빨강).
+  평탄화: 카메라 영상만 (12-24 사용자 "평탄화에도 AR 포함만 해두자", 겹칠 것은 아직 없음).
+  설치·검사: 지금 작업할 자리 하나만 반짝임 + "포설 위치 N번 / X Y 각도", "단차 측정 N번 / X Y / 단차" (작업 노드 plan.layout 실제 좌표).
+  TCP 는 AR 이 보일 때만 guard 가 10 Hz 로 읽음 (want_tcp). 이동 중에도 그대로 그림 (사용자 "흐리게 하지 마").
+뎁스는 아직 안 씀 (컬러만, 높이 색 겹치기는 나중).
+"""
+import time
+
+import numpy as np
+from PyQt5.QtCore import QPointF, QRectF, Qt, QTimer
+from PyQt5.QtGui import QColor, QFont, QImage, QPainter, QPen, QPolygonF
+from PyQt5.QtWidgets import QWidget
+
+FONT = "NanumSquare"
+TOPICS = ("/camera/camera/color/image_raw/compressed", "/camera/color/image_raw/compressed")
+INFO_TOPICS = ("/camera/camera/color/camera_info", "/camera/color/camera_info")
+BLOCK_L, BLOCK_W, TOP_Z = 75.0, 24.0, 39.0          # 놓인 블록 윗면 Z (sequence.TOP)
+RACK_BASE_Z, THICK = 11.0, 15.0
+RACK_SLOTS = {1: (280.01, 152.38), 2: (280.01, 40.01), 3: (229.01, 152.38), 4: (229.01, 40.01)}   # stock_depth 와 같음
+STALE = 1.5                                          # 영상·TCP 가 이보다 오래되면 안내만
+
+
+def zyz_T(p):
+    """두산 posx (x, y, z, a, b, c ZYZ 도) → 4x4."""
+    a, b, c = np.radians(p[3:6])
+    ca, sa, cb, sb, cc, sc = np.cos(a), np.sin(a), np.cos(b), np.sin(b), np.cos(c), np.sin(c)
+    Rz1 = np.array([[ca, -sa, 0], [sa, ca, 0], [0, 0, 1]])
+    Ry = np.array([[cb, 0, sb], [0, 1, 0], [-sb, 0, cb]])
+    Rz2 = np.array([[cc, -sc, 0], [sc, cc, 0], [0, 0, 1]])
+    T = np.eye(4)
+    T[:3, :3] = Rz1 @ Ry @ Rz2
+    T[:3, 3] = p[:3]
+    return T
+
+
+def load_g2c():
+    """TCP → 카메라. 작업 노드와 같은 파일 (paving_vision/config), 없으면 paving_stock 값. 못 찾으면 None."""
+    try:
+        from ament_index_python.packages import get_package_share_directory
+        return np.load(get_package_share_directory("paving_vision") + "/config/T_gripper2camera.npy")
+    except Exception:                                        # noqa: BLE001
+        pass
+    try:
+        from paving_stock.stock_depth import load_handeye
+        return load_handeye()
+    except Exception:                                        # noqa: BLE001
+        return None
+
+
+def project(pts, K, T_bc, w=None, h=None):
+    """BASE 점들 (N,3) → 화면 픽셀 (N,2). 카메라 뒤는 None. K = (fx, fy, cx, cy), T_bc = BASE→카메라 자세."""
+    Tcb = np.linalg.inv(T_bc)
+    P = (Tcb[:3, :3] @ np.asarray(pts, float).T).T + Tcb[:3, 3]
+    out = []
+    for x, y, z in P:
+        if z <= 1.0:
+            out.append(None)
+        else:
+            out.append((K[0] * x / z + K[2], K[1] * y / z + K[3]))
+    return out
+
+
+def block_corners(x, y, angle, z=TOP_Z):
+    """블록 윗면 꼭짓점 (angle 0 = 긴 변이 X)."""
+    a = np.radians(angle)
+    u = np.array([np.cos(a), np.sin(a)]) * BLOCK_L / 2
+    v = np.array([-np.sin(a), np.cos(a)]) * BLOCK_W / 2
+    c = np.array([x, y])
+    return [(*(c + s * u + t * v), z) for s, t in ((1, 1), (1, -1), (-1, -1), (-1, 1))]
+
+
+def overlay_items(kind, s, blocks=None, cell_color=None, judge_color=None):
+    """그릴 것 목록: ("poly", 점들, 채움색, 테두리 굵기, 글자) / ("label", 점, 글자, 색). 순수 계산 (시험용)."""
+    out = []
+    if not s:
+        return out
+    if kind == "stock":
+        st = s.get("stock") or {}
+        counts, failed = st.get("counts") or [None] * 4, st.get("failed") or [False] * 4
+        for i, (x, y) in RACK_SLOTS.items():
+            n = counts[i - 1] if i - 1 < len(counts) else None
+            bad = (failed[i - 1] if i - 1 < len(failed) else False) or n is None
+            z = RACK_BASE_Z + THICK * (n or 0)
+            out.append(("label", (x, y, z), "?" if bad else f"{n}", "#e74c3c" if bad else "#f7dc6f", f"{i}번"))
+        return out
+    if kind == "flat" or not blocks:
+        return out
+    # 12-24 사용자 "해당 위치만 반짝거리게 / 포설 위치 이렇게 정량적인 단어로": 지금 작업할 자리 하나만, 번호·좌표(·단차)
+    pl, ins = s.get("place") or {}, s.get("inspect") or {}
+    cur = (ins if kind == "inspect" else pl).get("current", -1)
+    b = next((x for x in blocks if x["cell"] == cur), None)
+    if b is None:
+        return out
+    if kind == "inspect":
+        dz = ins.get("dz") or []
+        d = dz[cur] if cur < len(dz) else None
+        txt = f"단차 측정 {b['no']}번\nX {b['x']:.1f}  Y {b['y']:.1f}" + ("" if d is None else f"\n{d:+.2f} mm")
+        col = "#5dade2"
+    else:
+        txt = f"포설 위치 {b['no']}번\nX {b['x']:.1f}  Y {b['y']:.1f}  {b['angle']:.1f}°"
+        col = "#f5b041"
+    out.append(("poly", block_corners(b["x"], b["y"], b["angle"]), col, 3, txt))
+    return out
+
+
+class ArView(QWidget):
+    """kind: stock | place | inspect. ctx() → {"status", "tcp", "tcp_t", "jpeg", "jpeg_t", "K", "node"}."""
+
+    def __init__(self, kind, ctx, cell_color=None, judge_color=None):
+        super().__init__()
+        self.kind, self.ctx = kind, ctx
+        self.cell_color, self.judge_color = cell_color or {}, judge_color or {}
+        self.g2c = load_g2c()
+        self.img, self.img_t, self.jpeg_id = None, 0.0, None
+        self.blocks, self.plan_key = None, None
+        self.c = {}
+        self.setMinimumSize(320, 240)
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.tick)
+
+    # DualView 가 부르는 것 (AR 은 상태를 ctx 에서 직접 읽으므로 값은 안 씀)
+    def set_data(self, *a, **kw):
+        pass
+
+    def set_extra(self, **kw):
+        pass
+
+    def animate(self, *_):
+        pass
+
+    def intro(self):
+        pass
+
+    def showEvent(self, ev):
+        super().showEvent(ev)
+        self.timer.start(100)                   # 10 Hz
+        self._want(True)
+
+    def hideEvent(self, ev):
+        super().hideEvent(ev)
+        self.timer.stop()
+        self._want(False)
+
+    def _want(self, on):
+        c = self.ctx() or {}
+        node = c.get("node")
+        if node is not None and hasattr(node, "ar_want"):
+            node.ar_want(self, on)
+
+    def tick(self):
+        self.c = self.ctx() or {}
+        jp = self.c.get("jpeg")
+        if jp is not None and id(jp) != self.jpeg_id:
+            self.jpeg_id = id(jp)
+            self.img = self.decode(jp)
+            self.img_t = self.c.get("jpeg_t", time.time())
+        plan = (self.c.get("status") or {}).get("plan")
+        key = repr(plan)
+        if self.kind != "stock" and key != self.plan_key:
+            self.plan_key, self.blocks = key, self.make_blocks(plan)
+        self.update()
+
+    @staticmethod
+    def decode(jpeg):
+        try:
+            import cv2
+            a = cv2.imdecode(np.frombuffer(bytes(jpeg), np.uint8), cv2.IMREAD_COLOR)
+            if a is None:
+                return None
+            a = cv2.cvtColor(a, cv2.COLOR_BGR2RGB)
+            h, w = a.shape[:2]
+            return QImage(a.data, w, h, 3 * w, QImage.Format_RGB888).copy()
+        except Exception:                                    # noqa: BLE001
+            return None
+
+    @staticmethod
+    def make_blocks(plan):
+        """작업 노드와 같은 실제 자리 (paving_task.eta_sim.blocks_for = node.apply 규칙). no = 놓는 순서 번호."""
+        if not plan:
+            return None
+        try:
+            from paving_task import eta_sim
+            blocks, order = eta_sim.blocks_for(plan)
+        except Exception:                                    # noqa: BLE001
+            return None
+        return [{"x": b["x"], "y": b["y"], "angle": b["angle"], "cell": order[k], "no": k + 1} for k, b in enumerate(blocks)]
+
+    # ---- 그리기
+    def paintEvent(self, ev):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#17202a"))
+        c, now = self.c, time.time()
+        if self.img is None:
+            self.note(p, "카메라 영상 없음\n(realsense 압축 토픽 …/color/image_raw/compressed 확인)")
+            return
+        iw, ih = self.img.width(), self.img.height()
+        sc = min(self.width() / iw, self.height() / ih)
+        ox, oy = (self.width() - iw * sc) / 2, (self.height() - ih * sc) / 2
+        p.drawImage(QRectF(ox, oy, iw * sc, ih * sc), self.img)
+        why = []
+        if now - self.img_t > STALE:
+            why.append("영상이 멈춤")
+        K, tcp = c.get("K"), c.get("tcp")
+        if K is None:
+            why.append("camera_info 없음")
+        if tcp is None or now - c.get("tcp_t", 0.0) > STALE:
+            why.append("로봇 TCP 값 없음 (두산 서비스)")
+        if self.g2c is None:
+            why.append("카메라 보정(hand-eye) 파일 없음")
+        if why:
+            self.note(p, " · ".join(why), top=True)
+            return
+        T_bc = zyz_T(tcp) @ self.g2c
+        items = overlay_items(self.kind, c.get("status"), self.blocks, self.cell_color, self.judge_color)
+        tf = lambda q: QPointF(ox + q[0] * sc, oy + q[1] * sc)       # noqa: E731
+        for it in items:
+            if it[0] == "poly":
+                pts = project(it[1], K, T_bc)
+                if any(q is None for q in pts):
+                    continue
+                poly = QPolygonF([tf(q) for q in pts])
+                on = int(now * 2.5) % 2 == 0                 # 반짝임 (0.4 s 켜짐 / 0.4 s 꺼짐)
+                col = QColor(it[2])
+                p.setPen(QPen(QColor("white") if on else col, it[3]))
+                col.setAlpha(170 if on else 40)
+                p.setBrush(col)
+                p.drawPolygon(poly)
+                box = poly.boundingRect()
+                p.setFont(QFont(FONT, 10, QFont.Bold))
+                r = QRectF(box.center().x() - 110, box.bottom() + 6, 220, 58)
+                p.fillRect(r, QColor(0, 0, 0, 160))
+                p.setPen(QColor("white"))
+                p.drawText(r, Qt.AlignCenter, it[4])
+            else:
+                q = project([it[1]], K, T_bc)[0]
+                if q is None:
+                    continue
+                pt = tf(q)
+                r = 26 * max(sc, 0.6)
+                p.setPen(QPen(QColor("black"), 2))
+                p.setBrush(QColor(it[3]))
+                p.drawEllipse(pt, r, r)
+                p.setFont(QFont(FONT, int(r * 0.8), QFont.Bold))
+                p.drawText(QRectF(pt.x() - r, pt.y() - r, 2 * r, 2 * r), Qt.AlignCenter, it[2])
+                p.setPen(QColor("white"))
+                p.setFont(QFont(FONT, 9, QFont.Bold))
+                p.drawText(QRectF(pt.x() - 40, pt.y() + r, 80, 18), Qt.AlignCenter, it[4])
+
+    def note(self, p, text, top=False):
+        p.setPen(QColor("#f7dc6f"))
+        p.setFont(QFont(FONT, 11, QFont.Bold))
+        r = QRectF(0, 0, self.width(), 40) if top else QRectF(self.rect())
+        if top:
+            p.fillRect(r, QColor(0, 0, 0, 150))
+        p.drawText(r, Qt.AlignCenter | Qt.TextWordWrap, text)

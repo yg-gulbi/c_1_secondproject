@@ -21,7 +21,7 @@
 실행 (paving_task 노드와 같이 켜지 말 것. 둘 다 HMI 명령을 받는다):
   ros2 launch m0609_rg2_bringup bringup.launch.py mode:=real host:=<로봇 IP> camera:=true
   ros2 run paving_task block_place_stock                                  # HMI [계획 적용] -> [시작]
-  ros2 run paving_task block_place_stock --ros-args -p wait_hmi:=false -p hmi:=false -p pattern:=2 -p area:=lower   # HMI 없이 바로 움직임
+  ros2 run paving_task block_place_stock --ros-args -p wait_hmi:=false -p hmi:=false -p pattern:=1 -p area:=lower   # HMI 없이 바로 움직임
 평탄화·단차 검사는 노드가 2차 저장소에 없어서 기본으로 건너뜀 (-p flat:=true, -p inspect:=true 로 켬).
 """
 import math
@@ -1553,6 +1553,8 @@ def main(args=None):
     def build_jobs(area):
         codes = link.codes() if use_hmi else None
         if not codes:
+            if pattern0 == "2":
+                raise ValueError(PL.NOT_YET)
             codes = {a: PL.CODES[pattern0] for a in (["upper", "lower"] if area == "both" else [area])}
         out = []
         for a in (["upper", "lower"] if area == "both" else [area]):

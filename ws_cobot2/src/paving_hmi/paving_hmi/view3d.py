@@ -1234,18 +1234,19 @@ class DualView(QWidget):
              "QPushButton:checked { background: #1b2631; color: white; border-color: #1b2631; }"
              "QPushButton:disabled { color: #b3b6b7; }")
 
-    def __init__(self, view2d, make3d):
+    def __init__(self, view2d, make3d, make_ar=None):
         super().__init__()
         self.view2d, self.make3d, self.view3d = view2d, make3d, None
+        self.make_ar, self.view_ar = make_ar, None          # 12-24 chan: [AR] (카메라 영상 위에 겹침). 없는 탭은 2D 로
         self.last_data, self.extra = None, {}
         v = QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(2)
         bar = QHBoxLayout()
         bar.addStretch(1)
-        self.b2, self.b3 = QPushButton("2D"), QPushButton("3D")
+        self.b2, self.b3, self.bar_ = QPushButton("2D"), QPushButton("3D"), QPushButton("AR")
         grp = QButtonGroup(self)
-        for b in (self.b2, self.b3):
+        for b in (self.b2, self.b3) + ((self.bar_,) if make_ar else ()):
             b.setCheckable(True)
             b.setFont(QFont(FONT, 9, QFont.Bold))
             b.setStyleSheet(self.STYLE)
@@ -1264,9 +1265,13 @@ class DualView(QWidget):
         DualView._all.append(self)
         self.b2.clicked.connect(lambda: DualView.set_mode("2d"))
         self.b3.clicked.connect(lambda: DualView.set_mode("3d"))
+        self.bar_.clicked.connect(lambda: DualView.set_mode("ar"))
         if self.saved_mode() == "3d" and HAVE_3D:
             self.mode = "3d"
             self.b3.setChecked(True)            # 실제 3D 장면은 이 탭이 처음 보일 때 (showEvent)
+        elif self.saved_mode() == "ar":
+            self.mode = "ar"
+            (self.bar_ if make_ar else self.b2).setChecked(True)
 
     @staticmethod
     def settings():
@@ -1284,7 +1289,7 @@ class DualView(QWidget):
         cls.settings().setValue(cls.KEY, mode)
         for d in cls._all:
             d.mode = mode
-            (d.b3 if mode == "3d" else d.b2).setChecked(True)
+            (d.b3 if mode == "3d" else d.bar_ if mode == "ar" and d.make_ar else d.b2).setChecked(True)
             if d.isVisible():
                 d.apply_mode()
 
@@ -1292,6 +1297,11 @@ class DualView(QWidget):
         if self.mode == "3d":
             if self.stack.currentWidget() is not self.view3d or self.view3d is None:
                 self.show3d()
+        elif self.mode == "ar" and self.make_ar:
+            if self.view_ar is None:
+                self.view_ar = self.make_ar()
+                self.stack.addWidget(self.view_ar)
+            self.stack.setCurrentWidget(self.view_ar)
         elif self.stack.currentIndex() != 0:
             self.show2d()
 

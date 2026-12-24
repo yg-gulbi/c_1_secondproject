@@ -13,6 +13,7 @@
   <exec_depend>sensor_msgs</exec_depend>
   <exec_depend>dsr_msgs2</exec_depend>
   <exec_depend>python3-pyqt5</exec_depend>
+  <exec_depend>paving_task</exec_depend>      <!-- 12-24: 남은 시간 계산이 paving_task.eta_sim (설치 순서 시간 시뮬) 을 씀 -->
   <exec_depend>paving_scraper</exec_depend>   <!-- 12-15: flat_model 이 paving_scraper.flat_plan (정밀 평탄화 계산) 을 씀 -->
   <export>
     <build_type>ament_python</build_type>

@@ -15,6 +15,7 @@ HMI·작업 노드와 독립적으로 토픽만 듣고 기록한다 → 실물/�
                 관절 외력 tq1~6 [Nm], 관절 토크 센서 jts1~6 [Nm], TCP x y z [mm] rx ry rz [°], 공정별 진행도 p1~p4 [%],
                 두산 로봇 상태 robot_state  (HMI 가 꺼져 있으면 2026-12-14 추가 칸은 비어 있음)
   block_results 칸별 결과 (설치 상태, 단차, 판정)
+  block_defects 블록 불량 기록 (2026-12-24): /paving/block_defect 한 줄마다 (적재대 칸·층·판정·방법·점수·조치·사진)
   cycle_times   걸린 시간 (2026-12-14): kind=stage 단계별, kind=cell 칸별 설치 (시작·끝·초) → 사이클 타임 지표
   events 의 kind (2026-12-14 추가): hmi (HMI 로그), node (모든 노드 로그, message 앞에 [노드 이름]),
                 flat (평탄화 상태), inspect (검사 끝 결과 JSON)
@@ -67,6 +68,11 @@ CREATE TABLE IF NOT EXISTS block_results (
 CREATE TABLE IF NOT EXISTS cycle_times (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   run_id INTEGER, kind TEXT, name TEXT, started_at TEXT, ended_at TEXT, duration_s REAL
+);
+CREATE TABLE IF NOT EXISTS block_defects (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts TEXT, run_id INTEGER, slot INTEGER, layer INTEGER, judge TEXT, method TEXT, score REAL, action TEXT,
+  image TEXT, msg TEXT, raw TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_events_run ON events(run_id);
 CREATE INDEX IF NOT EXISTS idx_samples_run ON robot_samples(run_id);
@@ -128,6 +134,7 @@ class DbLogger(Node):
         self.create_subscription(String, P.INSPECT_TOPIC, self.on_inspect, latched)
         self.create_subscription(String, "/paving/flat_status", self.on_flat, latched)
         self.create_subscription(String, P.CMD_TOPIC, self.on_cmd, 10)
+        self.create_subscription(String, P.DEFECT_TOPIC, self.on_defect, 50)     # 12-24 chan
         self.create_subscription(JointState, P.JOINT_TOPIC, self.on_joint, 10)
         self.create_timer(self.sample_period, self.sample)
         self.create_timer(1.0, self.check_link)
@@ -228,6 +235,23 @@ class DbLogger(Node):
             cur = self.db.execute("INSERT INTO cycle_times (run_id, kind, name, started_at) VALUES (?,?,?,?)",
                                   (self.run_id, kind, name, now()))
             self.cyc[kind] = (cur.lastrowid, time.monotonic())
+
+    def on_defect(self, msg):
+        """12-24 chan: 블록 불량 기록 (불량 판정·버리기 담당 노드가 보냄). 틀린 메시지는 events 에 경고만."""
+        try:
+            d = json.loads(msg.data)
+        except json.JSONDecodeError:
+            d = None
+        why = P.check_defect(d) if d is not None else "JSON 아님"
+        if why:
+            self.event("WARN", "defect", f"잘못된 불량 기록 버림: {why}")
+            return
+        self.db.execute("INSERT INTO block_defects (ts, run_id, slot, layer, judge, method, score, action, image, msg, raw) "
+                        "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                        (now(), self.run_id, d.get("slot"), d.get("layer"), P.DEFECT_JUDGE[d["judge"]], d.get("method"),
+                         d.get("score"), P.DEFECT_ACTION[d.get("action", "")], d.get("image"), d.get("msg"),
+                         json.dumps(d, ensure_ascii=False)))
+        self.event("WARN" if d["judge"] == "defect" else "INFO", "defect", P.defect_text(d))
 
     def on_cmd(self, msg):
         try:

@@ -19,7 +19,8 @@ def test_patterns_fit_12():
 
 def test_counts():
     assert PT.count(PT.PATTERNS["1"][1]) == (12, 6, 6)
-    assert set(PT.PATTERNS) == {"1", "3"} and all(v[1].endswith("HHH") for v in PT.PATTERNS.values())
+    assert set(PT.PATTERNS) == {"1", "2", "3"} and all(v[1].endswith("HHH") for v in PT.PATTERNS.values())
+    assert PT.count(PT.PATTERNS["2"][1]) == (12, 12, 0)     # 12-24: 1차 방식 가로 12
     assert PT.count(PT.PATTERNS["3"][1]) == (12, 6, 6)
 
 
@@ -48,7 +49,7 @@ def test_voice_parse():
     assert stt.parse("시작해 줘")[0] == "start"
     assert stt.parse("재고 측정")[0] == "stock"
     assert stt.parse("위쪽 패턴 3") == ("pattern", {"id": "3", "area": "upper"})
-    assert stt.parse("위쪽 패턴 2")[0] is None
+    assert stt.parse("위쪽 패턴 2") == ("pattern", {"id": "2", "area": "upper"})
     assert stt.parse("아래쪽 패턴 삼") == ("pattern", {"id": "3", "area": "lower"})
     assert stt.parse("패턴 하나") == ("pattern", {"id": "1", "area": None})
     assert stt.parse("평탄화만 해")[0] == "run_flat"
@@ -65,3 +66,16 @@ def test_plan_voice_keywords():
     assert V.rule_keywords("양쪽 다 하고 위쪽은 패턴 1 아래쪽은 패턴 3") == {"area": "both", "upper": "1", "lower": "3"}
     assert V.rule_keywords("고속으로 네 번") == {"flat": "fast", "passes": 4}
     assert V.rule_keywords("이대로 취소") == {"do": "cancel"}
+
+
+def test_block_defect_message():
+    """12-24 chan: 블록 불량 기록 메시지 모양과 로그 문구."""
+    ok = {"slot": 3, "layer": 5, "judge": "defect", "method": "yolo", "score": 0.91, "action": "discard"}
+    assert P.check_defect(ok) is None
+    assert "적재대 3번 칸" in P.defect_text(ok) and "버림" in P.defect_text(ok) and "불량" in P.defect_text(ok)
+    assert P.check_defect({"judge": "ok"}) is None
+    assert P.check_defect({"judge": "bad"})
+    assert P.check_defect({"judge": "ok", "slot": 5})
+    assert P.check_defect({"judge": "ok", "score": float("nan")})
+    assert P.check_defect({"judge": "ok", "action": "throw"})
+    assert P.check_defect([1])

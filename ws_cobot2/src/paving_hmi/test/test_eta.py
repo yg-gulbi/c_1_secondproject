@@ -1,0 +1,110 @@
+"""ETA 계산 시험 (12-24 chan). 시뮬 값과 실제가 다를 때 보정되는지, 멈춤·구간이 맞는지."""
+import numpy as np
+
+from paving_hmi import eta as E
+
+SIMP = {"집기": 14.0, "내려놓기": 10.0, "누르기": 25.0}
+
+
+def make_sim(n=12, k=1.0):
+    return {"blocks": [{"k": i, "cell": i, "dir": "H", **{p: v * k for p, v in SIMP.items()}} for i in range(n)],
+            "prep": 3.0, "finish": 1.5, "total": 0}
+
+
+def run(e, actual, n=12, pause_at=None, dt=0.5, seed=1):
+    """actual(phase, sim) → 실제 초. 상태를 dt 마다 넣고 (시각, 결과, 진짜 남은 시간) 기록."""
+    rng = np.random.default_rng(seed)
+    segs = [(c, p, actual(p, SIMP[p]) * (1 + rng.normal(0, 0.05))) for c in range(n) for p in E.PHASES]
+    total = sum(d for _, _, d in segs) + 1.5
+    t, log, cells, start = 0.0, [], [0] * n, 0.0
+    for i, (c, p, d) in enumerate(segs):
+        cells[c] = 1
+        el, hold = 0.0, (20 if pause_at is not None and i == pause_at else 0)
+        while el < d:
+            paused = hold > 0 and el >= 2
+            hold -= paused
+            s = {"state": "PAUSED" if paused else "RUNNING", "stage": 2, "alarm": None,
+                 "place": {"cells": list(cells), "current": c, "phase": p}}
+            r = e.update(s, t)
+            if not paused:
+                el += dt
+            log.append((t, r, total - (sum(x for *_, x in segs[:i]) + min(el, d)) if not paused else None, paused))
+            t += dt
+        if p == "누르기":
+            cells[c] = 2
+    r = e.update({"state": "DONE", "stage": -1, "alarm": None, "place": {"cells": cells, "current": -1, "phase": ""}}, t)
+    return log, r, total
+
+
+def test_sim_only_first():
+    e = E.Eta()
+    e.set_sim(make_sim())
+    r = e.update({"state": "READY", "stage": -1, "place": {"cells": [0] * 12, "current": -1, "phase": ""}}, 0.0)
+    assert r["mode"] == "sim"
+    assert abs(r["remain"] - (12 * 49 + 4.5)) < 1
+
+
+def test_learns_bias_and_mae_drops():
+    e = E.Eta()
+    e.set_sim(make_sim())
+    log, r, total = run(e, lambda p, x: 1.3 * x + 2)
+    assert r["mode"] == "done" and r["learned"] >= 30
+    m = e.models["누르기"]
+    assert abs(m.predict(25) - (1.3 * 25 + 2)) < 2.5
+    early, late = e.errs[:2], e.errs[-4:]
+    assert np.mean(late) < 0.5 * np.mean(early)
+    # 중간(5번째 칸) 이후 예측은 진짜 남은 시간의 10 % 안
+    mid = [(r_["remain"], true) for t, r_, true, p in log if true and r_["learned"] >= 15 and true > 60]
+    assert all(abs(a - b) < 0.1 * b + 10 for a, b in mid[::20])
+
+
+def test_band_covers_truth():
+    e = E.Eta()
+    e.set_sim(make_sim())
+    log, _, _ = run(e, lambda p, x: 0.8 * x)
+    pts = [(r["lo"], r["hi"], true) for t, r, true, p in log if true and r["learned"] >= 6 and true > 60][::10]
+    inside = np.mean([lo <= tr <= hi for lo, hi, tr in pts])
+    assert inside >= 0.8, inside
+
+
+def test_pause_freezes_and_no_end():
+    e = E.Eta()
+    e.set_sim(make_sim())
+    log, _, _ = run(e, lambda p, x: x, pause_at=5)
+    ps = [r for t, r, true, p in log if p]
+    assert ps and all(r["mode"] == "paused" and r["end"] is None for r in ps)
+    assert max(r["remain"] for r in ps) - min(r["remain"] for r in ps) < 1
+
+
+def test_overrun_not_zero():
+    e = E.Eta()
+    e.set_sim(make_sim(n=1))
+    s = {"state": "RUNNING", "stage": 2, "alarm": None, "place": {"cells": [1], "current": 0, "phase": "누르기"}}
+    e.update(s, 0.0)
+    r = e.update(s, 200.0)                  # 예측 25 s 인데 200 s 째
+    assert r["remain"] >= 2.5
+
+
+def test_speed_change_keeps_progress():
+    e = E.Eta()
+    e.set_sim(make_sim())
+    s = {"state": "RUNNING", "stage": 2, "alarm": None, "place": {"cells": [2, 2] + [1] + [0] * 9, "current": 2, "phase": "집기"}}
+    e.update(s, 0.0)
+    e.set_sim(make_sim(k=2.0))
+    assert e.seg is not None and e.seg[4] is False
+    r = e.update(s, 1.0)
+    assert r["remain"] > 10 * 49 * 1.5
+
+
+def test_save_load(tmp_path):
+    e = E.Eta()
+    e.models["집기"].update(14, 20)
+    f = tmp_path / "m.json"
+    assert e.save(str(f))
+    e2 = E.Eta.load(str(f))
+    assert abs(e2.models["집기"].predict(14) - e.models["집기"].predict(14)) < 1e-9
+
+
+def test_text():
+    assert "남은 약" in E.text({"mode": "sim", "remain": 600, "lo": 500, "hi": 700, "end": 0, "learned": 0, "mae": None})
+    assert "멈춤" in E.text({"mode": "paused", "remain": 600, "lo": 500, "hi": 700, "end": None, "learned": 5, "mae": 3.0})

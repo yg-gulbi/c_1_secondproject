@@ -565,6 +565,17 @@ def test_hmi_old_patterns_refused():
         assert not k.st["plan_result"]["accepted"]
 
 
+def test_pattern_2_is_refused(monkeypatch):
+    """가로 12장은 마지막 줄이 끝 벽에 걸림 (모의에서 9장까지만 됨). 움직이기 전에 거절."""
+    k = make_link()
+    k.send(**dict(PLAN, area="upper", patterns={"upper": {"id": "2", "code": PL.CODES["2"]}}))
+    assert not k.st["plan_result"]["accepted"] and "패턴 2" in k.st["plan_result"]["msg"] and k.st["state"] == "IDLE"
+    w = World()
+    with pytest.raises(ValueError, match="패턴 2"):
+        no_hmi(monkeypatch, w, pattern="2")
+    assert not w.picked
+
+
 def test_hmi_plan_locked_while_holding():
     k = make_link()
     k.send(**PLAN)

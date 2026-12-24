@@ -22,7 +22,7 @@ import math
 import time
 
 try:
-    from dsr_msgs2.srv import GetExternalTorque, GetRobotState, GetToolForce, MoveStop, SetRobotControl
+    from dsr_msgs2.srv import GetCurrentPosx, GetExternalTorque, GetRobotState, GetToolForce, MoveStop, SetRobotControl
     HAVE_DSR = True
 except ImportError:          # 두산 패키지가 없는 PC 에서도 UI 는 뜨게
     HAVE_DSR = False
@@ -42,8 +42,8 @@ CONTROL_RESET_SAFE_OFF = 3
 #   TCP 힘: 일반 96 N / 감속 48 N, 충돌 민감도 60
 #   조인트 각도: J1 ±360, J2 ±95, J3 ±135, J4 ±360, J5 ±135, J6 ±360 [°] (허용치 ±3°)
 #   조인트 각속도: J1 150, J2 150, J3 180, J4~J6 225 [°/s] (허용치 10 °/s)
-DEFAULT_FORCE_STOP = 40.0                 # [N]  감속 모드 48 N 보다 낮게, 블록 누르기 30 N 보다 높게
-DEFAULT_TORQUE_STOP = 60.0                # [Nm] 관절 외력 (몸통이 어딘가에 닿음). 12-16 사용자 "외력정지 그냥 60으로": 20 -> 60 (다짐판 두드림 때 20.9 Nm 로 멈췄음)
+DEFAULT_FORCE_STOP = 80.0                 # [N]  12-24 chan (사용자 "전부 80으로 맞춰"): 40 -> 80. 두산 일반 한계 96 N 보다 낮음 (감속 모드 48 N 보다는 높음)
+DEFAULT_TORQUE_STOP = 80.0                # [Nm] 관절 외력 (몸통이 어딘가에 닿음). 12-16 20 -> 60 (다짐판 두드림 때 20.9 Nm 로 멈췄음), 12-24 사용자 "전부 80으로" 60 -> 80
 JOINT_ANGLE_LIMIT = [360.0, 95.0, 135.0, 360.0, 135.0, 360.0]   # [°]
 JOINT_VEL_LIMIT = [150.0, 150.0, 180.0, 225.0, 225.0, 225.0]    # [°/s]
 MARGIN_DEG = 2.5                          # 각도 한계 2.5° 전 = 화면 '각도 여유' 기준 (12-16: 정지는 뺌, 관절 조작 창 범위에도 씀)
@@ -61,7 +61,7 @@ FORCE_FRESH = 1.0                         # [s]
 # 12-16 사용자 "힘 계측할 때 그냥 실시간으로 띄우고 늦게 들어온 값은 버리자": 보낸 뒤 이보다 늦게 온 힘·외력 답은 버림
 #   (동기 이동 중 두산이 늦게 답한 값 = 지난 힘). 화면은 force_stale 로 "값 지연" 0 N
 LATE_S = 0.3                              # [s]
-# 12-16 사용자 선택 "누르는 동안만 60 N": 다짐판 누르기(40 N, 12-15 실기 최대 42~46 N) 동안만 정지 기준. 그 밖은 force_stop
+# 다짐판 누르기(40 N, 12-15 실기 최대 42~46 N) 동안의 정지 기준. 12-16 60 N → 12-18 80 N. 12-24 부터 평소 기준도 80 N 이라 같음
 FORCE_START = 1.5                         # [s] 12-23 chan (리뷰 8): 힘 측정을 켠 뒤 이 시간 안에 첫 값이 와야 함
 STATE_FRESH = 1.0                         # [s] 로봇 상태 값이 이보다 오래되면 '응답 없음'
 TAMP_PRESS_FORCE_STOP = 80.0              # [N] 12-18 60 → 80 (다지기 abort_force_n 80 과 같게). 두산 일반 한계 96 N 보다 낮음
@@ -84,6 +84,7 @@ class Guard:
         self.stop_fut, self.stop_ok = None, None   # 12-23 chan (리뷰 5): 급정지 요청 결과 (보냄 ≠ 멈춤)   # 툴 힘 [Fx, Fy, Fz] 원래 값과 받은 시각 (HMI 힘 그래프용, 2026-12-14)
         # 기록용 (2026-12-14, DB 성능 지표): 관절별 외력 [Nm]. jts·tcp 는 읽지 않아 항상 None
         self.ext_torque = self.jts = self.tcp = None
+        self.want_tcp, self.t_tcp, self.t_want = False, 0.0, 0.0      # 12-24 chan: AR 화면용 TCP (t_want = 켠 시각)
         self._t_extra = 0.0
         self.torque_joint = -1
         self.state = None
@@ -101,7 +102,7 @@ class Guard:
         self._busy = {}                    # 서비스 이름 → (보낸 시각, future)  (12-16: 시간 제한)
         self._wait = {}                    # 12-23 chan: 서비스 이름 → 지금 다시 보내기까지 기다리는 시간 [s] (답이 없으면 늘어남)
         self.late = {}                     # 서비스 이름 → LATE_S 넘게 늦어 버린 답 수 (12-16)
-        self.pressing = False              # 12-16: 다짐판 누르는 중 (hmi_main 이 /paving/tamp_status 로 정함) → 정지 기준 60 N
+        self.pressing = False              # 12-16: 다짐판 누르는 중 (hmi_main 이 /paving/tamp_status 로 정함) → 정지 기준 TAMP_PRESS_FORCE_STOP (80 N)
         self.lost = {}                     # 서비스 이름 → 답 없이 버린 요청 수 (12-16, 진단용)
         if not HAVE_DSR:
             return
@@ -113,7 +114,9 @@ class Guard:
         }
         # 기록용 관절 토크 센서·TCP 읽기는 뺐다 (2026-12-14 c33a971 에 넣었다가 같은 날 제거: 실기에서 작업 노드가
         # 시작 직후 죽는 문제(exit -6)를 보는 동안 컨트롤러에 새로 더한 요청을 없앰). 다시 넣으려면 READ 기록 참고.
-        self.cli_extra = {}
+        # 12-24 chan: AR 화면(ar_view)이 보일 때만 TCP 를 10 Hz 로 읽음 (want_tcp). 평소에는 요청 안 늘림
+        self.cli_extra = {"tcp": (c(GetCurrentPosx, prefix + "aux_control/get_current_posx"),
+                                  lambda: GetCurrentPosx.Request(ref=0))}
         self.cli_stop = c(MoveStop, prefix + "motion/move_stop")
         self.cli_ctrl = c(SetRobotControl, prefix + "system/set_robot_control")
 
@@ -149,7 +152,7 @@ class Guard:
         if not self.available:
             return
         items = list(self.cli.items())
-        if self.cli_extra and time.time() - self._t_extra >= 0.1:    # 기록용 값 (지금은 없음)
+        if self.cli_extra and self.want_tcp and time.time() - self._t_extra >= 0.1:    # 12-24: AR 보일 때만
             self._t_extra = time.time()
             items += list(self.cli_extra.items())
         if not self.force_on:                                  # 작업 중이 아니면 힘·외력은 안 읽음
@@ -197,7 +200,10 @@ class Guard:
             return
         if key in ("force", "torque") and (not self.force_on or b[2] != self.gen):   # 끄기 전(지난 세션) 요청의 늦은 답
             return
-        if key in ("jts", "posx"):              # 기록용 값은 연결 판단·안전 판단에 안 씀
+        if key in ("jts", "tcp"):               # 기록·AR 용 값은 연결 판단·안전 판단에 안 씀
+            # 12-24 chan (Codex AR_VIEW_REVIEW P0): 키가 "posx" 로 남아 있어 TCP 답이 아래 로봇 상태 처리로 들어갔음
+            if key == "tcp" and (not self.want_tcp or b[0] < self.t_want):   # AR 끈 뒤 / 다시 켜기 전 요청의 늦은 답
+                return
             self._on_extra(key, r)
             return
         self.t_data = time.time()
@@ -223,8 +229,10 @@ class Guard:
     def _on_extra(self, key, r):
         if key == "jts":
             self.jts = [float(x) for x in r.jts]
-        elif r.task_pos_info:
-            self.tcp = [float(x) for x in r.task_pos_info[0].data[:6]]
+        elif r.task_pos_info and len(r.task_pos_info[0].data) >= 6:
+            v = [float(x) for x in r.task_pos_info[0].data[:6]]
+            if all(math.isfinite(x) for x in v):
+                self.tcp, self.t_tcp = v, time.time()
 
     def on_joint(self, deg, t=None):
         """관절 각도 [°] 를 받을 때마다 부른다 (HMI 의 joint_states 콜백)."""

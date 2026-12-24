@@ -46,6 +46,8 @@ HMI 는 화면만 담당하고, 실제 로봇 노드든 가상 검증 노드(tas
   stock 에는 "measured": [bool], "failed": [bool], "measuring": bool 도 있다 (측정 실패 슬롯은 0개로 세지 않음)
   }
 """
+import math
+
 
 CMD_TOPIC = "/paving/cmd"
 # 기록용 (2026-12-14, DB 성능 지표). HMI → DB 기록 노드. std_msgs/String JSON
@@ -88,6 +90,12 @@ TAMP_PLATE = (70.0, 76.0)      # 판 X x Y [mm] (06_tamper.stl)
 # 12-16 ④ 롤러 (준혁 jhkzzinzzinmak, paving_inspect config/roller_test.yaml): 받침에 꽂힌 바퀴 바닥, TCP → 바퀴 바닥 (공구 축)
 ROLLER_PICK = (508.2, -201.0, 8.0)
 ROLLER_WHEEL_FROM_TCP = 35.3
+# 12-24 chan: 블록 불량 기록. 불량 판정·버리기 담당 노드 → DB·HMI. 판정할 때마다 한 줄 (doc/block_defect.md)
+#   {"slot": 적재대 칸 1~4, "layer": 그 칸 남은 개수(맨 위 층), "judge": "defect"|"ok"|"unknown",
+#    "method": "yolo"|"rgb"|..., "score": 0~1 또는 null, "action": "discard"|"skip"|"use"|"", "image": 사진 경로, "msg": 메모}
+DEFECT_TOPIC = "/paving/block_defect"
+DEFECT_JUDGE = {"defect": "불량", "ok": "정상", "unknown": "재확인"}
+DEFECT_ACTION = {"discard": "버림", "skip": "건너뜀", "use": "사용", "": ""}
 INSTALL_TOPIC = "/paving/install_result"             # 설치 → 검사: {"cell_id": 설치번호, "status": PLACED|FAILED|SKIPPED}
 INSPECT_LINK_TIMEOUT = 30.0                 # 이 시간 동안 소식이 없으면 검사 노드 없음
 #   12-13: 3 s → 30 s. 접촉 측정 이동 중에는 검사 노드가 10 s 가까이 상태를 못 보내 '연결 끊김'이 잘못 떴다
@@ -122,7 +130,7 @@ J_NONE, J_PASS, J_FAIL, J_ACCEPT = 0, 1, 2, 3
 PLACE_PHASES = ["집기", "이동", "내려놓기", "누르기"]
 
 # 12-23 chan: 2차 패턴 1·3 (jhk B·D) + 사용자 정의. 코드·자리 계산은 pattern.py
-PATTERNS = {"1": "패턴 1 (B)", "3": "패턴 3 (D)", "custom": "사용자 정의"}
+PATTERNS = {"1": "패턴 1 (B)", "2": "패턴 2 (1차)", "3": "패턴 3 (D)", "custom": "사용자 정의"}     # 12-24: 2 = 1차 방식 가로 12
 PLAN_ROWS, PLAN_COLS = 4, 3                    # 인도 한 곳 12장 (칸 그림 호환)
 
 # 평탄화 모드 (12-15, jhk 3aacb78 scraper_node fast/precise). HMI 계획 칸에서 고름
@@ -440,6 +448,32 @@ def check_inspect(d):
     if a is not None and not (isinstance(a, dict) and "id" in a and isinstance(a.get("code"), str)):
         return "ask 모양 틀림"
     return None
+
+
+def check_defect(d):
+    """블록 불량 기록 한 줄. 틀리면 이유 문자열, 맞으면 None."""
+    if not isinstance(d, dict):
+        return "dict 아님"
+    if d.get("judge") not in DEFECT_JUDGE:
+        return f"judge 가 {list(DEFECT_JUDGE)} 중 하나가 아님"
+    s = d.get("slot")
+    if s is not None and (not isinstance(s, int) or isinstance(s, bool) or not 1 <= s <= 4):
+        return "slot 은 1~4"
+    sc = d.get("score")
+    if sc is not None and (not isinstance(sc, (int, float)) or isinstance(sc, bool) or not math.isfinite(sc)):
+        return "score 는 숫자"
+    if d.get("action", "") not in DEFECT_ACTION:
+        return f"action 이 {list(DEFECT_ACTION)} 중 하나가 아님"
+    return None
+
+
+def defect_text(d):
+    """HMI 로그 한 줄."""
+    where = f"적재대 {d['slot']}번 칸" if d.get("slot") else "블록"
+    layer = f" ({d['layer']}층)" if d.get("layer") is not None else ""
+    how = f" · {d['method']}" + (f" {d['score']:.2f}" if isinstance(d.get("score"), (int, float)) else "") if d.get("method") else ""
+    act = f" → {DEFECT_ACTION[d.get('action', '')]}" if d.get("action") else ""
+    return f"블록 {DEFECT_JUDGE[d['judge']]}: {where}{layer}{how}{act}" + (f" ({d['msg']})" if d.get("msg") else "")
 
 
 def check_stock(d):
