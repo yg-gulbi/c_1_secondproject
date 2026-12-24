@@ -2307,9 +2307,9 @@ def main(args=None):
         move(*plate_dock(40)[:3], 20, DOWN_ACC, ori=LV.PLATE_PICK[3:])
         move(*plate_dock(80)[:3], DOWN_VEL, DOWN_ACC, ori=LV.PLATE_PICK[3:])
 
-    def tap(x, y, z):
-        """닿은 높이 z 에서 두드리기 (위 10 -> 아래 3 mm, 순응 제어로 약하게). 반환: (가장 큰 힘, 한도 안인지)."""
-        up, down = [x, y, z + LV.TAP_LIFT, *LV.PLATE_ORI], [x, y, z - LV.TAP_DEPTH, *LV.PLATE_ORI]
+    def tap(x, y, z, low):
+        """닿은 높이 z 위 10 mm 에서 low 까지 두드리기 (순응 제어로 약하게). 반환: (가장 큰 힘, 한도 안인지)."""
+        up, down = [x, y, z + LV.TAP_LIFT, *LV.PLATE_ORI], [x, y, low, *LV.PLATE_ORI]
         move(*up[:3], 30, DOWN_ACC, ori=LV.PLATE_ORI)
         set_ref_coord(DR_BASE)
         task_compliance_ctrl(stx=[3000, 3000, LV.TAP_STIFF, 200, 200, 200])
@@ -2319,7 +2319,7 @@ def main(args=None):
             f0 = [v for v in (tool_fz() for _ in range(5)) if v is not None]
             if not f0:
                 stop_with("ROBOT_ERROR", "툴 힘 값을 읽지 못함")
-            f0, least = sum(f0) / len(f0), (LV.TAP_LIFT + LV.TAP_DEPTH) / LV.TAP_VEL
+            f0, least = sum(f0) / len(f0), (z + LV.TAP_LIFT - low) / LV.TAP_VEL
             for _ in range(LV.TAPS):
                 link.checkpoint()
                 for p in (down, up):
@@ -2345,7 +2345,7 @@ def main(args=None):
             release_compliance_ctrl()
         return peak, True
 
-    def tamp_ground(spots, z, ar):
+    def tamp_ground(spots, z, ar, gravel):
         """다짐판으로 자리마다 두드리고 판을 돌려놓음. 예상보다 높은 데서 닿으면 (경계석·블록에 걸침) 두드리지 않고 그만둠."""
         if not take_plate():
             return False
@@ -2354,15 +2354,21 @@ def main(args=None):
             u, v = ar.to_local(np.array([[x, y, 0.0]]))[0, :2]
             want = float(np.median(z[LV.box(u - 30, u + 30, v - 32, v + 32)])) + LV.PLATE_TCP
             carry([x, y, 0.0, *LV.PLATE_ORI])
-            top = want + 20.0                                   # 판 바닥이 경계석보다 약 10 mm 위
+            top = want + LV.PROBE_FROM                          # 순응을 켜면 10 mm 쯤 처지므로 넉넉히 위에서
             move(x, y, top, DOWN_VEL, DOWN_ACC, ori=LV.PLATE_ORI)
-            hit, why = descend_contact(x, y, top, want - LV.PLATE_LOW, RZ, 10, STIFF_Z, PLACE_CONTACT_FORCE, PLACE_TIMEOUT, "다짐판 대기", ori=LV.PLATE_ORI)
+            hit, why = descend_contact(x, y, top, want - LV.PLATE_LOW, RZ, 10, LV.PROBE_STIFF, PLACE_CONTACT_FORCE, PLACE_TIMEOUT, "다짐판 대기", ori=LV.PLATE_ORI)
             if hit is None or hit > want + LV.PLATE_HIGH:
                 log.warn(f"  다지기 {i}/{len(spots)}: " + (f"예상보다 {hit - want:.1f} mm 위에서 닿음 (경계석에 걸친 듯)" if hit is not None else f"땅에 안 닿음 ({why})") + " -> 이번 작업에서는 다지지 않음")
                 prog["no_tamp"] = True
                 move(x, y, top, 30, DOWN_ACC, ori=LV.PLATE_ORI)
                 break
-            peak, ok = tap(x, y, hit)
+            low = LV.tap_low(hit, want, gravel)
+            if low is None:
+                log.info(f"  다지기 {i}/{len(spots)}: X {x:.1f}, 닿은 높이가 이미 설계 바닥 (모래보다 {hit - want:+.1f} mm) -> 안 두드림")
+                move(x, y, top, 30, DOWN_ACC, ori=LV.PLATE_ORI)
+                continue
+            log.info(f"  다지기 {i}/{len(spots)}: 모래 높이 Z {want:.1f}, 닿은 Z {hit:.1f} -> Z {low:.1f} 까지 (모래에서 {want - low:.1f} mm 아래)")
+            peak, ok = tap(x, y, hit, low)
             log.info(f"  다지기 {i}/{len(spots)}: X {x:.1f}, 닿은 높이 예상보다 {hit - want:+.1f} mm, {LV.TAPS}번 두드림, 최대 {peak:.0f} N")
             move(x, y, top, 30, DOWN_ACC, ori=LV.PLATE_ORI)
             if not ok:
@@ -2471,7 +2477,7 @@ def main(args=None):
                     put_tool()
                     used = True
                 if can and not why and got and min(c["off"] for c in got) > LV.TAMP_FROM:
-                    used = tamp_ground(can, z, ar) or used
+                    used = tamp_ground(can, z, ar, job["gravel"]) or used
                 if used:
                     z = again()
                     got, text = judge(z) if z is not None else ([], "땅 높이를 못 잼")

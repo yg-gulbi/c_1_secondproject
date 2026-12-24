@@ -132,7 +132,7 @@ class World:
             self.f = [0.0, 0.0, (ground - h) * self.stx[2] / 1000.0 * self.hard]
             self.p[2] = ground + LV.PLATE_TCP
             self.max_force = max(self.max_force, 0.0)
-            if self.f[2] > 10:
+            if self.f[2] > 0.5:
                 self.taps += 1
                 self.sand[a][m] -= self.sink
                 self.sink = 0.0
@@ -1542,11 +1542,12 @@ def test_tamp_can_be_turned_off(monkeypatch):
     assert w.strokes and not w.plates and len(w.blocks) == 12
 
 
-@pytest.mark.parametrize("kw", [{"no_plate": True}, {"plate_err": 8.0}, {"plate_err": -12.0}, {"hard": 4.0}])
+@pytest.mark.parametrize("kw", [{"no_plate": True}, {"plate_err": 8.0}, {"plate_err": -12.0}, {"hard": 40.0}])
 def test_tamp_trouble_goes_on_with_sweeping(monkeypatch, kw):
     """못 쥐거나, 걸치거나, 안 닿거나, 힘이 너무 크면 판을 돌려놓고 더는 안 다짐. 쓸기로 합격했으면 이어서 놓음."""
     w = World()
     w.dent("lower", "1", 4, 3.0)
+    w.heals = [0.73]                                            # 설계보다 조금 높게 남아야 두드림
     for k, v in kw.items():
         setattr(w, k, v)
     no_hmi(monkeypatch, w, area="lower")
@@ -1603,3 +1604,12 @@ def test_tamp_uses_measured_rear(monkeypatch):
     monkeypatch.setattr(LV, "tamp_spots", spy)
     no_hmi(monkeypatch, w, area="lower")
     assert seen and max(map(abs, seen)) < 0.6 and len(w.blocks) == 12, seen
+
+
+def test_tap_low_from_sand_height():
+    """2026-12-24 실제 세 자리 (설계 바닥 22.5 = TCP 57.5). 안 걸린 자리는 57.2 까지, 걸린 자리는 54.8 / 55.4 까지 내려가라고 했음."""
+    assert LV.tap_low(60.23, 59.1, 22.5) == 57.5
+    assert LV.tap_low(57.84, 59.1, 22.5) == 57.5
+    assert LV.tap_low(58.43, 59.9, 22.5) == 57.5
+    assert LV.tap_low(62.0, 62.5, 22.5) == 59.5                 # 많이 높으면 모래 높이에서 3 mm 까지만
+    assert LV.tap_low(57.6, 59.0, 22.5) is None                 # 이미 바닥
