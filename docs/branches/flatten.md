@@ -77,7 +77,7 @@
 
 ### 기준이 된 실험
 
-마지막 실기는 2026-12-24 21:14~21:30입니다(`flatten-ppo-log` 브랜치의 `flatten_log/c1_logs/flatten/20261224_211407_312691`). 15번을 쓸어 블록 폭 평균 높이의 최대 차이가 6.08 → 2.22 mm가 됐고, 가장 좋을 때는 13번째 뒤의 1.23 mm였습니다. 합격 기준 1.0 mm에는 아직 닿지 않았습니다.
+마지막 실기는 2026-12-24 21:14~21:30입니다(`flatten-log` 브랜치의 `flatten_log/c1_logs/flatten/20261224_211407_312691`). 15번을 쓸어 블록 폭 평균 높이의 최대 차이가 6.08 → 2.22 mm가 됐고, 가장 좋을 때는 13번째 뒤의 1.23 mm였습니다. 합격 기준 1.0 mm에는 아직 닿지 않았습니다.
 
 | 실행 값 | 실험 | 저장소에 있는 값 |
 | --- | --- | --- |
@@ -85,7 +85,7 @@
 | `pick` | (573.4, -222.3, 55.92, 170.6, 179.02, 82.32) | `stroke_node.PICK`은 1차 받침 자리. 실행할 때 `pick`으로 줌 |
 | `blade_side` | (-0.3, -2.5) | 기본값 (0, 0). 실행할 때 줌 |
 | `view` (찍는 자리의 관절 각도) | (-21.386, 37.004, 26.924, 0.307, 116.135, -21.147) | 기본값 없음. 실행할 때 줌 |
-| `policy`, `handeye` | `flatten_log/c1_logs/real_ppo/ppo_best.pt`, `flatten_log/c1_logs/T_gripper2camera.npy` | 코드 브랜치에 없음. `flatten-ppo-log`에서 받음 |
+| `policy`, `handeye` | `flatten_log/c1_logs/real_ppo/ppo_best.pt`, `flatten_log/c1_logs/T_gripper2camera.npy` | 코드 브랜치에 없음. `flatten-log`에서 받음 |
 
 ### 파일마다 합친 방법
 
@@ -126,6 +126,13 @@
 - `move`나 `arrive`를 부르는 새 코드는 `near=`(mm)와 `stop=`(N)을 이름으로 적습니다.
 - `lower_node.py`는 이제 `flatten_node.py`의 `back`을 씁니다. 함께 옮겨야 합니다.
 - `flatten-repair`는 F15 시험 번호가 `flatten` 노드의 시험과 겹칩니다. 합칠 때 번호를 바꿔야 합니다.
+
+## 브랜치 관리 (2026-12-24 사용자 결정)
+
+- 평탄화 코드는 `flatten` 하나로 모읍니다. 실험은 `flatten`에서 브랜치를 만들어 하고, 시험을 통과하면 바로 합친 뒤 지웁니다. 이번 충돌은 `flatten`과 `flatten-ppo`가 같은 파일 4개를 따로 고쳐서 생겼습니다.
+- 로그는 `flatten-log` 하나로 모읍니다. `flatten`을 `flatten-log`에 합치고, 용량이 크므로 반대 방향으로는 합치지 않습니다.
+- 충돌이 없어도 시험을 돌린 뒤 푸시합니다. 인자의 뜻이 바뀐 것은 Git이 알려 주지 않습니다(위 표의 `move`).
+- `main`은 시험을 통과한 통합본으로 씁니다. 언제 합칠지는 팀과 정해야 합니다.
 
 ## 주요 값
 
@@ -182,8 +189,7 @@
 
 - `sand_torch.py`는 `sand_sim.py`의 상수와 `Params`를 씁니다. 한쪽의 계산을 고치면 다른 쪽도 고치고 F12-2로 확인합니다. PyTorch가 필요하지만 로봇 코드에는 필요 없어 `package.xml`에 넣지 않았습니다. PyTorch가 없으면 F12-2와 F14는 건너뜁니다.
 - `ppo.py`는 `learn.py`(`RANGE`, `HEIGHT`, `ROUGH`, `left`, `logger`), `sand_torch.py`, `planner.py`, `evaluate.py`의 `WALLS`와 `NOISE`를 씁니다. 함께 옮깁니다. 한도 17 mm와 15 mL는 `stroke_node.py`의 `LOWEST`, `PUSH`와 같은 값으로 따로 적었으므로(ROS 없이 돌리기 위함) 한쪽을 바꾸면 다른 쪽도 바꿉니다.
-- 실행 로그는 코드와 따로 두 브랜치에 있습니다. 문서의 `log/<폴더>`는 `flatten-log` 브랜치 `flatten_log/`의 같은 이름 폴더입니다. PPO 학습과 실기 로그(`c1_logs`, `ppo_server`, `real_vs_sim_20261224`, `work_20261224`)는 `flatten-ppo-log` 브랜치의 `flatten_log/`에 있습니다.
-- 다음 폴더는 두 로그 브랜치에 없고 실험 PC의 `~/cobot2_ws/log/`에만 있습니다: `adapt_20261224_1225`, `flatten_merge_20261224`, `grasp_build_20261224`, `laptop_check_20261224_0945`, `live_check_20261223_190353`, `lower_test_20261224_1553`, `ppo_code_20261224_1445`, `rl_first_20261224_1410`, `rl_sim_20261224_1330`, `sim_fit_20261224_1110`. 이 가운데 `laptop_check_20261224_0945`는 노트북 연결 기록이라 일부러 올리지 않았습니다(`flatten-log`의 `docs/branches/flatten-log.md`, "뺀 것").
+- 실행 로그는 모두 `flatten-log` 브랜치의 `flatten_log/`에 있습니다. 문서의 `log/<폴더>`는 그곳의 같은 이름 폴더입니다. 일부러 뺀 것(`laptop_check_20261224_0945` 등)은 그 브랜치의 `docs/branches/flatten-log.md`에 적었습니다.
 - 카메라 보정 행렬은 복사하지 않았습니다. `CHAN` 또는 `jhk`의 `T_gripper2camera.npy` 경로를 `handeye`로 지정합니다. TCP 228 mm 기준이며 컬러 카메라 좌표계로 간주했습니다.
 - `gripper.py`는 `height_map.py`의 `posx_to_matrix`와 `site.py`의 `Area`를 씁니다. 함께 옮깁니다. 노드는 `dsr_msgs2`가 있어야 자세를 읽습니다.
 - `stroke_node.py`는 이 패키지의 모든 파일과 `dsr_msgs2`, `onrobot_rg_msgs`를 씁니다. 그리퍼는 `/onrobot/sendCommand` 서비스와 `/onrobot_joint_states` 토픽으로 움직이고 읽습니다. 쥐는 힘 설정은 바꾸지 않습니다.
