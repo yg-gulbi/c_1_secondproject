@@ -1,0 +1,9 @@
+start 2026-12-24 09:57:04
+ 0~ 2 mm from a wall: cells over +1 mm 65.8%  over +2 mm 41.4%  under -1 mm 11.4%  highest 7.8 lowest -4.7
+ 2~ 4 mm from a wall: cells over +1 mm 39.6%  over +2 mm 11.7%  under -1 mm  9.4%  highest 6.7 lowest -4.6
+ 4~ 6 mm from a wall: cells over +1 mm 10.2%  over +2 mm  2.3%  under -1 mm  6.4%  highest 5.7 lowest -4.3
+ 6~10 mm from a wall: cells over +1 mm  2.9%  over +2 mm  0.7%  under -1 mm  2.7%  highest 5.2 lowest -3.1
+10~20 mm from a wall: cells over +1 mm  0.9%  over +2 mm  0.3%  under -1 mm  1.4%  highest 6.3 lowest -3.2
+20~41 mm from a wall: cells over +1 mm  0.2%  over +2 mm  0.0%  under -1 mm  0.3%  highest 4.5 lowest -3.1
+under each block (24 x 72 mm): mean height max |0.61| | 95% point median 0.30 max 2.83 | highest cell median 0.82 max 5.66
+end 2026-12-24 09:57:27

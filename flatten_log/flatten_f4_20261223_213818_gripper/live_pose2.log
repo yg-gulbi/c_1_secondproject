@@ -1,0 +1,14 @@
+2026-12-23 21:45:25 TCP GripperDA_v1
+{"moved": 0.0, "pos_diff": 0.001, "axis_deg": 0.0, "z": 48.46}
+{"moved": 0.168, "pos_diff": 0.088, "axis_deg": 0.022, "z": 48.29}
+{"moved": 0.0, "pos_diff": 0.535, "axis_deg": 0.008, "z": 46.77}
+{"moved": 0.0, "pos_diff": 0.632, "axis_deg": 0.002, "z": 40.73}
+{"moved": 1.643, "pos_diff": 0.806, "axis_deg": 0.004, "z": 34.63}
+{"moved": 0.0, "pos_diff": 0.919, "axis_deg": 0.002, "z": 28.78}
+{"moved": 0.0, "pos_diff": 0.031, "axis_deg": 0.0, "z": 24.72}
+{"moved": 0.214, "pos_diff": 0.059, "axis_deg": 0.012, "z": 24.23}
+{"moved": 0.0, "pos_diff": 0.134, "axis_deg": 0.011, "z": 23.32}
+{"moved": 0.0, "pos_diff": 0.068, "axis_deg": 0.001, "z": 23.1}
+{"moved": 0.0, "pos_diff": 0.014, "axis_deg": 0.0, "z": 22.92}
+{"moved": 0.041, "pos_diff": 0.01, "axis_deg": 0.001, "z": 22.85}
+멈춰 있던 조회 9 번, 위치 차이 최대 0.919 mm, 축 방향 차이 최대 0.011 도

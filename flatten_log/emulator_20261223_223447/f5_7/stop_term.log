@@ -1,0 +1,7 @@
+2026-12-23 23:00:10 이동 True TCP GripperDA_v1 모드 1 자세 [540.66, -203.22, 275.96, 81.55, 179.72, 81.66, 2.0]
+stop_term: 23:00:31.188 SIGTERM, 그때 집기,573.6572,-222.7242,182.6028
+code=1
+[INFO] [1798034431.246150064] [one_stroke]: 중단 KeyboardInterrupt: 
+[INFO] [1798034431.419937279] [one_stroke]: 정지 명령을 보냄. 로봇은 그 자리에 있음
+[INFO] [1798034431.420805201] [one_stroke]: 종료 code=1 저장=/home/yg-gulbi/cobot2_ws/log/emulator_20261223_223447/f5_7/stop_term/node/2
+신호 뒤 더 간 거리 0.64 mm, 마지막 1초 동안 움직인 거리 0.0 mm

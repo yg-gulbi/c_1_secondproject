@@ -1,0 +1,7 @@
+2026-12-23 22:54:20 이동 True TCP GripperDA_v1 모드 1 자세 [540.66, -203.22, 275.96, 81.55, 179.72, 81.66, 2.0]
+act [45.0, 28.0, 235.0, 52.0, 62.0, 22.5, 21.5, 0.6]
+실행 code=0
+               ^^^^^^^^^^^^^^^
+rclpy._rclpy_pybind11.RCLError: failed to initialize wait set: the given context is not valid, either rcl_init() was not called or rcl_shutdown() was called., at ./src/rcl/wait.c:130
+[INFO] [1798034165.718216761] [one_stroke]: 파고든 깊이 0.1 mm (예상 1.5), 바뀐 칸의 오차 1.59 mm (그대로라고 보면 1.07), ±1.5 mm 안 63% -> 64%
+[INFO] [1798034165.718651169] [one_stroke]: 종료 code=0 저장=/home/yg-gulbi/cobot2_ws/log/emulator_20261223_223447/f5_7/b/node/20261223_225432_198287

@@ -1,0 +1,7 @@
+2026-12-23 23:55:10
+ros2 service call $R/motion/move_joint dsr_msgs2/srv/MoveJoint "{pos: [-21.386, 37.004, 26.924, 0.307, 116.135, -21.147], vel: 10.0, acc: 10.0, sync_type: 1}"
+dsr_msgs2.srv.MoveJoint_Response(success=True)
+[23:55:16.930] 명령
+dsr_msgs2.srv.MoveJoint_Response(success=True)
+[23:55:18.629] 명령 끝
+475번 기록, 움직인 시간 7.5초, 출발 [368.    6.2 197. ] 도착 [ 540.7 -203.2  276.    81.6  179.7   81.7] 가장 낮은 높이 197.0

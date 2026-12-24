@@ -1,0 +1,13 @@
+start 2026-12-24 09:58:36 ['0', '10', '16', '1.0', 'try10', '10']
+{'seed': 0.0, 'strokes': 13.0, 'strip': 0.97, 'block': 0.35, 'mean': 0.2, 'lost': 0.0, 'on_wall': 0.2, 'sec': 12.66}
+{'seed': 1.0, 'strokes': 16.0, 'strip': 1.04, 'block': 0.28, 'mean': 0.14, 'lost': 0.0, 'on_wall': 0.03, 'sec': 21.83}
+{'seed': 2.0, 'strokes': 7.0, 'strip': 0.95, 'block': 0.5, 'mean': 0.23, 'lost': 0.0, 'on_wall': 0.01, 'sec': 5.63}
+{'seed': 3.0, 'strokes': 16.0, 'strip': 1.13, 'block': 0.31, 'mean': 0.17, 'lost': 0.0, 'on_wall': 0.06, 'sec': 19.83}
+{'seed': 4.0, 'strokes': 16.0, 'strip': 0.94, 'block': 0.42, 'mean': 0.21, 'lost': 0.0, 'on_wall': 1.09, 'sec': 19.77}
+{'seed': 5.0, 'strokes': 16.0, 'strip': 0.92, 'block': 0.28, 'mean': 0.1, 'lost': 0.0, 'on_wall': 0.01, 'sec': 19.34}
+{'seed': 6.0, 'strokes': 16.0, 'strip': 1.27, 'block': 0.7, 'mean': 0.19, 'lost': 0.0, 'on_wall': 0.07, 'sec': 13.87}
+{'seed': 7.0, 'strokes': 11.0, 'strip': 0.98, 'block': 0.38, 'mean': 0.18, 'lost': 0.0, 'on_wall': 0.25, 'sec': 9.84}
+{'seed': 8.0, 'strokes': 11.0, 'strip': 0.93, 'block': 0.58, 'mean': 0.22, 'lost': 0.0, 'on_wall': 0.2, 'sec': 15.99}
+{'seed': 9.0, 'strokes': 16.0, 'strip': 1.17, 'block': 0.53, 'mean': 0.14, 'lost': 0.0, 'on_wall': 0.04, 'sec': 13.44}
+try10: passed 6/10 strokes median 16 max 16 | worst strip median 0.97 max 1.27 | block median 0.40 | mean 0.19 | lost max 0.00
+end 2026-12-24 09:58:58

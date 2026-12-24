@@ -1,0 +1,27 @@
+START 2026-12-23T19:34:31+09:00 python3 -B -m paving_flatten.evaluate --out /home/yg-gulbi/cobot2_ws/log/flatten_f2_20261223_193430/eval_small --n 8 --jobs 8
+시작 n=8 target=14.0 params=Params(blade=75.0, repose=32.0, slip=0.5, spread=0.1) 후보={'straight': 48, 'full': 720}
+straight {'passed': 3, 'n': 8, 'strokes': 12.0, 'ok_before': 0.5968421052631578, 'ok_after': 0.9345614035087719, 'rmse_before': 1.9112948223955655, 'rmse_after': 1.170792244147478, 'seconds': 1.0552344034986163, 'ok_worst': 0.8331578947368421, 'volume_error_max': 9.992007221626409e-16}
+full {'passed': 5, 'n': 8, 'strokes': 5.0, 'ok_before': 0.5968421052631578, 'ok_after': 0.9520175438596492, 'rmse_before': 1.9112948223955655, 'rmse_after': 1.0487135888820518, 'seconds': 2.595089881000604, 'ok_worst': 0.8589473684210527, 'volume_error_max': 3.3306690738754696e-16}
+Traceback (most recent call last):
+  File "<frozen runpy>", line 198, in _run_module_as_main
+  File "<frozen runpy>", line 88, in _run_code
+  File "/home/yg-gulbi/cobot2_ws/C_1_second_project/ws_cobot2/src/paving_flatten/paving_flatten/evaluate.py", line 83, in <module>
+    main()
+  File "/home/yg-gulbi/cobot2_ws/C_1_second_project/ws_cobot2/src/paving_flatten/paving_flatten/evaluate.py", line 61, in main
+    json.dump(summary, f, ensure_ascii=False, indent=1)
+  File "/usr/lib/python3.12/json/__init__.py", line 179, in dump
+    for chunk in iterable:
+  File "/usr/lib/python3.12/json/encoder.py", line 432, in _iterencode
+    yield from _iterencode_dict(o, _current_indent_level)
+  File "/usr/lib/python3.12/json/encoder.py", line 406, in _iterencode_dict
+    yield from chunks
+  File "/usr/lib/python3.12/json/encoder.py", line 406, in _iterencode_dict
+    yield from chunks
+  File "/usr/lib/python3.12/json/encoder.py", line 439, in _iterencode
+    o = _default(o)
+        ^^^^^^^^^^^
+  File "/usr/lib/python3.12/json/encoder.py", line 180, in default
+    raise TypeError(f'Object of type {o.__class__.__name__} '
+TypeError: Object of type int64 is not JSON serializable
+exit=1
+END 2026-12-23T19:34:38+09:00

@@ -1,0 +1,100 @@
+"""쓸기 후보를 시뮬레이션해 가장 평평해지는 것을 고른다. 로봇 명령은 만들지 않는다.
+
+목표 높이는 받지 않는다. 자갈 총량이 그대로라 평평하게 펴면 지금 자갈의 평균 높이가 된다.
+"""
+import numpy as np
+from scipy.ndimage import uniform_filter1d
+
+from . import sand_sim as sim
+
+SIZE = np.array(sim.SHAPE) * sim.CELL
+
+
+def candidates(rng, height, n=300, free=True):
+    """날 높이가 height 근처인 무작위 쓸기 후보. free=False 면 날을 돌리지 않고 가운데를 따라 길이 방향으로만 민다."""
+    a = np.zeros((n, 8))
+    a[:, :2] = rng.uniform(-0.15, 1.15, (n, 2)) * SIZE                  # 벽 밖 값은 벽 앞으로 옮겨진다
+    a[:, 2] = rng.uniform(-0.15, 1.15, n) * SIZE[0]
+    a[:, 5:7] = height + rng.uniform(-1, 3, (n, 1))
+    if free:
+        # 날을 폭 방향, 길이 방향, 아무 방향으로 두고 날의 앞면이 향하는 쪽 ±30도로 민다
+        a[:, 4] = np.choose(rng.integers(0, 3, n), [rng.normal(0, 10, n), rng.normal(90, 10, n), rng.uniform(-90, 90, n)])
+        way = np.radians(-a[:, 4] + rng.uniform(-30, 30, n))
+        far = rng.uniform(-1.1, 1.1, n) * np.abs(SIZE @ [np.cos(way), np.sin(way)])
+        a[:, 2:4] = a[:, :2] + far[:, None] * np.column_stack([np.cos(way), np.sin(way)])
+        a[:, 6] += rng.uniform(-1.5, 1.5, n) * (rng.random(n) < 0.5)
+        a[:, 7] = rng.uniform(-1.5, 1.5, n) * (rng.random(n) < 0.5)
+    else:
+        a[:, [1, 3]] = SIZE[1] / 2
+    return sim.limit(a)
+
+
+def refine(rng, best, n=20, free=True):
+    """좋은 후보 둘레를 조금씩 바꾼 후보."""
+    sd = np.array([15, 8, 15, 8, 8, 0.4, 0.4, 0.3])
+    if not free:
+        sd = sd * [1, 0, 1, 0, 0, 1, 0, 0]
+    e = rng.normal(size=(len(best), n, 8)) * sd
+    if not free:
+        e[..., 6] = e[..., 5]
+    return sim.limit((best[:, None] + e).reshape(-1, 8))
+
+
+def score(z, tol=1.5):
+    """벽 옆 한 칸을 뺀 (제 평균 높이 ±tol 안인 칸 비율, 제곱평균 오차, 블록 폭 24 mm 로 평균 낸 가장 큰 오차)."""
+    e = z[..., 1:-1, 1:-1]
+    e = e - e.mean((-2, -1), keepdims=True)
+    b = uniform_filter1d(uniform_filter1d(e, 12, axis=-1), 12, axis=-2)[..., 6:-5, 6:-5]
+    return (np.abs(e) <= tol).mean((-2, -1)), np.sqrt((e ** 2).mean((-2, -1))), np.abs(b).max((-2, -1))
+
+
+def flat(z, goal=0.95, tol=1.5):
+    """합격: 칸의 goal 이상이 ±tol 안이고, 블록 하나가 꺼지거나 솟을 만한 자리가 없다. 높이 자체는 보지 않는다."""
+    ok, _, worst = score(z, tol)
+    return bool(ok >= goal and worst <= tol)
+
+
+def cost(z, wide=3.0):
+    """칸 오차에, 둘레 평균으로 본 쏠림을 더한 값. 모래를 먼 끝에 쌓아 두는 계획을 막는다."""
+    e = z - z.mean((-2, -1), keepdims=True)
+    c = np.sqrt((e[..., 1:-1, 1:-1] ** 2).mean((-2, -1)))
+    for size in (11, 21):                                              # 22, 42 mm
+        b = uniform_filter1d(uniform_filter1d(e, size, axis=-1, mode="reflect"), size, axis=-2, mode="reflect")
+        c = c + wide * np.sqrt((b ** 2).mean((-2, -1)))
+    return c
+
+
+def plan(bed, rng, free=True, max_strokes=12, push_max=15.0, wide=3.0, look=6):
+    """반환 (쓸기 목록, 단계별 Bed). 평평해지거나 횟수가 차면 멈춘다.
+
+    빠른 계산(sweep)으로 후보를 추리고, 좋은 것 look 개는 벽까지 넣어(Bed.push) 다시 계산해 고른다.
+    push_max: 한 번에 미는 양(mL)의 상한. 1차 로봇이 실제로 민 최대량이다.
+    """
+    def rate(acts):
+        out, peak = sim.sweep(beds[-1].z, acts, bed.p)
+        return np.where(peak <= push_max, cost(out, wide), np.inf)
+
+    def worth(b):
+        rim, lost = b.amount()
+        return float(cost(b.z, wide)) + rim + 10 * lost        # 벽 위 1 mL 를 오차 1 mm, 밖 1 mL 를 10 mm 로 본다
+
+    acts, beds = [], [bed]
+    while not flat(beds[-1].z) and len(acts) < max_strokes:
+        a = candidates(rng, beds[-1].z.mean() + bed.p.dig, free=free)
+        c = rate(a)
+        b = refine(rng, a[np.argsort(c)[:10]], free=free)
+        a, c = np.concatenate([a, b]), np.concatenate([c, rate(b)])
+        pick = []
+        for i in np.argsort(c):                                        # 서로 다른 쓸기만 남긴다
+            if not np.isfinite(c[i]) or len(pick) == look:
+                break
+            if all(np.abs(a[i] - a[k])[:5].max() > 15 for k in pick):
+                pick.append(i)
+        if not pick:
+            break
+        new = [beds[-1].push(a[i]) for i in pick]
+        k = min(range(len(new)), key=lambda k: worth(new[k]))
+        acts.append(a[pick[k]])
+        beds.append(new[k])
+    n = max(range(len(beds)), key=lambda i: (flat(beds[i].z), -worth(beds[i])))
+    return acts[:n], beds[:n + 1]

@@ -1,0 +1,16 @@
+start 2026-12-24 09:58:02
+real untouched gravel, mean height by distance from the long walls (mm from wall: height minus middle)
+   robot end near side 1:+1.1 3:+1.1 5:+1.1 7:+0.4 9:+0.1 11:-0.2 13:-0.1 15:-0.0 | far side 1:+2.0 3:+2.0 5:+0.6 7:+0.2 9:+0.2 11:+0.1 13:+0.3 15:+0.2
+   far end near side 1:-0.8 3:-0.8 5:-0.8 7:-1.7 9:-1.6 11:-1.6 13:-1.2 15:-0.8 | far side 1:+1.2 3:+1.2 5:+1.2 7:+1.4 9:+1.2 11:+1.0 13:+1.0 15:+0.8
+window (u x v mm): largest rise and drop. real = 6 mm away from the walls; sim = 20 finished terrains, block area only (2 mm off the walls)
+  24 x 24: real  +0.11/-0.28  +0.58/-0.85 | sim highest median +0.77 worst +0.92, lowest worst -1.03, within 1 mm 18/20
+  24 x  4: real  +0.28/-0.47  +1.40/-1.64 | sim highest median +1.66 worst +3.13, lowest worst -2.99, within 1 mm 0/20
+  24 x  6: real  +0.28/-0.46  +1.30/-1.60 | sim highest median +1.38 worst +2.65, lowest worst -2.45, within 1 mm 1/20
+  24 x 10: real  +0.27/-0.45  +1.17/-1.31 | sim highest median +1.04 worst +1.97, lowest worst -2.02, within 1 mm 4/20
+   4 x 24: real  +1.94/-0.82  +1.83/-1.34 | sim highest median +2.15 worst +3.22, lowest worst -2.26, within 1 mm 0/20
+   6 x 24: real  +1.53/-0.77  +1.52/-1.27 | sim highest median +1.75 worst +2.67, lowest worst -2.20, within 1 mm 1/20
+  10 x 24: real  +1.01/-0.74  +1.00/-1.17 | sim highest median +1.17 worst +1.99, lowest worst -1.87, within 1 mm 2/20
+  10 x 10: real  +1.36/-0.89  +1.91/-1.50 | sim highest median +1.62 worst +3.53, lowest worst -2.88, within 1 mm 0/20
+  12 x 12: real  +1.05/-0.88  +1.60/-1.42 | sim highest median +1.35 worst +2.96, lowest worst -2.62, within 1 mm 0/20
+  16 x 16: real  +0.57/-0.60  +1.00/-1.19 | sim highest median +1.07 worst +1.80, lowest worst -1.93, within 1 mm 2/20
+end 2026-12-24 09:58:02

@@ -1,0 +1,8 @@
+2026-12-23 21:44:09 일부러 틀린 값 넣기
+그리퍼 길이 280(1차 값): 1 failed, 2 passed in 2.13s
+날 기울기 부호 반대: 1 failed, 2 passed in 2.31s
+날 각도 부호 반대: 1 failed, 2 passed in 2.25s
+인도 기울기 무시: 1 failed, 2 passed in 2.07s
+날을 90도 돌려 잡음: 2 failed, 1 passed in 1.30s
+계획에 고정 높이 14 넣기: 1 failed in 3.77s
+판정에 고정 높이 14 넣기: 1 failed in 10.11s

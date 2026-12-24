@@ -1,0 +1,4 @@
+2026-11-25 8611312 /home/yg-gulbi/workspace/ROS_자료/rosbag/rosbag2_2026_11_25-18_08_15/rosbag2_2026_11_25-18_08_15_0.mcap
+2026-11-25 76208783 /home/yg-gulbi/workspace/ROS_자료/rosbag/my_bag_blue/my_bag_blue_0.mcap
+2026-11-25 24588845 /home/yg-gulbi/workspace/ROS_자료/rosbag/my_bag_red/my_bag_red_0.mcap
+2026-11-11 154728270 /home/yg-gulbi/.local/share/Trash/files/dataset_rgb_01 (2)/dataset_rgb_01/dataset_rgb_01_0.mcap

@@ -1,0 +1,20 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>paving_flatten</name>
+  <version>0.0.1</version>
+  <description>포인트클라우드로 인도 바닥의 높이 지도를 만들고 스크래퍼로 고른다</description>
+  <maintainer email="team@example.com">C-1</maintainer>
+  <license>MIT</license>
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>sensor_msgs_py</exec_depend>
+  <exec_depend>tf2_ros</exec_depend>
+  <exec_depend>dsr_msgs2</exec_depend>
+  <exec_depend>onrobot_rg_msgs</exec_depend>
+  <exec_depend>ament_index_python</exec_depend>
+  <exec_depend>python3-numpy</exec_depend>
+  <exec_depend>python3-scipy</exec_depend>
+  <exec_depend>python3-matplotlib</exec_depend>
+  <test_depend>python3-pytest</test_depend>
+  <export><build_type>ament_python</build_type></export>
+</package>

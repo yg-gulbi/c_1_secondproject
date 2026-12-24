@@ -1,0 +1,7 @@
+START 2026-12-23T18:50:00+09:00 7c46563 colcon --log-base /home/yg-gulbi/cobot2_ws/log/flatten_f1_20261223_185000/colcon build --base-paths ws_cobot2/src/paving_flatten --build-base /home/yg-gulbi/cobot2_ws/log/flatten_f1_20261223_185000/build --install-base /home/yg-gulbi/cobot2_ws/log/flatten_f1_20261223_185000/install
+Starting >>> paving_flatten
+Finished <<< paving_flatten [1.34s]
+
+Summary: 1 package finished [1.47s]
+exit=0
+END 2026-12-23T18:50:02+09:00

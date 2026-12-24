@@ -1,0 +1,13 @@
+start 2026-12-24T09:50:01
+wall road side  height 30.4  slope along x +2.50 mm per 305 mm
+wall outer side height 30.1  slope along x +5.30 mm per 305 mm
+wall robot end  height 29.9  slope along x -8.85 mm per 305 mm
+road plate height 22.5  slope along x +0.49 mm per 305 mm, along y +0.69 mm per 80 mm
+desk       height 10.4  slope along x -0.87 mm per 305 mm, along y -0.14 mm per 80 mm
+all walls together: slope along x +1.44 mm per 305 mm (+0.27 deg), along y +0.09 mm per 80 mm
+as measured: untouched gravel robot end 21.38, far end 22.90, difference +1.52 mm
+   robot end: 2 mm cells mean 0.55 max 3.23 over 1 mm 11% | block width mean 0.13 max 0.28
+   far end: 2 mm cells mean 0.81 max 4.00 over 1 mm 37% | block width mean 0.28 max 0.85
+tilt of the walls removed: untouched gravel robot end 22.04, far end 22.27, difference +0.23 mm
+   robot end: 2 mm cells mean 0.54 max 3.17 over 1 mm 13% | block width mean 0.12 max 0.27
+   far end: 2 mm cells mean 0.80 max 4.05 over 1 mm 36% | block width mean 0.27 max 0.81

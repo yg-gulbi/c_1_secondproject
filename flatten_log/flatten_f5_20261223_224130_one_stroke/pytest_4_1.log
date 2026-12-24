@@ -1,0 +1,46 @@
+FF                                                                       [100%]
+=================================== FAILURES ===================================
+_____________________________ test_f5_1_plan_only ______________________________
+
+tmp_path = PosixPath('/tmp/pytest-of-yg-gulbi/pytest-16/test_f5_1_plan_only0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7ee8f4dd2270>
+
+    def test_f5_1_plan_only(tmp_path, monkeypatch):
+        code, w, out = run(tmp_path, monkeypatch)
+>       assert code == 0 and not w.calls
+E       assert (1 == 0)
+
+ws_cobot2/src/paving_flatten/test/test_stroke_node.py:54: AssertionError
+----------------------------- Captured stderr call -----------------------------
+[INFO] [1798036569.629579132] [one_stroke]: TCP 'GripperDA_v1' 기준 228 mm 와 차이 0.00 mm, 모드 1, 상태 1, 그리퍼 폭 80.0, 자세 [539.2, -206.2, 274.7, 148.2, 179.9, 148.7]
+[INFO] [1798036569.643155697] [height_map]: 시작 topic=/f5_838168/points frames=10 그리퍼 자세=[539.2, -206.2, 274.69999999999993, 148.2, 179.94, 148.7] (로봇에서 읽음) handeye=/tmp/pytest-of-yg-gulbi/pytest-16/test_f5_1_plan_only0/he.npy z_max=45.0
+[INFO] [1798036569.644727220] [height_map]: 구역 lower 위치=카메라 측정 Area(length=304.79, width=80.21, center=(509.6, -116.10000000000001), yaw=1.1)
+[INFO] [1798036573.593553053] [height_map]: 완료 유효=True 확인=100.0% 계획가능=True  벽이 네모에서 옮겨진 양 [nan, -0.1, -0.1] mm 저장=/tmp/pytest-of-yg-gulbi/pytest-16/test_f5_1_plan_only0/out/20261223_233609_458663/before
+[INFO] [1798036573.621527560] [one_stroke]: 중단 RuntimeError: 벽이 bed 파일의 자리와 [nan, -0.1, -0.1] mm 다름 (u, 로봇 쪽 v, 먼 쪽 v. 1.5 mm 까지). before/map.png 를 볼 것. 찍은 벽의 가운데 [nan, nan]
+[INFO] [1798036573.622178155] [one_stroke]: 종료 code=1 저장=/tmp/pytest-of-yg-gulbi/pytest-16/test_f5_1_plan_only0/out/20261223_233609_458663
+_____________________________ test_f5_2_whole_run ______________________________
+
+tmp_path = PosixPath('/tmp/pytest-of-yg-gulbi/pytest-16/test_f5_2_whole_run0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7ee8f4dd2390>
+
+    def test_f5_2_whole_run(tmp_path, monkeypatch):
+        code, w, out = run(tmp_path, monkeypatch, ACT, real=sim.Params(dig=2.2))
+>       assert code == 0, (out / "run.log").read_text()
+E       AssertionError: 2026-12-23T23:36:13.998+09:00 TCP 'GripperDA_v1' 기준 228 mm 와 차이 0.00 mm, 모드 1, 상태 1, 그리퍼 폭 80.0, 자세 [539.2, -206.2, 274.7, 148.2, 179.9, 148.7]
+E         2026-12-23T23:36:17.219+09:00 중단 RuntimeError: 벽이 bed 파일의 자리와 [nan, -0.1, -0.1] mm 다름 (u, 로봇 쪽 v, 먼 쪽 v. 1.5 mm 까지). before/map.png 를 볼 것. 찍은 벽의 가운데 [nan, nan]
+E         2026-12-23T23:36:17.220+09:00 종료 code=1 저장=/tmp/pytest-of-yg-gulbi/pytest-16/test_f5_2_whole_run0/out/20261223_233613_955244
+E         
+E       assert 1 == 0
+
+ws_cobot2/src/paving_flatten/test/test_stroke_node.py:62: AssertionError
+----------------------------- Captured stderr call -----------------------------
+[INFO] [1798036573.999643971] [one_stroke]: TCP 'GripperDA_v1' 기준 228 mm 와 차이 0.00 mm, 모드 1, 상태 1, 그리퍼 폭 80.0, 자세 [539.2, -206.2, 274.7, 148.2, 179.9, 148.7]
+[INFO] [1798036574.010472877] [height_map]: 시작 topic=/f5_838168/points frames=10 그리퍼 자세=[539.2, -206.2, 274.69999999999993, 148.2, 179.94, 148.7] (로봇에서 읽음) handeye=/tmp/pytest-of-yg-gulbi/pytest-16/test_f5_2_whole_run0/he.npy z_max=45.0
+[INFO] [1798036574.012300227] [height_map]: 구역 lower 위치=카메라 측정 Area(length=304.79, width=80.21, center=(509.6, -116.10000000000001), yaw=1.1)
+[INFO] [1798036577.190716781] [height_map]: 완료 유효=True 확인=100.0% 계획가능=True  벽이 네모에서 옮겨진 양 [nan, -0.1, -0.1] mm 저장=/tmp/pytest-of-yg-gulbi/pytest-16/test_f5_2_whole_run0/out/20261223_233613_955244/before
+[INFO] [1798036577.220668711] [one_stroke]: 중단 RuntimeError: 벽이 bed 파일의 자리와 [nan, -0.1, -0.1] mm 다름 (u, 로봇 쪽 v, 먼 쪽 v. 1.5 mm 까지). before/map.png 를 볼 것. 찍은 벽의 가운데 [nan, nan]
+[INFO] [1798036577.221271334] [one_stroke]: 종료 code=1 저장=/tmp/pytest-of-yg-gulbi/pytest-16/test_f5_2_whole_run0/out/20261223_233613_955244
+=========================== short test summary info ============================
+FAILED ws_cobot2/src/paving_flatten/test/test_stroke_node.py::test_f5_1_plan_only
+FAILED ws_cobot2/src/paving_flatten/test/test_stroke_node.py::test_f5_2_whole_run
+2 failed, 15 deselected in 9.72s

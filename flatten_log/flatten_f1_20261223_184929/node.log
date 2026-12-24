@@ -1,0 +1,73 @@
+START 2026-12-23T18:49:29+09:00 python3 -m pytest -q -s -p no:cacheprovider --basetemp=/home/yg-gulbi/cobot2_ws/log/flatten_f1_20261223_184929/node_tmp test/test_height_map_node.py
+[INFO] [1798019371.571218459] [height_map]: 시작 topic=/f1_5/points frames=3 tcp=[470.0, 80.0, 400.0, 10.0, 175.0, 5.0] handeye=/home/yg-gulbi/cobot2_ws/log/flatten_f1_20261223_184929/node_tmp/test_f1_5_node0/he.npy z_max=45.0
+[INFO] [1798019372.231945643] [height_map]: 완료 유효=True 확인=100.0% 계획가능=True  저장=/home/yg-gulbi/cobot2_ws/log/flatten_f1_20261223_184929/node_tmp/test_f1_5_node0/out/20261223_184931_531316
+[INFO] [1798019372.232329688] [height_map]: 종료 code=0
+F
+=================================== FAILURES ===================================
+________________________________ test_f1_5_node ________________________________
+
+tmp_path = PosixPath('/home/yg-gulbi/cobot2_ws/log/flatten_f1_20261223_184929/node_tmp/test_f1_5_node0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x77ee79b5e7e0>
+
+    def test_f1_5_node(tmp_path, monkeypatch):
+        f = lambda x, y: 12 + 0.02 * (x - 355) + 3 * np.exp(-((x - 500) ** 2 + (y - 150) ** 2) / 200)
+        tcp = [470.0, 80.0, 400.0, 10.0, 175.0, 5.0]
+        T_tcp_color = np.eye(4)
+        T_tcp_color[:3, 3] = [31.6, 78.3, -206.8]
+        np.save(tmp_path / "he.npy", T_tcp_color)
+        T_color_depth = np.eye(4)
+        T_color_depth[:3, 3] = [15.0, 0.0, 0.0]           # 깊이-컬러 센서 간격 (시험용)
+        T = hm.posx_to_matrix(tcp) @ T_tcp_color @ T_color_depth
+    
+        rng = np.random.default_rng(1)
+        x, y = (a.ravel() for a in np.meshgrid(np.arange(340, 675, 0.7), np.arange(100, 210, 0.7), indexing="ij"))
+        base = np.stack([x, y, f(x, y) + rng.normal(0, 0.5, x.size)], 1)
+        cam = hm.transform(base, np.linalg.inv(T))
+        assert (cam[:, 2] > 0).all()
+    
+        rclpy.init(args=["--ros-args", "-p", f"tcp:={tcp}", "-p", f"handeye:={tmp_path/'he.npy'}",
+                         "-p", f"out:={tmp_path/'out'}", "-p", "topic:=/f1_5/points", "-p", "frames:=3",
+                         "-p", "color_frame:=f1_5_color"])
+        monkeypatch.setattr(height_map_node.rclpy, "init", lambda: None)
+        monkeypatch.setattr(height_map_node.rclpy, "try_shutdown", lambda: None)
+        pub_node = rclpy.create_node("f1_5_pub", use_global_arguments=False)
+        tf = TransformStamped()
+        tf.header.frame_id, tf.child_frame_id = "f1_5_color", "f1_5_depth"
+        tf.transform.translation.x, tf.transform.rotation.w = 0.015, 1.0
+        caster = StaticTransformBroadcaster(pub_node)
+        caster.sendTransform(tf)
+        pub = pub_node.create_publisher(PointCloud2, "/f1_5/points", 5)
+        msg = point_cloud2.create_cloud_xyz32(Header(frame_id="f1_5_depth"), (cam / 1000).astype(np.float32))
+        stop = threading.Event()
+    
+        def publish():
+            while not stop.wait(0.1):
+                pub.publish(msg)
+    
+        th = threading.Thread(target=publish)
+        th.start()
+        try:
+            assert height_map_node.main() == 0
+        finally:
+            stop.set()
+            th.join()
+            pub_node.destroy_node()
+            monkeypatch.undo()
+            rclpy.shutdown()
+    
+        out = next((tmp_path / "out").iterdir())
+        info = json.loads((out / "result.json").read_text())
+        d = np.load(out / "map.npz")
+        X, Y = np.meshgrid(d["x"], d["y"], indexing="ij")
+        err = np.abs(d["z"] - f(X, Y))[(X < 658) & (Y < 193)]
+>       assert info["valid"] and info["plan_ready"] and np.nanmax(err) <= 0.5
+E       assert (True and True and 0.9346366641631398 <= 0.5)
+E        +  where 0.9346366641631398 = <function nanmax at 0x77ee7cc78770>(array([0.17152061, 0.0641938 , 0.40314334, ..., 0.38038059, 0.08232409,\n       0.18217367]))
+E        +    where <function nanmax at 0x77ee7cc78770> = np.nanmax
+
+test/test_height_map_node.py:70: AssertionError
+=========================== short test summary info ============================
+FAILED test/test_height_map_node.py::test_f1_5_node - assert (True and True a...
+1 failed in 1.52s
+exit=1
+END 2026-12-23T18:49:32+09:00

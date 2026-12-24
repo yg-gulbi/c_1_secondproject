@@ -1,0 +1,5 @@
+START 2026-12-23T19:34:31+09:00 python3 -B -m pytest -q -p no:cacheprovider --basetemp=/home/yg-gulbi/cobot2_ws/log/flatten_f2_20261223_193430/node_tmp test/test_height_map_node.py
+.                                                                        [100%]
+1 passed in 4.35s
+exit=0
+END 2026-12-23T19:34:37+09:00

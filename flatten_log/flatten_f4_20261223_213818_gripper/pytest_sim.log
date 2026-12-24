@@ -1,0 +1,9 @@
+2026-12-23 21:42:21 시작
+...............                                                          [100%]
+============================= slowest 4 durations ==============================
+2.77s call     test/test_sand_sim.py::test_f4_1_no_fixed_height
+0.31s call     test/test_sand_sim.py::test_f3_2_volume_with_walls
+0.25s call     test/test_sand_sim.py::test_f2_1_volume
+0.25s call     test/test_sand_sim.py::test_f3_3_only_steep_gravel_passes_the_wall[60-True]
+15 passed in 4.39s
+2026-12-23 21:42:26 끝

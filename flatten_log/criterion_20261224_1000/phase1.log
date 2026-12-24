@@ -1,0 +1,9 @@
+start 2026-12-24 09:53:02
+12-14 21시    points 30 strokes 10 | std 1.08 | points: mean 0.73 max 3.14 | averaged over 24 mm: mean 0.65 max 3.14
+12-16 11시    points 11 strokes  8 | std 1.21 | points: mean 0.78 max 3.52 | averaged over 24 mm: mean 0.54 max 1.42
+12-16 rl     points 30 strokes 18 | std 1.18 | points: mean 0.85 max 4.14 | averaged over 24 mm: mean 0.51 max 2.64
+12-16 anneal points 30 strokes 15 | std 1.75 | points: mean 1.00 max 7.76 | averaged over 24 mm: mean 0.61 max 3.08
+12-16 local  points 30 strokes 19 | std 0.82 | points: mean 0.63 max 2.11 | averaged over 24 mm: mean 0.44 max 1.11
+121번         points 30 strokes 13 | std 1.09 | points: mean 0.79 max 2.96 | averaged over 24 mm: mean 0.50 max 1.69
+runs meeting max 1 / mean 0.5: points 0 averaged over 24 mm 0 of 6
+median [0.78 3.33 0.52 2.16]

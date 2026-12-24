@@ -1,0 +1,18 @@
+.......F.                                                                [100%]
+=================================== FAILURES ===================================
+________________________ test_f2_8_continuous_at_45_deg ________________________
+
+    def test_f2_8_continuous_at_45_deg():
+        z = sim.terrain(np.random.default_rng(4))
+        x, y = (sim.step(z, (60, 40, 240, 45, yaw, 14, 14, 0))[0] for yaw in (44.9, 45.1))
+>       assert np.sqrt(((x - y) ** 2).mean()) <= 0.3 and np.abs(x - z).max() > 1
+E       AssertionError: assert (0.5336655896457332 <= 0.3)
+E        +  where 0.5336655896457332 = <ufunc 'sqrt'>(0.2847989615719281)
+E        +    where <ufunc 'sqrt'> = np.sqrt
+E        +    and   0.2847989615719281 = <built-in method mean of numpy.ndarray object at 0x71ed5d3ee250>()
+E        +      where <built-in method mean of numpy.ndarray object at 0x71ed5d3ee250> = ((array([[14.00839298, 13.95122607, 13.88856827, ...,  8.2807053 ,\n         8.18915318,  8.11717139],\n       [14.0236932...592, 12.60608061],\n       [22.15639337, 22.08323757, 21.98924604, ..., 12.79780527,\n        12.69493957, 12.61728417]]) - array([[14.00839298, 13.95122607, 13.88856827, ...,  8.2807053 ,\n         8.18915318,  8.11717139],\n       [14.0236932...592, 12.60608061],\n       [22.15639337, 22.08323757, 21.98924604, ..., 12.79780527,\n        12.69493957, 12.61728417]])) ** 2).mean
+
+test/test_sand_sim.py:84: AssertionError
+=========================== short test summary info ============================
+FAILED test/test_sand_sim.py::test_f2_8_continuous_at_45_deg - AssertionError...
+1 failed, 8 passed in 2.24s

@@ -1,0 +1,109 @@
+"""F1-1 ~ F1-4, F1-6, F1-7: docs/parts/flatten/height-map.md"""
+from dataclasses import replace
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from paving_flatten import height_map as hm
+from paving_flatten import sand_sim as sim
+from paving_flatten import site
+
+PKG = Path(__file__).resolve().parents[1]
+UP = site.load(PKG / "config/site.json")
+
+
+def cloud(height, noise=0.5, step=0.5, seed=0):
+    """BASE 점. height(x, y)."""
+    rng = np.random.default_rng(seed)
+    x, y = np.meshgrid(np.arange(335, 680, step), np.arange(95, 215, step), indexing="ij")
+    x, y = x.ravel() + rng.uniform(-.2, .2, x.size), y.ravel() + rng.uniform(-.2, .2, x.size)
+    return np.stack([x, y, height(x, y) + rng.normal(0, noise, x.size)], 1)
+
+
+def build(points, area=UP):
+    return hm.build(area.to_local(points), area.length, area.width)
+
+
+def plan(m):
+    return hm.plan_grid(m, sim.SHAPE, sim.CELL)
+
+
+def error(m, f, area=UP):
+    """영역 끝에서 잘리는 칸을 뺀 높이 오차."""
+    U, V = np.meshgrid(m.u, m.v, indexing="ij")
+    b = area.to_base(np.stack([U, V], -1))
+    full = (U + m.cell / 2 <= m.area[1]) & (V + m.cell / 2 <= m.area[3])
+    return np.abs(m.z - f(b[..., 0], b[..., 1]))[full]
+
+
+@pytest.mark.parametrize("noise, frames, limit", [(0.0, 1, 0.05), (0.5, 10, 0.5)])
+@pytest.mark.parametrize("f", [lambda x, y: np.full_like(x, 14.0), lambda x, y: 10 + 0.02 * (x - 355)])
+def test_f1_1_plane_and_slope(f, noise, frames, limit):
+    m = build(np.concatenate([cloud(f, noise, seed=s) for s in range(frames)]))
+    assert m.valid and m.known == 1.0
+    assert error(m, f).max() <= limit
+
+
+def test_f1_2_missing_is_not_filled():
+    p = cloud(lambda x, y: np.full_like(x, 14.0))
+    p = p[~((p[:, 0] > 590) & (p[:, 0] < 610))]
+    m = build(p)
+    x = m.u + UP.center[0] - UP.length / 2
+    gap = (x > 592) & (x < 608)
+    assert m.valid and np.isnan(m.z[gap]).all() and (m.state[gap] == hm.MISSING).all()
+    with pytest.raises(ValueError, match="재측정"):
+        plan(m)
+    m = build(cloud(lambda x, y: np.full_like(x, 14.0)))
+    m.z[70, 20], m.state[70, 20] = np.nan, hm.MISSING                # 한 칸만 비면 둘레 값으로 메운다
+    assert plan(m) == pytest.approx(np.full(sim.SHAPE, 14.0), abs=1.0)
+
+
+@pytest.mark.parametrize("x_from, valid", [(620, True), (450, False)])
+def test_f1_3_tool_blocks_plan(x_from, valid):
+    m = build(cloud(lambda x, y: np.where(x > x_from, 80.0, 14.0)))
+    assert (m.state[m.u + UP.center[0] - UP.length / 2 > x_from + 2] == hm.OCCLUDED).all()
+    assert m.valid == valid
+    with pytest.raises(ValueError):
+        plan(m)
+
+
+def test_f1_3_empty_cloud():
+    with pytest.raises(ValueError):
+        plan(build(np.empty((0, 3))))
+
+
+def test_f1_4_sideways_height_is_kept():
+    p = np.concatenate([cloud(lambda x, y: np.where(y > UP.center[1], 16.0, 12.0), seed=k) for k in range(10)])
+    g = plan(build(p))
+    assert g.shape == sim.SHAPE
+    assert np.abs(g[:, :19] - 12).max() <= 0.5 and np.abs(g[:, 21:] - 16).max() <= 0.5
+
+
+def test_f1_6_rotated_bed_has_no_wall():
+    real = replace(UP, center=(509.65, 151.05), yaw=1.3)            # 2차 카메라 측정과 비슷한 배치
+
+    def scene(x, y):
+        q = real.to_local(np.stack([x, y, np.zeros_like(x)], 1))
+        inside = (q[:, 0] > 0) & (q[:, 0] < real.length) & (q[:, 1] > 0) & (q[:, 1] < real.width)
+        return np.where(inside, 14.0, 22.0)
+
+    p = np.concatenate([cloud(scene, seed=s) for s in range(10)])
+    c, half = real.center, (real.length / 2, real.width / 2)
+    found = {"x0": c[0] - half[0], "x1": c[0] + half[0], "y0": c[1] - half[1], "y1": c[1] + half[1], "yaw": 1.3}
+    placed = site.register(UP, found)
+    good = build(p, placed)
+    assert good.known == 1.0 and np.abs(good.z - 14.0).max() <= 0.5
+    assert np.nanmax(np.abs(build(p, UP).z - 14.0)) > 0.5            # 위치를 맞추지 않으면 벽이 섞여 기준을 넘는다
+
+
+def test_f1_7_register():
+    found = {"x0": 358.8, "x1": 660.5, "y0": 110.8, "y1": 191.3, "yaw": 1.3}   # jhk 2026-12-23 측정
+    a = site.register(UP, found)
+    assert (a.length, a.width) == (UP.length, UP.width) == (304.79, 80.21)
+    assert a.center == pytest.approx((509.65, 151.05)) and a.yaw == 1.3
+    pts = np.array([[400.0, 120.0, 9.0], [600.0, 180.0, 7.0]])
+    assert a.to_base(a.to_local(pts)[:, :2]) == pytest.approx(pts[:, :2])
+    for bad in ({**found, "x1": 650.0}, {**found, "y0": float("nan")}):
+        with pytest.raises(ValueError, match="작업자 확인"):
+            site.register(UP, bad)

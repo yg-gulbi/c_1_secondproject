@@ -1,0 +1,18 @@
+2026-12-23 21:42:51 시작
+시작 지형 1000~1099 자갈 높이=[19.0, 27.0] walls=[29.1, 30.8, 29.9, 30.4] params=Params(blade=75.0, half_thick=2.5, clear=1.0, repose=32.0, slip=0.5, spread=0.8, dig=1.5, rim=16.0)
+full {'passed': 99, 'n': 100, 'strokes': 6.0, 'ok_before': 0.5777192982456141, 'ok_after': 0.9581578947368421, 'rmse_before': 1.817789163186742, 'rmse_after': 0.6187444903957018, 'worst_after': 1.1338321592327363, 'seconds': 12.404912595004134, 'on_wall_mL': 0.05641689675828246, 'on_wall_max': 1.289567296191604, 'lost_max': 0.0, 'lowest_blade': -1.0766229316262113, 'ok_worst': 0.9408771929824561, 'worst_max': 1.4921250136332918, 'volume_error_max': 1.2244543280870512e-14}
+종료
+2026-12-23 21:44:41 f4_2 끝
+2026-12-23 21:45:41 합격 21 / 24
+시작 지형 1000~1099 자갈 높이=[22.5, 22.5] walls=[29.1, 30.8, 29.9, 30.4] params=Params(blade=75.0, half_thick=2.5, clear=1.0, repose=32.0, slip=0.5, spread=0.8, dig=1.5, rim=16.0)
+full {'passed': 100, 'n': 100, 'strokes': 6.0, 'ok_before': 0.5777192982456141, 'ok_after': 0.9564912280701754, 'rmse_before': 1.817789163186742, 'rmse_after': 0.6391423671410287, 'worst_after': 1.1445245427840285, 'seconds': 20.0473020779973, 'on_wall_mL': 0.016526028938350534, 'on_wall_max': 0.7474250719815237, 'lost_max': 0.0, 'lowest_blade': -1.4537459299027908, 'ok_worst': 0.9505263157894737, 'worst_max': 1.485903098268194, 'volume_error_max': 1.3615827114261382e-14}
+종료
+2026-12-23 22:07:01 f3_5 끝
+시작 지형 1000~1027 자갈 높이=[28.5, 28.5] walls=[29.1, 30.8, 29.9, 30.4] params=Params(blade=75.0, half_thick=2.5, clear=1.0, repose=32.0, slip=0.5, spread=0.8, dig=1.5, rim=16.0)
+full {'passed': 28, 'n': 28, 'strokes': 6.0, 'ok_before': 0.5697368421052631, 'ok_after': 0.9575438596491228, 'rmse_before': 1.780870365317098, 'rmse_after': 0.6057381673157, 'worst_after': 1.134302811694373, 'seconds': 16.840454780496657, 'on_wall_mL': 0.9680641522687755, 'on_wall_max': 3.728792887046921, 'lost_max': 0.0, 'lowest_blade': -1.0766229316262113, 'ok_worst': 0.9501754385964912, 'worst_max': 1.4991736566171372, 'volume_error_max': 5.374668597734756e-15}
+종료
+2026-12-23 22:07:48 high_28.5 끝
+시작 지형 1000~1027 자갈 높이=[30.0, 30.0] walls=[29.1, 30.8, 29.9, 30.4] params=Params(blade=75.0, half_thick=2.5, clear=1.0, repose=32.0, slip=0.5, spread=0.8, dig=1.5, rim=16.0)
+full {'passed': 28, 'n': 28, 'strokes': 6.0, 'ok_before': 0.5697368421052631, 'ok_after': 0.9596491228070176, 'rmse_before': 1.780870365317098, 'rmse_after': 0.6144556971035982, 'worst_after': 1.1607885757596899, 'seconds': 17.690305566495226, 'on_wall_mL': 1.548791318497516, 'on_wall_max': 5.9080514056022295, 'lost_max': 0.0, 'lowest_blade': -1.0766229316262113, 'ok_worst': 0.9501754385964912, 'worst_max': 1.475842739507493, 'volume_error_max': 5.105935167848018e-15}
+종료
+2026-12-23 22:08:39 high_30 끝

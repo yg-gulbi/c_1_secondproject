@@ -1,0 +1,67 @@
+START 2026-12-23T19:00:39+09:00 7c46563 python3 -B -m pytest -q -p no:cacheprovider test/test_height_map.py
+F.F..FF....                                                              [100%]
+=================================== FAILURES ===================================
+_______________ test_f1_1_plane_and_slope[<lambda>0-0.0-1-0.05] ________________
+
+f = <function <lambda> at 0x7f1681064c20>, noise = 0.0, frames = 1, limit = 0.05
+
+    @pytest.mark.parametrize("noise, frames, limit", [(0.0, 1, 0.05), (0.5, 10, 0.5)])
+    @pytest.mark.parametrize("f", [lambda x, y: np.full_like(x, 14.0), lambda x, y: 10 + 0.02 * (x - 355)])
+    def test_f1_1_plane_and_slope(f, noise, frames, limit):
+        m = build(np.concatenate([cloud(f, noise, seed=s) for s in range(frames)]))
+>       assert m.valid and m.known == 1.0
+E       assert (True and 0.9763157894736842 == 1.0)
+E        +  where True = HeightMap(z=array([[14., 14., 14., ..., 14., 14., nan],\n       [14., 14., 14., ..., 14., 14., nan],\n       [14., 14., ...    [0, 0, 0, ..., 0, 0, 1],\n       [0, 0, 0, ..., 0, 0, 1]]), area=(3.0, 301.79, 3.0, 77.21), cell=2.0, min_known=0.8).valid
+E        +  and   0.9763157894736842 = HeightMap(z=array([[14., 14., 14., ..., 14., 14., nan],\n       [14., 14., 14., ..., 14., 14., nan],\n       [14., 14., ...    [0, 0, 0, ..., 0, 0, 1],\n       [0, 0, 0, ..., 0, 0, 1]]), area=(3.0, 301.79, 3.0, 77.21), cell=2.0, min_known=0.8).known
+
+test/test_height_map.py:41: AssertionError
+_______________ test_f1_1_plane_and_slope[<lambda>1-0.0-1-0.05] ________________
+
+f = <function <lambda> at 0x7f1681064cc0>, noise = 0.0, frames = 1, limit = 0.05
+
+    @pytest.mark.parametrize("noise, frames, limit", [(0.0, 1, 0.05), (0.5, 10, 0.5)])
+    @pytest.mark.parametrize("f", [lambda x, y: np.full_like(x, 14.0), lambda x, y: 10 + 0.02 * (x - 355)])
+    def test_f1_1_plane_and_slope(f, noise, frames, limit):
+        m = build(np.concatenate([cloud(f, noise, seed=s) for s in range(frames)]))
+>       assert m.valid and m.known == 1.0
+E       assert (True and 0.9763157894736842 == 1.0)
+E        +  where True = HeightMap(z=array([[10.07108871, 10.07327946, 10.07134994, ..., 10.07114361,\n        10.07520108,         nan],\n      ...    [0, 0, 0, ..., 0, 0, 1],\n       [0, 0, 0, ..., 0, 0, 1]]), area=(3.0, 301.79, 3.0, 77.21), cell=2.0, min_known=0.8).valid
+E        +  and   0.9763157894736842 = HeightMap(z=array([[10.07108871, 10.07327946, 10.07134994, ..., 10.07114361,\n        10.07520108,         nan],\n      ...    [0, 0, 0, ..., 0, 0, 1],\n       [0, 0, 0, ..., 0, 0, 1]]), area=(3.0, 301.79, 3.0, 77.21), cell=2.0, min_known=0.8).known
+
+test/test_height_map.py:41: AssertionError
+_____________________ test_f1_3_tool_blocks_plan[620-True] _____________________
+
+x_from = 620, valid = True
+
+    @pytest.mark.parametrize("x_from, valid", [(620, True), (450, False)])
+    def test_f1_3_tool_blocks_plan(x_from, valid):
+        m = build(cloud(lambda x, y: np.where(x > x_from, 80.0, 14.0)))
+>       assert (m.state[m.u + hm.PLAN_WALL_X > x_from + 2] == hm.OCCLUDED).all()
+E       assert False
+E        +  where False = <built-in method all of numpy.ndarray object at 0x7f168109c9f0>()
+E        +    where <built-in method all of numpy.ndarray object at 0x7f168109c9f0> = array([[2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,\n        2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, ..., 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,\n        2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1]]) == 2.all
+E        +      where 2 = hm.OCCLUDED
+
+test/test_height_map.py:60: AssertionError
+____________________ test_f1_3_tool_blocks_plan[450-False] _____________________
+
+x_from = 450, valid = False
+
+    @pytest.mark.parametrize("x_from, valid", [(620, True), (450, False)])
+    def test_f1_3_tool_blocks_plan(x_from, valid):
+        m = build(cloud(lambda x, y: np.where(x > x_from, 80.0, 14.0)))
+>       assert (m.state[m.u + hm.PLAN_WALL_X > x_from + 2] == hm.OCCLUDED).all()
+E       assert False
+E        +  where False = <built-in method all of numpy.ndarray object at 0x7f168109ce10>()
+E        +    where <built-in method all of numpy.ndarray object at 0x7f168109ce10> = array([[2, 2, 2, ..., 2, 2, 2],\n       [2, 2, 2, ..., 2, 2, 2],\n       [2, 2, 2, ..., 2, 2, 2],\n       ...,\n       [2, 2, 2, ..., 2, 2, 1],\n       [2, 2, 2, ..., 2, 2, 1],\n       [2, 2, 2, ..., 2, 2, 1]]) == 2.all
+E        +      where 2 = hm.OCCLUDED
+
+test/test_height_map.py:60: AssertionError
+=========================== short test summary info ============================
+FAILED test/test_height_map.py::test_f1_1_plane_and_slope[<lambda>0-0.0-1-0.05]
+FAILED test/test_height_map.py::test_f1_1_plane_and_slope[<lambda>1-0.0-1-0.05]
+FAILED test/test_height_map.py::test_f1_3_tool_blocks_plan[620-True] - assert...
+FAILED test/test_height_map.py::test_f1_3_tool_blocks_plan[450-False] - asser...
+4 failed, 7 passed in 3.23s
+exit=1
+END 2026-12-23T19:00:44+09:00

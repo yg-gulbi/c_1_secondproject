@@ -1,0 +1,27 @@
+start 2026-12-24 10:00:10 ['0', '20', '10', '1.0']
+0 5:0.85/1.78 6:0.69/1.81 7:0.55/1.72 8:0.56/1.47 9:0.57/1.02 lost 0.00
+1 8:0.89/1.15 9:0.69/1.15 lost 0.00
+2 6:0.54/1.46 7:0.48/0.94 lost 0.00
+3 9:0.65/2.54 10:0.43/2.30 lost 0.00
+4 9:0.79/1.75 10:0.68/1.55 11:0.67/1.57 12:0.64/1.41 13:0.65/1.39 lost 0.00
+5 12:0.60/1.21 13:0.49/1.02 lost 0.00
+6 13:0.76/1.73 lost 0.00
+7 8:0.84/1.27 9:0.76/1.00 lost 0.00
+8 4:0.91/2.43 5:0.89/2.41 6:0.84/1.69 7:0.85/1.68 lost 0.00
+9 9:0.79/1.47 lost 0.00
+10 9:0.65/2.80 10:0.34/1.47 11:0.32/1.42 12:0.32/1.40 13:0.31/0.78 lost 0.00
+11 7:0.56/1.62 8:0.52/1.17 lost 0.00
+12 7:0.90/2.87 8:0.90/2.88 lost 0.00
+13 6:0.51/1.33 7:0.51/1.00 8:0.42/0.88 9:0.43/0.68 10:0.37/1.17 lost 0.00
+14 3:0.88/2.14 4:0.64/1.75 5:0.59/1.13 lost 0.00
+15 2:0.71/1.13 3:0.70/0.76 4:0.67/2.09 lost 0.00
+16 6:0.83/2.79 lost 0.00
+17 6:0.92/2.12 7:0.91/2.11 lost 0.00
+18 9:0.49/1.38 10:0.39/0.91 11:0.46/1.17 12:0.39/1.02 13:0.60/1.91 lost 0.00
+19 6:0.82/3.22 lost 0.00
+after 0 finishing strokes: total median 7 | block width within 1 mm 20/20 | worst strip median 1.74 max 3.22, within 1 mm 0, within 1.5 mm 8
+after 1 finishing strokes: total median 8 | block width within 1 mm 20/20 | worst strip median 1.51 max 3.22, within 1 mm 4, within 1.5 mm 10
+after 2 finishing strokes: total median 8 | block width within 1 mm 20/20 | worst strip median 1.52 max 3.22, within 1 mm 3, within 1.5 mm 10
+after 3 finishing strokes: total median 8.5 | block width within 1 mm 20/20 | worst strip median 1.44 max 3.22, within 1 mm 3, within 1.5 mm 12
+after 4 finishing strokes: total median 9 | block width within 1 mm 20/20 | worst strip median 1.43 max 3.22, within 1 mm 3, within 1.5 mm 11
+end 2026-12-24 10:00:47

@@ -1,0 +1,3 @@
+2026-12-23T19:34:31+09:00 시작 n=8 target=14.0 params=Params(blade=75.0, repose=32.0, slip=0.5, spread=0.1) 후보={'straight': 48, 'full': 720}
+2026-12-23T19:34:38+09:00 straight {'passed': 3, 'n': 8, 'strokes': 12.0, 'ok_before': 0.5968421052631578, 'ok_after': 0.9345614035087719, 'rmse_before': 1.9112948223955655, 'rmse_after': 1.170792244147478, 'seconds': 1.0552344034986163, 'ok_worst': 0.8331578947368421, 'volume_error_max': 9.992007221626409e-16}
+2026-12-23T19:34:38+09:00 full {'passed': 5, 'n': 8, 'strokes': 5.0, 'ok_before': 0.5968421052631578, 'ok_after': 0.9520175438596492, 'rmse_before': 1.9112948223955655, 'rmse_after': 1.0487135888820518, 'seconds': 2.595089881000604, 'ok_worst': 0.8589473684210527, 'volume_error_max': 3.3306690738754696e-16}

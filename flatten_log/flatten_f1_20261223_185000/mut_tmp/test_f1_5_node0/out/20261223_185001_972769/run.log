@@ -1,0 +1,3 @@
+2026-12-23T18:50:01.973+09:00 시작 topic=/f1_5m/points frames=10 tcp=[470.0, 80.0, 400.0, 10.0, 175.0, 5.0] handeye=/home/yg-gulbi/cobot2_ws/log/flatten_f1_20261223_185000/mut_tmp/test_f1_5_node0/he.npy z_max=45.0
+2026-12-23T18:50:03.572+09:00 완료 유효=True 확인=100.0% 계획가능=True  저장=/home/yg-gulbi/cobot2_ws/log/flatten_f1_20261223_185000/mut_tmp/test_f1_5_node0/out/20261223_185001_972769
+2026-12-23T18:50:03.573+09:00 종료 code=0

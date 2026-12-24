@@ -1,0 +1,8 @@
+Starting >>> paving_flatten
+Finished <<< paving_flatten [3.46s]
+
+Summary: 1 package finished [3.78s]
+
+real	0m4.279s
+user	0m3.519s
+sys	0m0.478s

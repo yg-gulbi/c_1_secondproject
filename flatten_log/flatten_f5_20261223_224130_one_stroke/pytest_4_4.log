@@ -1,0 +1,60 @@
+....FF..                                                                 [100%]
+=================================== FAILURES ===================================
+___________________ test_f5_4_refuses[\uc881\uc74c-act4-kw4] ___________________
+
+tmp_path = PosixPath('/tmp/pytest-of-yg-gulbi/pytest-20/test_f5_4_refuses__uc881_uc74c0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x77bce00d2ba0>
+why = '좁음', act = [60.0, 40.1, 200.0, 40.1, 0.0, 23.0, ...], kw = {}
+
+    @pytest.mark.parametrize("why, act, kw", [
+        ("228 mm 가 아님", ACT, dict(length=280.0)), ("GripperDA_v1", ACT, dict(tcp="F1_V5_TCP")), ("대기 상태가 아님", ACT, dict(mode=0)),
+        ("쥐고 있는 폭", ACT, dict(width=19.6)), ("좁음", [60.0, 40.1, 200.0, 40.1, 0.0, 23.0, 23.0, 0.0], {}),
+        ("낮음", [*ACT[:5], 17.2, 18.0, 1.0], {}), ("경계를 카메라로 확인하지 않음", ACT, dict(bed=None)),
+        ("bed 파일의 자리와", ACT, dict(bed={**BED, "y0": BED["y0"] + 2.5, "y1": BED["y1"] + 2.5}))])
+    def test_f5_4_refuses(tmp_path, monkeypatch, why, act, kw):
+        code, w, out = run(tmp_path, monkeypatch, act, **kw)
+>       assert code == 1 and not w.calls and why in (out / "run.log").read_text()
+E       assert (1 == 1 and not [] and '좁음' in "2026-12-23T23:36:11.031+09:00 TCP 'GripperDA_v1' 기준 228 mm 와 차이 0.00 mm, 모드 1, 상태 1, 그리퍼 폭 80.0, 자세 [539.2, -206.2, 2....136+09:00 종료 code=1 저장=/tmp/pytest-of-yg-gulbi/pytest-20/test_f5_4_refuses__uc881_uc74c0/out/20261223_233610_985300\n")
+E        +  where [] = <world.World object at 0x77bce0592780>.calls
+E        +  and   "2026-12-23T23:36:11.031+09:00 TCP 'GripperDA_v1' 기준 228 mm 와 차이 0.00 mm, 모드 1, 상태 1, 그리퍼 폭 80.0, 자세 [539.2, -206.2, 2....136+09:00 종료 code=1 저장=/tmp/pytest-of-yg-gulbi/pytest-20/test_f5_4_refuses__uc881_uc74c0/out/20261223_233610_985300\n" = <bound method Path.read_text of PosixPath('/tmp/pytest-of-yg-gulbi/pytest-20/test_f5_4_refuses__uc881_uc74c0/out/20261223_233610_985300/run.log')>()
+E        +    where <bound method Path.read_text of PosixPath('/tmp/pytest-of-yg-gulbi/pytest-20/test_f5_4_refuses__uc881_uc74c0/out/20261223_233610_985300/run.log')> = (PosixPath('/tmp/pytest-of-yg-gulbi/pytest-20/test_f5_4_refuses__uc881_uc74c0/out/20261223_233610_985300') / 'run.log').read_text
+
+ws_cobot2/src/paving_flatten/test/test_stroke_node.py:88: AssertionError
+----------------------------- Captured stderr call -----------------------------
+[INFO] [1798036571.031934194] [one_stroke]: TCP 'GripperDA_v1' 기준 228 mm 와 차이 0.00 mm, 모드 1, 상태 1, 그리퍼 폭 80.0, 자세 [539.2, -206.2, 274.7, 148.2, 179.9, 148.7]
+[INFO] [1798036571.052491713] [height_map]: 시작 topic=/f5_838171/points frames=10 그리퍼 자세=[539.2, -206.2, 274.69999999999993, 148.2, 179.94, 148.7] (로봇에서 읽음) handeye=/tmp/pytest-of-yg-gulbi/pytest-20/test_f5_4_refuses__uc881_uc74c0/he.npy z_max=45.0
+[INFO] [1798036571.054110277] [height_map]: 구역 lower 위치=카메라 측정 Area(length=304.79, width=80.21, center=(509.6, -116.10000000000001), yaw=1.1)
+[INFO] [1798036575.106073102] [height_map]: 완료 유효=True 확인=100.0% 계획가능=True  벽이 네모에서 옮겨진 양 [nan, -0.1, -0.1] mm 저장=/tmp/pytest-of-yg-gulbi/pytest-20/test_f5_4_refuses__uc881_uc74c0/out/20261223_233610_985300/before
+[INFO] [1798036575.136201138] [one_stroke]: 중단 RuntimeError: 벽이 bed 파일의 자리와 [nan, -0.1, -0.1] mm 다름 (u, 로봇 쪽 v, 먼 쪽 v. 1.5 mm 까지). before/map.png 를 볼 것. 찍은 벽의 가운데 [nan, nan]
+[INFO] [1798036575.136932910] [one_stroke]: 종료 code=1 저장=/tmp/pytest-of-yg-gulbi/pytest-20/test_f5_4_refuses__uc881_uc74c0/out/20261223_233610_985300
+___________________ test_f5_4_refuses[\ub0ae\uc74c-act5-kw5] ___________________
+
+tmp_path = PosixPath('/tmp/pytest-of-yg-gulbi/pytest-20/test_f5_4_refuses__ub0ae_uc74c0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x77bce0174620>
+why = '낮음', act = [60.0, 40.0, 200.0, 42.0, 40.0, 17.2, ...], kw = {}
+
+    @pytest.mark.parametrize("why, act, kw", [
+        ("228 mm 가 아님", ACT, dict(length=280.0)), ("GripperDA_v1", ACT, dict(tcp="F1_V5_TCP")), ("대기 상태가 아님", ACT, dict(mode=0)),
+        ("쥐고 있는 폭", ACT, dict(width=19.6)), ("좁음", [60.0, 40.1, 200.0, 40.1, 0.0, 23.0, 23.0, 0.0], {}),
+        ("낮음", [*ACT[:5], 17.2, 18.0, 1.0], {}), ("경계를 카메라로 확인하지 않음", ACT, dict(bed=None)),
+        ("bed 파일의 자리와", ACT, dict(bed={**BED, "y0": BED["y0"] + 2.5, "y1": BED["y1"] + 2.5}))])
+    def test_f5_4_refuses(tmp_path, monkeypatch, why, act, kw):
+        code, w, out = run(tmp_path, monkeypatch, act, **kw)
+>       assert code == 1 and not w.calls and why in (out / "run.log").read_text()
+E       assert (1 == 1 and not [] and '낮음' in "2026-12-23T23:36:15.484+09:00 TCP 'GripperDA_v1' 기준 228 mm 와 차이 0.00 mm, 모드 1, 상태 1, 그리퍼 폭 80.0, 자세 [539.2, -206.2, 2....650+09:00 종료 code=1 저장=/tmp/pytest-of-yg-gulbi/pytest-20/test_f5_4_refuses__ub0ae_uc74c0/out/20261223_233615_452321\n")
+E        +  where [] = <world.World object at 0x77bce3f330e0>.calls
+E        +  and   "2026-12-23T23:36:15.484+09:00 TCP 'GripperDA_v1' 기준 228 mm 와 차이 0.00 mm, 모드 1, 상태 1, 그리퍼 폭 80.0, 자세 [539.2, -206.2, 2....650+09:00 종료 code=1 저장=/tmp/pytest-of-yg-gulbi/pytest-20/test_f5_4_refuses__ub0ae_uc74c0/out/20261223_233615_452321\n" = <bound method Path.read_text of PosixPath('/tmp/pytest-of-yg-gulbi/pytest-20/test_f5_4_refuses__ub0ae_uc74c0/out/20261223_233615_452321/run.log')>()
+E        +    where <bound method Path.read_text of PosixPath('/tmp/pytest-of-yg-gulbi/pytest-20/test_f5_4_refuses__ub0ae_uc74c0/out/20261223_233615_452321/run.log')> = (PosixPath('/tmp/pytest-of-yg-gulbi/pytest-20/test_f5_4_refuses__ub0ae_uc74c0/out/20261223_233615_452321') / 'run.log').read_text
+
+ws_cobot2/src/paving_flatten/test/test_stroke_node.py:88: AssertionError
+----------------------------- Captured stderr call -----------------------------
+[INFO] [1798036575.485472629] [one_stroke]: TCP 'GripperDA_v1' 기준 228 mm 와 차이 0.00 mm, 모드 1, 상태 1, 그리퍼 폭 80.0, 자세 [539.2, -206.2, 274.7, 148.2, 179.9, 148.7]
+[INFO] [1798036575.499359946] [height_map]: 시작 topic=/f5_838171/points frames=10 그리퍼 자세=[539.2, -206.2, 274.69999999999993, 148.2, 179.94, 148.7] (로봇에서 읽음) handeye=/tmp/pytest-of-yg-gulbi/pytest-20/test_f5_4_refuses__ub0ae_uc74c0/he.npy z_max=45.0
+[INFO] [1798036575.500699942] [height_map]: 구역 lower 위치=카메라 측정 Area(length=304.79, width=80.21, center=(509.6, -116.10000000000001), yaw=1.1)
+[INFO] [1798036578.626250975] [height_map]: 완료 유효=True 확인=100.0% 계획가능=True  벽이 네모에서 옮겨진 양 [nan, -0.1, -0.1] mm 저장=/tmp/pytest-of-yg-gulbi/pytest-20/test_f5_4_refuses__ub0ae_uc74c0/out/20261223_233615_452321/before
+[INFO] [1798036578.650059722] [one_stroke]: 중단 RuntimeError: 벽이 bed 파일의 자리와 [nan, -0.1, -0.1] mm 다름 (u, 로봇 쪽 v, 먼 쪽 v. 1.5 mm 까지). before/map.png 를 볼 것. 찍은 벽의 가운데 [nan, nan]
+[INFO] [1798036578.650708426] [one_stroke]: 종료 code=1 저장=/tmp/pytest-of-yg-gulbi/pytest-20/test_f5_4_refuses__ub0ae_uc74c0/out/20261223_233615_452321
+=========================== short test summary info ============================
+FAILED ws_cobot2/src/paving_flatten/test/test_stroke_node.py::test_f5_4_refuses[\uc881\uc74c-act4-kw4]
+FAILED ws_cobot2/src/paving_flatten/test/test_stroke_node.py::test_f5_4_refuses[\ub0ae\uc74c-act5-kw5]
+2 failed, 6 passed, 9 deselected in 17.91s

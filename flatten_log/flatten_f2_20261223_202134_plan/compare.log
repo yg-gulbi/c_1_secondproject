@@ -1,0 +1,5 @@
+rmse pass 8 / 24 median 0.937 worst 0.652 strokes 10.0
+wide1 pass 24 / 24 median 0.96 worst 0.95 strokes 7.0
+wide3 pass 24 / 24 median 0.955 worst 0.95 strokes 5.5
+wide1_beam3 pass 24 / 24 median 0.959 worst 0.953 strokes 5.0
+sec 103

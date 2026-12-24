@@ -1,0 +1,6 @@
+2026-12-23T19:34:44+09:00
+시작 n=100 target=14.0 params=Params(blade=75.0, repose=32.0, slip=0.5, spread=0.1) 후보={'straight': 48, 'full': 720}
+straight {'passed': 44, 'n': 100, 'strokes': 12.0, 'ok_before': 0.5925438596491228, 'ok_after': 0.9384210526315789, 'rmse_before': 1.8224630313509695, 'rmse_after': 1.1838389173420203, 'seconds': 0.792772723503731, 'ok_worst': 0.7475438596491228, 'volume_error_max': 1.3322676295501878e-15}
+full {'passed': 62, 'n': 100, 'strokes': 5.0, 'ok_before': 0.5925438596491228, 'ok_after': 0.9516666666666667, 'rmse_before': 1.8224630313509695, 'rmse_after': 1.147503879442703, 'seconds': 2.6616674790057004, 'ok_worst': 0.7649122807017544, 'volume_error_max': 5.551115123125783e-16}
+종료
+exit=0

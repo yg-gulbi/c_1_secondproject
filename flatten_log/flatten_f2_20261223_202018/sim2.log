@@ -1,0 +1,65 @@
+FF....F..                                                                [100%]
+=================================== FAILURES ===================================
+_______________________________ test_f2_1_volume _______________________________
+
+    def test_f2_1_volume():
+        for seed in range(5):
+            z = sim.terrain(np.random.default_rng(seed))
+            out, peak = sim.sweep(z, acts(seed, 100))
+>           assert np.abs(out.sum((1, 2)) / z.sum() - 1).max() <= 1e-4 and (peak >= 0).all()
+E           AssertionError: assert (nan <= 0.0001)
+E            +  where nan = <built-in method max of numpy.ndarray object at 0x7aba1d1f1950>()
+E            +    where <built-in method max of numpy.ndarray object at 0x7aba1d1f1950> = array([0.00000000e+00, 0.00000000e+00, 0.00000000e+00, 0.00000000e+00,\n       0.00000000e+00, 0.00000000e+00, 0.000000...0.00000000e+00, 0.00000000e+00, 0.00000000e+00,\n       0.00000000e+00, 0.00000000e+00, 0.00000000e+00, 0.00000000e+00]).max
+E            +      where array([0.00000000e+00, 0.00000000e+00, 0.00000000e+00, 0.00000000e+00,\n       0.00000000e+00, 0.00000000e+00, 0.000000...0.00000000e+00, 0.00000000e+00, 0.00000000e+00,\n       0.00000000e+00, 0.00000000e+00, 0.00000000e+00, 0.00000000e+00]) = <ufunc 'absolute'>(((array([85120., 85120., 85120., 85120., 85120., 85120., 85120.,    nan,\n       85120., 85120., 85120., 85120., 85120., ... 85120.,\n          nan,    nan, 85120., 85120., 85120., 85120., 85120., 85120.,\n       85120., 85120., 85120., 85120.]) / 85120.0) - 1))
+E            +        where <ufunc 'absolute'> = np.abs
+E            +        and   array([85120., 85120., 85120., 85120., 85120., 85120., 85120.,    nan,\n       85120., 85120., 85120., 85120., 85120., ... 85120.,\n          nan,    nan, 85120., 85120., 85120., 85120., 85120., 85120.,\n       85120., 85120., 85120., 85120.]) = <built-in method sum of numpy.ndarray object at 0x7aba1d1f22b0>((1, 2))
+E            +          where <built-in method sum of numpy.ndarray object at 0x7aba1d1f22b0> = array([[[14.90232545, 14.83658311, 14.75849159, ..., 10.02930252,\n          9.96580352,  9.90723053],\n        [14.9125..., 14.83751731],\n        [16.08910246, 16.03443829, 15.97899843, ..., 14.94114895,\n         14.89879873, 14.85088037]]]).sum
+E            +        and   85120.0 = <built-in method sum of numpy.ndarray object at 0x7aba1d1f2910>()
+E            +          where <built-in method sum of numpy.ndarray object at 0x7aba1d1f2910> = array([[14.90232545, 14.83658311, 14.75849159, ..., 10.02930252,\n         9.96580352,  9.90723053],\n       [14.9125834...087, 14.83751731],\n       [16.08910246, 16.03443829, 15.97899843, ..., 14.94114895,\n        14.89879873, 14.85088037]]).sum
+
+test/test_sand_sim.py:19: AssertionError
+_____________________________ test_f2_2_flat_stays _____________________________
+
+    def test_f2_2_flat_stays():
+        a = acts(0, 200)
+        a[:, 5:7], a[:, 7] = 14.0, 0.0
+>       assert np.abs(sim.sweep(FLAT, a)[0] - 14.0).max() < 1e-9
+E       AssertionError: assert nan < 1e-09
+E        +  where nan = <built-in method max of numpy.ndarray object at 0x7aba1a67a250>()
+E        +    where <built-in method max of numpy.ndarray object at 0x7aba1a67a250> = array([[[0., 0., 0., ..., 0., 0., 0.],\n        [0., 0., 0., ..., 0., 0., 0.],\n        [0., 0., 0., ..., 0., 0., 0.],\n ...\n        [0., 0., 0., ..., 0., 0., 0.],\n        [0., 0., 0., ..., 0., 0., 0.],\n        [0., 0., 0., ..., 0., 0., 0.]]]).max
+E        +      where array([[[0., 0., 0., ..., 0., 0., 0.],\n        [0., 0., 0., ..., 0., 0., 0.],\n        [0., 0., 0., ..., 0., 0., 0.],\n ...\n        [0., 0., 0., ..., 0., 0., 0.],\n        [0., 0., 0., ..., 0., 0., 0.],\n        [0., 0., 0., ..., 0., 0., 0.]]]) = <ufunc 'absolute'>((array([[[14., 14., 14., ..., 14., 14., 14.],\n        [14., 14., 14., ..., 14., 14., 14.],\n        [14., 14., 14., ...,..., 14., ..., 14., 14., 14.],\n        [14., 14., 14., ..., 14., 14., 14.],\n        [14., 14., 14., ..., 14., 14., 14.]]]) - 14.0))
+E        +        where <ufunc 'absolute'> = np.abs
+
+test/test_sand_sim.py:26: AssertionError
+____________________________ test_f2_7_swapped_axes ____________________________
+
+    def test_f2_7_swapped_axes():
+        z = sim.terrain(np.random.default_rng(3))
+        a = acts(2, 100)
+        b = a[:, [1, 0, 3, 2, 4, 5, 6, 7]]
+        b[:, 4] = 90 - b[:, 4]
+        x, y = sim.sweep(z, a)[0], sim.sweep(z.T, b)[0].transpose(0, 2, 1)
+        keep = a[:, 4] >= 0                                                # yaw < 0 이면 tilt 의 + 쪽 끝이 서로 반대
+        x, y = np.where(keep[:, None, None], x, 0), np.where(keep[:, None, None], y, 0)
+>       assert keep.sum() > 30 and np.abs(x - y).max() <= 1e-9
+E       AssertionError: assert (66 > 30 and nan <= 1e-09)
+E        +  where 66 = <built-in method sum of numpy.ndarray object at 0x7aba1a67b510>()
+E        +    where <built-in method sum of numpy.ndarray object at 0x7aba1a67b510> = array([ True,  True,  True,  True,  True,  True,  True, False,  True,\n        True,  True, False, False,  True, False,... True,  True, False, False,  True,\n        True, False,  True,  True,  True,  True, False,  True,  True,\n       False]).sum
+E        +  and   nan = <built-in method max of numpy.ndarray object at 0x7aba1a67a670>()
+E        +    where <built-in method max of numpy.ndarray object at 0x7aba1a67a670> = array([[[0., 0., 0., ..., 0., 0., 0.],\n        [0., 0., 0., ..., 0., 0., 0.],\n        [0., 0., 0., ..., 0., 0., 0.],\n ...\n        [0., 0., 0., ..., 0., 0., 0.],\n        [0., 0., 0., ..., 0., 0., 0.],\n        [0., 0., 0., ..., 0., 0., 0.]]]).max
+E        +      where array([[[0., 0., 0., ..., 0., 0., 0.],\n        [0., 0., 0., ..., 0., 0., 0.],\n        [0., 0., 0., ..., 0., 0., 0.],\n ...\n        [0., 0., 0., ..., 0., 0., 0.],\n        [0., 0., 0., ..., 0., 0., 0.],\n        [0., 0., 0., ..., 0., 0., 0.]]]) = <ufunc 'absolute'>((array([[[18.7940376 , 15.78051592, 17.63017301, ..., 14.66009086,\n         14.56902572, 14.56057174],\n        [19.4287...,  0.        ],\n        [ 0.        ,  0.        ,  0.        , ...,  0.        ,\n          0.        ,  0.        ]]]) - array([[[18.7940376 , 15.78051592, 17.63017301, ..., 14.66009086,\n         14.56902572, 14.56057174],\n        [19.4287...,  0.        ],\n        [ 0.        ,  0.        ,  0.        , ...,  0.        ,\n          0.        ,  0.        ]]])))
+E        +        where <ufunc 'absolute'> = np.abs
+
+test/test_sand_sim.py:78: AssertionError
+=============================== warnings summary ===============================
+test/test_sand_sim.py::test_f2_1_volume
+test/test_sand_sim.py::test_f2_2_flat_stays
+test/test_sand_sim.py::test_f2_7_swapped_axes
+  Warning: invalid value encountered in sqrt
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED test/test_sand_sim.py::test_f2_1_volume - AssertionError: assert (nan ...
+FAILED test/test_sand_sim.py::test_f2_2_flat_stays - AssertionError: assert n...
+FAILED test/test_sand_sim.py::test_f2_7_swapped_axes - AssertionError: assert...
+3 failed, 6 passed, 3 warnings in 1.83s

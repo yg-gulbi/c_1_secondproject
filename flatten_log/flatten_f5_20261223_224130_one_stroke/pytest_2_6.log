@@ -1,0 +1,4 @@
+.................                                                        [100%]
+============================= slowest 1 durations ==============================
+6.73s call     test/test_sand_sim.py::test_f4_1_no_fixed_height
+17 passed in 18.43s

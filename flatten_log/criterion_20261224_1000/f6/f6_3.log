@@ -1,0 +1,18 @@
+start 2026-12-24 10:03:55 /home/yg-gulbi/cobot2_ws/C_1_second_project/ws_cobot2/src/paving_flatten/paving_flatten/planner.py LIMIT 1.0 STOP 0.95 | before: mean 5.54 worst 11.91
+{'dig': 0.5, 'seed': 0, 'strokes': 10, 'passed': True, 'mean': 0.22, 'worst': 0.69, 'fitted': 0.5, 'lost': 0.0}
+{'dig': 1.5, 'seed': 0, 'strokes': 11, 'passed': True, 'mean': 0.2, 'worst': 0.81, 'fitted': 1.5, 'lost': 0.0}
+{'dig': 2.5, 'seed': 0, 'strokes': 11, 'passed': True, 'mean': 0.24, 'worst': 0.61, 'fitted': 2.4, 'lost': 0.0}
+{'dig': 0.5, 'seed': 1, 'strokes': 11, 'passed': True, 'mean': 0.22, 'worst': 0.74, 'fitted': 0.5, 'lost': 0.0}
+{'dig': 1.5, 'seed': 1, 'strokes': 11, 'passed': True, 'mean': 0.22, 'worst': 0.79, 'fitted': 1.4, 'lost': 0.0}
+{'dig': 2.5, 'seed': 1, 'strokes': 9, 'passed': True, 'mean': 0.21, 'worst': 0.82, 'fitted': 2.4, 'lost': 0.0}
+{'dig': 0.5, 'seed': 2, 'strokes': 13, 'passed': True, 'mean': 0.28, 'worst': 0.9, 'fitted': 0.4, 'lost': 0.0}
+{'dig': 1.5, 'seed': 2, 'strokes': 12, 'passed': True, 'mean': 0.17, 'worst': 0.93, 'fitted': 1.5, 'lost': 0.0}
+{'dig': 2.5, 'seed': 2, 'strokes': 8, 'passed': True, 'mean': 0.22, 'worst': 0.65, 'fitted': 2.4, 'lost': 0.0}
+{'dig': 0.5, 'seed': 3, 'strokes': 10, 'passed': True, 'mean': 0.14, 'worst': 0.79, 'fitted': 0.4, 'lost': 0.0}
+{'dig': 1.5, 'seed': 3, 'strokes': 13, 'passed': True, 'mean': 0.19, 'worst': 0.82, 'fitted': 1.4, 'lost': 0.0}
+{'dig': 2.5, 'seed': 3, 'strokes': 11, 'passed': True, 'mean': 0.21, 'worst': 0.69, 'fitted': 2.4, 'lost': 0.0}
+{'dig': 0.5, 'seed': 4, 'strokes': 11, 'passed': True, 'mean': 0.14, 'worst': 0.87, 'fitted': 0.5, 'lost': 0.0}
+{'dig': 1.5, 'seed': 4, 'strokes': 12, 'passed': True, 'mean': 0.16, 'worst': 0.73, 'fitted': 1.5, 'lost': 0.0}
+{'dig': 2.5, 'seed': 4, 'strokes': 9, 'passed': True, 'mean': 0.24, 'worst': 0.7, 'fitted': 2.4, 'lost': 0.0}
+passed 15/15 strokes median 11 max 13 | worst median 0.79 max 0.93 | mean max 0.28
+end 2026-12-24 10:05:49

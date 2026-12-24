@@ -1,0 +1,9 @@
+2026-12-23 21:43:38 시작
+......                                                                   [100%]
+============================= slowest 4 durations ==============================
+3.69s call     test/test_height_map_node.py::test_f1_5_f4_4_node[input]
+2.41s call     test/test_height_map_node.py::test_f1_5_f4_4_node[robot]
+1.20s call     test/test_height_map_node.py::test_f1_5_f4_4_node[moved]
+0.24s call     test/test_gripper.py::test_f4_3_stroke_as_gripper_pose
+6 passed in 9.76s
+2026-12-23 21:43:52 끝

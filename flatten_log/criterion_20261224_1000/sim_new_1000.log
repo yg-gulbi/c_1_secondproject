@@ -1,0 +1,23 @@
+start 2026-12-24T09:49:43 top 1.0 avg 0.5 terrains 1000 20 max strokes 20
+{'seed': 1000, 'strokes': 7, 'passed': np.True_, 'patch_max': 0.83, 'patch_mean': 0.23, 'cell_max': 5.3, 'cell_mean': 0.38, 'cell_in1': 0.93, 'lost': np.float64(0.0), 'seconds': 7.36} | old strokes 5
+{'seed': 1001, 'strokes': 8, 'passed': np.True_, 'patch_max': 0.79, 'patch_mean': 0.2, 'cell_max': 6.31, 'cell_mean': 0.4, 'cell_in1': 0.94, 'lost': np.float64(0.0), 'seconds': 16.26} | old strokes 7
+{'seed': 1002, 'strokes': 9, 'passed': np.True_, 'patch_max': 0.88, 'patch_mean': 0.09, 'cell_max': 4.56, 'cell_mean': 0.21, 'cell_in1': 0.95, 'lost': np.float64(0.0), 'seconds': 9.49} | old strokes 9
+{'seed': 1003, 'strokes': 5, 'passed': np.True_, 'patch_max': 0.88, 'patch_mean': 0.15, 'cell_max': 3.52, 'cell_mean': 0.27, 'cell_in1': 0.92, 'lost': np.float64(0.0), 'seconds': 6.19} | old strokes 4
+{'seed': 1004, 'strokes': 5, 'passed': np.True_, 'patch_max': 0.89, 'patch_mean': 0.28, 'cell_max': 2.74, 'cell_mean': 0.48, 'cell_in1': 0.94, 'lost': np.float64(0.0), 'seconds': 12.85} | old strokes 5
+{'seed': 1005, 'strokes': 7, 'passed': np.True_, 'patch_max': 0.62, 'patch_mean': 0.19, 'cell_max': 3.43, 'cell_mean': 0.32, 'cell_in1': 0.96, 'lost': np.float64(0.0), 'seconds': 17.57} | old strokes 5
+{'seed': 1006, 'strokes': 7, 'passed': np.True_, 'patch_max': 0.68, 'patch_mean': 0.18, 'cell_max': 5.0, 'cell_mean': 0.35, 'cell_in1': 0.94, 'lost': np.float64(0.0), 'seconds': 18.19} | old strokes 6
+{'seed': 1007, 'strokes': 7, 'passed': np.True_, 'patch_max': 0.99, 'patch_mean': 0.23, 'cell_max': 2.43, 'cell_mean': 0.39, 'cell_in1': 0.92, 'lost': np.float64(0.0), 'seconds': 14.85} | old strokes 6
+{'seed': 1008, 'strokes': 2, 'passed': np.True_, 'patch_max': 0.94, 'patch_mean': 0.26, 'cell_max': 4.37, 'cell_mean': 0.43, 'cell_in1': 0.96, 'lost': np.float64(0.0), 'seconds': 1.82} | old strokes 2
+{'seed': 1009, 'strokes': 7, 'passed': np.True_, 'patch_max': 0.77, 'patch_mean': 0.2, 'cell_max': 3.4, 'cell_mean': 0.36, 'cell_in1': 0.94, 'lost': np.float64(0.0), 'seconds': 9.15} | old strokes 7
+{'seed': 1010, 'strokes': 8, 'passed': np.True_, 'patch_max': 0.84, 'patch_mean': 0.18, 'cell_max': 3.72, 'cell_mean': 0.36, 'cell_in1': 0.94, 'lost': np.float64(0.0), 'seconds': 8.88} | old strokes 5
+{'seed': 1011, 'strokes': 5, 'passed': np.True_, 'patch_max': 0.97, 'patch_mean': 0.14, 'cell_max': 3.68, 'cell_mean': 0.32, 'cell_in1': 0.92, 'lost': np.float64(0.0), 'seconds': 4.68} | old strokes 6
+{'seed': 1012, 'strokes': 8, 'passed': np.True_, 'patch_max': 0.79, 'patch_mean': 0.09, 'cell_max': 4.19, 'cell_mean': 0.2, 'cell_in1': 0.96, 'lost': np.float64(0.0), 'seconds': 8.86} | old strokes 6
+{'seed': 1013, 'strokes': 6, 'passed': np.True_, 'patch_max': 0.88, 'patch_mean': 0.22, 'cell_max': 3.08, 'cell_mean': 0.33, 'cell_in1': 0.97, 'lost': np.float64(0.0), 'seconds': 5.56} | old strokes 2
+{'seed': 1014, 'strokes': 5, 'passed': np.True_, 'patch_max': 0.95, 'patch_mean': 0.17, 'cell_max': 2.73, 'cell_mean': 0.3, 'cell_in1': 0.93, 'lost': np.float64(0.0), 'seconds': 5.48} | old strokes 4
+{'seed': 1015, 'strokes': 5, 'passed': False, 'patch_max': 1.03, 'patch_mean': 0.17, 'cell_max': 6.69, 'cell_mean': 0.36, 'cell_in1': 0.91, 'lost': np.float64(0.0), 'seconds': 5.83} | old strokes 7
+{'seed': 1016, 'strokes': 11, 'passed': np.True_, 'patch_max': 0.9, 'patch_mean': 0.1, 'cell_max': 4.24, 'cell_mean': 0.19, 'cell_in1': 0.96, 'lost': np.float64(0.0), 'seconds': 10.44} | old strokes 8
+{'seed': 1017, 'strokes': 9, 'passed': False, 'patch_max': 1.01, 'patch_mean': 0.19, 'cell_max': 5.08, 'cell_mean': 0.32, 'cell_in1': 0.94, 'lost': np.float64(0.0), 'seconds': 10.78} | old strokes 7
+{'seed': 1018, 'strokes': 9, 'passed': np.True_, 'patch_max': 0.84, 'patch_mean': 0.14, 'cell_max': 4.36, 'cell_mean': 0.28, 'cell_in1': 0.96, 'lost': np.float64(0.0), 'seconds': 8.55} | old strokes 9
+{'seed': 1019, 'strokes': 6, 'passed': np.True_, 'patch_max': 0.82, 'patch_mean': 0.23, 'cell_max': 4.31, 'cell_mean': 0.34, 'cell_in1': 0.94, 'lost': np.float64(0.0), 'seconds': 5.74} | old strokes 5
+passed 18 of 20 | strokes median 7.0 max 11 | old median 6.0 | patch max 0.88 patch mean 0.18 | cell max 4.21 cell mean 0.34 cells within 1 mm 0.941
+end 2026-12-24T09:50:07

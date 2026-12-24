@@ -1,0 +1,11 @@
+[INFO] [1798037664.179102874] [one_stroke]: TCP 'GripperDA_v1' 기준 228 mm 와 차이 0.00 mm, 모드 1, 상태 1, 그리퍼 폭 37.69999999999999, 자세 [540.7, -203.2, 276.0, 81.6, 179.7, 81.7]
+[INFO] [1798037664.207342946] [height_map]: 시작 topic=/camera/depth/color/points frames=10 그리퍼 자세=[540.6613159179688, -203.21536254882812, 275.9622497558594, 81.55442810058594, 179.7172088623047, 81.6583480834961] (로봇에서 읽음) handeye=/home/yg-gulbi/c1_logs/T_gripper2camera.npy z_max=45.0
+[INFO] [1798037664.208723268] [height_map]: 구역 lower 위치=카메라 측정 Area(length=304.79, width=80.21, center=(509.63, -116.12), yaw=1.1)
+[INFO] [1798037668.446658238] [height_map]: 완료 유효=True 확인=100.0% 계획가능=True  벽이 네모에서 옮겨진 양 [-0.2, 0.1, -0.2] mm 저장=/home/yg-gulbi/cobot2_ws/log/flatten_f5_20261223_224130_one_stroke/rehearsal/out_ctrl_c/20261223_235424_018715/before
+[INFO] [1798037669.519739598] [one_stroke]: 쓸기 [91.3, 27.1, 101.7, 57.6, -66.3, 25.0, 26.2, 0.6] 미는 양 0.5 mL, 그리퍼 [[449.2, -130.4, 62.6, 157.4, 179.4, 180.0], [459.0, -99.8, 63.8, 157.4, 179.4, 180.0]]
+[INFO] [1798037671.270617342] [one_stroke]: 그리퍼 450 폭 37.7
+[INFO] [1798037683.758281580] [one_stroke]: 그리퍼 c 폭 19.6
+[INFO] [1798037688.090004632] [one_stroke]: 중단 KeyboardInterrupt: 
+[INFO] [1798037688.208963682] [one_stroke]: 정지 명령을 보냄. 로봇은 그 자리에 있음
+[INFO] [1798037688.209699943] [one_stroke]: 종료 code=1 저장=/home/yg-gulbi/cobot2_ws/log/flatten_f5_20261223_224130_one_stroke/rehearsal/out_ctrl_c/20261223_235424_018715
+[ros2run]: Process exited with failure 1

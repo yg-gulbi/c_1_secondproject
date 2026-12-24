@@ -1,0 +1,5 @@
+시작 지형 1000~1099 target=14.0 params=Params(blade=75.0, half_thick=2.5, clear=1.0, repose=32.0, slip=0.5, spread=0.8)
+straight {'passed': 23, 'n': 100, 'strokes': 11.0, 'ok_before': 0.5806140350877194, 'ok_after': 0.8929824561403509, 'rmse_before': 1.81779241733802, 'rmse_after': 1.010126414879289, 'seconds': 13.334434032498393, 'ok_worst': 0.6771929824561403, 'volume_error_max': 4.440892098500626e-16}
+full {'passed': 100, 'n': 100, 'strokes': 5.0, 'ok_before': 0.5806140350877194, 'ok_after': 0.9612280701754385, 'rmse_before': 1.81779241733802, 'rmse_after': 0.6458897174392709, 'seconds': 6.526614827002049, 'ok_worst': 0.9501754385964912, 'volume_error_max': 2.220446049250313e-16}
+종료
+exit=0

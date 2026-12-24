@@ -1,0 +1,5 @@
+2026-12-23T18:49:41.814248
+noise=0 frames=1 mean=-0.0000 sd=0.0024 max=0.0114 mm
+noise=0.5 frames=1 mean=-0.0003 sd=0.1539 max=0.5799 mm
+noise=0.5 frames=3 mean=-0.0005 sd=0.0915 max=0.3818 mm
+noise=0.5 frames=10 mean=+0.0010 sd=0.0496 max=0.2177 mm

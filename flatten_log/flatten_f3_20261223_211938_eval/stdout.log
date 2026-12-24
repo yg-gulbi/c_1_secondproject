@@ -1,0 +1,4 @@
+시작 지형 1000~1099 target=14.0 walls=[20.6, 22.3, 21.4, 21.9] params=Params(blade=75.0, half_thick=2.5, clear=1.0, repose=32.0, slip=0.5, spread=0.8, dig=1.5, rim=16.0)
+straight {'passed': 24, 'n': 100, 'strokes': 11.0, 'ok_before': 0.5806140350877194, 'ok_after': 0.8947368421052632, 'rmse_before': 1.81779241733802, 'rmse_after': 1.034427188795722, 'seconds': 32.06046455199248, 'on_wall_mL': 0.033635105489580486, 'on_wall_max': 0.7319905851998122, 'lost_max': 0.0, 'ok_worst': 0.677719298245614, 'volume_error_max': 1.0941289645388611e-14}
+full {'passed': 100, 'n': 100, 'strokes': 5.0, 'ok_before': 0.5806140350877194, 'ok_after': 0.9557017543859649, 'rmse_before': 1.81779241733802, 'rmse_after': 0.6508828459027194, 'seconds': 12.220701657497557, 'on_wall_mL': 0.016511642183323703, 'on_wall_max': 0.7070165335896761, 'lost_max': 0.0, 'ok_worst': 0.95, 'volume_error_max': 1.0941289645388613e-14}
+종료

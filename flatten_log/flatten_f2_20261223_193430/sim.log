@@ -1,0 +1,5 @@
+START 2026-12-23T19:34:31+09:00 python3 -B -m pytest -q -p no:cacheprovider test/test_sand_sim.py
+......                                                                   [100%]
+6 passed in 0.99s
+exit=0
+END 2026-12-23T19:34:34+09:00

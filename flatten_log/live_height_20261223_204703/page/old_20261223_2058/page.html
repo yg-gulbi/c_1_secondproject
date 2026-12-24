@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8">
+<title>인도 높이와 쓸기</title>
+<meta name="claude:search" content="2026년 12월 23일 카메라로 잰 아래쪽 인도 모형의 높이(벽, 블록, 자갈, 바닥 돌기)와, 그 자갈을 스크래퍼로 평평하게 미는 시뮬레이션을 보여 주는 화면. 높이 단면 그림, 3차원 재생, 쓸기 순서별 지도와 합격 비율이 있다. 자갈 목표 높이를 정하거나 평탄화 동작을 확인할 때 쓴다.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;600;700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#e7e4df,#171513);--panel:light-dark(#ffffff,#23211e);--ink:light-dark(#14120f,#f3f0ea);--sub:light-dark(#5a554d,#b3ada3);--line:light-dark(#cbc6bd,#403c36);
+--lo:light-dark(#2370cd,#519ced);--mid:light-dark(#efefef,#5b5956);--hi:light-dark(#ec4647,#eb6263);--road:light-dark(#3a3a3c,#0d0d0e);--wall:light-dark(#6b665d,#a39c90);--warn:light-dark(#a3281b,#ff9a8c);--stud:light-dark(#2f7d5b,#3f9470);--grav:light-dark(#e2a92f,#b98a26)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "IBM Plex Sans KR","Noto Sans KR","Noto Sans CJK KR",sans-serif;overflow-x:clip}
+.band{padding:clamp(20px,3vw,40px) max(5vw,16px)}.band>*{max-width:1240px;margin-inline:auto}
+h1{font-size:clamp(30px,4.4vw,44px);line-height:1.1;margin-block:0 8px}h2{font-size:clamp(21px,2.4vw,27px);line-height:1.25;margin-block:0 12px}
+p{max-width:44em;margin-block:0 12px}header p{margin-bottom:0;margin-inline:auto;max-width:1240px}header.band{padding-bottom:0}
+button{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:6px;min-height:44px;padding:8px 14px;cursor:pointer}
+button:hover{border-color:var(--ink)}button[aria-pressed=true],button[aria-current=true]{border-color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink)}
+:focus-visible{outline:3px solid var(--lo);outline-offset:2px}
+#runs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:14px}#runs button{text-align:start}#runs b,#runs span{display:block}#runs span{color:var(--sub);font-size:14px}
+.stage{display:grid;grid-template:"view info" auto "view key" 1fr / minmax(0,1fr) 300px;background:var(--panel);border-radius:8px;overflow:hidden}
+.scene{position:relative;height:clamp(250px,40vw,470px)}.scene canvas{width:100%;height:100%;display:block;touch-action:pan-y;cursor:grab}
+.tag{position:absolute;left:0;top:0;font-size:13px;line-height:1.5;padding:0 6px;border-radius:4px;background:var(--panel);color:var(--ink);white-space:nowrap;pointer-events:none}
+.ctl{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 16px}#play{background:var(--ink);color:var(--panel);border-color:var(--ink);min-width:92px;font-weight:600}
+#scrub{flex:1 1 180px;height:44px;margin:0;accent-color:var(--ink)}
+.view{grid-area:view}#info{grid-area:info;border-inline-start:1px solid var(--line);padding:18px 20px 8px}.key{grid-area:key;border-inline-start:1px solid var(--line);padding:0 20px 16px;font-size:14px}.key p{margin:6px 0 0}.ends{display:flex;justify-content:space-between}#pct{display:block;font-size:64px;line-height:1;font-weight:700;font-variant-numeric:tabular-nums}#info>p{margin-bottom:14px;color:var(--sub)}
+dl{margin:0}dl div{border-top:1px solid var(--line);padding:7px 0}dt{font-size:13px;color:var(--sub)}dd{margin:0;min-height:1.55em;font-variant-numeric:tabular-nums}.over{color:var(--warn);font-weight:600}
+.plan{padding:4px 16px 14px}.plan canvas,.shot canvas{width:100%;display:block;aspect-ratio:304/80}.edge{display:flex;justify-content:space-between;font-size:13px;color:var(--sub)}.mid{text-align:center;font-size:13px;color:var(--sub)}
+.bar{height:14px;border-radius:3px}
+.look{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:14px}figure{margin:0;background:var(--panel);border-radius:8px;overflow:hidden}figure img{display:block;width:100%;height:auto}figcaption{padding:10px 16px 12px;font-size:14px;color:var(--sub)}#cut{display:block;width:100%;height:270px}#probe{font-size:14px;color:var(--sub);display:block;margin-top:6px;min-height:1.55em}
+#shots{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(230px,100%),1fr));gap:10px}.shot{padding:8px;text-align:start;display:flex;flex-direction:column}.shot p{display:flex;justify-content:space-between;gap:8px;margin:6px 2px 0;font-size:14px}.shot small{display:block;margin:0 2px;font-size:13px}.shot small:empty{display:none}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:14px;font-variant-numeric:tabular-nums}th,td{padding:7px 10px;border-bottom:1px solid var(--line);text-align:end;white-space:nowrap}th{font-weight:600}td:first-child,th:first-child{text-align:start}
+summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:600}summary::before{content:'+';width:1.2em;font-size:20px}details[open] summary::before{content:'−'}.wide{background:var(--panel)}
+@media(max-width:860px){.look{grid-template-columns:minmax(0,1fr)}.stage{grid-template:"view" auto "key" auto "info" auto / minmax(0,1fr)}.key{border-inline-start:0;padding:0 16px 14px}#info{border-inline-start:0;border-top:1px solid var(--line);display:grid;grid-template-columns:minmax(120px,1fr) 2fr;gap:0 20px}dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px}}
+@media(max-width:560px){#runs{grid-template-columns:minmax(0,1fr)}#runs button{display:flex;justify-content:space-between;gap:10px;align-items:center}#info{grid-template-columns:minmax(0,1fr)}#pct{font-size:52px}}
+</style></head><body>
+<header class="band"><h1>아래쪽 인도 높이와 쓸기</h1><p>12월 23일 20시 47분에 카메라로 찍은 실제 자갈입니다. 높이는 잰 값이고, 쓸기는 <b>시뮬레이션</b>입니다. 로봇은 움직이지 않았습니다.</p></header>
+<main>
+<section class="band"><h2>지금 자갈 높이에서는 블록이 벽보다 8 mm 튀어나옵니다</h2>
+<div class="look"><figure><img src="/*PHOTO*/" width="810" height="300" alt="위에서 찍은 아래쪽 인도. 가운데 자갈을 양옆으로 치워 초록 돌기가 보인다."><figcaption>가운데 자갈을 양옆으로 치워 바닥 돌기가 보입니다. 양 끝은 블록이 놓여 있던 면으로 보입니다.</figcaption></figure>
+<figure><canvas id="cut" role="img" aria-label="인도를 길이 방향으로 자른 단면. 블록 윗면 38.4, 벽 윗면 30.3, 자갈을 평평하게 편 높이 22.5, 바닥 돌기 윗면 약 16 mm"></canvas><figcaption>길이 방향으로 자른 모습(폭 평균, 높이는 크게 키워 그림). 숫자는 카메라로 잰 BASE 높이(mm)이고 책상은 10.4입니다. 로봇 높이와는 아직 맞추지 않아 날 높이로 바로 쓸 수 없습니다. 돌기 윗면은 벽돌 규격으로 계산했습니다.</figcaption></figure></div></section>
+<section class="band" style="padding-top:0"><h2>자갈을 이렇게 밀면 평평해집니다</h2>
+<div id="runs" role="group" aria-label="지형 고르기"></div>
+<div class="stage">
+<div class="view">
+<div class="scene" id="scene"><canvas id="gl" role="img" aria-label="모래 지형 위를 지나는 스크래퍼 날의 3차원 그림"></canvas><span class="tag">로봇 쪽</span><span class="tag">먼 쪽</span><span class="tag">도로</span><span class="tag">바깥쪽</span></div>
+<div class="ctl"><button id="play" type="button">멈춤</button><button id="prev" type="button">이전 쓸기</button><button id="next" type="button">다음 쓸기</button><button id="speed" type="button">속도 1배</button><input id="scrub" type="range" min="0" step="0.01" value="0" aria-label="재생 위치"></div>
+<div class="plan"><div class="mid">도로 쪽</div><canvas id="top" role="img" aria-label="위에서 본 높이 지도와 날의 경로"></canvas><div class="edge"><span>로봇 쪽</span><span>바깥쪽</span><span>먼 쪽</span></div></div>
+</div>
+<div class="key"><div class="bar" id="bar"></div><div class="ends"><span>6 mm 이상 낮음</span><span>6 mm 이상 높음</span></div><p>가운데 회색이 합격(목표 ±1.5 mm)입니다.</p><output id="probe">지도를 가리키면 그 자리의 높이가 나옵니다. 위 그림은 끌어서 돌릴 수 있고, 높이를 3배로 키워 그렸습니다.</output></div>
+<aside id="info"><p><b id="pct" style="color:var(--ink)">–</b>합격한 칸 · 기준 95%</p>
+<dl><div><dt>순서</dt><dd id="i0"></dd></div><div><dt>미는 방향</dt><dd id="i1"></dd></div><div><dt>날</dt><dd id="i2"></dd></div><div><dt>날 높이 (목표 기준)</dt><dd id="i3"></dd></div><div><dt>밀고 있는 자갈</dt><dd id="i4"></dd></div><div><dt>벽과 비교</dt><dd id="i5"></dd></div></dl></aside>
+</div>
+</section>
+<section class="band" style="padding-top:0"><h2>쓸기 순서</h2><div id="shots"></div></section>
+<section class="band wide"><h2>아직 자갈이 벽을 조금 넘습니다</h2>
+<p>치워 둔 자갈이 이미 벽 높이까지 쌓여 있습니다. 24가지 방법으로 계산해도 모두 3.2~6.0 mL가 벽을 넘었습니다. 위의 ‘모든 방향’은 그중 가장 적게 넘친 계획(3.2 mL)입니다.</p>
+<p>시뮬레이션은 넘친 자갈을 빼지 않고 계산했습니다. 벽을 넘지 않는 쓸기만 고르도록 고친 뒤 다시 확인해야 합니다.</p>
+<details><summary>이 지형의 쓸기 값 보기</summary><div class="scroll"><table id="tab"></table></div></details></section>
+</main>
+<script id="data" type="application/json">/*RUNS*/</script>
+<script>{
+const $ = id => document.getElementById(id), runs = JSON.parse($('data').textContent), ZX = 3, NU = 152, NV = 40;
+const clamp = (x, a, b) => Math.min(Math.max(x, a), b), rad = d => d * Math.PI / 180;
+const passRate = z => { let n = 0; for (let i = 1; i < NU - 1; i++) for (let j = 1; j < NV - 1; j++) n += Math.abs(z[i * NV + j]) <= 1.5; return n / ((NU - 2) * (NV - 2)); };
+const WALL = { robot: 29.9, far: 31.7, outer: 30.1, road: 30.4 }, GOAL = runs[0].target;      // BASE 높이 (mm)
+for (const k in WALL) WALL[k] -= GOAL;
+const sg = (x, n = 1) => (x < -0.04 ? '−' : '+') + Math.abs(x).toFixed(n), pc = x => Math.floor(x * 1000 + 1e-9) / 10;
+const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+let run, maps, segs, total, T = 0, playing = !still, rate = 1, shown, az = -0.2, el = 0.98, pal;
+
+function words(a) {
+  const du = a[2] - a[0], dv = a[3] - a[1], x = Math.abs(du), y = Math.abs(dv), yaw = ((a[4] + 90) % 180 + 180) % 180 - 90, t = Math.round(Math.abs(yaw));
+  const U = du > 0 ? '먼 쪽' : '로봇 쪽', V = dv > 0 ? '도로 쪽' : '바깥쪽';
+  const kind = y < x * 0.18 ? '길이 방향' : x < y * 0.35 ? '폭 방향' : '대각선';
+  return { kind, way: kind === '길이 방향' ? `${kind}, ${U}으로` : kind === '폭 방향' ? `${kind}, ${V}으로` : `${kind}, ${U}과 ${V}으로`,
+    blade: t < 4 ? '폭 방향과 나란히' : t > 86 ? '길이 방향과 나란히' : `폭 방향에서 ${t}° 돌림` };
+}
+const pose = (a, f) => ({ u: a[0] + f * (a[2] - a[0]), v: a[1] + f * (a[3] - a[1]), yaw: a[4], h: a[5] + f * (a[6] - a[5]), tilt: a[7], lift: 0 });
+const smooth = x => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
+
+// 장면은 앞 장면과의 차이로 압축해 두었다. 한 칸 = (높이 + 15 mm) x 8
+async function unpack(run) {
+  const raw = Uint8Array.from(atob(run.frames), c => c.charCodeAt(0)), N = NU * NV;
+  const b = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer());
+  for (let i = N; i < b.length; i++) b[i] += b[i - N];
+  const at = i => Float32Array.from(b.subarray(i * N, i * N + N), x => x / 8 - 15);
+  let p = 0; run.a = run.acts.map(a => a.map((x, i) => i === 5 || i === 6 ? x - run.target : x)); run.maps = [at(p++)]; run.film = [];
+  for (const l of run.load) { run.film.push(l.map(() => at(p++))); run.maps.push(at(p++)); }
+}
+const mix = (a, b, m) => m <= 0 ? a : m >= 1 ? b : a.map((x, i) => x + m * (b[i] - x));
+function load(k) {
+  run = runs[k];
+  maps = run.maps; segs = [{ type: 'in', t: 0, d: 1 }]; total = 1;
+  run.a.forEach((a, i) => { for (const [type, d] of [['push', clamp(Math.hypot(a[2] - a[0], a[3] - a[1]) / 100, 1.3, 3)], ['hop', 1.1]]) { segs.push({ type, i, t: total, d }); total += d; } });
+  $('scrub').max = total.toFixed(2); T = 0;
+  document.querySelectorAll('#runs button').forEach((b, i) => b.setAttribute('aria-pressed', i === k));
+  shots(); table(); shown = null;
+}
+function state(t) {
+  const s = segs.findLast(x => x.t <= t) || segs[0], x = clamp((t - s.t) / s.d, 0, 1);
+  if (s.type === 'in') { const p = pose(run.a[0], 0); p.lift = 26 * (1 - smooth(x)); return { i: 0, z: maps[0], p, f: 0, load: 0, ok: run.ok[0] }; }
+  const a = run.a[s.i];
+  const film = run.film[s.i], g = x * (film.length - 1), k = Math.min(Math.floor(g), film.length - 2);
+  if (s.type === 'push') return { i: s.i, z: mix(film[k], film[k + 1], g - k), p: pose(a, x), f: x, load: run.load[s.i][Math.round(g)], on: true };
+  const p = pose(a, 1), next = run.a[s.i + 1], m = smooth(x / 0.25), z = mix(film.at(-1), maps[s.i + 1], m);
+  p.lift = 26 * smooth(x / 0.3);
+  if (next) {
+    const q = pose(next, 0), g = smooth((x - 0.2) / 0.55), turn = ((q.yaw - p.yaw + 90) % 180 + 180) % 180 - 90, flip = Math.round((q.yaw - p.yaw - turn) / 180) % 2 ? -1 : 1;
+    p.u += g * (q.u - p.u); p.v += g * (q.v - p.v); p.yaw += g * turn; p.h += g * (q.h - p.h); p.tilt += g * (q.tilt * flip - p.tilt); p.lift *= 1 - smooth((x - 0.75) / 0.25);
+  } else p.lift += 40 * smooth((x - 0.3) / 0.7);
+  return { i: s.i, z, p, f: 1, load: 0, gone: !next && x > 0.98, after: true, ok: m >= 1 ? run.ok[s.i + 1] : undefined };
+}
+
+// 색: 합격 범위는 회색, 벗어나면 뚜렷하게 바뀐다
+function colors() {
+  const probe = document.createElement('i'); document.body.append(probe); pal = {};
+  for (const k of ['lo', 'mid', 'hi', 'ink', 'road', 'wall', 'panel', 'stud', 'grav']) { probe.style.color = `var(--${k})`; pal[k] = getComputedStyle(probe).color.match(/[\d.]+/g).slice(0, 3).map(Number); }
+  probe.remove();
+  $('bar').style.background = `linear-gradient(90deg,${Array.from({ length: 49 }, (_, i) => `rgb(${ramp(-6 + i / 4).map(Math.round)})`).join()})`;
+}
+function ramp(d) { const a = Math.abs(d), k = a <= 1.5 ? a / 1.5 * 0.14 : 0.36 + Math.min((a - 1.5) / 4.5, 1) * 0.64, e = d > 0 ? pal.hi : pal.lo; return pal.mid.map((m, i) => m + (e[i] - m) * k); }
+
+const small = document.createElement('canvas'); small.width = NU; small.height = NV;
+function plan(cv, z, a, f, p) {
+  const w = cv.clientWidth, h = w * 80 / 304, r = Math.min(devicePixelRatio || 1, 2), c = cv.getContext('2d'), k = w / 304;
+  if (!w) return;
+  if (cv.width !== Math.round(w * r)) { cv.width = Math.round(w * r); cv.height = Math.round(h * r); }
+  const q = small.getContext('2d'), img = q.createImageData(NU, NV);
+  for (let i = 0; i < NU; i++) for (let j = 0; j < NV; j++) { const o = ((NV - 1 - j) * NU + i) * 4, x = ramp(z[i * NV + j]); img.data[o] = x[0]; img.data[o + 1] = x[1]; img.data[o + 2] = x[2]; img.data[o + 3] = 255; }
+  q.putImageData(img, 0, 0); c.setTransform(r, 0, 0, r, 0, 0); c.imageSmoothingEnabled = true; c.drawImage(small, 0, 0, w, h);
+  if (!a) return;
+  const X = u => u * k, Y = v => h - v * k, ink = `rgb(${pal.ink})`, pan = `rgb(${pal.panel})`;
+  const blade = (u, v, yaw, fill) => { const s = Math.sin(rad(yaw)) * 37.5, t = Math.cos(rad(yaw)) * 37.5; c.beginPath(); c.moveTo(X(u - s), Y(v - t)); c.lineTo(X(u + s), Y(v + t)); c.lineCap = 'butt'; if (fill) { c.strokeStyle = pan; c.lineWidth = Math.max(5 * k, 3) + 3; c.stroke(); } c.strokeStyle = ink; c.lineWidth = fill ? Math.max(5 * k, 3) : 1.5; c.stroke(); };
+  const arrow = (g, dash) => {
+    const u1 = a[0] + g * (a[2] - a[0]), v1 = a[1] + g * (a[3] - a[1]), n = Math.hypot(u1 - a[0], v1 - a[1]); if (n < 3) return;
+    const x = (u1 - a[0]) / n, y = (v1 - a[1]) / n, H = Math.max(9 / k, 7);
+    for (const [col, lw] of [[pan, 5], [ink, 2]]) { c.strokeStyle = c.fillStyle = col; c.lineWidth = lw; c.setLineDash(dash ? [4, 4] : []); c.beginPath(); c.moveTo(X(a[0]), Y(a[1])); c.lineTo(X(u1 - x * H * 0.8), Y(v1 - y * H * 0.8)); c.stroke(); c.setLineDash([]);
+      c.beginPath(); c.moveTo(X(u1), Y(v1)); c.lineTo(X(u1 - x * H - y * H * 0.5), Y(v1 - y * H + x * H * 0.5)); c.lineTo(X(u1 - x * H + y * H * 0.5), Y(v1 - y * H - x * H * 0.5)); c.closePath(); if (col === pan) { c.lineWidth = 3; c.stroke(); } else c.fill(); }
+  };
+  blade(a[0], a[1], a[4]); arrow(1, f < 1);
+  if (p) blade(p.u, p.v, p.yaw, true); else blade(a[2], a[3], a[4], true);
+}
+
+// 길이 방향 단면
+function cut() {
+  const cv = $('cut'), w = cv.clientWidth, h = cv.clientHeight, r = Math.min(devicePixelRatio || 1, 2), c = cv.getContext('2d'); if (!w) return;
+  cv.width = Math.round(w * r); cv.height = Math.round(h * r); c.setTransform(r, 0, 0, r, 0, 0); c.clearRect(0, 0, w, h);
+  const right = 142, k = (w - right - 12) / 336, X = u => 12 + (u + 16) * k, Y = z => h - 14 - (z - 9) * (h - 34) / 31, css = n => `rgb(${pal[n]})`, z = runs[0].z;
+  const box = (u0, u1, z0, z1) => c.rect(X(u0), Y(z1), X(u1) - X(u0), Y(z0) - Y(z1));
+  c.fillStyle = css('stud'); c.beginPath(); box(-16, 320, 9.6, 11.5); for (let i = 0; i < 19; i++) box(i * 16 + 3.3, i * 16 + 12.7, 11.4, 16); c.fill();
+  c.beginPath(); c.moveTo(X(0), Y(11.5)); for (let i = 0; i < NU; i++) { let m = 0; for (let j = 5; j < 35; j++) m += z[i * NV + j] / 100; c.lineTo(X((i + 0.5) * 2), Y(Math.max(m / 30 + GOAL, 11.5))); } c.lineTo(X(304), Y(11.5)); c.closePath(); c.globalAlpha = 0.88; c.fillStyle = css('grav'); c.fill(); c.globalAlpha = 1;
+  c.fillStyle = css('wall'); c.beginPath(); box(-16, 0, 11.5, 29.9); box(304, 320, 11.5, 31.7); c.fill();
+  c.strokeStyle = css('ink'); c.lineWidth = 1.5; c.setLineDash([3, 3]); c.beginPath(); box(276, 300, 23.4, 38.4); c.stroke();
+  c.font = '13px "IBM Plex Sans KR","Noto Sans KR","Noto Sans CJK KR",sans-serif'; c.textBaseline = 'middle';
+  for (const [y, name, from, bold] of [[38.4, '블록 윗면 38.4', 300], [30.3, '벽 윗면 30.3', 0], [22.5, '평평하게 펴면 22.5', 0], [16, '돌기 윗면 약 16', 304]]) {
+    c.setLineDash([6, 4]); c.lineWidth = 1; c.strokeStyle = css('ink'); c.beginPath(); c.moveTo(X(from), Y(y)); c.lineTo(w - right + 4, Y(y)); c.stroke(); c.fillStyle = css('ink'); c.fillText(name, w - right + 10, Y(y));
+  }
+  c.setLineDash([]);
+}
+
+// 3차원 그림
+const cv = $('gl'), gl = cv.getContext('webgl', { antialias: true, alpha: false });
+let draw3 = () => {};
+if (!gl) $('scene').hidden = true; else {
+  const pr = gl.createProgram(), sh = (t, s) => { const x = gl.createShader(t); gl.shaderSource(x, s); gl.compileShader(x); gl.attachShader(pr, x); };
+  sh(gl.VERTEX_SHADER, 'attribute vec3 p;attribute vec3 n;attribute float d;uniform mat4 m;varying vec3 N;varying float D;void main(){N=n;D=d;gl_Position=m*vec4(p,1.);}');
+  sh(gl.FRAGMENT_SHADER, `precision mediump float;varying vec3 N;varying float D;uniform vec3 lo,mid,hi;uniform vec4 col;
+void main(){float a=abs(D),k=a<=1.5?a/1.5*.14:.36+min((a-1.5)/4.5,1.)*.64;vec3 c=col.a<0.?mix(mid,D>0.?hi:lo,k):col.rgb;
+float l=.58+.46*max(dot(normalize(N),normalize(vec3(-.55,.75,.35))),0.);gl_FragColor=vec4(c*l,col.a<0.?1.:col.a);}`);
+  gl.linkProgram(pr); gl.useProgram(pr);
+  const loc = {}; for (const u of ['m', 'lo', 'mid', 'hi', 'col']) loc[u] = gl.getUniformLocation(pr, u);
+  ['p', 'n', 'd'].forEach((k, i) => { loc[k] = gl.getAttribLocation(pr, k); gl.enableVertexAttribArray(loc[k]); });
+  const buf = gl.createBuffer(), sand = gl.createBuffer(), ib = gl.createBuffer(), idx = [];
+  for (let i = 0; i < NU - 1; i++) for (let j = 0; j < NV - 1; j++) { const p = i * NV + j; idx.push(p, p + 1, p + NV, p + 1, p + NV + 1, p + NV); }
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idx), gl.STATIC_DRAW);
+  gl.enable(gl.DEPTH_TEST); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  const set = b => { gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.vertexAttribPointer(loc.p, 3, gl.FLOAT, false, 28, 0); gl.vertexAttribPointer(loc.n, 3, gl.FLOAT, false, 28, 12); gl.vertexAttribPointer(loc.d, 1, gl.FLOAT, false, 28, 24); };
+  const W = (u, v, h) => [u - 152, h * ZX, 40 - v], rgb = c => c.map(x => x / 255);
+  const tris = (list, col, mode) => { if (!list.length) return; set(buf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(list), gl.DYNAMIC_DRAW); gl.uniform4f(loc.col, ...col); gl.drawArrays(mode || gl.TRIANGLES, 0, list.length / 7); };
+  // 밑면 네 점과 윗면 네 점으로 만든 상자
+  const box = (b, t) => {
+    const out = [], mid = [0, 1, 2].map(k => [...b, ...t].reduce((s, q) => s + q[k], 0) / 8);
+    for (const f of [[t[0], t[1], t[2], t[3]], ...[0, 1, 2, 3].map(i => [b[i], b[(i + 1) % 4], t[(i + 1) % 4], t[i]])]) {
+      const e = f[1].map((x, k) => x - f[0][k]), g = f[3].map((x, k) => x - f[0][k]); let n = [e[1] * g[2] - e[2] * g[1], e[2] * g[0] - e[0] * g[2], e[0] * g[1] - e[1] * g[0]];
+      if (n.reduce((s, x, k) => s + x * (f[0][k] - mid[k]), 0) < 0) n = n.map(x => -x);
+      for (const k of [0, 1, 2, 0, 2, 3]) out.push(...f[k], ...n, 0);
+    }
+    return out;
+  };
+  const rect = (u0, u1, v0, v1, h) => [W(u0, v0, h), W(u1, v0, h), W(u1, v1, h), W(u0, v1, h)], BASE = -15;
+  const walls = [[-32, 320, 80, 96, WALL.road, 0, -1], [-32, 0, 0, 80, WALL.robot, -1, 0], [304, 320, 0, 80, WALL.far, 1, 0], [-32, 320, -16, 0, WALL.outer, 0, 1]].map(([a, b, c, d, h, x, z]) => [rect(a, b, c, d, BASE), rect(a, b, c, d, h), x, z]);
+  const wallTris = walls.map(([b, t]) => box(b, t)), wallEdge = walls.flatMap(([, t]) => [0, 1, 2, 3].flatMap(i => [...t[i], 0, 1, 0, 0, ...t[(i + 1) % 4], 0, 1, 0, 0]));
+  const quad = q => [0, 1, 2, 0, 2, 3].flatMap(k => [...q[k], 0, 1, 0, 0]), road = quad(rect(-32, 320, 96, 140, -0.1)), dash = Array.from({ length: 11 }, (_, i) => quad(rect(i * 30 - 20, i * 30 - 6, 121, 124, 0.2))).flat();
+  const reach = [...[[-32, 140], [320, 140]].map(([a, b]) => W(a, b, 0)), ...[[-32, -16], [320, -16]].flatMap(([a, b]) => [W(a, b, 8), W(a, b, BASE)])];
+  const vert = new Float32Array(NU * NV * 7);
+  const mul = (a, b) => { const o = new Float32Array(16); for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) for (let k = 0; k < 4; k++) o[j * 4 + i] += a[k * 4 + i] * b[j * 4 + k]; return o; };
+
+  draw3 = s => {
+    const w = cv.clientWidth, h = cv.clientHeight, r = Math.min(devicePixelRatio || 1, 2); if (!w) return;
+    if (cv.width !== Math.round(w * r) || cv.height !== Math.round(h * r)) { cv.width = Math.round(w * r); cv.height = Math.round(h * r); }
+    gl.viewport(0, 0, cv.width, cv.height); gl.clearColor(...rgb(pal.panel), 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    const asp = w / h, tan = Math.tan(0.23), P = new Float32Array(16), ca = Math.cos(az), sa = Math.sin(az), ce = Math.cos(el), se = Math.sin(el);
+    P[0] = 1 / (tan * asp); P[5] = 1 / tan; P[10] = -1.0067; P[11] = -1; P[14] = -20.07;
+    const R = [[ca, 0, sa], [se * sa, ce, -se * ca], [-ce * sa, se, ce * ca]], dot = (q, p) => q[0] * p[0] + q[1] * p[1] + q[2] * p[2], c0 = [-8, 0, -20];
+    const seen = reach.map(p => R.map(q => dot(q, p.map((x, k) => x - c0[k])))), ys = seen.map(p => p[1]), mid = (Math.min(...ys) + Math.max(...ys)) / 2;
+    const dist = Math.max(...seen.map(p => Math.max(Math.abs(p[0]) / (tan * asp * 0.96), (Math.abs(p[1] - mid) + 8) / (tan * 0.96)) + p[2]));
+    const M = mul(P, new Float32Array([R[0][0], R[1][0], R[2][0], 0, R[0][1], R[1][1], R[2][1], 0, R[0][2], R[1][2], R[2][2], 0, -dot(R[0], c0), -dot(R[1], c0) - mid, -dot(R[2], c0) - dist, 1]));
+    gl.uniformMatrix4fv(loc.m, false, M); gl.uniform3f(loc.lo, ...rgb(pal.lo)); gl.uniform3f(loc.mid, ...rgb(pal.mid)); gl.uniform3f(loc.hi, ...rgb(pal.hi));
+    const z = s.z, at = (i, j) => z[clamp(i, 0, NU - 1) * NV + clamp(j, 0, NV - 1)], U = i => i === 0 ? 0 : i === NU - 1 ? 304 : (i + 0.5) * 2, VV = j => j === 0 ? 0 : j === NV - 1 ? 80 : (j + 0.5) * 2;
+    for (let i = 0, o = 0; i < NU; i++) for (let j = 0; j < NV; j++, o += 7) {
+      vert[o] = U(i) - 152; vert[o + 1] = at(i, j) * ZX; vert[o + 2] = 40 - VV(j); vert[o + 3] = (at(i - 1, j) - at(i + 1, j)) * ZX / 4; vert[o + 4] = 1; vert[o + 5] = (at(i, j + 1) - at(i, j - 1)) * ZX / 4; vert[o + 6] = at(i, j);
+    }
+    set(sand); gl.bufferData(gl.ARRAY_BUFFER, vert, gl.DYNAMIC_DRAW); gl.uniform4f(loc.col, 0, 0, 0, -1); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.drawElements(gl.TRIANGLES, idx.length, gl.UNSIGNED_SHORT, 0);
+    const skirt = [], strip = (p, q, hp, hq, n) => { const a = W(...p, hp), b = W(...q, hq), c = W(...q, BASE), d = W(...p, BASE); for (const x of [a, b, c, a, c, d]) skirt.push(...x, ...n, 0); };
+    for (let i = 0; i < NU - 1; i++) strip([U(i), 0], [U(i + 1), 0], at(i, 0), at(i + 1, 0), [0, 0.3, 1]);
+    for (let j = 0; j < NV - 1; j++) { strip([0, VV(j)], [0, VV(j + 1)], at(0, j), at(0, j + 1), [-1, 0.3, 0]); strip([304, VV(j)], [304, VV(j + 1)], at(NU - 1, j), at(NU - 1, j + 1), [1, 0.3, 0]); }
+    tris(skirt, [...rgb(pal.mid).map(x => x * 0.8), 1]); tris(road, [...rgb(pal.road), 1]); tris(dash, [0.95, 0.95, 0.95, 1]);
+    const a = run.a[s.i], len = Math.hypot(a[2] - a[0], a[3] - a[1]), du = (a[2] - a[0]) / len, dv = (a[3] - a[1]) / len, path = [];
+    const on = (l, k) => { const u = a[0] + du * l - dv * k, v = a[1] + dv * l + du * k; return W(u, v, at(Math.floor(u / 2), Math.floor(v / 2)) + 0.7); };
+    if (!s.after) { for (let l = 0; l < len - 9; l += 4) { const m = Math.min(l + 4, len - 9), q = [on(l, -1.1), on(m, -1.1), on(m, 1.1), on(l, 1.1)]; path.push(...quad(q)); } for (const q of [on(len - 10, -5), on(len, 0), on(len - 10, 5)]) path.push(...q, 0, 1, 0, 0); tris(path, [...rgb(pal.ink), 1]); }
+    if (!s.gone) {
+      const p = s.p, tu = Math.sin(rad(p.yaw)), tv = Math.cos(rad(p.yaw)), k = Math.tan(rad(p.tilt)), pts = (hw, e) => [[-hw, -2.5], [hw, -2.5], [hw, 2.5], [-hw, 2.5]].map(([x, n]) => W(p.u + x * tu + n * tv, p.v + x * tv - n * tu, p.h + p.lift + x * k + e));
+      tris([...box(pts(37.5, 0), pts(37.5, 10)), ...box(pts(14, 10), pts(14, 20))], [...rgb(pal.ink).map(x => x * 0.75 + 0.12), 1]);
+    }
+    const back = i => walls[i][2] * -sa + walls[i][3] * ca < 0.02;                    // 뒤쪽 벽은 불투명하게, 앞쪽 벽은 비치게
+    wallTris.forEach((t, i) => { if (back(i)) tris(t, [...rgb(pal.wall), 1]); });
+    gl.enable(gl.BLEND); gl.depthMask(false); wallTris.forEach((t, i) => { if (!back(i)) tris(t, [...rgb(pal.wall), 0.22]); }); tris(wallEdge, [...rgb(pal.wall), 0.9], gl.LINES); gl.depthMask(true); gl.disable(gl.BLEND);
+    [[-168, WALL.robot * ZX, 0], [160, WALL.far * ZX, 0], [0, 0, -92], [0, WALL.outer * ZX, 48]].forEach((q, i) => {
+      const c = [0, 1, 3].map(k => M[k] * q[0] + M[4 + k] * q[1] + M[8 + k] * q[2] + M[12 + k]), e = $('scene').children[i + 1];
+      e.style.transform = `translate(${clamp((c[0] / c[2] + 1) / 2 * w, 30, w - 30)}px,${clamp((1 - c[1] / c[2]) / 2 * h, 12, h - 12)}px) translate(-50%,-50%)`;
+    });
+  };
+  let grab; cv.onpointerdown = e => { grab = [e.clientX, e.clientY, az, el]; cv.setPointerCapture(e.pointerId); };
+  cv.onpointermove = e => { if (!grab) return; az = grab[2] + (e.clientX - grab[0]) * 0.006; el = clamp(grab[3] + (e.clientY - grab[1]) * 0.006, 0.2, 1.5); shown = null; };
+  cv.onpointerup = cv.onpointercancel = () => { grab = null; };
+}
+
+function over(z) {
+  let m = -99, w = '';
+  const see = (h, top, name) => { if (h - top > m) { m = h - top; w = name; } };
+  for (let i = 0; i < NU; i++) { see(z[i * NV], WALL.outer, '바깥쪽'); see(z[i * NV + NV - 1], WALL.road, '도로 쪽'); }
+  for (let j = 0; j < NV; j++) { see(z[j], WALL.robot, '로봇 쪽'); see(z[(NU - 1) * NV + j], WALL.far, '먼 쪽'); }
+  return [m, w];
+}
+function paint() {
+  const s = shown = state(T), a = run.a[s.i], w = words(a), [m, name] = over(s.z);
+  draw3(s); plan($('top'), s.z, a, s.f, s.gone ? null : s.p);
+  $('pct').textContent = pc(s.ok ?? passRate(s.z)).toFixed(0) + '%';
+  $('i0').textContent = s.after && s.i + 1 < run.a.length ? `${s.i + 1}번째 끝, 다음 자리로` : s.after ? `${s.i + 1}번으로 끝` : `${run.a.length}번 중 ${s.i + 1}번째`;
+  $('i1').textContent = w.way; $('i2').textContent = w.blade + (Math.abs(a[7]) > 0.25 ? `, 옆으로 ${Math.abs(a[7]).toFixed(1)}° 기울임` : '');
+  $('i3').textContent = Math.abs(a[5] - a[6]) < 0.05 ? `${sg(a[5])} mm` : `${sg(a[5])} → ${sg(a[6])} mm`; $('i4').textContent = s.on ? `${s.load.toFixed(1)} mL` : '없음';
+  $('i5').textContent = m > 0.3 ? `${name} 벽보다 ${m.toFixed(1)} mm 높음` : '벽보다 낮음'; $('i5').className = m > 0.3 ? 'over' : '';
+  if (document.activeElement !== $('scrub') || playing) $('scrub').value = T; $('scrub').setAttribute('aria-valuetext', `${s.i + 1}번째 쓸기`);
+  $('play').textContent = playing ? '멈춤' : T >= total ? '다시 보기' : '재생';
+  document.querySelectorAll('.shot').forEach((b, i) => b.setAttribute('aria-current', i === (s.after ? s.i + 1 : T === 0 ? 0 : s.i + 1)));
+}
+function shots() {
+  $('shots').innerHTML = [`<button class="shot" type="button"><canvas></canvas><p><b>쓸기 전</b><span>합격 ${pc(run.ok[0]).toFixed(0)}%</span></p><small></small></button>`,
+    ...run.a.map((a, i) => `<button class="shot" type="button"><canvas></canvas><p><b>${i + 1}번째 · ${words(a).kind}</b><span>합격 ${pc(run.ok[i + 1]).toFixed(0)}%</span></p><small${run.spill[i] > 0.1 ? ' class="over"' : ''}>${run.spill[i] > 0.1 ? `벽 넘침 ${run.spill[i].toFixed(1)} mL` : ''}</small></button>`)].join('');
+  document.querySelectorAll('.shot').forEach((b, i) => { b.onclick = () => { T = i ? segs[2 * i - 1].t : 0; playing = i > 0 && !still; shown = null; $('scene').scrollIntoView({ block: 'nearest', behavior: still ? 'auto' : 'smooth' }); }; });
+  thumbs();
+}
+const thumbs = () => document.querySelectorAll('.shot canvas').forEach((c, i) => plan(c, maps[i], i && run.a[i - 1], 1));
+function table() {
+  $('tab').innerHTML = '<thead><tr><th>쓸기</th><th>시작 (길이, 폭)</th><th>끝 (길이, 폭)</th><th>날 각도</th><th>날 높이</th><th>좌우 기울기</th><th>민 자갈</th><th>합격 칸</th></tr></thead><tbody>' + run.a.map((a, i) =>
+    `<tr><td>${i + 1}</td><td>${a[0].toFixed(0)}, ${a[1].toFixed(0)} mm</td><td>${a[2].toFixed(0)}, ${a[3].toFixed(0)} mm</td><td>${sg(a[4], 0)}°</td><td>${sg(a[5])} → ${sg(a[6])} mm</td><td>${sg(a[7])}°</td><td>${run.push[i].toFixed(1)} mL</td><td>${pc(run.ok[i + 1]).toFixed(1)}%</td></tr>`).join('') + '</tbody>';
+}
+
+$('runs').innerHTML = runs.map(r => { const n = r.ok.length - 1, p = r.ok[n]; return `<button type="button"><b>${r.name}</b><span>${n}번, ${pc(p).toFixed(0)}% ${p >= 0.95 ? '합격' : '불합격'}</span></button>`; }).join('');
+document.querySelectorAll('#runs button').forEach((b, i) => { b.onclick = () => { load(i); playing = !still; }; });
+const jump = d => { const at = segs.filter(s => s.type === 'push').map(s => s.t), n = d > 0 ? at.find(t => t > T + 0.01) : at.findLast(t => t < T - 0.4); T = n ?? (d > 0 ? total : 0); shown = null; };
+$('play').onclick = () => { if (T >= total) T = 0; playing = !playing; shown = null; };
+$('prev').onclick = () => jump(-1); $('next').onclick = () => jump(1);
+$('speed').onclick = () => { rate = rate === 4 ? 1 : rate * 2; $('speed').textContent = `속도 ${rate}배`; };
+$('scrub').oninput = e => { playing = false; T = +e.target.value; shown = null; };
+$('top').onpointermove = e => { const b = $('top').getBoundingClientRect(), u = clamp((e.clientX - b.left) / b.width * 304, 0, 303.9), v = clamp((1 - (e.clientY - b.top) / b.height) * 80, 0, 79.9), h = shown ? shown.z[Math.floor(u / 2) * NV + Math.floor(v / 2)] : 0;
+  $('probe').textContent = `로봇 쪽 벽에서 ${u.toFixed(0)} mm, 바깥쪽 벽에서 ${v.toFixed(0)} mm: 목표보다 ${Math.abs(h).toFixed(1)} mm ${h < 0 ? '낮음' : '높음'}${Math.abs(h) <= 1.5 ? ' (합격)' : ''}`; };
+const theme = () => { colors(); cut(); if (maps) thumbs(); shown = null; };
+const mo = new MutationObserver(theme); mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] }); matchMedia('(prefers-color-scheme: dark)').addEventListener('change', theme);
+const ro = new ResizeObserver(() => { cut(); if (maps) { thumbs(); shown = null; } }); ro.observe($('scene')); ro.observe($('shots')); ro.observe($('cut'));
+colors(); cut(); document.fonts?.ready.then(cut);
+let last;
+const tick = now => { const dt = Math.min((now - last) / 1000, 0.1); last = now; if (playing) { T = Math.min(T + dt * rate, total); if (T >= total) playing = false; shown = null; } if (!shown) paint(); requestAnimationFrame(tick); };
+Promise.all(runs.map(unpack)).then(() => { load(0); last = performance.now(); requestAnimationFrame(tick); });
+}</script>
+</body></html>

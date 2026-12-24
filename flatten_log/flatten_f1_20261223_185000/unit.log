@@ -1,0 +1,5 @@
+START 2026-12-23T18:50:00+09:00 7c46563 python3 -B -m pytest -q -p no:cacheprovider test/test_height_map.py
+.........                                                                [100%]
+9 passed in 1.05s
+exit=0
+END 2026-12-23T18:50:02+09:00

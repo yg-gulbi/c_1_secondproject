@@ -1,0 +1,7 @@
+[INFO] [1798037529.616320649] [one_stroke]: TCP 'GripperDA_v1' 기준 228 mm 와 차이 0.00 mm, 모드 1, 상태 1, 그리퍼 폭 80.0, 자세 [540.7, -203.2, 276.0, 81.6, 179.7, 81.7]
+[INFO] [1798037529.661459802] [height_map]: 시작 topic=/camera/depth/color/points frames=10 그리퍼 자세=[540.6613159179688, -203.21536254882812, 275.9622497558594, 81.55440521240234, 179.7172088623047, 81.65831756591797] (로봇에서 읽음) handeye=/home/yg-gulbi/c1_logs/T_gripper2camera.npy z_max=45.0
+[INFO] [1798037529.663245932] [height_map]: 구역 lower 위치=카메라 측정 Area(length=304.79, width=80.21, center=(509.63, -116.12), yaw=1.1)
+[INFO] [1798037533.608498881] [height_map]: 완료 유효=True 확인=100.0% 계획가능=True  벽이 네모에서 옮겨진 양 [-0.1, -0.1, -0.1] mm 저장=/home/yg-gulbi/cobot2_ws/log/flatten_f5_20261223_224130_one_stroke/rehearsal/out_diagonal/20261223_235208_983390/before
+[INFO] [1798037541.399729743] [one_stroke]: 쓸기 [233.1, 27.3, 177.2, 52.7, 57.4, 23.2, 23.5, 0.0] 미는 양 12.2 mL, 그리퍼 [[590.6, -127.4, 60.8, 33.7, 180.0, 0.0], [534.2, -103.1, 61.1, 33.7, 180.0, 0.0]]
+[INFO] [1798037541.400557397] [one_stroke]: 로봇은 움직이지 않음. /home/yg-gulbi/cobot2_ws/log/flatten_f5_20261223_224130_one_stroke/rehearsal/out_diagonal/20261223_235208_983390/plan.png 를 확인한 뒤 움직이려면: -p act:="[233.1204, 27.3068, 177.2364, 52.6932, 57.4062, 23.1768, 23.5367, 0.0339]"
+[INFO] [1798037541.401013861] [one_stroke]: 종료 code=0 저장=/home/yg-gulbi/cobot2_ws/log/flatten_f5_20261223_224130_one_stroke/rehearsal/out_diagonal/20261223_235208_983390

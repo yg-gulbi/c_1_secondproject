@@ -1,0 +1,13 @@
+/home/yg-gulbi/.local/lib/python3.12/site-packages/matplotlib/projections/__init__.py:63: UserWarning: Unable to import Axes3D. This may be due to multiple versions of Matplotlib being installed (e.g. as a system package and as a pip package). As a result, the 3D projection is not available.
+  warnings.warn("Unable to import Axes3D. This may be due to multiple versions of "
+2026-12-23 23:11:11
+planner.plan 과 같은 쓸기인가 True
+점수(작을수록 평평) 지금 40.35, 무작위 300개 중 최고 34.97, 다듬은 200개 중 최고 34.74, 벽까지 넣어 고른 것 34.30
+최종 후보 6개 점수 [34.3, 34.64, 35.24, 36.05, 35.58, 34.84]
+고른 쓸기: 날 각도 4도, 이동 방향 1도(길이 0, 폭 90), 거리 184 mm, 높이 평균보다 +4.0 -> +4.3 mm, 기울기 -1.3도
+무작위 300개의 이동 방향별 최고 점수 {'길이': (191, 34.97), '대각선': (27, 40.23), '폭': (82, 39.87)}
+오늘 자갈의 전체 계획 24개, 쓸기 239번의 이동 방향 {'길이': '96%', '대각선': '3%', '폭': '1%'} | 날 각도 |yaw| 중앙 6.0
+날 각도 0도: 폭 방향으로 움직일 수 있는 거리 3 mm
+날 각도 30도: 폭 방향으로 움직일 수 있는 거리 11 mm
+날 각도 60도: 폭 방향으로 움직일 수 있는 거리 36 mm
+날 각도 90도: 폭 방향으로 움직일 수 있는 거리 73 mm

@@ -1,0 +1,92 @@
+...............FFFF..                                                    [100%]
+=================================== FAILURES ===================================
+_________________________ test_f1_8_bed_moved[moved0] __________________________
+
+moved = (0, 0, 0)
+
+    @pytest.mark.parametrize("moved", [(0, 0, 0), (3, -2, 0), (-4, 3, 0), (0, 0, 1.0)])
+    def test_f1_8_bed_moved(moved):
+        real = replace(UP, center=(UP.center[0] + moved[0], UP.center[1] + moved[1]), yaw=moved[2])
+        p = cloud(lambda x, y: np.where(np.logical_and.reduce([(q := real.to_local(np.column_stack([x, y, x])))[:, 0] > 0, q[:, 0] < real.length, q[:, 1] > 0, q[:, 1] < real.width]), 21 + 2 * np.sin(x / 20), 30.0))
+        wide = hm.build(UP.to_local(p) + [30, 30, 0], UP.length + 60, UP.width + 60, margin=0, cell=1.0)
+        turn = np.radians(moved[2]) * UP.length / 4                                       # 기울면 두 절반이 반대로 어긋난다
+>       assert hm.bed_shift(wide, 30, UP.length, UP.width) == pytest.approx([moved[0], moved[1] - turn, moved[1] + turn], abs=0.6)
+E       assert array([nan, nan, nan]) == approx([0 ± 6....0 ± 6.0e-01])
+E         comparison failed. Mismatched elements: 3 / 3:
+E         Max absolute difference: -inf
+E         Max relative difference: -inf
+E         Index | Obtained | Expected     
+E         0     | nan      | 0 ± 6.0e-01  
+E         1     | nan      | 0.0 ± 6.0e-01
+E         2     | nan      | 0.0 ± 6.0e-01
+
+ws_cobot2/src/paving_flatten/test/test_height_map.py:118: AssertionError
+_________________________ test_f1_8_bed_moved[moved1] __________________________
+
+moved = (3, -2, 0)
+
+    @pytest.mark.parametrize("moved", [(0, 0, 0), (3, -2, 0), (-4, 3, 0), (0, 0, 1.0)])
+    def test_f1_8_bed_moved(moved):
+        real = replace(UP, center=(UP.center[0] + moved[0], UP.center[1] + moved[1]), yaw=moved[2])
+        p = cloud(lambda x, y: np.where(np.logical_and.reduce([(q := real.to_local(np.column_stack([x, y, x])))[:, 0] > 0, q[:, 0] < real.length, q[:, 1] > 0, q[:, 1] < real.width]), 21 + 2 * np.sin(x / 20), 30.0))
+        wide = hm.build(UP.to_local(p) + [30, 30, 0], UP.length + 60, UP.width + 60, margin=0, cell=1.0)
+        turn = np.radians(moved[2]) * UP.length / 4                                       # 기울면 두 절반이 반대로 어긋난다
+>       assert hm.bed_shift(wide, 30, UP.length, UP.width) == pytest.approx([moved[0], moved[1] - turn, moved[1] + turn], abs=0.6)
+E       assert array([nan, nan, nan]) == approx([3 ± 6....0 ± 6.0e-01])
+E         comparison failed. Mismatched elements: 3 / 3:
+E         Max absolute difference: -inf
+E         Max relative difference: -inf
+E         Index | Obtained | Expected      
+E         0     | nan      | 3 ± 6.0e-01   
+E         1     | nan      | -2.0 ± 6.0e-01
+E         2     | nan      | -2.0 ± 6.0e-01
+
+ws_cobot2/src/paving_flatten/test/test_height_map.py:118: AssertionError
+_________________________ test_f1_8_bed_moved[moved2] __________________________
+
+moved = (-4, 3, 0)
+
+    @pytest.mark.parametrize("moved", [(0, 0, 0), (3, -2, 0), (-4, 3, 0), (0, 0, 1.0)])
+    def test_f1_8_bed_moved(moved):
+        real = replace(UP, center=(UP.center[0] + moved[0], UP.center[1] + moved[1]), yaw=moved[2])
+        p = cloud(lambda x, y: np.where(np.logical_and.reduce([(q := real.to_local(np.column_stack([x, y, x])))[:, 0] > 0, q[:, 0] < real.length, q[:, 1] > 0, q[:, 1] < real.width]), 21 + 2 * np.sin(x / 20), 30.0))
+        wide = hm.build(UP.to_local(p) + [30, 30, 0], UP.length + 60, UP.width + 60, margin=0, cell=1.0)
+        turn = np.radians(moved[2]) * UP.length / 4                                       # 기울면 두 절반이 반대로 어긋난다
+>       assert hm.bed_shift(wide, 30, UP.length, UP.width) == pytest.approx([moved[0], moved[1] - turn, moved[1] + turn], abs=0.6)
+E       assert array([nan, nan, nan]) == approx([-4 ± ....0 ± 6.0e-01])
+E         comparison failed. Mismatched elements: 3 / 3:
+E         Max absolute difference: -inf
+E         Max relative difference: -inf
+E         Index | Obtained | Expected     
+E         0     | nan      | -4 ± 6.0e-01 
+E         1     | nan      | 3.0 ± 6.0e-01
+E         2     | nan      | 3.0 ± 6.0e-01
+
+ws_cobot2/src/paving_flatten/test/test_height_map.py:118: AssertionError
+_________________________ test_f1_8_bed_moved[moved3] __________________________
+
+moved = (0, 0, 1.0)
+
+    @pytest.mark.parametrize("moved", [(0, 0, 0), (3, -2, 0), (-4, 3, 0), (0, 0, 1.0)])
+    def test_f1_8_bed_moved(moved):
+        real = replace(UP, center=(UP.center[0] + moved[0], UP.center[1] + moved[1]), yaw=moved[2])
+        p = cloud(lambda x, y: np.where(np.logical_and.reduce([(q := real.to_local(np.column_stack([x, y, x])))[:, 0] > 0, q[:, 0] < real.length, q[:, 1] > 0, q[:, 1] < real.width]), 21 + 2 * np.sin(x / 20), 30.0))
+        wide = hm.build(UP.to_local(p) + [30, 30, 0], UP.length + 60, UP.width + 60, margin=0, cell=1.0)
+        turn = np.radians(moved[2]) * UP.length / 4                                       # 기울면 두 절반이 반대로 어긋난다
+>       assert hm.bed_shift(wide, 30, UP.length, UP.width) == pytest.approx([moved[0], moved[1] - turn, moved[1] + turn], abs=0.6)
+E       assert array([nan, nan, nan]) == approx([0 ± 6...93 ± 6.0e-01])
+E         comparison failed. Mismatched elements: 3 / 3:
+E         Max absolute difference: -inf
+E         Max relative difference: -inf
+E         Index | Obtained | Expected                     
+E         0     | nan      | 0 ± 6.0e-01                  
+E         1     | nan      | -1.3298972567883793 ± 6.0e-01
+E         2     | nan      | 1.3298972567883793 ± 6.0e-01
+
+ws_cobot2/src/paving_flatten/test/test_height_map.py:118: AssertionError
+=========================== short test summary info ============================
+FAILED ws_cobot2/src/paving_flatten/test/test_height_map.py::test_f1_8_bed_moved[moved0]
+FAILED ws_cobot2/src/paving_flatten/test/test_height_map.py::test_f1_8_bed_moved[moved1]
+FAILED ws_cobot2/src/paving_flatten/test/test_height_map.py::test_f1_8_bed_moved[moved2]
+FAILED ws_cobot2/src/paving_flatten/test/test_height_map.py::test_f1_8_bed_moved[moved3]
+4 failed, 17 passed in 18.54s

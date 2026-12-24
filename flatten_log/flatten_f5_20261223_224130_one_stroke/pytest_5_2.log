@@ -1,0 +1,44 @@
+FF                                                                       [100%]
+=================================== FAILURES ===================================
+_____________________________ test_f5_3_force_stop _____________________________
+
+tmp_path = PosixPath('/tmp/pytest-of-yg-gulbi/pytest-24/test_f5_3_force_stop0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7e7c843aa480>
+
+    def test_f5_3_force_stop(tmp_path, monkeypatch):
+        code, w, out = run(tmp_path, monkeypatch, ACT, hit=21.0)
+>       assert code == 1 and w.calls[-1] == ("stop", 1) and "힘이 21.0 N" in (out / "run.log").read_text()
+E       IndexError: list index out of range
+
+ws_cobot2/src/paving_flatten/test/test_stroke_node.py:77: IndexError
+----------------------------- Captured stderr call -----------------------------
+[INFO] [1798036628.739321723] [one_stroke]: TCP 'GripperDA_v1' 기준 228 mm 와 차이 0.00 mm, 모드 1, 상태 1, 그리퍼 폭 80.0, 자세 [539.2, -206.2, 274.7, 148.2, 179.9, 148.7]
+[INFO] [1798036628.773232217] [height_map]: 시작 topic=/f5_839518/points frames=10 그리퍼 자세=[539.2, -206.2, 274.69999999999993, 148.2, 179.94, 148.7] (로봇에서 읽음) handeye=/tmp/pytest-of-yg-gulbi/pytest-24/test_f5_3_force_stop0/he.npy z_max=45.0
+[INFO] [1798036628.774909356] [height_map]: 구역 lower 위치=카메라 측정 Area(length=304.79, width=80.21, center=(509.6, -116.10000000000001), yaw=1.1)
+[INFO] [1798036632.765634676] [height_map]: 완료 유효=True 확인=100.0% 계획가능=True  벽이 네모에서 옮겨진 양 [nan, -0.1, -0.1] mm 저장=/tmp/pytest-of-yg-gulbi/pytest-24/test_f5_3_force_stop0/out/20261223_233708_553934/before
+[INFO] [1798036632.796926083] [one_stroke]: 중단 RuntimeError: 벽 옆 자갈이 높아 인도 위치를 확인하지 못함. 벽보다 5 mm 넘게 낮추고 다시 할 것
+[INFO] [1798036632.797441653] [one_stroke]: 종료 code=1 저장=/tmp/pytest-of-yg-gulbi/pytest-24/test_f5_3_force_stop0/out/20261223_233708_553934
+______________________________ test_f5_5_bad_grip ______________________________
+
+tmp_path = PosixPath('/tmp/pytest-of-yg-gulbi/pytest-24/test_f5_5_bad_grip0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7e7c7ffef5f0>
+
+    def test_f5_5_bad_grip(tmp_path, monkeypatch):
+        code, w, out = run(tmp_path, monkeypatch, ACT, held=23.6)
+>       assert code == 1 and "제대로 잡지 못함" in (out / "run.log").read_text()
+E       assert (1 == 1 and '제대로 잡지 못함' in "2026-12-23T23:37:13.130+09:00 TCP 'GripperDA_v1' 기준 228 mm 와 차이 0.00 mm, 모드 1, 상태 1, 그리퍼 폭 80.0, 자세 [539.2, -206.2, 2...-23T23:37:16.747+09:00 종료 code=1 저장=/tmp/pytest-of-yg-gulbi/pytest-24/test_f5_5_bad_grip0/out/20261223_233713_084101\n")
+E        +  where "2026-12-23T23:37:13.130+09:00 TCP 'GripperDA_v1' 기준 228 mm 와 차이 0.00 mm, 모드 1, 상태 1, 그리퍼 폭 80.0, 자세 [539.2, -206.2, 2...-23T23:37:16.747+09:00 종료 code=1 저장=/tmp/pytest-of-yg-gulbi/pytest-24/test_f5_5_bad_grip0/out/20261223_233713_084101\n" = <bound method Path.read_text of PosixPath('/tmp/pytest-of-yg-gulbi/pytest-24/test_f5_5_bad_grip0/out/20261223_233713_084101/run.log')>()
+E        +    where <bound method Path.read_text of PosixPath('/tmp/pytest-of-yg-gulbi/pytest-24/test_f5_5_bad_grip0/out/20261223_233713_084101/run.log')> = (PosixPath('/tmp/pytest-of-yg-gulbi/pytest-24/test_f5_5_bad_grip0/out/20261223_233713_084101') / 'run.log').read_text
+
+ws_cobot2/src/paving_flatten/test/test_stroke_node.py:93: AssertionError
+----------------------------- Captured stderr call -----------------------------
+[INFO] [1798036633.131473806] [one_stroke]: TCP 'GripperDA_v1' 기준 228 mm 와 차이 0.00 mm, 모드 1, 상태 1, 그리퍼 폭 80.0, 자세 [539.2, -206.2, 274.7, 148.2, 179.9, 148.7]
+[INFO] [1798036633.153797137] [height_map]: 시작 topic=/f5_839518/points frames=10 그리퍼 자세=[539.2, -206.2, 274.69999999999993, 148.2, 179.94, 148.7] (로봇에서 읽음) handeye=/tmp/pytest-of-yg-gulbi/pytest-24/test_f5_5_bad_grip0/he.npy z_max=45.0
+[INFO] [1798036633.155556725] [height_map]: 구역 lower 위치=카메라 측정 Area(length=304.79, width=80.21, center=(509.6, -116.10000000000001), yaw=1.1)
+[INFO] [1798036636.718097395] [height_map]: 완료 유효=True 확인=100.0% 계획가능=True  벽이 네모에서 옮겨진 양 [nan, -0.1, -0.1] mm 저장=/tmp/pytest-of-yg-gulbi/pytest-24/test_f5_5_bad_grip0/out/20261223_233713_084101/before
+[INFO] [1798036636.747032611] [one_stroke]: 중단 RuntimeError: 벽 옆 자갈이 높아 인도 위치를 확인하지 못함. 벽보다 5 mm 넘게 낮추고 다시 할 것
+[INFO] [1798036636.747886964] [one_stroke]: 종료 code=1 저장=/tmp/pytest-of-yg-gulbi/pytest-24/test_f5_5_bad_grip0/out/20261223_233713_084101
+=========================== short test summary info ============================
+FAILED ws_cobot2/src/paving_flatten/test/test_stroke_node.py::test_f5_3_force_stop
+FAILED ws_cobot2/src/paving_flatten/test/test_stroke_node.py::test_f5_5_bad_grip
+2 failed, 15 deselected in 10.07s

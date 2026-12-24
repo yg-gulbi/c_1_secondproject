@@ -1,0 +1,65 @@
+START 2026-12-23T19:01:47+09:00 python3 -B -m pytest -q -p no:cacheprovider test/test_height_map.py
+........FF.                                                              [100%]
+=================================== FAILURES ===================================
+___________________________ test_f1_4_phase1_profile ___________________________
+
+    def test_f1_4_phase1_profile():
+        rows = list(csv.DictReader(CSV.open()))
+        ref = {int(r["x_mm"]): float(r["post_contact_mm"]) for r in rows}
+        outside = {int(r["x_mm"]) for r in rows if r["outside_actual"] == "1"}
+        xs = sorted(ref)
+        m = build(cloud(lambda x, y: np.interp(x, xs, [ref[x] for x in xs])))
+>       px, pz = hm.plan_points(m, UP.width)
+
+test/test_height_map.py:77: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+hm = HeightMap(z=array([[11.62562584, 11.83990977, 11.75352356, ..., 11.62203056,
+        11.76355994, 11.62495415],
+      ... 0, ..., 0, 0, 0]]), area=(3.3950000000000102, 301.395, 3.104999999999997, 77.10499999999999), cell=2.0, min_known=0.8)
+width = 80.21, xs = (656, 640, 630, 620, 610, 600, ...)
+
+    def plan_points(hm, width, xs=PROBE_X):
+        """쓸기 계획에 넘길 (x 목록, 높이 목록). 모르는 곳이 있으면 ValueError.
+    
+        x 는 1차 계획 좌표(벽 354.6 기준)라 실제 로봇 위치로 쓰려면 site.Area.to_base 로 바꿔야 한다.
+        """
+        if not hm.valid:
+            raise ValueError(f"높이 지도 무효: 확인된 칸 {hm.known:.0%}")
+        zs = profile(hm, width, xs)
+        lost = [x for x, z in zip(xs, zs) if z is None]
+        if lost:
+>           raise ValueError(f"재측정 필요한 X: {lost}")
+E           ValueError: 재측정 필요한 X: [656]
+
+paving_flatten/height_map.py:104: ValueError
+______________________ test_f1_6_rotated_bed_has_no_wall _______________________
+
+    def test_f1_6_rotated_bed_has_no_wall():
+        real = replace(UP, center=(509.65, 151.05), yaw=1.3)            # 2차 카메라 측정과 비슷한 배치
+    
+        def scene(x, y):
+            q = real.to_local(np.stack([x, y, np.zeros_like(x)], 1))
+            inside = (q[:, 0] > 0) & (q[:, 0] < real.length) & (q[:, 1] > 0) & (q[:, 1] < real.width)
+            return np.where(inside, 14.0, 22.0)
+    
+        p = np.concatenate([cloud(scene, seed=s) for s in range(10)])
+        c, half = real.center, (real.length / 2, real.width / 2)
+        found = {"x0": c[0] - half[0], "x1": c[0] + half[0], "y0": c[1] - half[1], "y1": c[1] + half[1], "yaw": 1.3}
+        placed = site.register(UP, found)
+        good = build(p, placed)
+        assert good.known == 1.0 and np.abs(good.z - 14.0).max() <= 0.5
+>       assert (build(p, UP).z > 18).sum() > 50                          # 위치를 맞추지 않으면 벽이 섞인다
+E       assert 49 > 50
+E        +  where 49 = <built-in method sum of numpy.ndarray object at 0x76bf5b3b5410>()
+E        +    where <built-in method sum of numpy.ndarray object at 0x76bf5b3b5410> = array([[13.99630357, 14.01971427, 14.00482085, ..., 14.05134104,\n        21.27151711, 22.06288701],\n       [14.0651983...439, 14.07248223],\n       [13.98075652, 13.96087079, 14.12073414, ..., 13.9772664 ,\n        13.97152116, 13.98829978]]) > 18.sum
+E        +      where array([[13.99630357, 14.01971427, 14.00482085, ..., 14.05134104,\n        21.27151711, 22.06288701],\n       [14.0651983...439, 14.07248223],\n       [13.98075652, 13.96087079, 14.12073414, ..., 13.9772664 ,\n        13.97152116, 13.98829978]]) = HeightMap(z=array([[13.99630357, 14.01971427, 14.00482085, ..., 14.05134104,\n        21.27151711, 22.06288701],\n      ... 0, ..., 0, 0, 0]]), area=(3.3950000000000102, 301.395, 3.104999999999997, 77.10499999999999), cell=2.0, min_known=0.8).z
+E        +        where HeightMap(z=array([[13.99630357, 14.01971427, 14.00482085, ..., 14.05134104,\n        21.27151711, 22.06288701],\n      ... 0, ..., 0, 0, 0]]), area=(3.3950000000000102, 301.395, 3.104999999999997, 77.10499999999999), cell=2.0, min_known=0.8) = build(array([[335.05478467,  94.84536426,  22.47460901],\n       [334.90791469,  95.42809532,  21.79451148],\n       [334.8163...,  21.82591623],\n       [679.48916023, 213.96575072,  22.80063265],\n       [679.59333886, 214.65261591,  22.3663474 ]]), Area(length=304.79, width=80.21, center=(507.0, 153.85), yaw=0.0))
+
+test/test_height_map.py:97: AssertionError
+=========================== short test summary info ============================
+FAILED test/test_height_map.py::test_f1_4_phase1_profile - ValueError: 재측정...
+FAILED test/test_height_map.py::test_f1_6_rotated_bed_has_no_wall - assert 49...
+2 failed, 9 passed in 3.26s
+exit=1
+END 2026-12-23T19:01:52+09:00

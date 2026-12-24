@@ -1,0 +1,41 @@
+START 2026-12-23T18:49:29+09:00 python3 -m pytest -q -p no:cacheprovider test/test_height_map.py
+FF.....                                                                  [100%]
+=================================== FAILURES ===================================
+_____________________ test_f1_1_plane_and_slope[<lambda>0] _____________________
+
+f = <function <lambda> at 0x702b2d183240>
+
+    @pytest.mark.parametrize("f", [lambda x, y: np.full_like(x, 14.0), lambda x, y: 10 + 0.02 * (x - 355)])
+    def test_f1_1_plane_and_slope(f):
+        m = hm.build(cloud(f))
+        X, Y = np.meshgrid(m.x, m.y, indexing="ij")
+        inside = (X < 658) & (Y < 193)                    # 끝 칸은 영역 경계에 잘림
+        assert m.valid and m.known == 1.0
+>       assert np.abs(m.z - f(X, Y))[inside].max() <= 0.5
+E       assert 0.5753095865088902 <= 0.5
+E        +  where 0.5753095865088902 = <built-in method max of numpy.ndarray object at 0x702b004ef3f0>()
+E        +    where <built-in method max of numpy.ndarray object at 0x702b004ef3f0> = array([0.17061132, 0.01713891, 0.16550245, ..., 0.35845513, 0.00614284,\n       0.24678622]).max
+
+test/test_height_map.py:26: AssertionError
+_____________________ test_f1_1_plane_and_slope[<lambda>1] _____________________
+
+f = <function <lambda> at 0x702b2bbf4720>
+
+    @pytest.mark.parametrize("f", [lambda x, y: np.full_like(x, 14.0), lambda x, y: 10 + 0.02 * (x - 355)])
+    def test_f1_1_plane_and_slope(f):
+        m = hm.build(cloud(f))
+        X, Y = np.meshgrid(m.x, m.y, indexing="ij")
+        inside = (X < 658) & (Y < 193)                    # 끝 칸은 영역 경계에 잘림
+        assert m.valid and m.known == 1.0
+>       assert np.abs(m.z - f(X, Y))[inside].max() <= 0.5
+E       assert 0.5798642203897622 <= 0.5
+E        +  where 0.5798642203897622 = <built-in method max of numpy.ndarray object at 0x702b0053fd50>()
+E        +    where <built-in method max of numpy.ndarray object at 0x702b0053fd50> = array([0.15692207, 0.0077763 , 0.17716661, ..., 0.37473801, 0.00523166,\n       0.24910241]).max
+
+test/test_height_map.py:26: AssertionError
+=========================== short test summary info ============================
+FAILED test/test_height_map.py::test_f1_1_plane_and_slope[<lambda>0] - assert...
+FAILED test/test_height_map.py::test_f1_1_plane_and_slope[<lambda>1] - assert...
+2 failed, 5 passed in 0.54s
+exit=1
+END 2026-12-23T18:49:31+09:00

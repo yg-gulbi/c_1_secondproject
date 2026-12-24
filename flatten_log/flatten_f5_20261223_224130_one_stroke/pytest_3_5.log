@@ -1,0 +1,4 @@
+.................                                                        [100%]
+============================= slowest 1 durations ==============================
+4.49s call     test/test_height_map_node.py::test_f1_5_f4_4_node[input]
+17 passed in 16.28s

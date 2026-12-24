@@ -1,0 +1,124 @@
+FFF                                                                      [100%]
+=================================== FAILURES ===================================
+____________________________ test_f5_11_way[length] ____________________________
+
+tmp_path = PosixPath('/tmp/pytest-of-yg-gulbi/pytest-17/test_f5_11_way_length_0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x772f2fce5c10>
+way = 'length'
+
+    @pytest.mark.parametrize("way", ["length", "diagonal", "width"])
+    def test_f5_11_way(tmp_path, monkeypatch, way):
+        code, w, out = run(tmp_path, monkeypatch, way=way)
+>       a = np.array(json.loads((out / "plan.json").read_text())["act"])
+
+ws_cobot2/src/paving_flatten/test/test_stroke_node.py:122: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/usr/lib/python3.12/pathlib.py:1029: in read_text
+    with self.open(mode='r', encoding=encoding, errors=errors) as f:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = PosixPath('/tmp/pytest-of-yg-gulbi/pytest-17/test_f5_11_way_length_0/out/20261223_233609_459519/plan.json')
+mode = 'r', buffering = -1, encoding = 'locale', errors = None, newline = None
+
+    def open(self, mode='r', buffering=-1, encoding=None,
+             errors=None, newline=None):
+        """
+        Open the file pointed by this path and return a file object, as
+        the built-in open() function does.
+        """
+        if "b" not in mode:
+            encoding = io.text_encoding(encoding)
+>       return io.open(self, mode, buffering, encoding, errors, newline)
+E       FileNotFoundError: [Errno 2] No such file or directory: '/tmp/pytest-of-yg-gulbi/pytest-17/test_f5_11_way_length_0/out/20261223_233609_459519/plan.json'
+
+/usr/lib/python3.12/pathlib.py:1015: FileNotFoundError
+----------------------------- Captured stderr call -----------------------------
+[INFO] [1798036569.642681472] [one_stroke]: TCP 'GripperDA_v1' 기준 228 mm 와 차이 0.00 mm, 모드 1, 상태 1, 그리퍼 폭 80.0, 자세 [539.2, -206.2, 274.7, 148.2, 179.9, 148.7]
+[INFO] [1798036569.686101955] [height_map]: 시작 topic=/f5_838170/points frames=10 그리퍼 자세=[539.2, -206.2, 274.69999999999993, 148.2, 179.94, 148.7] (로봇에서 읽음) handeye=/tmp/pytest-of-yg-gulbi/pytest-17/test_f5_11_way_length_0/he.npy z_max=45.0
+[INFO] [1798036569.687579421] [height_map]: 구역 lower 위치=카메라 측정 Area(length=304.79, width=80.21, center=(509.6, -116.10000000000001), yaw=1.1)
+[INFO] [1798036573.804695905] [height_map]: 완료 유효=True 확인=100.0% 계획가능=True  벽이 네모에서 옮겨진 양 [nan, -0.1, -0.1] mm 저장=/tmp/pytest-of-yg-gulbi/pytest-17/test_f5_11_way_length_0/out/20261223_233609_459519/before
+[INFO] [1798036573.825466761] [one_stroke]: 중단 RuntimeError: 벽이 bed 파일의 자리와 [nan, -0.1, -0.1] mm 다름 (u, 로봇 쪽 v, 먼 쪽 v. 1.5 mm 까지). before/map.png 를 볼 것. 찍은 벽의 가운데 [nan, nan]
+[INFO] [1798036573.826088353] [one_stroke]: 종료 code=1 저장=/tmp/pytest-of-yg-gulbi/pytest-17/test_f5_11_way_length_0/out/20261223_233609_459519
+___________________________ test_f5_11_way[diagonal] ___________________________
+
+tmp_path = PosixPath('/tmp/pytest-of-yg-gulbi/pytest-17/test_f5_11_way_diagonal_0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x772f3a13b4a0>
+way = 'diagonal'
+
+    @pytest.mark.parametrize("way", ["length", "diagonal", "width"])
+    def test_f5_11_way(tmp_path, monkeypatch, way):
+        code, w, out = run(tmp_path, monkeypatch, way=way)
+>       a = np.array(json.loads((out / "plan.json").read_text())["act"])
+
+ws_cobot2/src/paving_flatten/test/test_stroke_node.py:122: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/usr/lib/python3.12/pathlib.py:1029: in read_text
+    with self.open(mode='r', encoding=encoding, errors=errors) as f:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = PosixPath('/tmp/pytest-of-yg-gulbi/pytest-17/test_f5_11_way_diagonal_0/out/20261223_233614_139742/plan.json')
+mode = 'r', buffering = -1, encoding = 'locale', errors = None, newline = None
+
+    def open(self, mode='r', buffering=-1, encoding=None,
+             errors=None, newline=None):
+        """
+        Open the file pointed by this path and return a file object, as
+        the built-in open() function does.
+        """
+        if "b" not in mode:
+            encoding = io.text_encoding(encoding)
+>       return io.open(self, mode, buffering, encoding, errors, newline)
+E       FileNotFoundError: [Errno 2] No such file or directory: '/tmp/pytest-of-yg-gulbi/pytest-17/test_f5_11_way_diagonal_0/out/20261223_233614_139742/plan.json'
+
+/usr/lib/python3.12/pathlib.py:1015: FileNotFoundError
+----------------------------- Captured stderr call -----------------------------
+[INFO] [1798036574.185821412] [one_stroke]: TCP 'GripperDA_v1' 기준 228 mm 와 차이 0.00 mm, 모드 1, 상태 1, 그리퍼 폭 80.0, 자세 [539.2, -206.2, 274.7, 148.2, 179.9, 148.7]
+[INFO] [1798036574.200264885] [height_map]: 시작 topic=/f5_838170/points frames=10 그리퍼 자세=[539.2, -206.2, 274.69999999999993, 148.2, 179.94, 148.7] (로봇에서 읽음) handeye=/tmp/pytest-of-yg-gulbi/pytest-17/test_f5_11_way_diagonal_0/he.npy z_max=45.0
+[INFO] [1798036574.201186560] [height_map]: 구역 lower 위치=카메라 측정 Area(length=304.79, width=80.21, center=(509.6, -116.10000000000001), yaw=1.1)
+[INFO] [1798036577.371561392] [height_map]: 완료 유효=True 확인=100.0% 계획가능=True  벽이 네모에서 옮겨진 양 [nan, -0.1, -0.1] mm 저장=/tmp/pytest-of-yg-gulbi/pytest-17/test_f5_11_way_diagonal_0/out/20261223_233614_139742/before
+[INFO] [1798036577.402574008] [one_stroke]: 중단 RuntimeError: 벽이 bed 파일의 자리와 [nan, -0.1, -0.1] mm 다름 (u, 로봇 쪽 v, 먼 쪽 v. 1.5 mm 까지). before/map.png 를 볼 것. 찍은 벽의 가운데 [nan, nan]
+[INFO] [1798036577.403338702] [one_stroke]: 종료 code=1 저장=/tmp/pytest-of-yg-gulbi/pytest-17/test_f5_11_way_diagonal_0/out/20261223_233614_139742
+____________________________ test_f5_11_way[width] _____________________________
+
+tmp_path = PosixPath('/tmp/pytest-of-yg-gulbi/pytest-17/test_f5_11_way_width_0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x772f077db6e0>
+way = 'width'
+
+    @pytest.mark.parametrize("way", ["length", "diagonal", "width"])
+    def test_f5_11_way(tmp_path, monkeypatch, way):
+        code, w, out = run(tmp_path, monkeypatch, way=way)
+>       a = np.array(json.loads((out / "plan.json").read_text())["act"])
+
+ws_cobot2/src/paving_flatten/test/test_stroke_node.py:122: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/usr/lib/python3.12/pathlib.py:1029: in read_text
+    with self.open(mode='r', encoding=encoding, errors=errors) as f:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = PosixPath('/tmp/pytest-of-yg-gulbi/pytest-17/test_f5_11_way_width_0/out/20261223_233617_669219/plan.json')
+mode = 'r', buffering = -1, encoding = 'locale', errors = None, newline = None
+
+    def open(self, mode='r', buffering=-1, encoding=None,
+             errors=None, newline=None):
+        """
+        Open the file pointed by this path and return a file object, as
+        the built-in open() function does.
+        """
+        if "b" not in mode:
+            encoding = io.text_encoding(encoding)
+>       return io.open(self, mode, buffering, encoding, errors, newline)
+E       FileNotFoundError: [Errno 2] No such file or directory: '/tmp/pytest-of-yg-gulbi/pytest-17/test_f5_11_way_width_0/out/20261223_233617_669219/plan.json'
+
+/usr/lib/python3.12/pathlib.py:1015: FileNotFoundError
+----------------------------- Captured stderr call -----------------------------
+[INFO] [1798036577.714271602] [one_stroke]: TCP 'GripperDA_v1' 기준 228 mm 와 차이 0.00 mm, 모드 1, 상태 1, 그리퍼 폭 80.0, 자세 [539.2, -206.2, 274.7, 148.2, 179.9, 148.7]
+[INFO] [1798036577.864051151] [height_map]: 시작 topic=/f5_838170/points frames=10 그리퍼 자세=[539.2, -206.2, 274.69999999999993, 148.2, 179.94, 148.7] (로봇에서 읽음) handeye=/tmp/pytest-of-yg-gulbi/pytest-17/test_f5_11_way_width_0/he.npy z_max=45.0
+[INFO] [1798036577.866963186] [height_map]: 구역 lower 위치=카메라 측정 Area(length=304.79, width=80.21, center=(509.6, -116.10000000000001), yaw=1.1)
+[INFO] [1798036580.788576229] [height_map]: 완료 유효=True 확인=100.0% 계획가능=True  벽이 네모에서 옮겨진 양 [nan, -0.1, -0.1] mm 저장=/tmp/pytest-of-yg-gulbi/pytest-17/test_f5_11_way_width_0/out/20261223_233617_669219/before
+[INFO] [1798036580.830415859] [one_stroke]: 중단 RuntimeError: 벽이 bed 파일의 자리와 [nan, -0.1, -0.1] mm 다름 (u, 로봇 쪽 v, 먼 쪽 v. 1.5 mm 까지). before/map.png 를 볼 것. 찍은 벽의 가운데 [nan, nan]
+[INFO] [1798036580.831252400] [one_stroke]: 종료 code=1 저장=/tmp/pytest-of-yg-gulbi/pytest-17/test_f5_11_way_width_0/out/20261223_233617_669219
+=========================== short test summary info ============================
+FAILED ws_cobot2/src/paving_flatten/test/test_stroke_node.py::test_f5_11_way[length]
+FAILED ws_cobot2/src/paving_flatten/test/test_stroke_node.py::test_f5_11_way[diagonal]
+FAILED ws_cobot2/src/paving_flatten/test/test_stroke_node.py::test_f5_11_way[width]
+3 failed, 14 deselected in 13.35s

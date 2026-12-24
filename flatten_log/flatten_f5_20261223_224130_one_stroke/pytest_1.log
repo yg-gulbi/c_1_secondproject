@@ -1,0 +1,45 @@
+.F
+=================================== FAILURES ===================================
+_____________________________ test_f5_2_whole_run ______________________________
+
+tmp_path = PosixPath('/tmp/pytest-of-yg-gulbi/pytest-4/test_f5_2_whole_run0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x712923823860>
+
+    def test_f5_2_whole_run(tmp_path, monkeypatch):
+        code, w, out = run(tmp_path, monkeypatch, ACT, real=sim.Params(dig=2.2))
+        assert code == 0, (out / "run.log").read_text()
+        assert np.abs(w.act - ACT)[:4].max() <= 0.05 and np.abs(w.act - ACT)[4:].max() <= 0.05                   # 날끝이 실제로 지나간 길
+        path = np.array(w.path)
+        side = np.linalg.norm(np.diff(path[:, :2], axis=0), axis=1) > 0.05
+        low = side & (path[1:, 2] < stroke_node.TRAVEL - 0.01)
+        assert low.sum() and (np.diff(np.flatnonzero(low)) == 1).all()                                           # 낮은 곳에서 옆으로 움직인 구간은 쓸기 하나뿐
+        assert [c[1] for c in w.calls if c[0] == "grip"] == ["450", "c", "450"] and np.allclose(w.pose, VIEW, atol=0.01)
+        result = json.loads((out / "result.json").read_text())
+>       assert abs(result["dig"] - 2.2) <= 0.3 and result["error_expected"] < result["error_unchanged"]
+E       assert (0.6000000000000005 <= 0.3)
+E        +  where 0.6000000000000005 = abs((1.5999999999999996 - 2.2))
+
+ws_cobot2/src/paving_flatten/test/test_stroke_node.py:68: AssertionError
+----------------------------- Captured stderr call -----------------------------
+[INFO] [1798033297.639012654] [one_stroke]: TCP 'GripperDA_v1' 기준 228 mm 와 차이 0.00 mm, 모드 1, 상태 1, 그리퍼 폭 80.0, 자세 [539.2, -206.2, 274.7, 148.2, 179.9, 148.7]
+[INFO] [1798033297.648359446] [height_map]: 시작 topic=/f5/points frames=10 그리퍼 자세=[539.2, -206.2, 274.69999999999993, 148.2, 179.94, 148.7] (로봇에서 읽음) handeye=/tmp/pytest-of-yg-gulbi/pytest-4/test_f5_2_whole_run0/he.npy z_max=45.0
+[INFO] [1798033297.649165165] [height_map]: 구역 lower 위치=카메라 측정 Area(length=304.79, width=80.21, center=(509.6, -116.10000000000001), yaw=1.1)
+[INFO] [1798033299.806331969] [height_map]: 완료 유효=True 확인=100.0% 계획가능=True  저장=/tmp/pytest-of-yg-gulbi/pytest-4/test_f5_2_whole_run0/out/20261223_224137_590702/before
+[INFO] [1798033300.452351428] [one_stroke]: 쓸기 [60.0, 40.0, 200.0, 42.0, 40.0, 23.0, 23.5, 0.5] 미는 양 6.1 mL, 그리퍼 [[417.0, -118.3, 60.6, 51.1, 179.5, 0.0], [556.9, -113.6, 61.1, 51.1, 179.5, 0.0]]
+[INFO] [1798033302.187999048] [one_stroke]: 그리퍼 450 폭 37.7
+[INFO] [1798033305.188681806] [one_stroke]: 그리퍼 c 폭 19.6
+[INFO] [1798033312.888476946] [one_stroke]: 그리퍼 450 폭 37.7
+[INFO] [1798033314.706032052] [height_map]: 시작 topic=/f5/points frames=10 그리퍼 자세=[539.2, -206.2, 274.69999999999993, 148.2, 179.94, 148.7] (로봇에서 읽음) handeye=/tmp/pytest-of-yg-gulbi/pytest-4/test_f5_2_whole_run0/he.npy z_max=45.0
+[INFO] [1798033314.706808691] [height_map]: 구역 lower 위치=카메라 측정 Area(length=304.79, width=80.21, center=(509.6, -116.10000000000001), yaw=1.1)
+[INFO] [1798033316.733814924] [height_map]: 완료 유효=True 확인=100.0% 계획가능=True  저장=/tmp/pytest-of-yg-gulbi/pytest-4/test_f5_2_whole_run0/out/20261223_224137_590702/after
+[INFO] [1798033317.665853569] [one_stroke]: 파고든 깊이 1.6 mm (예상 1.5), 바뀐 칸의 오차 1.18 mm (그대로라고 보면 3.24), ±1.5 mm 안 44% -> 44%
+[INFO] [1798033317.666345408] [one_stroke]: 종료 code=0 저장=/tmp/pytest-of-yg-gulbi/pytest-4/test_f5_2_whole_run0/out/20261223_224137_590702
+============================= slowest 6 durations ==============================
+20.31s call     test/test_stroke_node.py::test_f5_2_whole_run
+4.76s call     test/test_stroke_node.py::test_f5_1_plan_only
+
+(4 durations < 0.005s hidden.  Use -vv to show these durations.)
+=========================== short test summary info ============================
+FAILED ws_cobot2/src/paving_flatten/test/test_stroke_node.py::test_f5_2_whole_run
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+1 failed, 1 passed in 26.10s

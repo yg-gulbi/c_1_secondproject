@@ -1,0 +1,20 @@
+start 2026-12-24 09:52:45 before: worst patch 11.9, mean patch 5.5 mm
+{'dig': 0.5, 'seed': 0, 'strokes': 10, 'passed': True, 'patch_max': 0.69, 'patch_mean': 0.22, 'lost': 0.0, 'seconds': 28.55}
+{'dig': 1.5, 'seed': 0, 'strokes': 11, 'passed': True, 'patch_max': 0.81, 'patch_mean': 0.2, 'lost': 0.0, 'seconds': 41.37}
+{'dig': 2.5, 'seed': 0, 'strokes': 11, 'passed': True, 'patch_max': 0.61, 'patch_mean': 0.24, 'lost': 0.0, 'seconds': 55.15}
+{'dig': 0.5, 'seed': 1, 'strokes': 11, 'passed': True, 'patch_max': 0.74, 'patch_mean': 0.22, 'lost': 0.0, 'seconds': 34.4}
+{'dig': 1.5, 'seed': 1, 'strokes': 11, 'passed': True, 'patch_max': 0.79, 'patch_mean': 0.22, 'lost': 0.0, 'seconds': 51.49}
+{'dig': 2.5, 'seed': 1, 'strokes': 9, 'passed': True, 'patch_max': 0.82, 'patch_mean': 0.21, 'lost': 0.0, 'seconds': 30.76}
+{'dig': 0.5, 'seed': 2, 'strokes': 13, 'passed': True, 'patch_max': 0.9, 'patch_mean': 0.28, 'lost': 0.0, 'seconds': 23.9}
+{'dig': 1.5, 'seed': 2, 'strokes': 12, 'passed': True, 'patch_max': 0.93, 'patch_mean': 0.17, 'lost': 0.0, 'seconds': 19.22}
+{'dig': 2.5, 'seed': 2, 'strokes': 8, 'passed': True, 'patch_max': 0.65, 'patch_mean': 0.22, 'lost': 0.0, 'seconds': 12.92}
+{'dig': 0.5, 'seed': 3, 'strokes': 10, 'passed': True, 'patch_max': 0.79, 'patch_mean': 0.14, 'lost': 0.0, 'seconds': 22.7}
+{'dig': 1.5, 'seed': 3, 'strokes': 13, 'passed': True, 'patch_max': 0.82, 'patch_mean': 0.19, 'lost': 0.0, 'seconds': 17.23}
+{'dig': 2.5, 'seed': 3, 'strokes': 11, 'passed': True, 'patch_max': 0.69, 'patch_mean': 0.21, 'lost': 0.0, 'seconds': 15.75}
+{'dig': 0.5, 'seed': 4, 'strokes': 11, 'passed': True, 'patch_max': 0.87, 'patch_mean': 0.14, 'lost': 0.0, 'seconds': 15.4}
+{'dig': 1.5, 'seed': 4, 'strokes': 9, 'passed': True, 'patch_max': 0.97, 'patch_mean': 0.27, 'lost': 0.0, 'seconds': 11.87}
+{'dig': 2.5, 'seed': 4, 'strokes': 9, 'passed': True, 'patch_max': 0.7, 'patch_mean': 0.24, 'lost': 0.0, 'seconds': 7.79}
+digs 0.5 mm: passed 5/5 strokes [10, 10, 11, 11, 13] worst patch 0.90 mean patch 0.28
+digs 1.5 mm: passed 5/5 strokes [9, 11, 11, 12, 13] worst patch 0.97 mean patch 0.27
+digs 2.5 mm: passed 5/5 strokes [8, 9, 9, 11, 11] worst patch 0.82 mean patch 0.24
+end 2026-12-24 09:54:08

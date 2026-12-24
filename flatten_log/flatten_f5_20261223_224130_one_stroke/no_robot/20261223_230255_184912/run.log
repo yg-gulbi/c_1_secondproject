@@ -1,0 +1,2 @@
+2026-12-23T23:03:00.239+09:00 중단 RuntimeError: 서비스 없음: /dsr01/dsr_controller2/tcp/get_current_tcp
+2026-12-23T23:03:00.345+09:00 종료 code=1 저장=/home/yg-gulbi/cobot2_ws/log/flatten_f5_20261223_224130_one_stroke/no_robot/20261223_230255_184912
