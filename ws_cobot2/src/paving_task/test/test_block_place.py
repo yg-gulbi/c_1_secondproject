@@ -32,6 +32,7 @@ class World:
         self.front_err, self.fronts, self.looks = 0.0, 0, 0
         self.grips, self.off_v, self.held_err, self.side_seen = [], 0.0, 0.0, True
         self.jam, self.backs = 0, 0             # jam: 마지막 줄 첫 블록이 걸리는 횟수 (돌려놓을 때마다 하나씩 줄어듦)
+        self.stud = 1.2                     # 경계석 윗면보다 이만큼은 떠야 옆으로 밀 때 안 걸림
         self.lag, self.grips_v, self.curb_note = None, [], ""
         self.toppled, self.kind, self.fixes = None, "섬", 0     # grips: 블록마다 Y 로 치우쳐 잡힌 정도
         self.askew, self.photos = askew, 0       # askew: 첫 사진에서 적재대 위치가 틀린 정도
@@ -138,6 +139,8 @@ class World:
         if self.w > 10:                                  # 벌린 손: 블록 사이로만 다님
             return want
         tip = z - 2.77
+        if self.stx and max(abs(v), abs(vo)) + 1 > PL.HALF_WIDTH and tip < WALL + self.stud and abs(v - vo) > 1e-6:
+            return [*old[:2], max(z, self.support(a, uo, vo, 1, 1) + 2.77)]      # 레고 돌기에 걸림 (2026-12-24 실제 5번)
         if abs(z - old[2]) < .05 and abs(u - uo) + abs(v - vo) > 1e-6:       # 다문 손끝으로 옆으로 밀기
             near = sorted(self.blocks, key=lambda b: -(b["u"] + b["hu"]) if u < uo else b["v"])     # 손끝에 가까운 블록부터
             for b in near:
@@ -622,7 +625,7 @@ def test_block_on_side_curb_is_pushed_in(monkeypatch, off):
     w = World(droop=10.56)
     w.grips_v, w.held_err = [0.0, off, 0.0], None
     no_hmi(monkeypatch, w, pattern="1", area="lower")
-    assert sum("경계석에 걸침 -> 바깥에서" in m for m in w.out) == 1
+    assert sum("경계석에 걸침 -> 바깥에서" in m for m in w.out) == (off < 0)      # +Y 쪽은 누른 뒤 벽 쪽으로 밀 때 이미 풀림
     check(w, "lower", PL.CODES["1"], 2.0)
     assert all(abs(b["v"]) + b["hv"] <= PL.HALF_WIDTH + .05 for b in w.blocks) and w.max_force < 25
 
@@ -649,6 +652,16 @@ def test_blocks_line_up_with_the_outer_wall(monkeypatch, pid):
         assert w.max_force < 25
         assert sum("경계석에서 붙이기" in m and "처음 힘" in m for m in w.out) == len(h) // 3 + len(w.blocks) - len(h)     # 헛밀지 않음
         assert all(s * b["v"] + 37.5 > PL.HALF_WIDTH - 0.3 for b in w.blocks if b["d"] == "V")          # 세로도 같은 벽에 맞음
+
+
+def test_caught_on_curb_studs_is_raised_and_retried(monkeypatch):
+    """돌기가 예상보다 높아 걸리면 조금 높여 다시 밀고, 줄이 맞음."""
+    w = World(droop=10.56)
+    w.stud = 2.7
+    no_hmi(monkeypatch, w, pattern="1", area="lower")
+    assert any("블록에 닿기 전에 걸림" in m for m in w.out) and not any("밀지 못함" in m for m in w.out)
+    check(w, "lower", PL.CODES["1"], 1.6)
+    assert all(b["v"] - 37.5 < 0.3 - PL.HALF_WIDTH for b in w.blocks if b["d"] == "V") and w.max_force < 25
 
 
 @pytest.mark.parametrize("area", ["upper", "lower"])

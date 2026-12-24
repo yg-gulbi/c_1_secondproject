@@ -300,6 +300,9 @@ SIDE_TOL = 1.0             # 옆면 사진이 이만큼은 틀릴 수 있어, �
 SIDE_ROOM = 1.5            # 옆 블록 때문에 이 블록을 -Y 로 비켜 놓을 수 있는 최대 거리 [mm]
 OFF_MAX_V = 1.0            # 세로 블록을 놓을 때 치우침 때문에 옮기는 최대 거리 [mm]
 CURB_FORCE = 12.0          # 걸친 블록을 밀 때 멈추는 힘 [N]
+CURB_BELOW_TOP = 2.0         # 경계석 위에서 밀 때 손끝 높이: 블록 윗면보다 이만큼 아래 [mm]
+CURB_TIP_MIN = 11.5          # 그래도 자갈보다 이만큼은 위 (경계석 돌기는 높은 곳이 자갈 위 약 10 mm) [mm]
+CURB_SHORT, CURB_RAISE = 3.0, 0.6      # 블록에 닿을 자리보다 이만큼 못 가고 멈추면 걸린 것 -> 이만큼 높여 다시 [mm]
 CURB_OUT, CURB_IN = 8.0, 0.7       # 걸친 블록 밀기: 벽에서 바깥으로 떨어져 내려가는 거리, 블록 끝을 벽 안쪽으로 넣는 거리 [mm]
 OFF_MAX = 5.0              # 쥔 블록이 손 가운데에서 이보다 벗어났다고 나오면 안 믿음 [mm]
 SHIFT_DY = {"H": 1.5, "V": 0.8}     # X 로 옮겨도 닿으면 Y 로도 옮겨 볼 거리 (블록을 가운데로 못 잡은 경우. 옆 벽까지 1.4~2.2 mm 뿐이라 5 는 안 됨) [mm]
@@ -1379,6 +1382,7 @@ def main(args=None):
             if z is None:
                 stop_with("INSERT_FAIL", f"{job['tag']}: 누를 블록이 없음 ({why}). 놓은 자리를 확인하세요")
             top = z - K_TOP
+            job["top_z"] = z
             want = job["gravel"] + TOP_DZ
             log.info(f"  {job['tag']}: 누른 뒤 가운데 윗면 {top:.1f} mm (정상 약 {want:.0f})")
             if top <= want + TOP_HIGH:
@@ -1882,7 +1886,9 @@ def main(args=None):
         p = [x, y]
         p[axis] = wall + s * (tip + CURB_OUT)
         top = job["gravel"] + PACK_DZ + PACK_UP
-        low = job["gravel"] + 6.0 + K_TOP                       # 경계석 윗면은 자갈보다 9~11 mm 위
+        # 경계석에 닿을 때까지 내리지 않음 (12-24 실제: 손끝이 레고 돌기에 걸려 5번이 1 mm 만에 멈춤). 누를 때 잰 블록 윗면에서 정함
+        z = (job.get("top_z") or job["gravel"] + TOP_DZ + K_TOP) - CURB_BELOW_TOP
+        z = max(z, job["gravel"] + CURB_TIP_MIN + K_TOP)
         if snug:
             link.action(f"{job['tag']}: 옆 블록에 붙이기")
         else:
@@ -1890,25 +1896,29 @@ def main(args=None):
             link.action(f"{job['tag']}: 경계석에 걸친 블록 밀어 넣기")
         close_above(job, x, y, True)
         go_travel(*p)
-        move(*p, top)
-        wait(0.3)
-        hit, why = descend_contact(*p, top, low + prog["droop"], RZ, PLACE_VEL, STIFF_Z, PLACE_CONTACT_FORCE, PLACE_TIMEOUT, "경계석 위")
-        if hit is None and "까지 내려가도" not in why:
-            move(*p, top, DOWN_VEL, DOWN_ACC)
-            stop_with("ROBOT_ERROR", f"경계석 위로 내려가다 멈춤: {why}")
-        z = max(get_current_posx(ref=DR_BASE)[0][2], low) + 1.0     # 실제로 멈춘 높이에서 1 mm 위 (살짝 닿아 못 느꼈어도 경계석을 긁지 않게)
-        if z > job["gravel"] + 14.0 + K_TOP:                    # 블록 끝이 아니라 다른 것 위
-            move(*p, top, DOWN_VEL, DOWN_ACC)
-            log.warn(f"  {job['tag']}: 경계석보다 높은 곳에 닿아 밀지 않음")
+        want = y + s * ((WOOD_W / 2 if job["dir"] == "H" else 37.5) + tip) if axis == 1 else None      # 이보다 CURB_SHORT 넘게 못 가면 블록에 닿기 전에 걸린 것
+        for n in range(3):
+            if not push_down(*p, z, "경계석 위에서 밀기"):
+                log.warn(f"  {job['tag']}: 경계석보다 높은 곳에 닿아 밀지 않음")
+                return
+            move(*p, z + prog["droop"] * STIFF_Z / 3000.0, DOWN_VEL, DOWN_ACC)      # 순응을 켜면 처지는 만큼 더 띄움
+            push_until_wall(axis=axis, sign=-s, label=f"{job['tag']} 경계석에서 {'붙이기' if snug else '밀기'} {'XY'[axis]}",
+                            max_dist=PACK_DIST if snug else CURB_OUT + CURB_IN, contact_force=ROW_PUSH_FORCE if snug else CURB_FORCE,
+                            stiffness=SLIDE_STIFFNESS, aim=True, hold_z=z)
+            q = list(get_current_posx(ref=DR_BASE)[0][:3])
+            short = s * (q[axis] - want) if snug and want is not None else 0.0
+            log.info(f"  {job['tag']}: 경계석 위 손끝 높이 {q[2] - z:+.1f} mm (목표 대비)" + (f", 블록에 닿을 자리까지 {short:+.1f} mm" if snug else ""))
+            back = list(q)
+            back[axis] += s * BACKOFF
+            move(*back, DOWN_VEL, DOWN_ACC)
+            move(back[0], back[1], top, DOWN_VEL, DOWN_ACC)
+            if short <= CURB_SHORT:
+                break
+            log.warn(f"  {job['tag']}: 블록에 닿기 전에 걸림 ({short:.1f} mm 모자람) -> {CURB_RAISE:.1f} mm 높여 다시 ({n + 1}/3)")
+            z += CURB_RAISE
+        else:
+            log.warn(f"  {job['tag']}: 경계석 위에서 밀지 못함. 놓인 자리 그대로 두고 계속")
             return
-        move(*p, z + prog["droop"] * STIFF_Z / 3000.0, DOWN_VEL, DOWN_ACC)      # 순응을 켜면 처지는 만큼 더 띄움 (안 하면 경계석을 긁음)
-        push_until_wall(axis=axis, sign=-s, label=f"{job['tag']} 경계석에서 {'붙이기' if snug else '밀기'} {'XY'[axis]}",
-                        max_dist=PACK_DIST if snug else CURB_OUT + CURB_IN, contact_force=ROW_PUSH_FORCE if snug else CURB_FORCE,
-                        stiffness=SLIDE_STIFFNESS, aim=True, hold_z=z)
-        q = list(get_current_posx(ref=DR_BASE)[0][:3])
-        q[axis] += s * BACKOFF
-        move(*q, DOWN_VEL, DOWN_ACC)
-        move(q[0], q[1], top, DOWN_VEL, DOWN_ACC)
         if snug:
             job["at"] = (x, job["fy"] + (x - job["fx"]) * math.tan(math.radians(PL.YAW)))
             return
