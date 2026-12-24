@@ -46,8 +46,8 @@ PROMPT = """
 """
 
 _ALLOWED = {
-    "area": {"both", "upper", "lower"}, "upper": {"1", "3"}, "lower": {"1", "3"},     # 12-23: 패턴 2 뺌
-    "pattern": {"1", "3"}, "flat": {"precise", "fast"}, "do": {"apply", "cancel"},
+    "area": {"both", "upper", "lower"}, "upper": {"1", "2", "3"}, "lower": {"1", "2", "3"},     # 12-24: 패턴 2 = 1차 방식
+    "pattern": {"1", "2", "3"}, "flat": {"precise", "fast"}, "do": {"apply", "cancel"},
 }
 
 
@@ -97,11 +97,11 @@ def rule_keywords(text):
         kw["area"] = "lower"
     for side, key in (("위쪽", "upper"), ("아래쪽", "lower")):
         n = _num_after(t, side + r"(?:인도)?(?:은|는)?패턴")
-        if n in (1, 3):                  # 12-23: 패턴 2 뺌
+        if n in (1, 2, 3):               # 12-24: 패턴 2 = 1차 방식
             kw[key] = str(int(n))
     if "upper" not in kw and "lower" not in kw:
         n = _num_after(t, "패턴")
-        if n in (1, 3):                  # 12-23: 패턴 2 뺌
+        if n in (1, 2, 3):               # 12-24: 패턴 2 = 1차 방식
             kw["pattern"] = str(int(n))
     if "정밀" in t:
         kw["flat"] = "precise"

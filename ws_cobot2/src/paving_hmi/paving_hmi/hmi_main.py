@@ -65,7 +65,7 @@ from paving_hmi import tts as TTS
 from paving_hmi import plan_voice as PV
 from paving_hmi.plan_editor import PlanEditor, set_mic_button
 FLAT_FORCE_FIXED = 20.0   # 평탄화 힘 (화면에서 없앰, 작업 노드 plan 형식 호환용)
-from paving_hmi.guard import Guard
+from paving_hmi.guard import Guard, TAMP_PRESS_FORCE_STOP
 from paving_hmi import auth
 from paving_hmi.view3d import DualView, Flat3D, Inspect3D, Place3D, Stock3D      # V2: 단계별 탭 2D/3D 전환
 from paving_hmi.real3d import RealInspect3D, RealPlace3D, RealStock3D            # 12-15 V3: ①③④ 3D 도 실제 좌표 작업장
@@ -153,6 +153,8 @@ class HmiNode(Node):
         self.joint_deg, self.joint_time = None, 0.0
         self.guard = Guard(self)          # 사전 차단 감시 (두산 서비스 직접 호출)
         self.dsr_events = []              # ("error", RobotError) / ("disconnect", None)
+        self.defects = []                 # 12-24 chan: 블록 불량 기록 (P.DEFECT_TOPIC) → 로그 한 줄씩
+        self.create_subscription(String, P.DEFECT_TOPIC, self.on_defect, 50)
         if HAVE_DSR_MSG:
             self.create_subscription(RobotError, DSR_ERROR_TOPIC, lambda m: self.dsr_events.append(("error", m)), 100)
             self.create_subscription(RobotDisconnection, DSR_DISCONN_TOPIC,
@@ -254,6 +256,12 @@ class HmiNode(Node):
 
     def send_inspect_decision(self, ask_id, cell, choice):
         self.insp_dec_pub.publish(String(data=json.dumps({"id": ask_id, "cell": cell, "choice": choice})))
+
+    def on_defect(self, msg):
+        d = self._parse(msg, P.check_defect, "블록 불량")
+        if d is not None:
+            self.defects.append(d)
+            del self.defects[:-50]
 
     def on_joint(self, msg):
         if len(msg.position) >= 6:
@@ -1828,6 +1836,7 @@ class MainWindow(QMainWindow):
     # ---------------------------------------------------------------- 갱신
     def refresh(self):
         self.inspect_queue_tick()
+        self.defect_tick()
         now = time.time()
         task_ok = now - self.node.status_time < LINK_TIMEOUT
         robot_ok = now - self.node.joint_time < LINK_TIMEOUT
@@ -2112,6 +2121,12 @@ class MainWindow(QMainWindow):
                 self.log("INFO", f"설치 시간 모델 저장 ({ETA.MODEL_PATH}) · {ETA.text(r)}")
         elif r and r["mode"] != "done":
             self.eta_saved = False
+
+    def defect_tick(self):
+        """12-24 chan: 불량 판정 담당 노드가 보낸 블록 불량 기록을 로그에 (DB 는 db_logger 가 따로 저장)."""
+        while self.node.defects:
+            d = self.node.defects.pop(0)
+            self.log("WARN" if d["judge"] == "defect" else "INFO", P.defect_text(d))
 
     INSP_STATE = {"idle": "요청 대기", "measuring": "측정 중", "deciding": "작업자 선택 대기", "done": "검사 끝"}
 
@@ -2755,13 +2770,13 @@ class MainWindow(QMainWindow):
             if on:
                 self.force_rezero("작업 시작 (힘 측정 켬)")
             self.log("INFO", "힘 측정 켬 (작업 중)" if on else "힘 측정 끔 (작업 중 아님, 0 N 표시)")
-        ts = getattr(self.node, "tamp_st", None) or {}     # 12-16: 다짐판 누르는 중이면 정지 기준 60 N (guard.TAMP_PRESS_FORCE_STOP)
+        ts = getattr(self.node, "tamp_st", None) or {}     # 12-16: 다짐판 누르는 중이면 정지 기준 guard.TAMP_PRESS_FORCE_STOP (12-24: 80 N)
         # 12-23 chan (리뷰 9): 다짐 노드 소식이 2 s 넘게 없으면 누르는 중으로 안 봄 (마지막 press 로 80 N 기준이 남던 것)
         pressing = (ts.get("state") == "running" and ts.get("phase") == "press"
                     and time.time() - getattr(self.node, "tamp_time", 0.0) < 2.0)
         if self.changed("tamp_pressing", pressing):
             g.pressing = pressing
-            self.log("INFO", "다짐판 누르기: 힘 정지 기준 60 N" if pressing else f"힘 정지 기준 {g.force_stop:.0f} N")
+            self.log("INFO", f"다짐판 누르기: 힘 정지 기준 {max(g.force_stop, TAMP_PRESS_FORCE_STOP):.0f} N" if pressing else f"힘 정지 기준 {g.force_stop:.0f} N")
         g.poll()
         if g.available and not on:
             self.force_idle()

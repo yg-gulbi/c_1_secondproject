@@ -13,7 +13,7 @@ from PyQt5.QtWidgets import (QComboBox, QDialog, QFileDialog, QHBoxLayout, QHead
 
 DEFAULT_DB = os.path.expanduser("~/ws_cobot_pjt/paving_logs/paving.db")
 TABLES = [("runs", "작업(run)"), ("alarms", "알람"), ("events", "이벤트·로그"), ("block_results", "블록 결과"),
-          ("cycle_times", "공정 시간"), ("robot_samples", "로봇 값 (10 Hz)")]
+          ("cycle_times", "공정 시간"), ("block_defects", "블록 불량"), ("robot_samples", "로봇 값 (10 Hz)")]
 
 
 class DbViewer(QDialog):

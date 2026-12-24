@@ -3,7 +3,8 @@ import math
 
 import numpy as np
 
-CODES = {"1": "HHHVVVHHHVVV", "2": "V" * 12, "3": "VVVHHHHHHVVV"}      # HMI 패턴 번호 (jhk B, C, D)
+# HMI 패턴 번호 (jhk B, D). 12-24 chan (사용자 "1차 때 놓던 방식 패턴 2로"): 2 = 세로 12(C) → 가로 3장씩 4줄 (협동1 block_place_rows)
+CODES = {"1": "HHHVVVHHHVVV", "2": "H" * 12, "3": "VVVHHHHHHVVV"}
 L, W = 75.0, 24.0
 GAP, MIN_GAP = 0.9, 0.3       # 블록 사이 틈. 길이가 모자라면 X 방향 틈을 고르게 줄임
 YAW = 1.2                       # 위쪽 인도가 BASE X 와 이루는 각 (2026-12-23 측정)
@@ -44,7 +45,9 @@ def layout(code, area="upper", bed_x=None):
         raise ValueError("패턴은 V 와 HHH 의 조합이어야 합니다")
     n_v, n_h = code.count("V"), code.count("H") // 3
     gap = min(GAP, (bed_x[1] - bed_x[0] - n_v * W - n_h * L) / (n_v + n_h + 1))
-    if gap < MIN_GAP:
+    # 12-24 chan (사용자 "패턴 2만 틈 0 허용"): 가로 12 는 300 mm 라 잰 인도(위 300.5, 아래 301.4)에 틈 0.1~0.28 mm.
+    #   1차처럼 틈 없이 놓고 옆으로 밀어 붙임 (place 의 drop). 다른 패턴은 최소 틈 그대로
+    if gap < (0.0 if code == CODES["2"] else MIN_GAP):
         raise ValueError(f"인도 길이가 모자랍니다 (블록 {n_v * W + n_h * L:.0f} mm, 인도 {bed_x[1] - bed_x[0]:.1f} mm)")
     t, x, i, out = math.radians(YAW), bed_x[0] + gap, 0, []
 

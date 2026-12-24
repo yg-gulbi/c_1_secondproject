@@ -48,11 +48,11 @@ def norm(text):
 
 
 def parse(text):
-    """말 → (키, 인자 dict) 또는 (None, {}). 패턴: "위쪽 패턴 3" → ("pattern", {"area": "upper", "id": "3"}). 12-23: 패턴 2 는 없음."""
+    """말 → (키, 인자 dict) 또는 (None, {}). 패턴: "위쪽 패턴 3" → ("pattern", {"area": "upper", "id": "3"}). 12-24: 패턴 2 = 1차 방식."""
     t = norm(text)
     if not t:
         return None, {}
-    m = re.search(r"패턴(1|3|일|삼|하나|셋)", t)          # 12-23: 패턴 2 뺌 ("패턴 2" 는 못 알아들음)
+    m = re.search(r"패턴(1|2|3|일|이|삼|하나|둘|셋)", t)  # 12-24: 패턴 2 (1차 방식) 다시
     if m:
         area = "lower" if ("아래" in t or "아랫" in t) else ("upper" if ("위쪽" in t or "윗" in t) else None)
         return "pattern", {"id": NUM[m.group(1)], "area": area}
