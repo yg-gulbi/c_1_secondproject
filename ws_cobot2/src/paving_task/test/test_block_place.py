@@ -36,6 +36,8 @@ class World:
         self.jam, self.backs = 0, 0             # jam: 마지막 줄 첫 블록이 걸리는 횟수 (돌려놓을 때마다 하나씩 줄어듦)
         self.gap_seen, self.gap_err = True, 0.0
         self.sand, self.strokes, self.tool, self.press = {}, [], False, 0.0     # sand: 인도마다 땅 높이 지도 / press: 쓸 때 걸리는 힘
+        self.shows = []                         # 스크래퍼를 든 채 찍은 사진 때마다 그때까지 쓴 횟수
+        self.picks = 0
         self.no_tool = 0                        # 받침에 스크래퍼가 없는 횟수
         self.heal = 0.0                         # 한 번 쓸면 남는 높이 오차의 비율
         self.turns, self.prop = [], []          # turns: 민 뒤 틀어진 각 / prop: 놓은 블록이 자갈 위 이만큼에 끼는 높이 (가로만)
@@ -253,6 +255,7 @@ class World:
             return self.w
         if w == "close" and at and abs(self.p[2] - LV.PICK[2]) < 1:
             assert self.w == 45 and self.held is None
+            self.picks += 1
             self.tool, self.w = not self.no_tool, 1.4 if self.no_tool else 19.6
             self.no_tool = max(self.no_tool - 1, 0)
             return self.w
@@ -376,6 +379,8 @@ class World:
         return lim - s * b["v"] - b["hv"] + self.gap_err
 
     def look(self, job, placed, tcp, near=None):
+        if self.tool:
+            self.shows.append(len(self.strokes))
         self.looks += not placed
         if not placed:
             return None, [], None
@@ -1319,6 +1324,16 @@ def test_relevel(monkeypatch, k, h, way):
     assert all(s[3] <= k for s in w.strokes)                    # 그 줄에 놓기 전에
 
 
+def test_relevel_keeps_sweeping_while_holding(monkeypatch):
+    """한 번 집은 채로 쓸고 재기를 만족할 때까지 되풀이하고, 한 번만 내려놓음."""
+    w = World()
+    w.heal = 0.6
+    w.dent("lower", "1", 4, -8)
+    no_hmi(monkeypatch, w, area="lower")
+    assert len(w.strokes) >= 3 and w.picks == 1 and w.shows == list(range(1, len(w.strokes) + 1))
+    assert len(w.blocks) == 12 and not w.tool
+
+
 def test_relevel_flat_ground_no_tool(monkeypatch):
     w = World()
     no_hmi(monkeypatch, w, area="upper")
@@ -1370,3 +1385,11 @@ def test_relevel_small_dent(monkeypatch, heal, strokes):
     w.sand["lower"][LV.box(u - 7, u + 7, v - 7, v + 7)] -= 6
     no_hmi(monkeypatch, w, area="lower")
     assert bool(w.strokes) == strokes and len(w.blocks) == 12 and not w.tool
+
+
+def test_starts_with_scraper_in_hand(monkeypatch):
+    """스크래퍼를 쥔 채 노드가 꺼졌다 켜지면 떨어뜨리지 않고 먼저 받침에 돌려놓음."""
+    w = World()
+    w.tool, w.w = True, 18.6
+    no_hmi(monkeypatch, w, area="lower")
+    assert not w.tool and len(w.blocks) == 12

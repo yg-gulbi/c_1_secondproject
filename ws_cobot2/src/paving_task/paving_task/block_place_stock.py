@@ -355,9 +355,6 @@ def tilt_ori(ori, deg):
             ori[2] + (math.degrees(math.atan2(n32, -n31)) - ori[2] + 180.0) % 360.0 - 180.0)      # 원래 RZ 와 가까운 쪽 값
 
 
-DENT_TRIES = 2          # 작은 자국만 남았을 때 쓸어 보는 횟수
-
-
 def layers_gone(before, after):
     """집기 전후 사진에서 그 칸이 몇 층 낮아졌는지 (eyes.rack 의 칸 값 둘). 못 쟀으면 None.
     크기만 안 맞아 ok 가 아닌 칸도 높이는 믿을 수 있으므로 씀. 블록도 적재판도 안 보이면(0층, ok 아님) 모름."""
@@ -2229,14 +2226,14 @@ def main(args=None):
         carry(a)
         base = rest_force()
         ok = slide([*a[:2], a[2] + 45 - act[5], *a[3:]], 50, base)          # 날끝이 경계석보다 약 13 mm 위
-        ok = ok and slide(a, 2, base) and slide(b, 10, base)
+        ok = ok and slide([*a[:2], a[2] + 8, *a[3:]], 10, base) and slide(a, 2, base) and slide(b, 10, base)
         now = get_current_posx(ref=DR_BASE)[0]
         move(*now[:2], LV.CARRY if now[0] < TRAVEL_FAR_X else TRAVEL_FAR_Z, DOWN_VEL, DOWN_ACC, ori=now[3:6])
         return ok
 
     def level_ground(n):
-        """05-8: 이 칸과 이어서 놓을 같은 방향 칸들의 땅을 사진으로 보고, 솟거나 파였으면 그 자리만 쓸고 다시 잼 (빈손일 때만).
-        가로 자리는 가로로, 세로 자리는 세로로. 안 고쳐지면 놓지 않고 사람에게 물음."""
+        """05-8: 이 칸과 이어서 놓을 같은 방향 칸들의 땅을 사진으로 보고, 솟거나 파였으면 그 자리만 고름 (빈손일 때만).
+        스크래퍼를 한 번 집으면 쓸기 -> 든 채 재기를 만족할 때까지 되풀이하고 한 번만 내려놓음 (12-24 사용자). 안 되면 놓지 않고 사람에게 물음."""
         if not eyes.relevel:
             return
         job, tag = jobs[n], jobs[n]["tag"]
@@ -2246,62 +2243,75 @@ def main(args=None):
             if prog["done"][k] or jobs[k]["dir"] != job["dir"] or (job["dir"] == "H" and jobs[k]["unit"] != job["unit"]) or len(ks) == 3:
                 break
             ks.append(k)
+        group = [jobs[k] for k in ks]
         ar = LV.area_of(beds[job["area"]])
-        started = job["dir"] == "H" and any(prog["done"][k] and jobs[k]["unit"] == job["unit"] for k in order)      # 줄에 이미 놓은 블록이 있으면 75 mm 날이 안 들어감
-        ahead = [ar.to_local(np.array([[*(jobs[k].get("at") or (jobs[k]["fx"], jobs[k]["fy"])), 0.0]]))[0][0] + LV.HALF[jobs[k]["dir"]][0] for k in order if prog["done"][k]]
-        fresh = bool(ahead)                                     # look_front 가 방금 찍었음 (첫 칸은 안 찍음)
-        tries, why = 0, ""
+        done = [k for k in order if prog["done"][k]]
+        started = job["dir"] == "H" and any(jobs[k]["unit"] == job["unit"] for k in done)      # 줄에 이미 놓은 블록이 있으면 75 mm 날이 안 들어감
+
+        def front():
+            us = [ar.to_local(np.array([[*(jobs[k].get("at") or (jobs[k]["fx"], jobs[k]["fy"])), 0.0]]))[0][0] + LV.HALF[jobs[k]["dir"]][0] for k in done]
+            return max(us, default=0.0)
+
+        def see():
+            """작업면 위에서 찍은 땅 지도 (스크래퍼를 들고 있어도 인도는 안 가려짐)."""
+            go_travel(*get_current_posx(ref=DR_BASE)[0][:2])
+            move(*PL.BEDS[job["area"]]["view"], RACK_VIEW[2], ori=PLACE_ORI)
+            wait(0.3)
+            eyes.look(None, [jobs[k] for k in done], list(get_current_posx(ref=DR_BASE)[0])[:6])
+            return eyes.ground(ar)
+
+        def judge(z):
+            got = [LV.check(z, ar, j) for j in group]
+            text = ", ".join(f"{j['tag']} {c['off']:+.1f} mm (양 끝 차이 {c['tilt']:.1f}, 자국 {c['hole']:.1f})" for j, c in zip(group, got))
+            log.info(f"  땅 확인: {text}")
+            return got, text
+
+        z = eyes.ground(ar) if done else see()                  # 놓은 블록이 있으면 look_front 가 방금 찍었음
         while True:
-            if not fresh:
-                if ahead:
-                    look_front(n)                               # 쓸다가 놓인 블록을 건드렸는지도 봄
-                else:
-                    go_travel(*get_current_posx(ref=DR_BASE)[0][:2])
-                    move(*PL.BEDS[job["area"]]["view"], RACK_VIEW[2], ori=PLACE_ORI)
-                    wait(0.3)
-                    eyes.look(None, [], list(get_current_posx(ref=DR_BASE)[0])[:6])
-            fresh = False
-            z = eyes.ground(ar)
-            if z is None:
-                why, bad = "땅 높이를 못 잼", [n]
-            else:
-                got = {k: LV.check(z, ar, jobs[k]) for k in ks}
-                text = ", ".join(f"{jobs[k]['tag']} {c['off']:+.1f} mm (양 끝 차이 {c['tilt']:.1f}, 자국 {c['hole']:.1f})" for k, c in got.items())
-                log.info(f"  땅 확인: {text}")
-                bad = [k for k in (ks if not started else [n]) if got[k]["bad"]]
-                dent = [k for k in ks if got[k]["dent"]] if not started and tries < DENT_TRIES else []      # 작은 자국은 블록이 덮으므로, 못 메워도 놓음
-                if not bad and not dent:
-                    if any(got[k]["dent"] for k in ks):
-                        log.warn(f"  {tag}: 작은 자국이 남았지만 높이와 기울기는 정상 -> 그대로 놓음")
-                    if tries:
-                        log.info(f"  {tag}: 다시 평탄화 {tries}번 뒤 합격")
-                    return
-                mL = LV.amount(z, ar, [jobs[k] for k in ks])
-                why = why or "땅이 고르지 않음"
-                why = f"{why}: {text}. 자갈이 {abs(mL):.0f} mL " + ("모자람" if mL > 0 else "남음")
-            acts = []
-            if z is not None and not started and tries < LV.TRIES:
-                link.action(f"{n + 1}번 칸 ({tag}): 땅이 고르지 않음 -> 쓸 길 계산")
-                acts, _ = LV.plan(z, ar, [jobs[k] for k in ks], max(ahead, default=0.0), np.random.default_rng(tries))
-            if not acts and z is not None and not bad:            # 자국만 있는데 나아질 쓸기가 없음
-                log.warn(f"  {tag}: 작은 자국은 더 나아질 쓸기가 없음 -> 그대로 놓음")
+            why = ""
+            got, text = judge(z) if z is not None else ([], "땅 높이를 못 잼")
+            if got and not any(c["bad"] for c in (got[:1] if started else got)) and (started or not any(c["dent"] for c in got)):
                 return
-            if acts:
-                tries += 1
-                log.warn(f"  {tag}: 땅이 고르지 않음 -> 그 자리만 다시 평탄화 {tries}번째 (쓸기 {len(acts)}번)")
-                take_tool()
-                ok = True
-                for i, a in enumerate(acts):
-                    link.action(f"{n + 1}번 칸 ({tag}): 다시 평탄화 {tries}번째, 쓸기 {i + 1}/{len(acts)}")
-                    ok = stroke(a, ar)
-                    if not ok:
+            if got and not started:                             # 만족할 때까지: 쓸고, 든 채 재고, 다음 쓸기를 다시 정함
+                log.warn(f"  {tag}: 땅이 고르지 않음 -> 그 자리만 다시 평탄화")
+                rng, dig, best, stuck, count = np.random.default_rng(0), prog["dig"], LV.score(got), 0, 0
+                while count < LV.TRIES and stuck < LV.STUCK and LV.score(got) > 0:
+                    link.action(f"{n + 1}번 칸 ({tag}): 다시 평탄화, 쓸 길 계산 ({count}번 쓸었음)")
+                    act, _ = LV.plan(z, ar, group, front(), rng, dig)
+                    if act is None:
+                        log.info(f"  더 나아질 쓸기가 없음 ({count}번 쓸었음)")
                         break
-                put_tool()
-                why = ""
-                if ok:
-                    continue
-                why, tries = "쓸다가 힘이 걸려 멈춤", LV.TRIES      # 스스로 더 하지 않고 다시 재서 사람에게
-                continue
+                    if not prog["tool"]:
+                        take_tool()
+                    count += 1
+                    link.action(f"{n + 1}번 칸 ({tag}): 다시 평탄화 {count}번째 쓸기")
+                    log.info(f"  쓸기 {count}: u {act[0]:.0f}->{act[2]:.0f}, v {act[1]:.0f}->{act[3]:.0f}, 날 각도 {act[4]:.0f}°, 날 높이 {act[5]:.1f} (파는 깊이 {dig:.1f} 로 봄)")
+                    if not stroke(act, ar):
+                        why = "쓸다가 힘이 걸려 멈춤"
+                        break
+                    was, z = z, see()
+                    if z is None:
+                        why = "스크래퍼를 든 채 땅 높이를 못 잼"
+                        break
+                    dig = prog["dig"] = LV.learn(was, z, act, front(), dig)
+                    got, text = judge(z)
+                    now = LV.score(got)
+                    log.info(f"  쓸기 {count} 뒤: 모자란 정도 {best:.1f} -> {now:.1f}, 실제로 판 깊이 {dig:.1f} mm 로 맞춤")
+                    stuck = 0 if now < best - 0.3 else stuck + 1
+                    best = min(best, now)
+                if prog["tool"]:
+                    put_tool()
+                    if done:                                    # 놓인 블록을 건드렸는지, 앞 블록이 그대로인지 빈손으로 다시 봄
+                        look_front(n)
+                        z = eyes.ground(ar)
+                    else:
+                        z = see()
+                    got, text = judge(z) if z is not None else ([], "땅 높이를 못 잼")
+                if not why and got and not any(c["bad"] for c in got):
+                    log.info(f"  {tag}: 다시 평탄화 {count}번 뒤 합격" + (" (작은 자국은 남음)" if any(c["dent"] for c in got) else ""))
+                    return
+            mL = LV.amount(z, ar, group) if z is not None else 0.0
+            why = f"{why or '땅이 고르지 않음'}: {text}. 자갈이 {abs(mL):.0f} mL " + ("모자람" if mL > 0 else "남음")
             if started:
                 why += ". 줄에 이미 놓인 블록이 있어 스크래퍼가 안 들어감"
             choice = link.ask("INSERT_FAIL", f"{tag}: {why}. 손으로 고른 뒤 [재시도](다시 잼) / [그대로 사용](이대로 놓음) / [정지]", ["retry", "use", "stop"])
@@ -2310,7 +2320,11 @@ def main(args=None):
                 return
             if choice != "retry":                               # HMI 없음(NullLink)
                 raise StopJob("땅이 고르지 않음")
-            tries, why = 0, ""
+            if done:
+                look_front(n)
+                z = eyes.ground(ar)
+            else:
+                z = see()
 
     # 진행 상황 (이어서 하기용). 정지해도 노드가 살아 있는 동안 유지됨
     prog["done"] = [False] * len(jobs)   # 칸마다 끝났는지
@@ -2320,6 +2334,7 @@ def main(args=None):
     prog["placed"] = None                # 하던 칸 블록을 실제로 놓은 (X, Y) (다시 놓기로 옮겼을 수 있음)
     prog["measured"] = False             # 적재대를 한 번이라도 다 쟀는지
     prog["flat_done"] = False            # ② 평탄화를 끝냈는지 (이어서 할 때 건너뜀)
+    prog["dig"] = LV.DIG                 # 스크래퍼 날이 제 높이보다 더 파는 깊이 (쓸 때마다 다시 맞춤)
     prog["tool"] = False                 # 스크래퍼를 쥐고 있는지 (쓸다가 정지하면 이어서 할 때 먼저 돌려놓음)
     prog["inspected"] = False            # ④ 단차 검사를 끝냈는지
     results = {}                         # 칸 번호 -> (tag, 잡은 적재대 칸, X접촉, Y접촉, Y밀기 여부)
@@ -2518,6 +2533,9 @@ def main(args=None):
         check_setup()
         if not first:
             go_travel(*get_current_posx(ref=DR_BASE)[0][:2])    # 멈춘 자리에서 수직으로 먼저 올라감
+        if first and not prog["holding"] and LV.HELD_RANGE[0] <= eyes.width() <= LV.HELD_RANGE[1]:
+            log.warn("그리퍼가 스크래퍼를 쥔 폭임 -> 받침에 먼저 돌려놓음")
+            prog["tool"] = True
         if prog["tool"]:
             put_tool()
         if tamp_only:                                           # 12-16: 다지기만 보기 (적재대·긁기·설치·검사 안 함)
