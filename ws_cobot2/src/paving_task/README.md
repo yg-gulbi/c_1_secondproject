@@ -1,5 +1,7 @@
 # paving_task
 
+전체 실행 순서와 명령어: [run.md](../../doc/run.md)
+
 ## block_place_stock (1차 동작 + 카메라, 실제 로봇 미확인)
 
 1차 `block_place_stock.py`를 복사해 고정 좌표를 카메라 값으로 바꾼 노드입니다. 아래 `paving_task` 노드와 **같이 켜지 마세요.** 둘 다 같은 HMI 명령을 받습니다.

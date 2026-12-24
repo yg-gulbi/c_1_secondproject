@@ -4,6 +4,10 @@
 
 ## 2026-12-24
 
+### 실행 명령어 문서 작성
+- **한 일:** 빌드, bringup, launch, 모의 실행, 확인 명령을 [run.md](../../ws_cobot2/doc/run.md) 한 곳에 모았습니다.
+- **시행착오:** 다시 빌드하지 않은 채 `install`을 불러와 시험하면 `paving_task` 시험 3개가 실패합니다. 예전 `paving_stock`이 불려 오기 때문이며, 새로 빌드하면 통과합니다.
+
 ### 작업 PC에 GPU용 YOLO 설치
 - **한 일:** torch 2.6.0(CUDA 12.4)과 ultralytics 8.4.254를 사용자 폴더에 설치했습니다. 명령은 [paving_stock.md](../../ws_cobot2/doc/paving_stock.md)에 있습니다.
 - **시행착오:** 처음 적은 명령은 `opencv-python`까지 설치합니다. 시스템 OpenCV를 가리고 HMI의 Qt와 충돌할 수 있어, `--no-deps`로 빼고 시스템 OpenCV 4.6을 씁니다.

@@ -2,6 +2,8 @@
 
 [프로젝트 개요](README.md) · [파트별 문서](docs/README.md) · [시험 근거](docs/parts/flatten/verification.md)
 
+**로봇과 HMI 실행 명령어:** [ws_cobot2/doc/run.md](ws_cobot2/doc/run.md)
+
 ## 설계 화면 열기
 
 세 화면은 데이터를 파일에 포함하고 있습니다. 저장소를 내려받아 아래에서 필요한 명령 한 줄만 실행합니다. 웹 서버, ROS, 로봇, 센서가 필요하지 않습니다.
