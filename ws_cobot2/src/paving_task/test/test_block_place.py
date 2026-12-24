@@ -460,6 +460,31 @@ def test_release_height_is_kept_with_droop(monkeypatch, pid):
     assert len(ups) == 12 and min(ups) > 8.0 and max(ups) < 11.5, ups
 
 
+@pytest.mark.parametrize("pid,done", [("1", 7), ("1", 3), ("3", 3)])
+@pytest.mark.parametrize("err", [-5.0, -2.0, 2.0])
+def test_front_block_is_found_by_pushing(monkeypatch, pid, done, err):
+    """이미 놓인 블록이 있고 계산한 자리가 틀려도, 떨어져 내려서 쥔 채 밀어 앞 블록에 붙임 (2026-12-24 실제: 자리가 5 mm 당겨짐)."""
+    w, code = World(droop=10.56), PL.CODES[pid]
+    real, u, i = w.beds["lower"], 0.5, 0
+    while i < done:
+        d = code[i]
+        for v in ((0.0,) if d == "V" else (24.7, 0.0, -24.7)):
+            w.blocks.append({"a": "lower", "u": u + CL.HALF[d], "v": v, "hu": CL.HALF[d], "hv": 37.5 if d == "V" else 12.0, "z": GRAVEL, "d": d})
+        u, i = u + 2 * CL.HALF[d] + .5, i + (1 if d == "V" else 3)
+    before = [(b["u"], b["v"]) for b in w.blocks]
+    monkeypatch.setattr(w, "bed", lambda area, code, tcp: (dict(real, x=(real["x"][0] + err, real["x"][1])), done))
+    no_hmi(monkeypatch, w, pattern=pid, area="lower")
+    check(w, "lower", code, 1.6)
+    assert [(b["u"], b["v"]) for b in w.blocks[:done]] == before and w.max_force < 25
+
+
+def test_near_wall_is_not_measured_behind_blocks():
+    """블록이 놓여 있으면 가까운 쪽 벽이 5 mm 틀리게 재지므로 전에 잰 값을 씀."""
+    from paving_task.eyes import trusted_ends
+    assert trusted_ends("lower", (351.8, 658.4), 7) == (PL.BEDS["lower"]["x"][0], 658.4)
+    assert trusted_ends("lower", (356.8, 658.6), 0) == (356.8, 658.6)
+
+
 def test_tilt_can_be_turned_off(monkeypatch):
     w = World()
     no_hmi(monkeypatch, w, pattern="1", area="lower", place_tilt=False)

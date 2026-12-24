@@ -144,6 +144,12 @@ class Eyes:
         return read_bed(area, code, bgr, P, depth > 0, K, T)
 
 
+def trusted_ends(area, ends, done):
+    """블록이 놓여 있으면 가까운 쪽 벽은 전에 잰 값을 씀. 벽 바로 앞에 자갈 대신 블록이 보여 약 5 mm 앞으로 잘못 재짐
+    (2026-12-24 실제: 빈 인도 356.2, 356.8 / 블록이 있을 때 351.5, 351.8)."""
+    return (PL.BEDS[area]["x"][0], ends[1]) if done else tuple(ends)
+
+
 def read_bed(area, code, bgr, P, valid, K, T):
     name = PL.NAMES[area]
     gravel = CL.gravel_z(P, valid, area)
@@ -172,6 +178,7 @@ def read_bed(area, code, bgr, P, valid, K, T):
         if not done:
             raise EyeError(f"{name}의 벽을 카메라로 찾지 못함")
         ends, shift = PL.BEDS[area]["x"], 0.0          # 놓인 블록에 가려서 못 재면 전에 잰 자리
+    ends = trusted_ends(area, ends, done)
     off = max(abs(a - b) for a, b in zip(ends, PL.BEDS[area]["x"]))
     if off > 6 or abs(shift) > 4:
         if not done:

@@ -281,6 +281,10 @@ PLACE_TILT_HIGH = 5.0      # 자갈보다 이만큼 넘게 위에서 닿으면 �
 PLACE_TILT_UP = 30.0       # 놓은 뒤 기울인 채 이만큼 올라가서 세움 [mm]
 DROP_DX = (3.0, 4.0, 2.0)  # 앞 블록에서 이만큼 떨어져 내려감. 걸리면 다음 값으로 [mm]
 DROP_DX_LAST = (1.5, 2.2, 0.8)      # 마지막 자리는 먼 쪽 벽 때문에 덜 비킴
+# 앞에 블록이 있으면: 멀리 떨어져 내린 뒤 쥔 채 -X 로 밀어 앞 블록에 닿는 곳을 찾음 (2026-12-24 사용자. 1차의 '쥔 채 밀기'를 X 로)
+FAR_DX = (8.0, 10.0, 6.0)  # 앞 블록에서 떨어지는 거리. 자리가 5 mm 틀려도 앞 블록 위로 내려가지 않음 [mm]
+FAR_OVER = 6.0             # 계산한 자리보다 이만큼 더 앞까지 밀어 봄. 자리가 맞으면 약 6 N 에서 끝남 [mm]
+FAR_BACK = 0.5             # 닿은 뒤 이만큼 물러나서 놓음 (누를 때 앞 블록에 걸리지 않게) [mm]
 DROP_CLEAR_DZ = 20.0       # 놓는 높이보다 이만큼 위에서 접촉 감지 하강 시작 [mm]
 DROP_Z_TOL = 1.5           # 이만큼 넘게 덜 내려갔으면 걸린 것 [mm]
 SLIDE_FORCE, SLIDE_STIFFNESS = 8.0, 1000    # 쥔 채 붙이기: 멈추는 힘 [N], 강성 [N/m] (1 mm 먼저 닿으면 1 N 이라 미는 힘은 3~4 N 을 안 넘음)
@@ -1107,7 +1111,11 @@ def main(args=None):
         바로 위에서 내리면 1~2 mm 오차로도 밑면이 옆 블록 윗면에 걸린다. 반환: 놓은 (X, Y)."""
         d, x0, y0, side, tag = job["dir"], job["x"], job["y"], job["side"], job["tag"]
         z = job["gravel"] + RELEASE_DZ + BLOCK_H + K_TOP - (grip_depth - prog["grip_up"])      # 놓을 때 TCP Z
-        tries = [(dx, side) for dx in (DROP_DX_LAST if job["last"] else DROP_DX)]
+        seek = job["unit"] > 0 and not job["tight"]             # 앞에 블록이 있음 -> 밀어서 찾음. 첫 줄은 벽, 패턴 2 는 누른 뒤 밀어 붙임
+        dxs = DROP_DX_LAST if job["last"] else DROP_DX
+        if seek:                                                # 마지막 줄은 앞 블록과 끝 벽 사이 가운데로
+            dxs = [min(max(job["room"] * k, 0.8), FAR_DX[0]) for k in (0.5, 0.7, 0.3)] if job["last"] else FAR_DX
+        tries = [(dx, side) for dx in dxs]
         if d == "V":                                            # 옆 벽에 걸린 경우
             tries += [(tries[0][0], V_RETRY_Y), (tries[0][0], -V_RETRY_Y)]
         go_travel(x0 + tries[0][0], y0 + side)
@@ -1134,9 +1142,16 @@ def main(args=None):
                     if abs(dy) > 0.01:
                         push_until_wall(axis=1, sign=1 if dy < 0 else -1, label=f"{tag} 붙이기 Y", max_dist=abs(dy),
                                         contact_force=SLIDE_FORCE, stiffness=SLIDE_STIFFNESS, aim=True, hold_z=max(at, z))
-                    push_until_wall(axis=0, sign=-1, label=f"{tag} 붙이기 X", max_dist=dx,
+                    push_until_wall(axis=0, sign=-1, label=f"{tag} 붙이기 X", max_dist=dx + (FAR_OVER if seek else 0.0),
                                     contact_force=SLIDE_FORCE, stiffness=SLIDE_STIFFNESS, aim=True, hold_z=max(at, z))
                     px, py, pz = get_current_posx(ref=DR_BASE)[0][:3]
+                    if seek:
+                        if px < x0 - FAR_OVER + 1.0:            # 끝까지 갔는데 막는 것이 없음
+                            log.warn(f"  {tag}: 앞 블록이 안 느껴짐 (X {px - x0:+.1f} mm 까지 밂) -> 계산한 자리에 놓음")
+                            px = x0 - FAR_BACK
+                        px += FAR_BACK
+                        move(px, py, max(pz, z), DOWN_VEL, DOWN_ACC)
+                        px, py, pz = get_current_posx(ref=DR_BASE)[0][:3]
                     log.info(f"  {tag}: 계산한 자리에서 X {px - x0:+.2f}, Y {py - y0:+.2f} mm, 블록 밑면 자갈 위 {pz - z + RELEASE_DZ:.1f} mm 에 놓음")
                     check_held(d)
                     if place_tilt and d == "H" and not job["last"]:     # 세로는 바로 위에서 놓음. 마지막 줄은 뒤쪽 손가락이 끝 벽에 닿으므로 기울이지 않음 (1차 4줄과 같음)

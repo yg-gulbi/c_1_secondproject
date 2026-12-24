@@ -36,6 +36,7 @@ def to_base(b, u, v):
 
 def cells(code, b, old_way=False):
     """놓는 순서대로 칸 목록. x, y: 블록을 놓을 자리(가운데). side: 내려갈 때 Y 로 비킬 거리 (가로 2·3번은 앞서 놓은 +Y 쪽 블록에서).
+    room: 자리에 놓았을 때 먼 쪽 벽까지 남는 거리.
     tight: 줄 사이에 남는 틈이 없어 (패턴 2) 한 장마다 뒤에서 밀어 붙여야 함.
     old_way: 1차 방식 자리 (멀리 놓고 밀어 붙임)."""
     if old_way:
@@ -45,7 +46,7 @@ def cells(code, b, old_way=False):
     for c in layout(code, b["area"], b["x"], GAP_LINE):
         x, y, row = c["x"], c["y"] + shift, c["row"]
         out.append({"area": b["area"], "dir": c["dir"], "unit": c["unit"], "cell": row + 1, "last": c["last"], "x": x, "y": y, "fx": x, "fy": y,
-                    "side": (0.0, -1.5, -1.0)[row], "tight": code == CODES["2"], "place_z": b["place_z"], "gravel": b["gravel"], "angle": c["angle"]})
+                    "side": (0.0, -1.5, -1.0)[row], "room": b["x"][1] - x - HALF[c["dir"]], "tight": code == CODES["2"], "place_z": b["place_z"], "gravel": b["gravel"], "angle": c["angle"]})
     return out
 
 
