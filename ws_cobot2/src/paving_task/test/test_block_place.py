@@ -411,6 +411,28 @@ def test_blocked_pick_takes_a_new_photo(monkeypatch):
     assert w.photos - w.held_photos == 14 and w.held_photos == 12 and any("걸림" in m for m in w.out)
 
 
+@pytest.mark.parametrize("droop", [0.0, 10.56])
+def test_does_not_rise_before_gripping(monkeypatch, droop):
+    """처지는 만큼 덜 내려가라고 해서, 잡는 높이보다 깊이 갔다가 올라와 잡지 않음 (2026-12-24 실제: 약 3 mm)."""
+    w = World(droop=droop)
+    low, rise, step, grip = [999.0], [], w.step, w.grip
+
+    def watch():
+        step()
+        if w.p[0] < 330 and w.held is None and w.w > 40:
+            low[0] = min(low[0], w.p[2])
+
+    def close(v):
+        if v == "close" and w.p[0] < 330:
+            rise.append(w.p[2] - low[0])
+        low[0] = 999.0
+        return grip(v)
+    w.step, w.grip = watch, close
+    no_hmi(monkeypatch, w, pattern="1", area="lower")
+    check(w, "lower", PL.CODES["1"], 2.0)
+    assert len(rise) == 12 and max(rise) < 0.3, rise
+
+
 def test_no_sideways_push_by_default(monkeypatch):
     w = World()
     no_hmi(monkeypatch, w, pattern="1", area="upper")

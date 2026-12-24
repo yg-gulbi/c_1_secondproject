@@ -784,7 +784,8 @@ def main(args=None):
             wait(0.3)
             f0 = base_ft()
             hit = {}
-            z, why = descend_contact(px, py, start_z, grip_z, rz_pick, PICK_VEL, PICK_STIFF_Z if old_way else STIFF_Z,
+            # 순응을 켜면 처지는 만큼 덜 내려가라고 함. 안 하면 약 3 mm 깊이 갔다가 올라와서 잡음 (2026-12-24 사용자)
+            z, why = descend_contact(px, py, start_z, grip_z + (0.0 if old_way else prog["droop"]), rz_pick, PICK_VEL, PICK_STIFF_Z if old_way else STIFF_Z,
                                      PICK_CONTACT_FORCE, PICK_TIMEOUT, "잡기",
                                      on_contact=lambda: hit.update(ft=base_ft()),
                                      on_base=lambda: hit.update(base=base_ft()),
@@ -796,7 +797,8 @@ def main(args=None):
             if z is None:
                 if why and "까지 내려가도" not in why:          # 시간 초과 등
                     log.warn(f"  잡기 하강: {why} -> 위치제어로 잡는 Z 까지")
-                move(px, py, grip_z, DOWN_VEL, DOWN_ACC, rz=rz_pick)
+                if old_way or low is None or abs(low - grip_z) > PICK_Z_TOL:
+                    move(px, py, grip_z, DOWN_VEL, DOWN_ACC, rz=rz_pick)
                 if ox or oy:
                     log.info(f"  잡기: ({ox:+.1f}, {oy:+.1f}) mm 옮겨서 성공")
                 return px, py
@@ -892,6 +894,10 @@ def main(args=None):
             if d == "H" and grip_up > 0 and old_way:
                 log.info(f"  잡기: 평소 깊이까지 걸림 없음 -> {grip_up:.0f} mm 올라와서 Z {grip_z:.2f} 에서 잡음")
                 move(x, y, grip_z, DOWN_VEL, DOWN_ACC, rz=rz)
+            if not old_way:                                     # 멈춘 그 높이에서 잡고, 실제 잡은 깊이로 놓는 높이를 계산
+                got_up = grip_up + get_current_posx(ref=DR_BASE)[0][2] - grip_z
+            else:
+                got_up = grip_up
             w = grip()
             lo, hi = HELD[d]
             if not lo < w < hi:                                 # 못 잡음 (2차에서 폭을 읽을 수 있게 됨)
@@ -902,7 +908,7 @@ def main(args=None):
                 if not use_hmi:
                     raise StopJob("잡기 실패")
                 continue
-            prog["grip_up"] = grip_up
+            prog["grip_up"] = got_up
             prog["holding"] = True                              # 여기서부터 블록을 들고 있음 (이어서 하기용)
             prog["picked"] = (i, r)
             slot_state["next"] = (i + 1) % N_SLOTS
