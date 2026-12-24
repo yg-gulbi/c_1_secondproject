@@ -31,6 +31,7 @@ class World:
         self.extra, self.blind, self.held_photos = extra, blind, 0      # extra: 집을 때 같이 딸려 나온 장수(처음 한 번), blind: 든 채 찍은 사진 중 못 잰 장수
         self.front_err, self.fronts, self.looks = 0.0, 0, 0
         self.grips, self.off_v, self.held_err, self.side_seen = [], 0.0, 0.0, True
+        self.jam, self.backs = 0, 0             # jam: 마지막 줄 첫 블록이 걸리는 횟수 (돌려놓을 때마다 하나씩 줄어듦)
         self.lag, self.grips_v, self.curb_note = None, [], ""
         self.toppled, self.kind, self.fixes = None, "섬", 0     # grips: 블록마다 Y 로 치우쳐 잡힌 정도
         self.askew, self.photos = askew, 0       # askew: 첫 사진에서 적재대 위치가 틀린 정도
@@ -131,6 +132,8 @@ class World:
                 y += (nu - u) * math.sin(YAW) + (nv - v) * math.cos(YAW)
                 u, v = nu, nv
             z = max(z, self.support(a, u, v, h["hu"], h["hv"]) - h["b"])
+            if self.jam and len(self.blocks) == 9 and abs(x - self.slot_xy(0)[0]) > 150:
+                z = max(z, GRAVEL + 19.0 - h["b"])              # 앞줄이 벌어져 손가락이 앞 블록에 걸림
             return [x, y, z]
         if self.w > 10:                                  # 벌린 손: 블록 사이로만 다님
             return want
@@ -206,6 +209,13 @@ class World:
                 self.junk.append(tuple(round(v, 1) for v in self.p[:3]))
                 self.held = None
                 self.w = float(w)
+                return self.w
+            back = next((i for i in range(4) if self.held and math.dist(self.p[:2], self.slot_xy(i)) < 3), None)
+            if back is not None:                                # 적재대에 돌려놓음
+                assert abs(self.p[2] + self.held["b"] - (11.0 + T * self.counts[back])) < 3, "돌려놓는 높이"
+                self.counts[back] += 1
+                self.picked.pop()
+                self.held, self.w, self.jam, self.backs = None, float(w), max(self.jam - 1, 0), self.backs + 1
                 return self.w
             if self.held:
                 h, (a, u, v), t = self.held, self.uv(*self.p[:2]), self.tilt()
@@ -639,6 +649,25 @@ def test_lower_rows_go_from_minus_y_wall(monkeypatch, pid):
         assert sum("경계석에서 붙이기" in m and "처음 힘" in m for m in w.out) == (len(h) // 3 if s < 0 else 0)     # 헛밀지 않음
 
 
+@pytest.mark.parametrize("area", ["upper", "lower"])
+@pytest.mark.parametrize("jam", [1, 2, 3])
+def test_blocked_block_goes_back_to_rack_and_row_is_pushed(monkeypatch, area, jam):
+    """모두 걸리면 적재대에 돌려놓고, 앞줄을 밀어 자리를 만든 뒤 다시 집음. 두 번 해도 안 되면 든 채 멈춤 (2026-12-24 실제 12번)."""
+    w = World(droop=10.56)
+    w.jam = jam
+    no_hmi(monkeypatch, w, pattern="3", area=area)
+    assert w.backs == min(jam, 2) and w.max_force < 25
+    k = [i for i, m in enumerate(w.out) if "에 돌려놓음" in m]
+    for i in k:
+        nxt = next(m for m in w.out[i:] if "붙여 밀기 -X 밀기 시작" in m or "잡기 (" in m)
+        assert "붙여 밀기" in nxt                               # 다시 집기 전에 밂
+    if jam < 3:
+        check(w, area, PL.CODES["3"], 1.6)
+        assert sum(w.counts) == 12
+    else:
+        assert len(w.blocks) == 9 and w.held
+
+
 def test_upset_blocks_are_found():
     """높이 그림에서 서 있거나 없는 블록만 골라냄."""
     X, Y = np.meshgrid(np.arange(350, 660, 1.0), np.arange(-165, -65, 1.0))
@@ -675,7 +704,8 @@ def test_upset_blocks_are_found():
 def test_no_sideways_push_by_default(monkeypatch):
     w = World()
     no_hmi(monkeypatch, w, pattern="1", area="upper")
-    assert not any("+Y" in m or "기울여 놓기" in m or "올라와서" in m or "-X 밀기" in m for m in w.out)
+    assert not any("+Y" in m or "기울여 놓기" in m or "올라와서" in m for m in w.out)
+    assert sum("-X 밀기 시작" in m for m in w.out) == 1          # 마지막 줄 앞에서 한 번만 (손가락 자리)
 
 
 def test_block_held_off_centre_still_fits(monkeypatch):
@@ -746,7 +776,7 @@ def test_front_block_is_found_by_pushing(monkeypatch, pid, done, err):
     before = [(b["u"], b["v"]) for b in w.blocks]
     monkeypatch.setattr(w, "bed", lambda area, code, tcp: (dict(real, x=(real["x"][0] + err, real["x"][1])), done))
     no_hmi(monkeypatch, w, pattern=pid, area="lower")
-    check(w, "lower", code, 2.0)                                # 마지막 줄은 남은 틈의 가운데에 놓음
+    check(w, "lower", code, 2.2)                                # 마지막 줄은 남은 틈의 가운데에 놓음 (그 앞줄은 밀어 붙여 틈이 여기로 모임)
     assert [(b["u"], b["v"]) for b in w.blocks[:done]] == before and w.max_force < 25
 
 
@@ -762,7 +792,7 @@ def test_photo_of_front_block_places_without_pushing(monkeypatch, pid, err):
     first = 1 if pid == "1" else 3                              # 첫 줄은 벽에 붙임
     assert w.fronts >= 12 - first and w.max_force < 25          # 자리를 만들면 한 번 더 찍음
     if err == 0:
-        assert w.fronts == 12 - first
+        assert w.fronts == 12 - first + 1                       # 마지막 줄 앞에서 한 번 밀고 다시 찍음
         assert len(pushes) == first, pushes
 
 
