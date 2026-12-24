@@ -1,12 +1,13 @@
 """깊이 단차 결과를 위에서 본 그림으로. 오른쪽 = 로봇에서 먼 쪽 (+X), 위 = +Y.
 
 바탕색: 블록 기준면에서 벗어난 높이 (파랑 낮음, 흰색 0, 빨강 높음, 검정 깊이 없음).
-줄눈 숫자: 단차 mm (절댓값). 초록 OK, 빨강 OVER, 노랑 UNCERTAIN, 회색 MISSING. 숫자 옆 H 뒤가 높은 칸.
+줄눈 숫자: 줄눈 가운데 단차 mm (절댓값). 초록 OK, 빨강 OVER, 노랑 UNCERTAIN, 회색 MISSING. 숫자 옆 H 뒤가 높은 칸.
+OVER 중 T 는 높이 차가 아니라 기울어져서 생긴 턱이고, 이때만 가장 큰 곳의 값을 쓴다.
 """
 import cv2
 import numpy as np
 
-from .depth_step import MISSING, OK, OVER, UNCERTAIN, joints
+from .depth_step import MISSING, OK, OVER, TILT, UNCERTAIN, joints
 from .pattern_cells import cell_size
 
 COLOR = {OK: (60, 150, 40), OVER: (40, 40, 210), UNCERTAIN: (0, 170, 230), MISSING: (130, 130, 130)}     # BGR
@@ -29,6 +30,11 @@ def _text(img, text, xy, size, color, thick=2, box=None):
     if box is not None:
         cv2.rectangle(img, (x - 5, y - h - 5), (x + w + 5, y + base), box, -1)
     cv2.putText(img, text, (x, y), cv2.FONT_HERSHEY_SIMPLEX, size, color, thick, cv2.LINE_AA)
+
+
+def shown(j):
+    """줄눈에 쓸 값과 표시. 기울어진 턱은 줄눈 가운데가 0 일 수 있어 가장 큰 곳의 값을 쓴다."""
+    return (j['worst_mm'], ' T') if j['cause'] == TILT else (j['step_mm'], '')
 
 
 def render(depths, K, T, cells, frame, block, res, edge=5.0):
@@ -78,7 +84,8 @@ def render(depths, K, T, cells, frame, block, res, edge=5.0):
         cv2.line(img, a, b, COLOR[j['status']], 4, cv2.LINE_AA)
     for j, xys in marks:
         if j['step_mm'] is not None:
-            text = f"{abs(j['step_mm']):.1f} H{j['cell_a'] if j['step_mm'] > 0 else j['cell_b']}"
+            q, mark = shown(j)
+            text = f"{abs(q):.1f} H{j['cell_a'] if q > 0 else j['cell_b']}{mark}"
         else:
             text = '-'
         _text(img, text, px(xys[0]), 0.45, (255, 255, 255), 1, COLOR[j['status']])
@@ -93,7 +100,7 @@ def render(depths, K, T, cells, frame, block, res, edge=5.0):
         cv2.rectangle(foot, (x, 12), (x + 16, 28), color, -1)
         cv2.putText(foot, name, (x + 22, 26), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (40, 40, 40), 1, cv2.LINE_AA)
         x += 130
-    cv2.putText(foot, 'right: +X (away from robot)   up: +Y   joint label: step mm, H = higher block', (330, 54),
+    cv2.putText(foot, 'right: +X (away from robot)   up: +Y   joint label: step mm, H = higher block, T = tilted', (330, 54),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.45, (40, 40, 40), 1, cv2.LINE_AA)
     return np.vstack([img, foot])
 
@@ -132,7 +139,7 @@ def render_camera(depth, K, T, cells, frame, block, res, title, width=960):
     for ca, cb, xys in joints(cells, frame, block, 5.0):
         j, m = steps[(ca, cb)], px(xys[0])
         if m is not None:
-            _text(img, '-' if j['step_mm'] is None else f"{abs(j['step_mm']):.1f}", m, 0.4, (255, 255, 255), 1, COLOR[j['status']])
+            _text(img, '-' if j['step_mm'] is None else '{:.1f}{}'.format(abs(shown(j)[0]), shown(j)[1]), m, 0.4, (255, 255, 255), 1, COLOR[j['status']])
     cv2.rectangle(img, (0, 0), (width, 30), (40, 40, 40), -1)
     cv2.putText(img, title, (10, 21), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 1, cv2.LINE_AA)
     return img

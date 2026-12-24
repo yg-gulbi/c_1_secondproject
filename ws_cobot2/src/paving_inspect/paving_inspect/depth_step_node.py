@@ -7,6 +7,7 @@
   ros2 run paving_inspect depth_step --ros-args -p pattern:=2               # 블록 배치 (설정 기본은 depth_step.yaml 의 layout.pattern)
   ros2 run paving_inspect depth_step --ros-args -p area:=lower -p cells:="[3,6]"
   ros2 run paving_inspect depth_step --ros-args -p watch:=true              # 측정·이동 없이 실시간 화면만 (q 로 끝)
+  ros2 run paving_inspect depth_step --ros-args -p transport:=raw           # 압축 안 된 깊이로 (auto | raw | compressed)
   ros2 run paving_inspect depth_step --ros-args -p show:=false              # 측정 중 실시간 화면 끄기
   ros2 run paving_inspect depth_step --ros-args -p replay:=/경로/depth_....npz   # 저장한 깊이로 다시 계산 (로봇·카메라 없이)
 
@@ -21,19 +22,31 @@ import numpy as np
 
 from paving_common.geometry import AreaFrame, Workspace
 
-from .depth_step import UNCERTAIN, camera_pose, measure_steps, moved, result_lines, view_pose
+from .depth_judge import judge_depth, judge_lines
+from .depth_step import UNCERTAIN, camera_pose, measure_aligned, moved, result_lines, view_pose
 from .depth_step_view import render, render_camera
 from .layout import build_cells, grid_extent
 from .pattern_cells import pattern_cells, pattern_code
+from .repair_judge import load_limits
 from .tcp_check import check_tcp
 
 
 def decode_depth(msg):
-    """sensor_msgs/Image (16UC1, mm) → 배열."""
+    """sensor_msgs/Image (16UC1, mm) 또는 compressedDepth 의 CompressedImage → 배열."""
+    if hasattr(msg, 'format'):
+        if not msg.format.startswith('16UC1') or 'compressedDepth' not in msg.format:
+            raise RuntimeError(f'압축 깊이 형식이 16UC1 compressedDepth 가 아님: {msg.format}')
+        data = np.frombuffer(bytes(msg.data), np.uint8)[12:]      # 앞 12바이트는 compressed_depth_image_transport 의 설정값
+        a = cv2.imdecode(data, cv2.IMREAD_UNCHANGED) if len(data) else None        # PNG 만. RVL 은 None 이 된다
+        if a is None or a.dtype != np.uint16 or a.ndim != 2:
+            raise RuntimeError(f'압축 깊이를 풀지 못함 (PNG 16비트가 아님): {msg.format}')
+        return a
     if msg.encoding not in ('16UC1', 'mono16'):
         raise RuntimeError(f'깊이 형식이 16UC1 이 아님: {msg.encoding}')
     a = np.frombuffer(bytes(msg.data), '>u2' if msg.is_bigendian else '<u2').reshape(msg.height, msg.step // 2)
-    return a[:, :msg.width].astype(np.uint16)
+    a = a[:, :msg.width].astype(np.uint16)
+    a[a > 10000] = 0                       # 10 m 넘는 값은 잘못된 깊이. 압축기(depth_max 10 m)와 똑같이 없음으로
+    return a
 
 
 def load_hand_eye(path):
@@ -96,18 +109,42 @@ def go_view(robot, r, v, pose):
     time.sleep(v['settle_s'])
 
 
+def subscribe_depth(node, topic, callback, depth):
+    """compressedDepth 토픽이면 압축, 아니면 원본으로 구독."""
+    from rclpy.qos import QoSProfile, ReliabilityPolicy
+    from sensor_msgs.msg import CompressedImage, Image
+    if topic.endswith('/compressedDepth'):                 # 놓친 장을 다시 받느라 밀리지 않게. 다음 장이 곧 온다
+        return node.create_subscription(CompressedImage, topic, callback, QoSProfile(depth=depth, reliability=ReliabilityPolicy.BEST_EFFORT))
+    return node.create_subscription(Image, topic, callback, depth)
+
+
 def wait_camera(node, cfg):
-    """움직이기 전에 깊이 영상이 들어오는지 확인."""
+    """움직이기 전에 깊이 영상이 들어오는지 확인하고, 쓸 토픽을 돌려준다. auto 는 압축(무손실)을 먼저 보고 안 오면 원본."""
     import rclpy
-    from sensor_msgs.msg import Image
-    got = []
-    sub = node.create_subscription(Image, cfg['depth_topic'], got.append, 5)
-    t_end = time.monotonic() + cfg['timeout_s']
-    while not got and time.monotonic() < t_end:
-        rclpy.spin_once(node, timeout_sec=0.1)
-    node.destroy_subscription(sub)
-    if not got:
-        raise RuntimeError(f"깊이 영상이 안 들어옴 ({cfg['depth_topic']}) → 로봇을 움직이지 않음. 카메라 확인")
+    raw, mode = cfg['depth_topic'], cfg['transport']
+    if mode not in ('auto', 'raw', 'compressed'):
+        raise ValueError(f'camera.transport 는 auto | raw | compressed: {mode}')
+    tries = [] if mode == 'raw' else [(raw + '/compressedDepth', cfg['compressed_wait_s'] if mode == 'auto' else cfg['timeout_s'])]
+    if mode != 'compressed':
+        tries.append((raw, cfg['timeout_s']))
+    why = ''
+    for topic, wait in tries:
+        got = []
+        sub = subscribe_depth(node, topic, got.append, 5)
+        t_end = time.monotonic() + wait
+        while not got and time.monotonic() < t_end:
+            rclpy.spin_once(node, timeout_sec=0.1)
+        node.destroy_subscription(sub)
+        if got:
+            try:
+                decode_depth(got[0])
+            except RuntimeError as e:                      # 풀 수 없는 형식이면 다음 토픽으로
+                why = f' ({e})'
+                node.get_logger().warn(f'{topic}: {e}')
+                continue
+            node.get_logger().info(f"깊이 토픽 {topic} ({len(got[0].data) / 1e6:.2f} MB/장)")
+            return topic
+    raise RuntimeError(f"깊이 영상이 안 들어옴{why} ({', '.join(t for t, _ in tries)}) → 로봇을 움직이지 않음. 카메라 확인")
 
 
 class LiveView:
@@ -158,15 +195,14 @@ def flange_reader(node, cfg, robot_id):
     return flange
 
 
-def watch(node, cfg, robot_id, view):
+def watch(node, cfg, robot_id, view, topic):
     """측정·이동·기록 없이 화면만. 로봇을 다른 방법으로 움직이면 멈춘 뒤의 영상부터 맞는다. q, Esc, Ctrl+C 로 끝."""
     import rclpy
-    from sensor_msgs.msg import CameraInfo, Image
+    from sensor_msgs.msg import CameraInfo
     hand_eye = load_hand_eye(cfg['hand_eye'])
     flange = flange_reader(node, cfg, robot_id)
-    wait_camera(node, cfg)
     got, info = [], []
-    node.create_subscription(Image, cfg['depth_topic'], got.append, 1)
+    subscribe_depth(node, topic, got.append, 1)
     node.create_subscription(CameraInfo, cfg['info_topic'], info.append, 1)
     node.get_logger().info('실시간 화면만 (로봇은 안 움직임). 창에서 q 를 누르면 끝')
     n, last = 0, time.monotonic()
@@ -183,17 +219,22 @@ def watch(node, cfg, robot_id, view):
             last = now
 
 
-def capture(node, cfg, robot_id, view=None):
+def capture(node, cfg, robot_id, topic, view=None):
     """멈춘 자세에서 깊이 영상 여러 장. view 가 있으면 한 장 올 때마다 그린다 (최근 3장으로 계산해 늦어지지 않게). 반환 (깊이 목록, K, BASE→카메라)."""
     import rclpy
-    from sensor_msgs.msg import CameraInfo, Image
+    from sensor_msgs.msg import CameraInfo
     hand_eye = load_hand_eye(cfg['hand_eye'])
     flange = flange_reader(node, cfg, robot_id)
     log = node.get_logger()
     log.info('플랜지 자세 읽는 중 (로봇은 안 움직임)')
     before = flange()                      # 자세를 읽은 뒤에 구독해야 그 뒤에 찍힌 영상만 모인다
     got, info = [], []
-    subs = [node.create_subscription(Image, cfg['depth_topic'], got.append, 5),
+
+    def keep(m):                           # 너무 붙어서 찍힌 장은 노이즈가 비슷해 여러 장 쓰는 뜻이 없으므로 건너뛴다
+        t = [q.header.stamp.sec + q.header.stamp.nanosec * 1e-9 for q in (*got[-1:], m)]
+        if len(t) == 1 or t[0] == t[1] == 0 or t[1] - t[0] >= cfg['frame_gap_s']:
+            got.append(m)
+    subs = [subscribe_depth(node, topic, keep, 5),
             node.create_subscription(CameraInfo, cfg['info_topic'], info.append, 5)]
     log.info(f"깊이 영상 기다리는 중: {cfg['frames']}장, 최대 {cfg['frames_timeout_s']:.0f} s")
     t0, shown = time.monotonic(), 0
@@ -212,7 +253,7 @@ def capture(node, cfg, robot_id, view=None):
     log.info(f"깊이 {len(got)}/{cfg['frames']}장 받음 ({time.monotonic() - t0:.1f} s)")
     if len(got) < cfg['min_frames'] or not info:
         raise RuntimeError(f"영상 부족: 깊이 {len(got)}장 (최소 {cfg['min_frames']}장), camera_info {'있음' if info else '없음'} "
-                           f"({cfg['depth_topic']}, {cfg['info_topic']})")
+                           f"({topic}, {cfg['info_topic']})")
     mm, deg = moved(before, flange())
     if mm > cfg['still_mm'] or deg > cfg['still_deg']:
         raise RuntimeError(f'촬영 중 로봇이 움직임: {mm:.2f} mm, {deg:.2f}°')
@@ -243,7 +284,7 @@ def main(args=None):
         return tmp.declare_parameter(name, default).value
     path, insp_path = (param(k, os.path.join(share, f)) for k, f in (('config', 'depth_step.yaml'), ('inspect_config', 'inspect.yaml')))
     area, replay, move = param('area', 'upper'), param('replay', ''), bool(param('move', True))
-    pattern = param_text(tmp, 'pattern')
+    pattern, transport = param_text(tmp, 'pattern'), param('transport', '')
     show, only_watch = bool(param('show', True)), bool(param('watch', False))
     ids = [int(i) for i in param('cells', [0]) if i > 0]
     tmp.destroy_node()
@@ -253,6 +294,8 @@ def main(args=None):
             cfg = yaml.safe_load(f)
         with open(insp_path, encoding='utf-8') as f:
             insp = yaml.safe_load(f)
+        max_recheck = load_limits(os.path.join(share, 'repair_judge.yaml'))['max_recheck']
+        cfg['camera']['transport'] = transport or cfg['camera']['transport']
         r, base = insp['robot'], None
         node = rclpy.create_node('paving_depth_step', namespace=r['id'])     # 두산 함수가 이 이름공간의 서비스를 부른다
         log = node.get_logger()
@@ -268,48 +311,54 @@ def main(args=None):
             log.warn('저장 자료에 패턴이 없어 설정값을 씀')
 
         def judge(depths, K, T):
-            return measure_steps(depths, K, T, cells, frame, block, cfg['surface'], cfg['joint'], cfg['level'], whole, area)
+            return measure_aligned(depths, K, T, cells, frame, block, cfg['surface'], cfg['joint'], cfg['level'], cfg['align'], whole)
 
         def draw(depths, K, T, title):
-            return render_camera(depths[-1], K, T, cells, frame, block, judge(depths, K, T), title)
+            res, placed = judge(depths, K, T)
+            if res['level']['reason'] in ('few_cells', 'no_level'):
+                title += f"   NO BLOCKS FOUND HERE ({area}), colors not valid"
+            return render_camera(depths[-1], K, T, placed, frame, block, res, title)
         if only_watch or (show and not replay):
             view = LiveView(log, draw)
         if only_watch:
-            return watch(node, cfg['camera'], r['id'], view)
+            return watch(node, cfg['camera'], r['id'], view, wait_camera(node, cfg['camera']))
         if replay:
             with np.load(os.path.expanduser(replay), allow_pickle=False) as z:
                 depths, K, T = list(z['depths']), z['K'], z['T']
         else:
             cam = cfg['camera']
             hand_eye = load_hand_eye(cam['hand_eye'])
-            if move:
+            if not move:
+                topic = wait_camera(node, cam)
+            else:
                 pose = plan_view(insp, frame, cfg, hand_eye)
-                wait_camera(node, cam)
+                topic = wait_camera(node, cam)
                 from paving_common.robot_io import RobotIO
                 ws = Workspace(**{k: tuple(q) if isinstance(q, list) else q for k, q in insp['workspace'].items()})
                 robot = RobotIO(node, ws, r['id'], r['model'])
                 robot.setup(r.get('tool_name', ''), r.get('tcp_name', ''), r.get('set_autonomous', True))
                 go_view(robot, r, cfg['view'], pose)
-            depths, K, T = capture(node, cam, r['id'], view)
+            depths, K, T = capture(node, cam, r['id'], topic, view)
             d = os.path.expanduser(cfg['log_dir'])
             os.makedirs(d, exist_ok=True)
             base = os.path.join(d, time.strftime('depth_%Y%m%d_%H%M%S'))
             np.savez_compressed(base + '.npz', depths=np.stack(depths), K=K, T=T, pattern=pattern)
         log.info(f'카메라 위치 (BASE) {T[:3, 3].round(1).tolist()}, 깊이 {len(depths)}장, {area} 인도')
-        res = judge(depths, K, T)
+        res, placed = judge(depths, K, T)
         if view is not None:
             view.update(depths, K, T, f'DONE  {len(depths)} frames')
-        for line in result_lines(res):
+        verdict = judge_depth(res, cfg['joint']['limit_mm'], max_recheck)
+        for line in result_lines(res) + judge_lines(verdict):
             log.info(line)
         if res['level']['status'] == UNCERTAIN:
-            log.warn('블록 면을 찾지 못함 → 블록이 절반 넘게 놓였는지, 도로면이 가려지지 않았는지 확인')
+            log.warn('블록 면을 찾지 못함 → 블록이 절반 넘게 놓였는지, 카메라 고정과 촬영 자세가 평소와 같은지 확인 (config level.seen_*)')
         if base:
             with open(base + '.json', 'w', encoding='utf-8') as f:
-                json.dump({'area': area, 'pattern': pattern, **res, 'surface': cfg['surface'], 'joint': cfg['joint']}, f, ensure_ascii=False, indent=1)
+                json.dump({'area': area, 'pattern': pattern, **res, 'judge': verdict, 'surface': cfg['surface'], 'joint': cfg['joint']}, f, ensure_ascii=False, indent=1)
             log.info(f'기록 {base}.npz / .json')
         try:                                               # 그림이 실패해도 홈 복귀는 한다
             png = (base or os.path.splitext(os.path.expanduser(replay))[0]) + '.png'
-            if not cv2.imwrite(png, render(depths, K, T, cells, frame, block, res, cfg['surface']['edge_mm'])):
+            if not cv2.imwrite(png, render(depths, K, T, placed, frame, block, res, cfg['surface']['edge_mm'])):
                 raise OSError(f'저장 실패: {png}')
             log.info(f'그림 {png}')
         except Exception as e:  # noqa: BLE001

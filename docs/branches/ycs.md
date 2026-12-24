@@ -46,12 +46,13 @@
 | 기능 | 파일 | 상태 |
 | --- | --- | --- |
 | 06-3 보수 대상 판정 | `repair_judge.py`, `repair_replay.py`, `config/repair_judge.yaml` | 계산만 구현. 노드·HMI 미연결. [설명과 검증](../parts/inspect/repair-judge.md) |
-| 06-1 깊이 영상 단차 측정 | `depth_step.py`, `depth_step_node.py`, `pattern_cells.py`, `config/depth_step.yaml` | 실물: 이동, 촬영, 큰 높이 변화(14.5 mm) 확인. 2 mm 근처 정확도와 패턴 1 판정은 실물 미확인. 06-3·HMI 미연결. [설명과 검증](../parts/inspect/depth-step.md) |
+| 06-3 깊이 단차용 판정 | `depth_judge.py` | `depth_step`에 연결. 실물 자료 재계산으로 확인. 반복 재측정과 HMI 미연결. [설명](../parts/inspect/repair-judge.md) |
+| 06-1 깊이 영상 단차 측정 | `depth_step.py`, `depth_step_node.py`, `pattern_cells.py`, `config/depth_step.yaml` | 실물: 이동, 촬영, 큰 높이 변화(14.5 mm) 확인. 패턴 1과 솟은 블록 판정은 실물 확인. 2 mm 근처 정확도는 실측과 비교 전. 롤러 없이 이것만으로 검사하기로 결정(12-24). HMI 미연결. [설명과 검증](../parts/inspect/depth-step.md) |
 
 ## 검증 범위
 
 - `colcon build`: 두 패키지 성공 (ROS 2 Jazzy)
-- 단위시험: 276개 통과 (가져온 168개 포함). 가짜 로봇을 사용했습니다.
+- 단위시험: 350개 통과 (가져온 168개 포함). 가짜 로봇을 사용했습니다.
 - 과거 데이터 재판정: 1차 실물 검사 CSV 16개, 75칸
 - 미검증: 2차 작업대에서의 실기 동작. TCP 변환값은 계산으로만 맞췄고, 좌표와 허용값은 1차 작업대 기준이므로 실기 전에 다시 확인해야 합니다.
 - 두산 드라이버(`ws_dsr`)는 이 저장소에 없어 실기 노드 실행에는 별도 설치가 필요합니다.

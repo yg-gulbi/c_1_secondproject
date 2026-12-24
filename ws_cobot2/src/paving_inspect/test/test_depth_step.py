@@ -1,13 +1,17 @@
 """합성 깊이 영상으로 단차 계산 확인. 실제 카메라 자료가 아니다."""
+import copy
 import math
 import os
+import struct
 from types import SimpleNamespace
 
+import cv2
 import numpy as np
 import pytest
 import yaml
 
-from paving_inspect.depth_step import MISSING, OK, OVER, UNCERTAIN, camera_pose, measure_steps, moved, posx_to_matrix
+from paving_inspect.depth_step import MISSING, OK, OVER, UNCERTAIN, camera_pose, measure_aligned, measure_steps, moved, posx_to_matrix, result_lines
+from paving_inspect.depth_step_view import shown
 from paving_inspect.depth_step_node import decode_depth, go_view, load_hand_eye, plan_view, scene
 from paving_inspect.pattern_cells import cell_size, pattern_code
 
@@ -22,6 +26,8 @@ def load(name):
 CFG, INSP = load('depth_step.yaml'), load('inspect.yaml')
 CELLS, FRAME, BLOCK = scene(INSP, 'upper', [])
 BY_ID = {c.cell_id: c for c in CELLS}
+# 합성 영상은 보정 오차가 없으므로 평소 블록 면도 높이 TOP 의 수평면이다
+CFG['level'].update(seen_z=27.0, seen_slope=[0.0, 0.0])
 K = np.array([[610.0, 0, 424], [0, 610.0, 240], [0, 0, 1]])
 SHAPE = (480, 848)
 TOP = 27.0
@@ -147,6 +153,9 @@ def test_decode_depth_skips_row_padding():
     a = np.arange(12, dtype='<u2').reshape(3, 4)
     m = SimpleNamespace(encoding='16UC1', is_bigendian=0, height=3, width=3, step=8, data=a.tobytes())
     assert (decode_depth(m) == a[:, :3]).all()
+    far = a.copy()
+    far[0, 0] = 65535
+    assert decode_depth(SimpleNamespace(**{**vars(m), 'data': far.tobytes()}))[0, 0] == 0
     m.encoding = '32FC1'
     with pytest.raises(RuntimeError):
         decode_depth(m)
@@ -239,7 +248,8 @@ def test_five_frames_are_enough():
 def test_level_absorbs_camera_height_error():
     """12-23 실물처럼 카메라 보정이 높이 12 mm, 기울기 0.8° 틀려도 칸을 찾고 단차를 유지한다."""
     wrong = cam(z=389.0, tilt=1.8)
-    r = full([render(cam(), dz={5: 3.0}, gone=(12,))] * 3, wrong)
+    r = measure_steps([render(cam(), dz={5: 3.0}, gone=(12,))] * 3, K, wrong, CELLS, FRAME, BLOCK, CFG['surface'], CFG['joint'],
+                      {**CFG['level'], 'seen_z': 39.0})
     assert r['level']['status'] == OK
     st = {c['cell_id']: c['status'] for c in r['cells']}
     assert st.pop(12) == MISSING and set(st.values()) == {OK}
@@ -250,7 +260,7 @@ def test_level_absorbs_camera_height_error():
 def test_empty_bed_is_not_blocks():
     """블록이 하나도 없으면 바닥이 평평해도 블록으로 보지 않는다."""
     r = full([render(cam(), gone=range(1, 13))] * 2, cam())
-    assert r['level']['status'] == UNCERTAIN and r['level']['reason'] == 'road_gap'
+    assert r['level']['status'] == UNCERTAIN and r['level']['reason'] == 'no_level'
     assert all(c['status'] == UNCERTAIN for c in r['cells'])
 
 
@@ -339,3 +349,120 @@ def test_only_near_limit_is_remeasured():
         j = next(j for j in r['joints'] if (j['cell_a'], j['cell_b']) == (5, 4))
         assert 0.3 < j['spread_mm'] < 0.8 and j['status'] == want
         assert j['reason'] == ('near_limit' if want == UNCERTAIN else None)
+
+
+# ---- 압축 깊이 (Wi-Fi)
+def packed(a, fmt='16UC1; compressedDepth png'):
+    ok, png = cv2.imencode('.png', a)
+    return SimpleNamespace(format=fmt, data=struct.pack('iff', 0, 0.0, 0.0) + png.tobytes())
+
+
+def test_compressed_depth_is_lossless():
+    a = np.round(render(cam(), dz={5: 3.0})).astype(np.uint16)
+    assert (decode_depth(packed(a)) == a).all()
+
+
+def test_other_compressed_formats_rejected():
+    a = np.full((8, 8), 350, np.uint16)
+    for m in (packed(a, '32FC1; compressedDepth png'), packed(a, 'rgb8; jpeg compressed bgr8'), packed(a.astype(np.uint8)),
+              SimpleNamespace(format='16UC1; compressedDepth rvl', data=bytes(64)), SimpleNamespace(format='16UC1; compressedDepth png', data=b'')):
+        with pytest.raises(RuntimeError):
+            decode_depth(m)
+
+
+# ---- 배치 자리 맞추기 (12-24 16:43 실물에서 나온 문제)
+def moved_cells(cells, du, dv):
+    out = [copy.copy(c) for c in cells]
+    for c in out:
+        c.center_uv = (c.center_uv[0] + du, c.center_uv[1] + dv)
+    return out
+
+
+def aligned(depths, cells=P1):
+    r, placed = measure_aligned(depths, K, cam(), cells, FRAME, BLOCK, CFG['surface'], CFG['joint'], CFG['level'], CFG['align'])
+    return r, placed, {(j['cell_a'], j['cell_b']): j for j in r['joints']}
+
+
+@pytest.mark.parametrize('cells', [P1, P3, CELLS])
+@pytest.mark.parametrize('du, dv', [(5, -4), (-6, 3), (0, 0), (11, -5)])
+def test_shifted_layout_is_found(cells, du, dv):
+    r, placed, js = aligned([render(cam(), dz={5: 3.0}, cells=moved_cells(cells, du, dv))] * 2, cells)
+    assert abs(r['shift_mm'][0] - du) <= 1 and abs(r['shift_mm'][1] - dv) <= 1
+    assert {k for k, j in js.items() if j['status'] == OVER} == {k for k in js if 5 in k}
+    assert all(j['status'] == OK for k, j in js.items() if 5 not in k)
+    assert abs(placed[0].center_uv[0] - cells[0].center_uv[0] - r['shift_mm'][0]) < 1e-9
+
+
+def test_shift_with_missing_corner_blocks():
+    r, _, js = aligned([render(cam(), gone=(1, 12), cells=moved_cells(P1, 4, -3))] * 2)
+    assert abs(r['shift_mm'][0] - 4) <= 1 and abs(r['shift_mm'][1] + 3) <= 1
+    assert js[(1, 2)]['status'] == MISSING and js[(7, 8)]['status'] == OK
+
+
+def test_too_far_shift_is_not_judged():
+    r, _, js = aligned([render(cam(), cells=moved_cells(P1, 15, 0), dz={5: 4.0})] * 2)
+    assert r['level']['reason'] == 'position' and all(j['status'] == UNCERTAIN and j['cause'] is None for j in js.values())
+
+
+def test_empty_bed_does_not_shift():
+    r, _, _ = aligned([render(cam(), gone=range(1, 13), cells=P1)] * 2)
+    assert r['shift_mm'] == [0.0, 0.0] and r['level']['status'] == UNCERTAIN
+
+
+@pytest.mark.parametrize('gone, du', [((1, 2, 3, 4, 5, 6), 5), ((7, 8, 9, 10, 11, 12), -5), ((1, 2, 3), 5), ((10, 11, 12), -5), ((4,), 6)])
+def test_missing_blocks_are_never_ok(gone, du):
+    """한쪽 절반이 비어도 바닥과 블록을 비스듬히 잇는 면을 기준면으로 잡지 않고, 자리도 맞게 찾는다."""
+    r, _, js = aligned([render(cam(), gone=gone, cells=moved_cells(P1, du, -4))] * 2)
+    assert abs(r['shift_mm'][0] - du) <= 1 and abs(r['shift_mm'][1] + 4) <= 1
+    assert {c['cell_id'] for c in r['cells'] if c['status'] == MISSING} == set(gone)
+    assert all(j['status'] == (MISSING if set(k) & set(gone) else OK) for k, j in js.items())
+
+
+@pytest.mark.parametrize('cells', [P1, P3])
+@pytest.mark.parametrize('up', [2.5, 5.0])
+@pytest.mark.parametrize('raised', [(1,), (3,), (6,), (9,), (10,), (12,), (9, 10), (11, 12)])
+def test_raised_block_does_not_pull_the_level(cells, up, raised):
+    """몇 mm 솟은 블록이 기준면 허용 범위 안에 있어도 건드리지 않은 칸의 높이가 변하지 않는다."""
+    r, _, _ = aligned([render(cam(), dz={c: up for c in raised}, cells=cells)] * 2, cells)
+    dev = {c['cell_id']: c['dev_mm'] for c in r['cells']}
+    assert all(abs(d - (up if c in raised else 0.0)) < 0.25 for c, d in dev.items()), dev
+
+
+@pytest.mark.parametrize('dz, slope, cause, word', [
+    ({5: 4.0}, {}, 'height', '→ 높이'), ({5: -4.0}, {}, 'height', '→ 높이'),
+    ({}, {5: 0.09}, 'tilt', '→ 기울기'), ({}, {8: 0.25}, 'tilt', '→ 기울기'),
+    ({5: 4.0}, {5: 0.05}, 'height', '→ 높이')])
+def test_over_names_height_or_tilt(dz, slope, cause, word):
+    """같은 OVER 라도 통째로 솟거나 꺼진 것과 기울어진 것을 나눈다. 정상 줄눈에는 원인이 없다."""
+    bad = next(iter({**dz, **slope}))
+    r, _, js = aligned([render(cam(), dz=dz, slope=slope, cells=P1)] * 3)
+    over = {k: j for k, j in js.items() if j['status'] == OVER}
+    assert over and all(bad in k and j['cause'] == cause for k, j in over.items())
+    assert all(j['cause'] is None for j in js.values() if j['status'] != OVER)
+    lines = [q for q in result_lines(r) if ' OVER ' in q]
+    assert len(lines) == len(over) and all(word in q for q in lines)
+    for j in over.values():
+        q, mark = shown(j)
+        assert abs(q) > 2.0 and mark == (' T' if cause == 'tilt' else '')
+
+
+@pytest.mark.parametrize('height', [-14.0, 0.0, 30.0])
+def test_things_on_the_road_do_not_matter(height):
+    """12-24 18:44: 옆 도로를 블록이 덮어도 (height 0), 비었어도, 더 높은 물건이 있어도 인도 블록 결과는 같다."""
+    clean = render(cam(), dz={9: 4.0}, cells=P1)
+    v, u = np.mgrid[:SHAPE[0], :SHAPE[1]]
+    ray = cam()[:3, :3] @ np.stack([(u.ravel() - K[0, 2]) / K[0, 0], (v.ravel() - K[1, 2]) / K[1, 1], np.ones(u.size)])
+    t = (TOP + height - cam()[2, 3]) / ray[2]
+    y = cam()[1, 3] + t * ray[1]
+    d = np.where(((y > 20) & (y < 92)).reshape(SHAPE), np.minimum(clean, t.reshape(SHAPE)), clean)
+    r, _, js = aligned([d] * 2)
+    r0, _, _ = aligned([clean] * 2)
+    assert r['level']['status'] == OK and r['shift_mm'] == r0['shift_mm'] and r['cells'] == r0['cells'] and r['joints'] == r0['joints']
+    assert {k for k, j in js.items() if j['status'] == OVER} == {k for k in js if 9 in k}
+
+
+def test_empty_bed_beside_blocks_on_the_road():
+    """인도가 비었으면 도로 위에 블록이 있어도 인도에 블록이 있다고 하지 않는다."""
+    moved_out = moved_cells(P1, 0, -100)
+    r, _, js = aligned([render(cam(), cells=moved_out)] * 2)
+    assert r['level']['reason'] == 'no_level' and all(j['status'] == UNCERTAIN for j in js.values())

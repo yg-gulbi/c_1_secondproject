@@ -4,6 +4,7 @@
 높이 기준면도 같은 영상의 블록 윗면들에서 찾으므로 (find_level) 카메라 보정의 높이·기울기 오차를 고치지 않아도 된다.
 카메라 보정은 칸이 화면 어디쯤인지(XY) 정할 때만 쓴다. 그래서 이 방법으로는 절대 높이나 전체가 함께 기운 것은 알 수 없다.
 """
+import copy
 import math
 from itertools import combinations
 
@@ -13,6 +14,7 @@ import numpy as np
 from .pattern_cells import cell_size
 
 OK, OVER, MISSING, UNCERTAIN = 'OK', 'OVER', 'MISSING', 'UNCERTAIN'
+HEIGHT, TILT = 'height', 'tilt'                            # OVER 의 원인: 통째로 솟거나 꺼짐 / 기울어짐
 
 
 # ---- 좌표
@@ -102,8 +104,17 @@ def rough_height(depth, K, T, uv, half, z, frame):
     return z
 
 
-def find_level(depth, K, T, cells, frame, block, surface, level, area='upper'):
-    """배치 전체 칸의 높이에서 블록 윗면 기준면 z = a x + b y + c 를 찾는다. 반환 (계수 또는 None, 이유, 도로면과의 높이 차)."""
+def find_level(depth, K, T, cells, frame, block, surface, level):
+    """배치 전체 칸의 높이에서 블록 윗면 기준면 z = a x + b y + c 를 찾는다.
+    반환 (계수 또는 None, 이유, 카메라 바로 밑에서 평소 블록 면과의 높이 차).
+    빈 바닥이나 바닥과 블록을 비스듬히 잇는 면은, 같은 자세에서 평소 보이던 블록 면 (seen_z, seen_slope) 과 달라서 걸러진다."""
+    (a0, b0), (ta, tb) = level['seen_slope'], level['slope_tol']
+
+    def off(k):
+        return float(k[0] * T[0, 3] + k[1] * T[1, 3] + k[2]) - level['seen_z']
+
+    def usual(k):
+        return abs(k[0] - a0) <= ta and abs(k[1] - b0) <= tb and abs(off(k)) <= level['seen_z_tol']
     pts = []
     for c in cells:
         z = rough_height(depth, K, T, c.center_uv, _half(c, block, surface['edge_mm']), surface['expected_top_z'], frame)
@@ -120,7 +131,7 @@ def find_level(depth, K, T, cells, frame, block, surface, level, area='upper'):
         if abs(np.linalg.det(M)) < 100:                    # 거의 한 줄
             continue
         k = np.linalg.solve(M, pts[list(tri), 2])
-        if math.hypot(k[0], k[1]) > level['max_slope']:
+        if not usual(k):
             continue
         use = np.abs(A @ k - pts[:, 2]) <= level['inlier_mm']
         key = (int(use.sum()), float(pts[use, 2].mean()))  # 수가 같으면 높은 면
@@ -128,15 +139,12 @@ def find_level(depth, K, T, cells, frame, block, surface, level, area='upper'):
             best = (key, use)
     if best is None or best[0][0] < need:
         return None, 'no_level', None
-    k = np.linalg.lstsq(A[best[1]], pts[best[1], 2], rcond=None)[0]
-    (u0, u1), (v0, v1) = level['road_u'], level['road_v'][area]
-    uv = ((u0 + u1) / 2, (v0 + v1) / 2)
-    zr = rough_height(depth, K, T, uv, ((u1 - u0) / 2, (v1 - v0) / 2), surface['expected_top_z'] - 14, frame)
-    if zr is None:
-        return None, 'no_road', None
-    gap = float(_height(k, frame.to_base(*uv)) - zr)
-    lo, hi = level['road_gap_mm']
-    return (k, None, gap) if lo <= gap <= hi else (None, 'road_gap', gap)
+    # 몇 mm 솟은 칸이 섞여도 면이 끌려가지 않게, 많이 벗어난 칸일수록 무게를 줄여 다시 맞춘다
+    Ai, zi, w = A[best[1]], pts[best[1], 2], np.ones(best[0][0])
+    for _ in range(30):
+        k = np.linalg.lstsq(Ai * w[:, None], zi * w, rcond=None)[0]
+        w = 1.0 / np.maximum(np.abs(Ai @ k - zi), level['refit_mm'])
+    return (k, None, off(k)) if usual(k) else (None, 'no_level', None)
 
 
 def cell_plane(depth, K, T, cell, frame, block, cfg, level):
@@ -196,16 +204,18 @@ def _height(plane, xy):
     return plane[0] * xy[0] + plane[1] * xy[1] + plane[2]
 
 
-def measure_steps(depths, K, T, cells, frame, block, surface, joint, level, all_cells=None, area='upper'):
+def measure_steps(depths, K, T, cells, frame, block, surface, joint, level, all_cells=None):
     """depths: 같은 자세에서 찍은 깊이 영상(mm) 목록. all_cells: 기준면을 찾을 배치 전체 (없으면 cells).
     반환 {'level': {...}, 'cells': [...], 'joints': [...]}. cells 의 dev_mm = 기준면에서 벗어난 높이.
     joints 의 step_mm = cell_a 높이 - cell_b 높이 (줄눈 가운데), worst_mm = 비교 위치 3곳 중 가장 큰 차이(부호 포함).
-    err_mm = worst 의 판정 여유. 여유를 더해도 허용값 안이면 OK, 빼도 넘으면 OVER, 그 사이만 UNCERTAIN (near_limit)."""
+    err_mm = worst 의 판정 여유. 여유를 더해도 허용값 안이면 OK, 빼도 넘으면 OVER, 그 사이만 UNCERTAIN (near_limit).
+    worst_dev_mm = worst 자리에서 a, b 가 기준면에서 벗어난 높이 (문제 칸을 고를 때 씀).
+    height_mm = 두 칸 윗면 평균 높이 차 (a - b). OVER 의 cause 는 이것이 허용값을 넘으면 height, 아니면 tilt. 판정에는 쓰지 않는다."""
     if not depths:
         raise ValueError('깊이 영상이 없습니다')
     need = joint['min_frames'] * len(depths)
-    ref, why_ref, gap = find_level(np.median(np.stack(depths), 0), K, T, all_cells or cells, frame, block, surface, level, area)
-    out_level = {'status': UNCERTAIN if ref is None else OK, 'reason': why_ref, 'road_gap_mm': None if gap is None else round(gap, 1),
+    ref, why_ref, diff = find_level(np.median(np.stack(depths), 0), K, T, all_cells or cells, frame, block, surface, level)
+    out_level = {'status': UNCERTAIN if ref is None else OK, 'reason': why_ref, 'seen_diff_mm': None if diff is None else round(diff, 1),
                  'coef': None if ref is None else [float(q) for q in ref],
                  'slope_deg': None if ref is None else round(math.degrees(math.atan(math.hypot(ref[0], ref[1]))), 2)}
     if ref is None:                                        # 블록 면을 믿을 수 없으면 어느 칸도 판정하지 않는다
@@ -228,7 +238,7 @@ def measure_steps(depths, K, T, cells, frame, block, surface, joint, level, all_
     out_joints = []
     for a, b, xys in joints(cells, frame, block, surface['edge_mm']):
         res = {'cell_a': a, 'cell_b': b, 'status': UNCERTAIN, 'step_mm': None, 'worst_mm': None,
-               'spread_mm': None, 'err_mm': None, 'frames': 0, 'reason': None}
+               'spread_mm': None, 'err_mm': None, 'height_mm': None, 'worst_dev_mm': None, 'cause': None, 'frames': 0, 'reason': None}
         out_joints.append(res)
         if MISSING in (state[a], state[b]):
             res.update(status=MISSING, reason='missing_cell')
@@ -246,12 +256,17 @@ def measure_steps(depths, K, T, cells, frame, block, surface, joint, level, all_
         # 중앙값의 노이즈 = 1.253 std / sqrt(장수). 그 noise_k 배에 되풀이 오차를 더해 판정 여유로 쓴다
         err = joint['noise_k'] * 1.253 * std / math.sqrt(len(d)) + joint['repeat_mm']
         w = int(np.argmax(np.abs(med)))
+        dev = {c['cell_id']: c['dev_mm'] for c in out_cells}
+        res['height_mm'] = round(dev[a] - dev[b], 2)
+        res['worst_dev_mm'] = [round(float(np.median([_height(p[1], xys[w]) for p in seen[c] if p[0] == OK]) - _height(ref, xys[w])), 2)
+                               for c in (a, b)]
         res.update(step_mm=round(float(med[0]), 2), worst_mm=round(float(med[w]), 2),
                    spread_mm=round(float(std.max()), 2), err_mm=round(float(err[w]), 2))
         if std.max() > joint['max_spread_mm']:
             res['reason'] = 'spread'                       # 장면이 바뀌었거나 깊이가 불안정함
         elif (np.abs(med) - err > joint['limit_mm']).any():
             res['status'] = OVER
+            res['cause'] = HEIGHT if abs(res['height_mm']) > joint['limit_mm'] else TILT
         elif (np.abs(med) + err <= joint['limit_mm']).all():
             res['status'] = OK
         else:
@@ -259,11 +274,87 @@ def measure_steps(depths, K, T, cells, frame, block, surface, joint, level, all_
     return {'level': out_level, 'cells': out_cells, 'joints': out_joints}
 
 
+def find_shift(depths, K, T, cells, frame, block, ref, align):
+    """블록 묶음 전체의 바깥 경계로 실제 자리를 찾는다. 반환 (du, dv) mm.
+    기준면 높이인 곳을 +1, 낮은 곳을 -1, 더 높은 벽이나 깊이 없음을 0 으로 놓고, 묶음 안쪽은 +, 바로 바깥 띠는 - 가 가장 뚜렷한 자리."""
+    half = np.array([cell_size(c, block) for c in cells]) / 2
+    mid = np.array([c.center_uv for c in cells])
+    lo, hi = (mid - half).min(0), (mid + half).max(0)
+    s, ring = int(align['search_mm']), int(align['ring_mm'])
+    pad = s + ring + 1
+    d = np.stack(depths).astype(np.float32)
+    d[d == 0] = np.nan
+    v, u = np.nonzero(np.isfinite(d).any(0))
+    if len(v) == 0:
+        return 0.0, 0.0
+    z = np.nanmedian(d[:, v, u], 0).astype(float)
+    p = T[:3, :3] @ np.stack([(u - K[0, 2]) * z / K[0, 0], (v - K[1, 2]) * z / K[1, 1], z]) + T[:3, 3:4]
+    dev, a = p[2] - _height(ref, p), math.radians(frame.yaw_deg)
+    dx, dy = p[0] - frame.origin_xy[0], p[1] - frame.origin_xy[1]
+    n, m = (int(q) for q in np.ceil(hi - lo) + 2 * pad)                              # 1 mm 격자
+    gu = np.floor(dx * math.cos(a) + dy * math.sin(a) - lo[0] + pad).astype(int)
+    gv = np.floor(-dx * math.sin(a) + dy * math.cos(a) - lo[1] + pad).astype(int)
+    k = (gu >= 0) & (gu < n) & (gv >= 0) & (gv < m)
+    total, count = np.zeros((n, m)), np.zeros((n, m))
+    np.add.at(total, (gu[k], gv[k]), dev[k])
+    np.add.at(count, (gu[k], gv[k]), 1)
+    h = total / np.maximum(count, 1)
+    w = np.where(count == 0, 0.0, np.where(np.abs(h) <= align['same_mm'], 1.0, np.where(h < 0, -1.0, 0.0)))
+    # 블록이 놓인 칸만으로 본(+)을 만들고 그 둘레 띠를 (-) 로. 빠진 칸 때문에 자리가 끌려가지 않는다
+    form = np.zeros((n, m), np.uint8)
+    for q, e in zip(mid, half):
+        (a0, b0), (a1, b1) = (np.round(q - e - lo + pad).astype(int), np.round(q + e - lo + pad).astype(int))
+        part = h[a0:a1, b0:b1][count[a0:a1, b0:b1] > 0]
+        if len(part) and np.median(part) > -align['present_mm']:
+            form[a0:a1, b0:b1] = 1
+    if not form.any():
+        return 0.0, 0.0
+    form = cv2.morphologyEx(form, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))        # 줄눈 틈 메우기
+    around = cv2.dilate(form, np.ones((2 * ring + 1, 2 * ring + 1), np.uint8)) - form
+    plate = form / form.sum() - around / around.sum()
+    core = plate[s:n - s, s:m - s]                                                    # 옮겨도 격자 밖으로 안 나가는 부분
+    best = None
+    for i in range(-s, s + 1):
+        for j in range(-s, s + 1):
+            score = float((w[s + i:n - s + i, s + j:m - s + j] * core).sum()) - 0.002 * math.hypot(i, j)     # 비슷하면 덜 옮김
+            if best is None or score > best[0]:
+                best = (score, i, j)
+    return float(best[1]), float(best[2])
+
+
+def measure_aligned(depths, K, T, cells, frame, block, surface, joint, level, align, all_cells=None):
+    """배치 자리를 영상에 맞춘 뒤 단차를 잰다. 반환 (measure_steps 결과 + 'shift_mm', 옮긴 칸 목록)."""
+    whole = all_cells or cells
+    med = np.median(np.stack(depths), 0)
+    shift = (0.0, 0.0)
+    ref = find_level(med, K, T, whole, frame, block, surface, level)[0]
+    if ref is not None:
+        shift = find_shift(depths, K, T, whole, frame, block, ref, align)
+
+    def move(cs):
+        out = [copy.copy(c) for c in cs]
+        for c in out:
+            c.center_uv = (c.center_uv[0] + shift[0], c.center_uv[1] + shift[1])
+        return out
+    cells = move(cells)
+    res = measure_steps(depths, K, T, cells, frame, block, surface, joint, level, move(whole))
+    res['shift_mm'] = list(shift)
+    if max(abs(q) for q in shift) >= int(align['search_mm']):          # 끝까지 밀렸으면 자리를 믿을 수 없다
+        res['level'].update(status=UNCERTAIN, reason='position')
+        for j in res['joints']:
+            j.update(status=UNCERTAIN, reason='position', cause=None)
+    return res, cells
+
+
+CAUSE_KO = {HEIGHT: '높이', TILT: '기울기'}
+
+
 def result_lines(res):
     """터미널에 보일 표."""
     lv = res['level']
-    out = [f"기준면 {lv['status']}" + (f" ({lv['reason']})" if lv['reason'] else f", 카메라가 본 기울기 {lv['slope_deg']}°")
-           + f", 도로면보다 {lv['road_gap_mm']} mm 높음",
+    out = [] if 'shift_mm' not in res else ['블록 자리를 영상에 맞춰 X {:+.0f}, Y {:+.0f} mm 옮김'.format(*res['shift_mm'])]
+    out += [f"기준면 {lv['status']}" + (f" ({lv['reason']})" if lv['reason'] else f", 카메라가 본 기울기 {lv['slope_deg']}°")
+           + (f", 평소 블록 면과 높이 차 {lv['seen_diff_mm']:+.1f} mm" if lv['seen_diff_mm'] is not None else ''),
            '칸 (기준면에서 벗어난 높이 mm): ' + ', '.join(f"{c['cell_id']}={c['status']}" + (f"({c['reason']})" if c['reason'] else '')
                               + (f" {c['dev_mm']:+.1f}" if c['dev_mm'] is not None else '') for c in res['cells'])]
     for j in res['joints']:
@@ -272,5 +363,6 @@ def result_lines(res):
         else:
             hi = j['cell_a'] if j['worst_mm'] > 0 else j['cell_b']
             out.append(f"  {j['cell_a']:>2} - {j['cell_b']:<2} {j['status']:<9} 단차 {j['step_mm']:+.2f}, 최대 {j['worst_mm']:+.2f} mm "
-                       f"({hi}번이 높음), 오차 여유 ±{j['err_mm']:.2f}" + (f" → {j['reason']}" if j['reason'] else ''))
+                       f"({hi}번이 높음), 오차 여유 ±{j['err_mm']:.2f}" + (f" → {j['reason']}" if j['reason'] else '')
+                       + (f" → {CAUSE_KO[j['cause']]} (높이 차 {j['height_mm']:+.2f})" if j['cause'] else ''))
     return out
