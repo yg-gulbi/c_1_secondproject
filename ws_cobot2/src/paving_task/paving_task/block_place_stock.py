@@ -284,7 +284,9 @@ DROP_DX_LAST = (1.5, 2.2, 0.8)      # 마지막 자리는 먼 쪽 벽 때문에 
 # 앞에 블록이 있으면: 집기 전에 사진으로 앞 블록 뒷면을 재서 그 자리로 바로 내려감 (2026-12-24 사용자. 땅이 흐트러지지 않게 평소에는 안 밂).
 # 걸렸을 때만 NEAR_DX 만큼 떨어져 내려 쥔 채 -X 로 살짝 밀어 붙임. 사진으로 못 쟀으면 처음부터 FAR_DX 로 떨어져 내려 밀어서 찾음
 FRONT_MAX = 7.0            # 잰 뒷면이 계산과 이보다 다르면 안 믿음 [mm]
-NEAR_DX, NEAR_OVER, NEAR_BACK = (3.0, 5.0), 3.0, 0.2    # 쟀을 때: 떨어지는 거리, 계산한 자리보다 더 밀어 보는 거리 (약 3 N), 물러나는 거리 [mm]
+NEAR_DX, NEAR_OVER, NEAR_BACK = (PLACE_RETRY_SHIFT,), 6.0, 0.2     # 쟀을 때: 닿으면 옮기는 거리 (1차와 같은 5), 계산한 자리보다 더 밀어 보는 거리
+                           # (12-24: 3 -> 6, 약 6 N. 3 N 으로는 줄마다 틈이 남아 6장 뒤에 약 2.5 mm 밀림), 물러나는 거리 [mm]
+SHIFT_DY = {"H": 1.0, "V": 0.8}     # X 로 옮겨도 닿으면 Y 로도 옮겨 볼 거리 (블록을 가운데로 못 잡은 경우. 옆 벽까지 1.4~2.2 mm 뿐이라 5 는 안 됨) [mm]
 FAR_DX = (8.0, 10.0, 6.0)  # 못 쟀을 때: 앞 블록에서 떨어지는 거리. 자리가 5 mm 틀려도 앞 블록 위로 내려가지 않음 [mm]
 FAR_OVER = 6.0             # 계산한 자리보다 이만큼 더 앞까지 밀어 봄. 자리가 맞으면 약 6 N 에서 끝남 [mm]
 FAR_BACK = 0.5             # 닿은 뒤 이만큼 물러나서 놓음 (누를 때 앞 블록에 걸리지 않게) [mm]
@@ -1131,7 +1133,9 @@ def main(args=None):
             if job["found"] and job["direct"]:
                 dxs = [0.0, *dxs]                               # 먼저 잰 자리로 바로
         tries = [(dx, side) for dx in dxs]
-        if d == "V":                                            # 옆 벽에 걸린 경우
+        if seek:                                                # 1차처럼: 닿으면 들어 올려 옮겨 다시 내리고, 쥔 채 제자리로 밀어 붙임
+            tries += [(dxs[1] if len(dxs) > 1 else dxs[0], side + s * SHIFT_DY[d]) for s in (-1, 1)]
+        elif d == "V":                                          # 옆 벽에 걸린 경우
             tries += [(tries[0][0], V_RETRY_Y), (tries[0][0], -V_RETRY_Y)]
         go_travel(x0 + tries[0][0], y0 + side)
         while True:
@@ -1141,10 +1145,11 @@ def main(args=None):
                 x, y = x0 + dx, y0 + dy
                 move(x, y, z + DROP_CLEAR_DZ)
                 wait(0.3)
-                end = {}
+                end, touch = {}, {}
                 # 순응을 켜면 처지는 만큼 덜 내려가라고 함. 안 하면 앞쪽 손끝이 앞 블록 윗면보다 낮아져 밂 (2026-12-24 실제)
                 hit, why = descend_contact(x, y, z + DROP_CLEAR_DZ, z + prog["droop"], RZ, PLACE_VEL, STIFF_Z, PLACE_CONTACT_FORCE, PLACE_TIMEOUT,
-                                           "놓기", on_end=lambda: end.update(z=get_current_posx(ref=DR_BASE)[0][2]))
+                                           "놓기", on_contact=lambda: touch.update(ft=base_ft()), on_base=lambda: touch.update(base=base_ft()),
+                                           on_end=lambda: end.update(z=get_current_posx(ref=DR_BASE)[0][2]))
                 if hit is None and "z" not in end:              # 힘 값을 못 읽음, 시간 초과
                     move(x, y, z + DROP_CLEAR_DZ, DOWN_VEL, DOWN_ACC)
                     stop_with("ROBOT_ERROR", f"놓으러 내려가다 멈춤: {why}")
@@ -1176,6 +1181,11 @@ def main(args=None):
                     release(AFTER[d])
                     prog["holding"], prog["grip_up"] = False, 0.0
                     return px, py
+                ft, base = touch.get("ft"), touch.get("base")
+                if ft and base and abs(ft[2] - base[2]) >= 1.0:         # 어느 쪽이 닿았는지 기록 (조정용, 움직임에는 안 씀)
+                    dfz = ft[2] - base[2]
+                    log.info(f"  {tag}: 닿을 때 힘 변화 Fx {ft[0] - base[0]:+.1f} Fy {ft[1] - base[1]:+.1f} Fz {dfz:+.1f} N, "
+                             f"Mx {ft[3] - base[3]:+.3f} My {ft[4] - base[4]:+.3f} Nm")
                 log.warn(f"  {tag}: 놓는 높이보다 {at - z:.1f} mm 위에서 걸림 (비킴 X {dx:+.1f}, Y {dy:+.1f}) -> 들어 올림 ({k + 1}/{len(tries)})")
                 move(x, y, z + DROP_CLEAR_DZ, DOWN_VEL, DOWN_ACC)
             go_travel(x0, y0)

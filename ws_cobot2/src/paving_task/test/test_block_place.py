@@ -433,6 +433,17 @@ def test_does_not_rise_before_gripping(monkeypatch, droop):
     assert len(rise) == 12 and max(rise) < 0.3, rise
 
 
+@pytest.mark.parametrize("pid", ["1", "3"])
+@pytest.mark.parametrize("err", [-2.5, -1.5])
+def test_shifts_like_before_when_it_touches(monkeypatch, pid, err):
+    """사진이 앞 블록 쪽으로 틀려 닿으면, 1차처럼 들어 올려 5 mm 옮겨 내리고 쥔 채 밀어 붙임."""
+    w = World(droop=10.56)
+    w.front_err = err
+    no_hmi(monkeypatch, w, pattern=pid, area="lower")
+    check(w, "lower", PL.CODES[pid], 3.5)
+    assert any("에서 걸림 (비킴 X +0.0" in m for m in w.out) and w.max_force < 25
+
+
 def test_no_sideways_push_by_default(monkeypatch):
     w = World()
     no_hmi(monkeypatch, w, pattern="1", area="upper")
