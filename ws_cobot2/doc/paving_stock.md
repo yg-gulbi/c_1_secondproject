@@ -90,4 +90,14 @@ ros2 run paving_stock stock_depth_calib --ros-args -p counts:="[6,6,6,6]"
 
 **YOLO 가중치 (2026-12-23 Colab 학습):** yolo11n, 합성 3000장, 80에폭(T4 1시간). 실제 사진 210장 mAP50 0.999, mAP50-95 0.886, 불량 정밀도 0.995·재현율 0.987. 이 실제 사진은 합성 재료로 쓴 사진이라 점수가 높게 나왔을 수 있습니다. 손목 D435 새 사진으로 다시 확인해야 합니다. 사진 한 장 확인: `ros2 run paving_stock defect_check <사진>`.
 
-**설치 (작업 노드를 켜는 PC):** `pip install --user --break-system-packages ultralytics "numpy<2" "opencv-python<4.12"`. ROS의 `cv_bridge`가 numpy 1.x를 쓰므로 버전 제한을 빼지 마세요. 설치하지 않으면 시작 로그에 "YOLO 를 못 써서 빨간 비율로 대신함"이 나옵니다.
+**설치 (작업 노드를 켜는 PC, NVIDIA GPU):** sudo 없이 사용자 폴더에 설치합니다.
+
+```bash
+P="python3 -m pip install --user --break-system-packages"
+$P --index-url https://download.pytorch.org/whl/cu124 torch==2.6.0+cu124 torchvision==0.21.0+cu124 "numpy<2" "setuptools<80"
+$P --no-deps ultralytics==8.4.254 ultralytics-thop nvidia-ml-py ultralytics-platform
+```
+
+- GPU가 없으면 `cu124`를 모두 `cpu`로 바꿉니다. 코드는 같습니다.
+- `--no-deps`를 빼지 마세요. `opencv-python`이 같이 설치되어 시스템 OpenCV 4.6을 가리고, 안에 든 Qt가 HMI와 충돌할 수 있습니다. `pip check`가 opencv-python이 없다고 하지만, 4.6으로 검출이 되는 것을 확인했습니다.
+- 설치하지 않으면 시작 로그에 "YOLO 를 못 써서 빨간 비율로 대신함"이 나옵니다.
