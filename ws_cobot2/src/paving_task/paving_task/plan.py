@@ -9,11 +9,15 @@ CODES = {"1": "VVVHHHVVVHHH", "2": "H" * 12, "3": "HHHVVVVVVHHH"}
 SHORT_OK = 2.0                  # 패턴 2: 카메라로 잰 인도가 블록 길이 300 mm 보다 이만큼 짧아도 잰 오차로 보고 틈 0 으로 놓음 [mm]
 L, W = 75.0, 24.0
 GAP, MIN_GAP = 0.9, 0.3       # 블록 사이 틈. 길이가 모자라면 X 방향 틈을 고르게 줄임
-YAW = 1.2                       # 위쪽 인도가 BASE X 와 이루는 각 (2026-12-23 측정)
+YAW = 0.2                       # 인도 벽이 BASE X 와 이루는 각. 12-24 다시 잼: 아래쪽 0.15 (손끝이 멈춘 자리 X 420~620, 사진도 0.13), 위쪽 0.3 (경계석 두 줄).
+#                                 전 1.2 (12-23) 로는 블록이 벽과 1° 틀어지고 벽 자리가 인도 양 끝에서 2 mm 넘게 틀렸음
 # 인도마다: x 안쪽 벽 X, mid 폭의 가운데 선이 지나는 점, view 맵을 찍는 TCP X·Y. 아래쪽은 2026-12-23 사진 2장으로 자갈 높이에서 잼
-BEDS = {"upper": {"x": (355.0, 655.5), "mid": (417.8, 154.2), "view": (539.0, 73.0)},
-        "lower": {"x": (357.5, 658.9), "mid": (510.0, -115.9), "view": (539.0, -206.0)}}
+# 12-24: mid 를 그날 잰 가운데 선으로 옮김 (전 154.2, -115.9 는 늘 1.4, 3.3 mm 틀렸음). 블록이 놓여 있어 못 잴 때 이 값을 그대로 쓰므로 맞아야 함
+BEDS = {"upper": {"x": (355.0, 655.5), "mid": (417.8, 152.8), "view": (539.0, 73.0)},
+        "lower": {"x": (357.5, 658.9), "mid": (510.0, -119.2), "view": (539.0, -206.0)}}
 NAMES = {"upper": "위쪽 인도", "lower": "아래쪽 인도"}
+HELD_BIAS_V = 1.2               # 세로는 따로 (2026-12-24 세로 3장: 쥔 사진 1.95, 0.25, 1.95 / 놓인 자리 +2.3, -1.0, +0.3)
+HELD_BIAS = 4.75                # 쥔 블록 사진에서 늘 더 크게 나오는 치우침 [mm] (2026-12-24 가로 2장: 쥔 사진 3.1, 1.8 / 실제 놓인 자리 -1.7, -2.9)
 HALF_WIDTH = 38.9               # 아래쪽 인도 폭의 절반
 
 
@@ -124,6 +128,200 @@ def measure_bed_x(bgr, K, T, gravel):
     if np.isnan(a).sum() > 2 or np.isnan(b).sum() > 2:
         return None
     return float(np.nanmedian(a)), float(np.nanmedian(b))
+
+
+CURB_LEAN_MAX = 14.0             # 이보다 더 기울면 경계석(자갈보다 9~11 mm 위)에 걸친 정도가 아님 [mm]
+CURB_LEAN, CURB_LEAN_W = 4.0, 6.0      # 경계석에 걸친 것으로 볼 양 끝 높이 차 [mm]: 긴 쪽(실제 걸침 6.6, 정상 9장 1.5 이하), 짧은 쪽(정상 3.1 이하)
+
+
+def on_curb(P, valid, b, gravel):
+    """블록 한쪽 끝이 경계석에 걸쳤으면 그쪽 ("+Y" | "-Y" | "+X" | "-X"), 아니면 None. 윗면의 기울기로 봄."""
+    x, y = b.get("at") or (b["x"], b["y"])
+    t = math.radians(YAW)
+    dx, dy = P[..., 0] - x, P[..., 1] - y
+    u, v = dx * math.cos(t) + dy * math.sin(t), dy * math.cos(t) - dx * math.sin(t)
+    hu, hv = (L / 2, W / 2) if b["dir"] == "H" else (W / 2, L / 2)
+    m = valid & (abs(u) < hu - 7.5 + 3.5 * (hu < 20)) & (abs(v) < hv - 7.5 + 3.5 * (hv < 20)) & (abs(P[..., 2] - gravel - 15.8) < 12)
+    if m.sum() < 200:
+        return None
+    a = np.c_[u[m], v[m], np.ones(m.sum())]
+    su, sv, _ = np.linalg.lstsq(a, P[..., 2][m] - gravel, rcond=None)[0]
+    lean_u, lean_v = su * 2 * hu, sv * 2 * hv
+    if max(abs(lean_u), abs(lean_v)) > CURB_LEAN_MAX:
+        return None
+    if abs(lean_v) > (CURB_LEAN if hv > 20 else CURB_LEAN_W):
+        s = "+Y" if lean_v > 0 else "-Y"
+        if b["dir"] == "V" or b["cell"] == (1 if lean_v > 0 else 3):        # 가로는 그 벽 옆 칸일 때만
+            return s
+    if abs(lean_u) > (CURB_LEAN if hu > 20 else CURB_LEAN_W):
+        if (lean_u > 0 and b["last"]) or (lean_u < 0 and b["unit"] == 0):
+            return "+X" if lean_u > 0 else "-X"
+    return None
+
+
+def outside_clear(P, valid, b, side, wall, gravel):
+    """경계석 바깥에서 안으로 밀 때 손이 들어갈 자리가 비었는지. 손끝 좌우 35, 벽에서 바깥으로 14~65 mm 의 높이를 봄
+    (2026-12-24: 아래쪽 인도 -Y 쪽 X 480~530 에 자갈보다 54~103 mm 높은 장비). 잘 안 보이면 막힌 것으로 봄."""
+    x, y = b.get("at") or (b["x"], b["y"])
+    i, s = "XY".index(side[1]), 1 if side[0] == "+" else -1
+    out, along = s * (P[..., i] - wall), P[..., 1 - i] - (y, x)[i == 1]
+    m = (out > 14) & (out < 65) & (abs(along) < 35)
+    z = P[..., 2][m & valid]
+    return bool(m.sum() and len(z) > 0.6 * m.sum() and np.percentile(z, 98) < gravel + 18)
+
+
+def upset(P, valid, placed, gravel):
+    """놓인 블록 중 제대로 누워 있지 않은 것 [(번호, "섬" | "빠짐" | "기욺")]. 윗면 자리의 높이가 정상(자갈 + 15.8)에서 5 mm 넘게 벗어난 점이 30 % 를 넘으면
+    서 있거나(폭 24.5), 기울었거나, 없는 것. 잘 안 보이면 판단하지 않음."""
+    bad = []
+    for i, b in enumerate(placed):
+        t = math.radians(YAW + (90 if b["dir"] == "V" else 0))
+        dx, dy = P[..., 0] - b["x"], P[..., 1] - b["y"]
+        m = valid & (abs(dx * math.cos(t) + dy * math.sin(t)) < L / 2 - 8) & (abs(dy * math.cos(t) - dx * math.sin(t)) < W / 2 - 5)
+        z = P[..., 2][m]
+        if len(z) > 200 and np.mean(abs(z - gravel - 15.8) < 5) < 0.7:
+            up, wide = float(np.median(z)) - gravel, float(np.percentile(z, 85) - np.percentile(z, 15))
+            kind = "빠짐" if up < 8 else "섬" if up > 20 and wide < 6 else "기욺"
+            side = on_curb(P, valid, b, gravel) if kind == "기욺" else None
+            bad.append((i, f"걸침{side}" if side else kind))
+        else:
+            side = on_curb(P, valid, b, gravel)
+            if side:
+                bad.append((i, f"걸침{side}"))
+    return bad
+
+
+def held_offset(bgr, K, g2c, d, b):
+    """쥔 블록의 가운데가 손에서 +Y (놓는 자세의 BASE) 로 벗어난 거리 [mm]. 못 재면 None. 적재대를 보는 자세에서 찍은 사진에
+    쥔 블록의 +Y 쪽 아래 모서리가 검은 도로 위로 보임. b: 손(TCP)에서 블록 바닥까지 위로 [mm].
+    손 가까이는 카메라-손 보정이 어긋나 늘 같은 만큼 크게 나오므로 HELD_BIAS 를 뺌."""
+    import cv2
+    C, half = np.linalg.inv(g2c), 12.25 if d == "H" else L / 2
+    lab = cv2.cvtColor(cv2.GaussianBlur(bgr, (3, 3), 0), cv2.COLOR_BGR2LAB).astype(np.float32)[..., 0]
+    ys, got = np.arange(-9, 9.05, .1), []
+    for x in (range(-26, 27, 4) if d == "H" else range(-7, 8, 2)):
+        c = np.stack([np.full(len(ys), float(x)), half + ys, np.full(len(ys), -b)], 1) @ C[:3, :3].T + C[:3, 3]
+        u, v = ((K[i, i] * c[:, i] / c[:, 2] + K[i, 2]).astype(np.float32)[None] for i in (0, 1))
+        if u.min() < 1 or v.min() < 1 or u.max() > bgr.shape[1] - 2 or v.max() > bgr.shape[0] - 2:
+            continue
+        i, step = step_at(-cv2.remap(lab, u, v, 1)[0])          # 밝은 나무 -> 어두운 도로
+        if step > 25 and 5 < i < len(ys) - 5:
+            got.append(ys[i])
+    if len(got) < 5 or np.std(got) > 0.6:
+        return None
+    return float(np.median(got)) - (HELD_BIAS if d == "H" else HELD_BIAS_V)
+
+
+def step_at(q):
+    """q 가 낮은 값에서 높은 값으로 바뀌는 칸 번호와 바뀐 크기 (계단을 하나 놓았을 때 가장 잘 맞는 곳)."""
+    n, k = len(q), np.arange(1, len(q))
+    s, total = np.cumsum(q)[:-1], q.sum()
+    lo, hi = s / k, (total - s) / (n - k)
+    i = int(np.argmax(np.where(hi > lo, k * (n - k) * (hi - lo) ** 2, -1.0)))
+    return i + 1, float(hi[i] - lo[i])
+
+
+def measure_front(bgr, K, T, x, y, d, gravel, reach=9.0):
+    """앞 블록 뒷면(+X 쪽)의 X (y 에서). 나무(옅은 색)에서 자갈(진한 노랑)로 바뀌는 곳을 x ± reach 에서 찾음. 못 찾으면 None.
+    d: 놓을 블록 방향. 세로는 폭 전체에서 가장 튀어나온 곳, 가로는 그 칸 앞만 봄.
+    깊이로 재면 모서리가 뭉개져 최대 4 mm 틀리고, 색으로는 1 mm 안 (2026-12-23 사진의 실제 블록 9개)."""
+    import cv2
+    lab = cv2.GaussianBlur(cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB), (5, 5), 0)
+    # 카메라가 뒷면보다 +X 에 있으면 옆면까지 보이므로 자갈과 만나는 아래쪽 모서리, 아니면 윗면 모서리가 경계로 보임
+    z = gravel if T[0, 3] > x else gravel + 15.8
+    ax, t, got = np.arange(-reach, reach, .1), math.tan(math.radians(YAW)), []
+    for band in ((-27, 0, 27) if d == "V" else (0,)):
+        e = []
+        for dy in range(band - 7, band + 8, 2):
+            xs = x - dy * t + ax
+            c = (np.stack([xs, np.full(len(xs), y + dy), np.full(len(xs), z)], 1) - T[:3, 3]) @ T[:3, :3]
+            u, v = ((K[i, i] * c[:, i] / c[:, 2] + K[i, 2]).astype(np.float32)[None] for i in (0, 1))
+            if u.min() < 1 or v.min() < 1 or u.max() > bgr.shape[1] - 2 or v.max() > bgr.shape[0] - 2:
+                continue
+            i, step = step_at(cv2.remap(lab, u, v, 1)[0][:, 2].astype(float))
+            if step >= 25 and 10 < i < len(ax) - 10:
+                e.append(x + ax[i])
+        if len(e) < 5 or np.percentile(e, 80) - np.percentile(e, 20) > 1.5:
+            return None
+        got.append(float(np.median(e)))
+    return max(got)
+
+
+def measure_side(bgr, K, T, x, y, gravel, reach=9.0, side=-1):
+    """가로 블록의 -Y 쪽 (side=1 이면 +Y 쪽) 옆면 Y (가운데 x 에서). 나무에서 자갈로 바뀌는 곳을 y ± reach 에서 찾음. 못 찾으면 None."""
+    import cv2
+    got = [q for _, q in side_points(bgr, K, T, x, y, gravel, reach, side)]
+    if len(got) < 8 or np.percentile(got, 80) - np.percentile(got, 20) > 2.5:
+        return None
+    return float(np.median(got))
+
+
+def side_angle(bgr, K, T, x, y, gravel, side=-1):
+    """가로 블록 옆면이 벽과 이루는 각 [deg] (measure_side 와 같은 경계). 못 재면 None. (12-24: 가운데를 밀다가 10번이 2° 돌아갔는데 모르고 11번을 넣음)"""
+    p = np.array(side_points(bgr, K, T, x, y, gravel, 9.0, side))
+    if len(p) < 8:
+        return None
+    keep = np.ones(len(p), bool)
+    for _ in range(3):                                          # 자갈 알 때문에 튀는 점은 빼고 다시
+        k = np.polyfit(p[keep, 0], p[keep, 1], 1)
+        keep = np.abs(p[:, 1] - np.polyval(k, p[:, 0])) < 0.8
+        if keep.sum() < 8 or np.ptp(p[keep, 0]) < 32:
+            return None
+    return math.degrees(math.atan(k[0]))
+
+
+def side_points(bgr, K, T, x, y, gravel, reach, side):
+    """가로 블록 옆면 경계: (가운데에서 X 로 떨어진 거리, 벽 방향으로 편 Y) 목록."""
+    import cv2
+    lab = cv2.GaussianBlur(cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB), (5, 5), 0)
+    z = gravel if side * (T[1, 3] - y) > 0 else gravel + 15.8   # 카메라가 옆면 쪽이면 옆면까지 보이므로 아래 모서리
+    ay, t, got = side * np.arange(-reach, reach, .1), math.tan(math.radians(YAW)), []
+    for dx in range(-28, 29, 4):
+        ys = y + dx * t + ay
+        c = (np.stack([np.full(len(ys), x + dx), ys, np.full(len(ys), z)], 1) - T[:3, 3]) @ T[:3, :3]
+        u, v = ((K[i, i] * c[:, i] / c[:, 2] + K[i, 2]).astype(np.float32)[None] for i in (0, 1))
+        if u.min() < 1 or v.min() < 1 or u.max() > bgr.shape[1] - 2 or v.max() > bgr.shape[0] - 2:
+            continue
+        i, step = step_at(cv2.remap(lab, u, v, 1)[0][:, 2].astype(float))
+        if step >= 25 and 10 < i < len(ay) - 10:
+            got.append((dx, y + ay[i]))
+    return got
+
+
+GAP_FAR = 3.2       # 사진에서 나무 끝이 벽에서 이보다 멀면 띠가 안 보여도 빈틈 [mm]
+
+
+def side_gap(bgr, K, T, job, wall=None):
+    """놓인 블록과 맞추는 쪽(pack) 벽·옆 블록 사이의 빈틈 [mm]. 못 재면 None (12-24 사용자: 빈틈이 있을 때만 밀기).
+    나무 끝 바로 밖의 어두운 띠의 폭. 띠 = 나무와 바깥 것 중 어두운 쪽 밝기의 절반보다 어두움 (12-24 실제: 떨어진 블록 0.36~0.45, 붙은 블록 0.56~0.8).
+    wall: 벽 안쪽 면의 Y (블록 가운데 x 에서). 넓은 빈틈은 자갈이 보여 밝으므로, 벽에서 GAP_FAR 넘게 떨어진 것도 빈틈으로 봄
+    (사진이 1° 쯤 틀어져 벽까지의 거리만으로는 2 mm 까지 틀림)."""
+    import cv2
+    x, y = job.get("at") or (job["x"], job["y"])
+    s, half, t, r = job["pack"], (37.5 if job["dir"] == "V" else 12.25), math.tan(math.radians(YAW)), 6
+    a = np.arange(-9.0, 11.0, 1 / r)                            # 나무 끝에서: 안쪽 - , 바깥 +
+    dark, away = [], []
+    for dx in np.arange(-8, 8.1, 2) if job["dir"] == "V" else np.arange(-28, 28.1, 2):
+        X = np.add.outer(np.full(len(a), x + dx), np.linspace(-.5, .5, 5))
+        Y = (y + s * (half + a))[:, None] + (X - x) * t
+        c = (np.stack([X, Y, np.full(X.shape, job["gravel"] + 15.8)], -1) - T[:3, 3]) @ T[:3, :3]
+        u, v = ((K[i, i] * c[..., i] / c[..., 2] + K[i, 2]).astype(np.float32) for i in (0, 1))
+        if u.min() < 1 or v.min() < 1 or u.max() > bgr.shape[1] - 2 or v.max() > bgr.shape[0] - 2:
+            continue
+        p = cv2.remap(bgr, u, v, 1)
+        b = p.max(2).mean(1).astype(float)
+        dark.append((b[:-5 * r] < .5 * min(np.median(b[:3 * r]), np.median(b[-5 * r:]))).sum() / r)
+        lab = cv2.cvtColor(p, cv2.COLOR_BGR2LAB).astype(float).mean(1)
+        q = np.linalg.norm((lab - np.median(lab[:3 * r], 0)) * [.6, 1, 1], axis=1) > 22
+        k = np.nonzero(q[:-2] & q[1:-1] & q[2:])[0]
+        if wall is not None and len(k):
+            away.append(s * (wall - y) - half - a[k[0]])
+    if len(dark) < 5:
+        return None
+    gap = float(np.percentile(dark, 75))                        # 한쪽만 벌어진 쐐기꼴도 봄
+    if len(away) >= 5 and np.median(away) > GAP_FAR:
+        gap = max(gap, float(np.median(away)))
+    return gap if gap < 8 else None
 
 
 def measure_lower(bgr, K, T, gravel):

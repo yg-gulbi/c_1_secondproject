@@ -128,13 +128,20 @@ class Eyes:
         """적재대 4칸: 갯수, 윗면 높이, 집을 자리와 각도, 불량."""
         from paving_stock.stock_depth import measure_rack, posx_to_T
         frames, bgr = self._grab()
-        K = self.K
+        self.rack_bgr, K = bgr, self.K
         K = (K[0, 0], K[1, 1], K[0, 2], K[1, 2])
         slots, info = measure_rack(frames, bgr, K, tcp, self.g2c)
         self.last_rack = (frames, bgr, K, posx_to_T(tcp) @ self.g2c)      # 12-24 chan: 불량 버릴 보라 판도 이 사진에서 찾음
         if info.get("handeye_warn"):
             self.log.warn(info["handeye_warn"])
         return [judge(r) for r in add_defect(slots, self.defect, bgr, K, posx_to_T(tcp) @ self.g2c)]
+
+    def shoot(self, tcp):
+        """지금 자세에서 한 장 찍어 plate() 가 쓰게 함 (적재대 자세에서는 판이 일부만 보임)."""
+        from paving_stock.stock_depth import posx_to_T
+        frames, bgr = self._grab()
+        K = self.K
+        self.last_rack = (frames, bgr, (K[0, 0], K[1, 1], K[0, 2], K[1, 2]), posx_to_T(tcp) @ self.g2c)
 
     def plate(self):
         """12-24 chan: 마지막 적재대 사진에서 연보라 테이프 판의 빈 자리 → ({"x","y","z",...} | None, 이유).
@@ -154,6 +161,61 @@ class Eyes:
         P = points_in_base(depth, (K[0, 0], K[1, 1], K[0, 2], K[1, 2]), T)
         return read_bed(area, code, bgr, P, depth > 0, K, T)
 
+    def look(self, job, placed, tcp, near=None):
+        """작업면 한 장: (놓을 칸 바로 앞 블록의 뒷면 X, 제대로 누워 있지 않은 블록들, 옆 블록 near 의 다음 칸 쪽 옆면 Y).
+        job·near 가 없거나 못 재면 그 값은 None."""
+        from paving_stock.stock_depth import median_depth, points_in_base, posx_to_T
+        frames, bgr = self._grab()
+        depth, K, T = median_depth(frames), self.K, posx_to_T(tcp) @ self.g2c
+        self.last_bed = (bgr, K, T)
+        P = points_in_base(depth, (K[0, 0], K[1, 1], K[0, 2], K[1, 2]), T)
+        bad = PL.upset(P, depth > 0, placed, placed[0]["gravel"]) if placed else []
+        for n, (i, kind) in enumerate(bad):
+            if kind.startswith("걸침") and not PL.outside_clear(P, depth > 0, placed[i], kind[2:], CL.wall_at(placed[i], kind[2:]), placed[i]["gravel"]):
+                bad[n] = (i, kind + " (바깥이 막힘)")
+        side = None
+        if near:
+            nx, ny = near.get("at") or (near["x"], near["y"])
+            s = -near.get("pack", 1)                            # 다음 블록이 놓일 쪽 옆면
+            side = PL.measure_side(bgr, K, T, nx, ny + s * 12.25, near["gravel"], side=s)
+        if job is None:
+            return None, bad, side
+        x = job["x"] - CL.HALF[job["dir"]] - CL.GAP_LINE
+        return PL.measure_front(bgr, K, T, x, job["y"], job["dir"], job["gravel"]), bad, side
+
+    def side_angle(self, job):
+        """바로 앞의 look() 사진에서 가로 블록이 벽과 틀어진 각 [deg] (다음 칸 쪽 옆면으로 잼). 못 재면 None."""
+        x, y = job.get("at") or (job["x"], job["y"])
+        s = -job["pack"]
+        return PL.side_angle(*self.last_bed, x, y + s * 12.25, job["gravel"], side=s)
+
+    def side_gap(self, job):
+        """바로 앞의 look() 사진에서 놓인 블록과 맞추는 쪽 벽·옆 블록 사이 빈틈 [mm]. 못 재면 None."""
+        at_wall = job["dir"] == "V" or job["nth"] == 0
+        return PL.side_gap(*self.last_bed, job, CL.wall_at(job, "+Y" if job["pack"] > 0 else "-Y") if at_wall else None)
+
+    def held_offset(self, d, b):
+        """바로 앞의 rack() 사진에서 쥔 블록이 손 가운데에서 +Y 로 벗어난 거리. 못 재면 None."""
+        return PL.held_offset(self.rack_bgr, self.K, self.g2c, d, b)
+
+
+def fit_x(front, job):
+    """잰 앞 블록 뒷면에서 놓을 블록 가운데 X. 끝 벽까지 남은 틈을 남은 줄에 똑같이 나눔 (마지막 줄이 아니면 0.3 ~ 0.8 mm).
+    반환: (X, 틈, 바로 놓아도 되는지). 사진이 늘 같은 쪽으로 틀리면 줄마다 틈이 더 벌어지므로, 남은 틈이 모자라면 밀어 붙여 되찾음."""
+    gap = (job["far_x"] - front - job["rest"]) / (job["rows_left"] + 1)
+    direct = job["last"] or gap >= 0.5
+    gap = max(gap, 0.0) if job["last"] else min(max(gap, 0.3), 0.8)
+    return front + gap + CL.HALF[job["dir"]], gap, direct
+
+
+def trusted_ends(area, ends, done):
+    """블록이 놓여 있으면 가까운 쪽 벽은 전에 잰 값을 씀. 벽 바로 앞에 자갈 대신 블록이 보여 약 5 mm 앞으로 잘못 재짐
+    (2026-12-24 실제: 빈 인도 356.2, 356.8 / 블록이 있을 때 351.5, 351.8)."""
+    return (PL.BEDS[area]["x"][0], ends[1]) if done else tuple(ends)
+
+
+HUMP_MAX = 2.5      # 빈 자리 자갈이 놓인 블록 밑보다 이만큼 넘게 높으면 고르라고 함 [mm]
+
 
 def read_bed(area, code, bgr, P, valid, K, T):
     name = PL.NAMES[area]
@@ -163,13 +225,19 @@ def read_bed(area, code, bgr, P, valid, K, T):
     g = gravel or CL.GRAVEL
     done = 0
     guess = CL.cells(code, CL.bed(area))
-    occ = [PL.occupied(P, valid, {"x": c["fx"], "y": c["fy"], "angle": c["angle"]}, g) for c in guess]
+    order = CL.put_order(guess)                         # 놓는 순서대로 봄
+    occ = [PL.occupied(P, valid, {"x": guess[k]["fx"], "y": guess[k]["fy"], "angle": guess[k]["angle"]}, g) for k in order]
     if None in occ:
-        raise EyeError(f"{name}의 {occ.index(None) + 1}번 자리가 카메라에 안 보임")
+        raise EyeError(f"{name}의 {order[occ.index(None)] + 1}번 자리가 카메라에 안 보임")
     done = PL.filled(occ)
     if done is None:
         k = max(i for i, o in enumerate(occ) if o)
-        raise EyeError(f"{name}의 {k + 1}번 자리에 블록이나 물건이 있는데 그 앞이 비어 있음. 치운 뒤 다시 시작하세요")
+        raise EyeError(f"{name}의 {order[k] + 1}번 자리에 블록이나 물건이 있는데 그 앞이 비어 있음. 치운 뒤 다시 시작하세요")
+    if done >= 2:                                       # 땅 높이는 놓인 블록 윗면에서 구함. 남은 칸의 자갈만 보면 거기만 솟았을 때 멀쩡한 블록을 기운 것으로 봄 (12-24 실제 +3.7)
+        under = float(np.median([PL.top(P, valid, {"x": guess[k]["fx"], "y": guess[k]["fy"]}) for k in order[:done]])) - 15.8
+        if gravel is not None and gravel - under > HUMP_MAX:
+            raise EyeError(f"{name}의 빈 자리 자갈이 놓인 블록 밑보다 {gravel - under:.1f} mm 높음. 자갈을 고르게 편 뒤 다시 시작하세요")
+        g = under
     if area == "lower":
         ends, hi, lo = PL.measure_lower(bgr, K, T, g) or (None, None, None)
         shift = None
@@ -183,6 +251,7 @@ def read_bed(area, code, bgr, P, valid, K, T):
         if not done:
             raise EyeError(f"{name}의 벽을 카메라로 찾지 못함")
         ends, shift = PL.BEDS[area]["x"], 0.0          # 놓인 블록에 가려서 못 재면 전에 잰 자리
+    ends = trusted_ends(area, ends, done)
     off = max(abs(a - b) for a, b in zip(ends, PL.BEDS[area]["x"]))
     if off > 6 or abs(shift) > 4:
         if not done:

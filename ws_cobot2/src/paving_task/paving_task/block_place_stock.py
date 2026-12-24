@@ -33,7 +33,7 @@ import DR_init
 
 from paving_task import cells as CL
 from paving_task import plan as PL
-from paving_task.eyes import Eyes, EyeError
+from paving_task.eyes import Eyes, EyeError, fit_x
 from paving_task.hmi_link import (HmiLink, NullLink, StopJob, CELL_WAIT, CELL_DOING, CELL_DONE,
                             STOPPED, DONE)
 
@@ -49,7 +49,7 @@ DR_init.__dsr__model = ROBOT_MODEL
 RACK_VIEW = (320.0, 15.0, 275.0)    # 네 칸이 다 보이는 TCP (자세는 PLACE_ORI)
 N_SLOTS = 4
 BLOCK_H = 15.0          # 블록 두께
-MAX_STACK = 6
+MAX_STACK = 0              # 0 = 최대 개수 제한 없음 (12-24 사용자). 너무 높으면 stock_depth.RACK_TOP_MAX 에서 막음 (약 12층)
 TCP_LEN = 228.0         # GripperDA_v1 길이. 다르면 시작하지 않음 (1차는 280)
 K_TOP = 2.77            # 다문 손끝이 윗면에 닿을 때 TCP Z - 카메라로 잰 윗면 Z (2026-12-23 실제 접촉)
 SLOT_BASE_Z = 11.0 + K_TOP      # 빈 바닥판 (다문 그리퍼 기준). 1차 값 -38.39 + 52 = 13.61 과 맞음
@@ -90,7 +90,7 @@ H_DEPTH = 20.3              # 지금 방식의 가로 블록 잡는 깊이 [mm] 
 #   (Y 로 DISCARD_STEP 씩 늘어놓음)
 DISCARD_STEP = 30.0       # [mm] 버린 블록끼리 간격 (블록 폭 24 + 여유)
 DISCARD_MAX = 4           # 철판에 늘어놓을 수 있는 수. 넘으면 작업자에게 비워 달라고 물음
-DISCARD_RELEASE_DZ = 3.0  # 놓을 때 블록 밑면이 철판 위 이만큼 [mm] 에서 벌림
+DISCARD_TIP_DZ = 4.0      # 놓을 때 손끝이 판 위 이만큼 [mm]. 손끝이 블록 밑면보다 약 5 mm 아래라 블록은 약 9 mm 위에서 놓임
 PICK_LIFT_DZ, PICK_LIFT_VEL = 12.0, 60      # 잡은 뒤 이만큼은 천천히 올림 (아래·옆 블록을 건드리지 않게) [mm], [mm/s]
 PICK_VEL = 15.0             # 잡기 하강 속도 [mm/s]
 PICK_STIFF_Z = 500.0        # 잡기 하강 중 Z 강성 [N/m]
@@ -283,23 +283,53 @@ RELEASE_DZ = 9.3           # 놓을 때 블록 밑면 = 자갈 + 이 값 (2026-1
 PLACE_TILT = 12.0          # 가로 블록만 (세로는 기울이지 않음: 2026-12-24 사용자). 놓을 때 앞(-X)을 드는 각도 [deg]. 바닥까지 내리면 앞 손끝(블록 윗면 아래 약 4 mm)이 앞 블록 윗면보다
                            # 낮아져 부딪히므로 듦
 PLACE_TILT_GAP = 0.5       # 기울이기 전에 앞 블록에서 떼는 거리 = 눕고 난 뒤 틈 [mm]
-PLACE_TILT_MIN = 1.0       # 뒤쪽 모서리를 잰 자갈보다 이만큼 아래까지만 내림 (앞 손끝이 앞 블록에 안 닿게) [mm]
+PLACE_TILT_MIN = 0.0       # 12-24: 1 -> 0 (실제로 0.5~0.8 mm 더 내려감). 뒤쪽 모서리를 잰 자갈보다 이만큼 아래까지만 내림 (앞 손끝이 앞 블록에 안 닿게) [mm]
 PLACE_TILT_VEL = 10.0      # [mm/s]
 PLACE_TILT_HIGH = 5.0      # 자갈보다 이만큼 넘게 위에서 닿으면 기록에 남김 [mm]
 PLACE_TILT_UP = 30.0       # 놓은 뒤 기울인 채 이만큼 올라가서 세움 [mm]
 DROP_DX = (3.0, 4.0, 2.0)  # 앞 블록에서 이만큼 떨어져 내려감. 걸리면 다음 값으로 [mm]
 DROP_DX_LAST = (1.5, 2.2, 0.8)      # 마지막 자리는 먼 쪽 벽 때문에 덜 비킴
+# 앞에 블록이 있으면: 집기 전에 사진으로 앞 블록 뒷면을 재서 그 자리로 바로 내려감 (2026-12-24 사용자. 땅이 흐트러지지 않게 평소에는 안 밂).
+# 걸렸을 때만 NEAR_DX 만큼 떨어져 내려 쥔 채 -X 로 살짝 밀어 붙임. 사진으로 못 쟀으면 처음부터 FAR_DX 로 떨어져 내려 밀어서 찾음
+FRONT_MAX = 7.0            # 잰 뒷면이 계산과 이보다 다르면 안 믿음 [mm]
+NEAR_DX, NEAR_OVER, NEAR_BACK = (PLACE_RETRY_SHIFT,), 6.0, 0.2     # 쟀을 때: 닿으면 옮기는 거리 (1차와 같은 5), 계산한 자리보다 더 밀어 보는 거리
+                           # (12-24: 3 -> 6, 약 6 N. 3 N 으로는 줄마다 틈이 남아 6장 뒤에 약 2.5 mm 밀림), 물러나는 거리 [mm]
+WOOD_W, TIP_HALF_Y = 24.5, 10.2      # 블록의 실제 폭 (사진에서 간격 24.8, 1차 24.7), 다문 손끝의 Y 반폭 [mm]
+SIDE_OVER = 3.0            # 아래쪽 인도 5·4번: 쥔 채 옆으로 붙일 때 계산한 자리보다 더 가 보는 거리 (이만큼 세게만 눌림: 1 mm 에 1 N) [mm]
+SIDE_TOL = 1.0             # 옆면 사진이 이만큼은 틀릴 수 있어, 이미 밀어 둔 블록은 이보다 더 들어왔을 때만 다시 밂 [mm]
+SIDE_ROOM = 1.5            # 옆 블록 때문에 이 블록을 -Y 로 비켜 놓을 수 있는 최대 거리 [mm]
+OFF_MAX_V = 1.0            # 세로 블록을 놓을 때 치우침 때문에 옮기는 최대 거리 [mm]
+CURB_FORCE = 12.0          # 걸친 블록을 밀 때 멈추는 힘 [N]
+GAP_MIN = 0.7                # 사진에서 벽·옆 블록과의 빈틈이 이보다 크면 밂 [mm] (12-24 실제 사진: 붙은 블록 0~0.5, 떨어진 블록 1.0~4.5)
+CURB_BELOW_TOP = 2.0         # 경계석 위에서 밀 때 손끝 높이: 블록 윗면보다 이만큼 아래 [mm]
+CURB_TIP_MIN = 11.5          # 그래도 자갈보다 이만큼은 위 (경계석 돌기는 높은 곳이 자갈 위 약 10 mm) [mm]
+CURB_SHORT, CURB_RAISE = 3.0, 0.6      # 블록에 닿을 자리보다 이만큼 못 가고 멈추면 걸린 것 -> 이만큼 높여 다시 [mm]
+OFF_H = -1.4                 # 가로 블록 가운데가 손에서 벗어난 거리 [mm]. 실제 놓인 자리로 본 7장 (12-24): -1.6 -0.3 -1.3 -2.2 +0.5 -1.7 -2.9
+CURB_MORE, CURB_TRIES = 2.5, 3         # 그래도 걸쳐 있으면 다음에는 이만큼씩 더 안쪽까지 밂 [mm], 모두 몇 번 (12-24: 0.7 mm 로는 두 번 다 안 움직임)
+CURB_OUT, CURB_IN = 8.0, 0.7       # 걸친 블록 밀기: 벽에서 바깥으로 떨어져 내려가는 거리, 블록 끝을 벽 안쪽으로 넣는 거리 [mm]
+OFF_MAX = 5.0              # 쥔 블록이 손 가운데에서 이보다 벗어났다고 나오면 안 믿음 [mm]
+SHIFT_DY = {"H": 1.5, "V": 0.8}     # X 로 옮겨도 닿으면 Y 로도 옮겨 볼 거리 (블록을 가운데로 못 잡은 경우. 옆 벽까지 1.4~2.2 mm 뿐이라 5 는 안 됨) [mm]
+FAR_DX = (8.0, 10.0, 6.0)  # 못 쟀을 때: 앞 블록에서 떨어지는 거리. 자리가 5 mm 틀려도 앞 블록 위로 내려가지 않음 [mm]
+FAR_OVER = 6.0             # 계산한 자리보다 이만큼 더 앞까지 밀어 봄. 자리가 맞으면 약 6 N 에서 끝남 [mm]
+FAR_BACK = 0.5             # 닿은 뒤 이만큼 물러나서 놓음 (누를 때 앞 블록에 걸리지 않게) [mm]
 DROP_CLEAR_DZ = 20.0       # 놓는 높이보다 이만큼 위에서 접촉 감지 하강 시작 [mm]
 DROP_Z_TOL = 1.5           # 이만큼 넘게 덜 내려갔으면 걸린 것 [mm]
 SLIDE_FORCE, SLIDE_STIFFNESS = 8.0, 1000    # 쥔 채 붙이기: 멈추는 힘 [N], 강성 [N/m] (1 mm 먼저 닿으면 1 N 이라 미는 힘은 3~4 N 을 안 넘음)
                            # 4 N 이었을 때 0.3~0.8 mm 만에 4.2~4.6 N 으로 잘못 멈춰 틈이 남음 (2026-12-23 5·11번)
 # 패턴 2 (가로 12장, 남는 틈 0.1~0.3 mm): 누른 뒤 뒤에서 밀어 붙임. 미는 높이는 1차 1~3줄과 같은 TCP Z 34
 PACK_DZ, PACK_UP = 10.8, 25.0       # 미는 TCP Z = 자갈 + PACK_DZ, 그 위로 드는 거리 [mm]
+PACK_LOW_TOL = 3.0         # 밀려고 내려간 손끝이 목표보다 이보다 높으면 블록 위로 지나갈 수 있어 밀지 않음 [mm]
 PACK_CLEAR, PACK_DIST = 5.0, 20.0   # 블록 뒷면에서 떨어져 내려가는 거리, 최대로 미는 거리 [mm] (6 N 이 나오는 거리 6 포함)
 TOP_DZ, TOP_HIGH = 15.8, 3.0        # 다 들어갔을 때 윗면 = 자갈 + TOP_DZ. 이보다 TOP_HIGH 넘게 높으면 덜 들어간 것
                                     # 가운데만 누르므로 (사용자 결정) 5 -> 3: 한쪽 끝만 6 mm 들려도 가운데는 3 mm 만 높음
 V_RETRY_Y = 0.8            # 세로 블록이 옆 벽에 걸리면 Y 로 옮겨 볼 거리 [mm]
 BACKOFF = 3.0
+ROOM_FORCE = 10.0          # 마지막 줄 앞·걸린 뒤에 자리를 만들 때 미는 힘 [N] (앞의 여러 줄이 같이 붙게 조금 더 세게)
+TURN_MAX, TURN_X = 1.0, 20.0           # 밀어 붙인 가로 블록이 벽과 이보다 틀어졌으면 [deg] 처진 쪽 끝 (가운데에서 이만큼) 을 다시 밂 [mm]
+JAM_TRIES = 2              # 놓다가 이만큼 걸리면 더 넣어 보지 않고, 돌려놓고 옆을 정리한 뒤 자리를 다시 잼 (12-24 사용자)
+LIFTS = 2                  # 놓은 블록이 솟아 있을 때 다시 집어 드는 횟수. 그래도 안 되면 사람에게 물음
+LIFT_OVER, LIFT_BITE = 1.0, 4.0        # 다시 집을 때 손끝은 옆 블록 윗면보다 이만큼 위, 솟은 부분을 이만큼은 물어야 함 [mm]
+PUT_BACKS = 2              # 걸린 블록을 적재대에 돌려놓고 자리를 만드는 횟수. 그래도 안 되면 사람에게 물음
 PUSH_TIMEOUT = 20.0
 
 # ---------- 툴 / TCP ----------
@@ -746,7 +776,7 @@ def main(args=None):
         log.info(f"  놓는 Z {landed:.2f} (기준 대비 {landed - z_nom:+.2f})")
         return landed
 
-    prog = {"holding": False, "grip_up": 0.0, "tilt_offs": [], "bed": None, "droop": 0.0,
+    prog = {"holding": False, "grip_up": 0.0, "tilt_offs": [], "bed": None, "droop": 0.0, "off_y": 0.0, "junk": None, "from": None,
             "picked": None}     # picked: 집었지만 적재대가 한 장 줄었는지 아직 확인 못 한 것 (칸 번호 0부터, 집기 전 값)
     # 이어서 하기용 진행 상황 (9. 작업에서 채움)
 
@@ -795,7 +825,8 @@ def main(args=None):
             wait(0.3)
             f0 = base_ft()
             hit = {}
-            z, why = descend_contact(px, py, start_z, grip_z, rz_pick, PICK_VEL, PICK_STIFF_Z if old_way else STIFF_Z,
+            # 순응을 켜면 처지는 만큼 덜 내려가라고 함. 안 하면 약 3 mm 깊이 갔다가 올라와서 잡음 (2026-12-24 사용자)
+            z, why = descend_contact(px, py, start_z, grip_z + (0.0 if old_way else prog["droop"]), rz_pick, PICK_VEL, PICK_STIFF_Z if old_way else STIFF_Z,
                                      PICK_CONTACT_FORCE, PICK_TIMEOUT, "잡기",
                                      on_contact=lambda: hit.update(ft=base_ft()),
                                      on_base=lambda: hit.update(base=base_ft()),
@@ -807,7 +838,8 @@ def main(args=None):
             if z is None:
                 if why and "까지 내려가도" not in why:          # 시간 초과 등
                     log.warn(f"  잡기 하강: {why} -> 위치제어로 잡는 Z 까지")
-                move(px, py, grip_z, DOWN_VEL, DOWN_ACC, rz=rz_pick)
+                if old_way or low is None or abs(low - grip_z) > PICK_Z_TOL:
+                    move(px, py, grip_z, DOWN_VEL, DOWN_ACC, rz=rz_pick)
                 if ox or oy:
                     log.info(f"  잡기: ({ox:+.1f}, {oy:+.1f}) mm 옮겨서 성공")
                 return px, py
@@ -911,6 +943,10 @@ def main(args=None):
             if d == "H" and grip_up > 0 and old_way:
                 log.info(f"  잡기: 평소 깊이까지 걸림 없음 -> {grip_up:.0f} mm 올라와서 Z {grip_z:.2f} 에서 잡음")
                 move(x, y, grip_z, DOWN_VEL, DOWN_ACC, rz=rz)
+            if not old_way:                                     # 멈춘 그 높이에서 잡고, 실제 잡은 깊이로 놓는 높이를 계산
+                got_up = grip_up + get_current_posx(ref=DR_BASE)[0][2] - grip_z
+            else:
+                got_up = grip_up
             w = grip()
             lo, hi = HELD[d]
             if not lo < w < hi:                                 # 못 잡음 (2차에서 폭을 읽을 수 있게 됨)
@@ -921,9 +957,10 @@ def main(args=None):
                 if not use_hmi:
                     raise StopJob("잡기 실패")
                 continue
-            prog["grip_up"] = grip_up
+            prog["grip_up"] = got_up
             prog["holding"] = True                              # 여기서부터 블록을 들고 있음 (이어서 하기용)
             prog["picked"] = (i, r)
+            prog["from"] = (i, x, y, rz, get_current_posx(ref=DR_BASE)[0][2])      # 걸리면 돌려놓을 자리
             slot_state["next"] = (i + 1) % N_SLOTS
             if not old_way:
                 move(x, y, grip_z + PICK_LIFT_DZ, PICK_LIFT_VEL, DOWN_ACC, rz=rz)
@@ -948,6 +985,13 @@ def main(args=None):
             dx, dy, dz = discard_xy[0], discard_xy[1] + n * DISCARD_STEP, discard_z
         else:
             spot, why = eyes.plate()
+            if spot is None:                                    # 적재대 자세에서는 판이 일부만 보임 -> 판이 다 보이는 자세에서 한 번 더
+                log.info(f"  불량 버릴 곳: {why} -> 판이 다 보이는 곳에서 다시 찍음")
+                go_travel(*get_current_posx(ref=DR_BASE)[0][:2])
+                move(*PL.BEDS["lower"]["view"], RACK_VIEW[2], ori=PLACE_ORI)
+                wait(0.3)
+                eyes.shoot(list(get_current_posx(ref=DR_BASE)[0])[:6])
+                spot, why = eyes.plate()
             if spot is None:
                 link.ask("STOCK_SHORT", f"적재대 {i + 1}번 칸 맨 위 불량을 버릴 곳: {why}. "
                                         "보라 판을 비우거나(또는 맨 위 한 장을 손으로 치운) 뒤 [재시도]", ["retry", "stop"])
@@ -957,7 +1001,7 @@ def main(args=None):
             dx, dy, dz = spot["x"], spot["y"], spot["z"]
         x, y, top_z, angle = r["pick"]
         top, rz = top_z + K_TOP, pick_rz(angle, "H")
-        grip_z = top - grip_depth
+        grip_z = top - (grip_depth if old_way else H_DEPTH)     # 평소 가로 잡기와 같은 깊이
         log.warn(f"--- 불량 버리기: 적재대 {i + 1}번 칸 맨 위 ({x:.1f}, {y:.1f}), 각 {angle:.1f}° -> 보라 판 ({dx:.1f}, {dy:.1f}) ---")
         notice_id[0] += 1                                       # HMI 에 알림 팝업만 (멈추지 않음, 자동으로 버림)
         link.update(notice={"id": notice_id[0], "title": "불량 블록 버리기",
@@ -981,16 +1025,20 @@ def main(args=None):
             if not use_hmi:
                 raise StopJob("불량 블록 잡기 실패")
             return
-        prog["holding"] = True
+        prog["holding"], prog["junk"] = True, (dx, dy, dz, i)   # junk: 정지했다 이어서 해도 인도에 놓지 않고 마저 버림
         move(x, y, grip_z + PICK_LIFT_DZ, PICK_LIFT_VEL, DOWN_ACC, rz=rz)
-        go_travel(dx, dy, rz=RZ_PICK)                           # 판에서는 긴 변이 X (find_spot 도 긴 변 X 로 자리를 찾음)
-        # 잡은 깊이만큼 블록 밑면이 손끝 아래에 있음: 밑면 = TCP - (grip_depth - K_TOP) - (두께 - grip_depth) ≈ TCP - (두께 - K_TOP)
-        rel_z = dz + BLOCK_H - K_TOP + DISCARD_RELEASE_DZ
-        move(dx, dy, rel_z, DOWN_VEL, DOWN_ACC, rz=RZ_PICK)
+        drop_junk()
+
+    def drop_junk():
+        """들고 있는 불량 블록을 보라 판에 놓음 (정지했다 이어서 할 때도 여기부터)."""
+        dx, dy, dz, i = prog["junk"]
+        go_travel(dx, dy, rz=pick_rz(0.0, "H"))                           # 판에서는 긴 변이 X (find_spot 도 긴 변 X 로 자리를 찾음)
+        check_held("H")
+        move(dx, dy, dz + K_TOP + DISCARD_TIP_DZ, DOWN_VEL, DOWN_ACC, rz=pick_rz(0.0, "H"))
         release(OPEN["H"])
-        prog["holding"] = False
-        go_travel(dx, dy, rz=RZ_PICK)
-        slot_state["discarded"] = n + 1
+        prog["holding"], prog["junk"] = False, None
+        go_travel(dx, dy, rz=pick_rz(0.0, "H"))
+        slot_state["discarded"] = slot_state.get("discarded", 0) + 1
         log.warn(f"  불량 버림: 적재대 {i + 1}번 칸 -> 보라 판 ({dx:.1f}, {dy:.1f})")
 
     def confirm_pick(d):
@@ -1021,6 +1069,17 @@ def main(args=None):
                     break
                 if choice != "redo":                            # HMI 없음(NullLink)
                     raise StopJob("집기 확인 안 됨")
+        prog["off_y"] = 0.0
+        if pick_check and not old_way:                          # 같은 사진에서 가운데를 잡았는지도 봄 (12-24 사용자)
+            off = eyes.held_offset(d, (grip_depth - prog["grip_up"]) - K_TOP - BLOCK_H)
+            ok = off is not None and abs(off) <= OFF_MAX
+            seen = "못 잼" if off is None else f"블록 가운데가 손에서 Y {off:+.1f} mm"
+            if d == "H":                                        # 사진 값이 실제 놓인 자리와 안 맞아 (12-24 위쪽 6번이 경계석에 걸침) 늘 같은 값만 씀
+                off, ok = OFF_H, True
+            elif ok:                                            # 세로는 옆 벽까지 1.4 mm 뿐이라 조금만
+                off = min(max(off, -OFF_MAX_V), OFF_MAX_V)
+            log.info(f"  쥔 위치: 사진으로 {seen} -> " + (f"놓을 때 {-off:+.1f} mm 옮김" if ok else "옮기지 않음"))
+            prog["off_y"] = off if ok else 0.0
         prog["picked"] = None
         n = before["count"] - 1
         if not old_way:                                         # 다음 칸 표시용. 실제로는 다음 사진으로 다시 정함
@@ -1032,20 +1091,23 @@ def main(args=None):
         """옮기는 중 떨어뜨리지 않았는지."""
         w, (lo, hi) = eyes.width(), HELD[d]
         if not lo < w < hi:
-            prog["holding"] = False
+            prog["holding"], prog["junk"] = False, None
             stop_with("GRIP_FAIL", f"옮기는 중 블록을 떨어뜨림 (폭 {w:.1f} mm). 떨어진 블록을 치운 뒤 [정지] -> [시작]")
 
     # ===================================== 7. 벽까지 밀기 (순응제어 + 접촉 감지 정지) =====================================
     def push_until_wall(axis, sign, label, max_dist=PUSH_MAX_DIST, contact_force=PUSH_CONTACT_FORCE,
-                        stiffness=PUSH_STIFFNESS, free_mm=PUSH_FREE_MM, rebase_s=0.0, aim=False):
+                        stiffness=PUSH_STIFFNESS, free_mm=PUSH_FREE_MM, rebase_s=0.0, aim=False, hold_z=None):
         """순응제어(밀기 축만 부드럽게)로 axis 방향(sign)으로 천천히 이동, 반력이 contact_force 이상 변하면 정지.
         aim: 목표 자리까지 옮기는 것이라 끝까지 안 닿아도 정상 (쥔 채 붙이기).
+        hold_z: 밀면서 지킬 TCP Z. 순응 제어를 켜면 처지는 만큼 높게 보냄 (쥔 채 붙이기).
         rebase_s > 0: 출발하고 이 시간 동안은 판정하지 않고 그때 힘을 기준으로 다시 잡음, 그 뒤에는 미는 반대 방향 힘만 닿음으로 봄."""
         link.checkpoint()
         start_pos, _ = get_current_posx(ref=DR_BASE)
         start = list(start_pos)
         target = list(start_pos)
         target[axis] += sign * max_dist
+        if hold_z is not None:
+            target[2] = hold_z + prog["droop"] * STIFF_Z / 3000.0       # 밀 때 Z 강성은 3000
 
         stx = [3000, 3000, 3000, 200, 200, 200]
         stx[axis] = stiffness
@@ -1190,54 +1252,103 @@ def main(args=None):
     def drop_in(job):
         """놓기: 앞 블록에서 조금 떨어진 곳에 내린 뒤, 쥔 채 제자리로 옮겨 붙이고 놓음. 걸리면 비키는 거리를 바꿔 다시.
         바로 위에서 내리면 1~2 mm 오차로도 밑면이 옆 블록 윗면에 걸린다. 반환: 놓은 (X, Y)."""
-        d, x0, y0, side, tag = job["dir"], job["x"], job["y"], job["side"], job["tag"]
+        d, side, tag, off = job["dir"], job["side"], job["tag"], prog["off_y"]
+        x0, y0 = job["x"], job["y"] - off                       # 손의 자리. 블록 가운데는 손에서 off 만큼 +Y
         z = job["gravel"] + RELEASE_DZ + BLOCK_H + K_TOP - (grip_depth - prog["grip_up"])      # 놓을 때 TCP Z
-        tries = [(dx, side) for dx in (DROP_DX_LAST if job["last"] else DROP_DX)]
-        if d == "V":                                            # 옆 벽에 걸린 경우
+        seek = job["unit"] > 0 and not job["tight"]             # 앞에 블록이 있음 -> 밀어서 찾음. 첫 줄은 벽, 패턴 2 는 누른 뒤 밀어 붙임
+        dxs = DROP_DX_LAST if job["last"] else DROP_DX
+        over = NEAR_OVER if job["found"] else FAR_OVER
+        if seek:
+            dxs = NEAR_DX if job["found"] else FAR_DX
+            if job["last"]:                                     # 앞 블록과 끝 벽 사이에서만
+                room = job["far_x"] - x0 - W_HALF[d]
+                dxs = [min(max(room * k, 0.8), FAR_DX[0]) for k in (0.5, 0.7, 0.3)]
+            if job["found"] and job["direct"]:
+                dxs = [0.0, *dxs]                               # 먼저 잰 자리로 바로
+        tries = [(dx, side) for dx in dxs]
+        tries = list(dict.fromkeys(tries))                      # 자리가 좁으면 같은 거리가 여러 번 나옴 (12-24: 같은 곳을 세 번 내려감)
+        if seek:                                                # 1차처럼: 닿으면 들어 올려 옮겨 다시 내리고, 쥔 채 제자리로 밀어 붙임
+            tries += [(dxs[1] if len(dxs) > 1 else dxs[0], side + s * SHIFT_DY[d]) for s in (-1, 1)]
+        elif d == "V":                                          # 옆 벽에 걸린 경우
             tries += [(tries[0][0], V_RETRY_Y), (tries[0][0], -V_RETRY_Y)]
         go_travel(x0 + tries[0][0], y0 + side)
         while True:
             check_held(d)
+            can_back = (job["unit"] > 0 or job["dir"] == "H") and not job["tight"] and job.get("backs", 0) < PUT_BACKS and prog["from"]
             link.phase("내려놓기")
             for k, (dx, dy) in enumerate(tries):
                 x, y = x0 + dx, y0 + dy
                 move(x, y, z + DROP_CLEAR_DZ)
                 wait(0.3)
-                end = {}
-                hit, why = descend_contact(x, y, z + DROP_CLEAR_DZ, z, RZ, PLACE_VEL, STIFF_Z, PLACE_CONTACT_FORCE, PLACE_TIMEOUT,
-                                           "놓기", on_end=lambda: end.update(z=get_current_posx(ref=DR_BASE)[0][2]))
+                end, touch = {}, {}
+                # 순응을 켜면 처지는 만큼 덜 내려가라고 함. 안 하면 앞쪽 손끝이 앞 블록 윗면보다 낮아져 밂 (2026-12-24 실제)
+                hit, why = descend_contact(x, y, z + DROP_CLEAR_DZ, z + prog["droop"], RZ, PLACE_VEL, STIFF_Z, PLACE_CONTACT_FORCE, PLACE_TIMEOUT,
+                                           "놓기", on_contact=lambda: touch.update(ft=base_ft()), on_base=lambda: touch.update(base=base_ft()),
+                                           on_end=lambda: end.update(z=get_current_posx(ref=DR_BASE)[0][2]),
+                                           edge_z=z + DROP_Z_TOL)       # 옆 블록을 살짝 밟아도 (위 2 N, 옆 2 N) 멈춤. 3 N 만 봤더니 10번을 넘어뜨림
                 if hit is None and "z" not in end:              # 힘 값을 못 읽음, 시간 초과
                     move(x, y, z + DROP_CLEAR_DZ, DOWN_VEL, DOWN_ACC)
                     stop_with("ROBOT_ERROR", f"놓으러 내려가다 멈춤: {why}")
                 at = hit if hit is not None else end["z"]
-                if at - z <= DROP_Z_TOL:
+                if hit is None or at - z <= DROP_Z_TOL:         # 안 닿고 끝까지 갔으면 걸린 것이 아님
+                    if hit is None:
+                        log.info(f"  {tag}: 내려간 높이는 놓는 높이 {at - z:+.1f} mm")
+                    if at < z - 0.3:                            # 그래도 낮으면 붙이기 전에 수직으로 올림
+                        move(x, y, z, DOWN_VEL, DOWN_ACC)
                     if abs(dy) > 0.01:
-                        push_until_wall(axis=1, sign=1 if dy < 0 else -1, label=f"{tag} 붙이기 Y", max_dist=abs(dy),
-                                        contact_force=SLIDE_FORCE, stiffness=SLIDE_STIFFNESS, aim=True)
-                    push_until_wall(axis=0, sign=-1, label=f"{tag} 붙이기 X", max_dist=dx,
-                                    contact_force=SLIDE_FORCE, stiffness=SLIDE_STIFFNESS, aim=True)
+                        push_until_wall(axis=1, sign=1 if dy < 0 else -1, label=f"{tag} 붙이기 Y",
+                                        max_dist=abs(dy) + (SIDE_OVER if job["dir"] == "H" and job["nth"] > 0 and job["pack"] * dy < 0 and not job["tight"] else 0.0),
+                                        contact_force=SLIDE_FORCE, stiffness=SLIDE_STIFFNESS, aim=True, hold_z=max(at, z))
+                        if job["dir"] == "H":                   # 옆 블록에 닿은 채 기울이지 않게 조금 물러남
+                            q = get_current_posx(ref=DR_BASE)[0]
+                            move(q[0], q[1] - job["pack"] * NEAR_BACK, max(q[2], z), DOWN_VEL, DOWN_ACC)
+                    if dx > 0:
+                        push_until_wall(axis=0, sign=-1, label=f"{tag} 붙이기 X", max_dist=dx + (over if seek else 0.0),
+                                        contact_force=SLIDE_FORCE, stiffness=SLIDE_STIFFNESS, aim=True, hold_z=max(at, z))
                     px, py, pz = get_current_posx(ref=DR_BASE)[0][:3]
+                    if seek and dx > 0:
+                        if px < x0 - over + 0.5:            # 끝까지 갔는데 막는 것이 없음
+                            log.warn(f"  {tag}: 앞 블록이 안 느껴짐 (X {px - x0:+.1f} mm 까지 밂) -> 계산한 자리에 놓음")
+                            px = x0
+                        else:
+                            px += NEAR_BACK if job["found"] else FAR_BACK
+                        move(px, py, max(pz, z), DOWN_VEL, DOWN_ACC)
+                        px, py, pz = get_current_posx(ref=DR_BASE)[0][:3]
                     log.info(f"  {tag}: 계산한 자리에서 X {px - x0:+.2f}, Y {py - y0:+.2f} mm, 블록 밑면 자갈 위 {pz - z + RELEASE_DZ:.1f} mm 에 놓음")
                     check_held(d)
                     if place_tilt and d == "H" and not job["last"]:     # 세로는 바로 위에서 놓음. 마지막 줄은 뒤쪽 손가락이 끝 벽에 닿으므로 기울이지 않음 (1차 4줄과 같음)
-                        return lay_down(job, px, py)
+                        qx, qy = lay_down(job, px, py, 0.0 if seek else PLACE_TILT_GAP)
+                        return qx, qy + off
                     release(AFTER[d])
                     prog["holding"], prog["grip_up"] = False, 0.0
-                    return px, py
+                    return px, py + off
+                ft, base = touch.get("ft"), touch.get("base")
+                if ft and base and abs(ft[2] - base[2]) >= 1.0:         # 어느 쪽이 닿았는지 기록 (조정용, 움직임에는 안 씀)
+                    dfz = ft[2] - base[2]
+                    log.info(f"  {tag}: 닿을 때 힘 변화 Fx {ft[0] - base[0]:+.1f} Fy {ft[1] - base[1]:+.1f} Fz {dfz:+.1f} N, "
+                             f"Mx {ft[3] - base[3]:+.3f} My {ft[4] - base[4]:+.3f} Nm")
                 log.warn(f"  {tag}: 놓는 높이보다 {at - z:.1f} mm 위에서 걸림 (비킴 X {dx:+.1f}, Y {dy:+.1f}) -> 들어 올림 ({k + 1}/{len(tries)})")
                 move(x, y, z + DROP_CLEAR_DZ, DOWN_VEL, DOWN_ACC)
+                if can_back and k + 1 >= JAM_TRIES:
+                    break
             go_travel(x0, y0)
+            if can_back:
+                job["backs"] = job.get("backs", 0) + 1
+                log.warn(f"  {tag}: {k + 1}번 걸림 -> 블록을 적재대에 돌려놓고 자리를 만든 뒤 다시 ({job['backs']}/{PUT_BACKS})")
+                if put_back(d):
+                    return None
+                go_travel(x0, y0)
             link.ask("INSERT_FAIL", f"{tag}: {len(tries)}번 모두 걸림. 블록을 든 채 위에서 기다림. 자리를 확인하고 [재시도] / [정지]", ["retry", "stop"])
             if not use_hmi:
                 raise StopJob("블록이 자리에 안 들어감")
 
-    def lay_down(job, x, y):
+    def lay_down(job, x, y, gap):
         """붙인 자리 (x, y) 에서 앞을 들어 기울이고, 뒤쪽 모서리가 자갈에 닿을 때까지 내려 놓음. 반환: 눕고 난 뒤 블록 가운데 (X, Y)."""
         d, tag = job["dir"], job["tag"]
         deg, half = PLACE_TILT, W_HALF[d]
         b = (grip_depth - prog["grip_up"]) - K_TOP - BLOCK_H    # 쥔 손(TCP) 기준 블록 바닥 높이
         t = math.radians(deg)
-        flat_x = x + PLACE_TILT_GAP
+        flat_x = x + gap
         gx = flat_x + half - (half * math.cos(t) + b * math.sin(t))         # 뒤쪽 아래 모서리가 눕고 난 뒤의 뒷면 자리에 오는 TCP X
         dz = half * math.sin(t) - b * math.cos(t)                           # TCP Z = 뒤쪽 모서리 Z + dz
         ori = tilt_ori((RX, RY, RZ), deg)
@@ -1260,8 +1371,8 @@ def main(args=None):
         move(flat_x, y, z0 + PLACE_TILT_UP, TILT_VEL, TILT_ACC)
         return flat_x, y
 
-    def press_in(job, x, y, resume=False):
-        """다문 손끝으로 가운데를 순응 제어로 누르고, 그 높이로 다 들어갔는지 확인."""
+    def press_in(job, x, y, resume=False, lift=None):
+        """다문 손끝으로 가운데를 순응 제어로 누르고, 그 높이로 다 들어갔는지 확인. lift: 잡았던 깊이 (주면 솟은 블록은 다시 집어 들고 True)."""
         start = job["gravel"] + RELEASE_DZ + BLOCK_H + K_TOP + 8.0      # 블록이 놓은 높이에 걸려 있어도 그 위
         if resume:
             go_travel(x, y)
@@ -1283,10 +1394,13 @@ def main(args=None):
             if z is None:
                 stop_with("INSERT_FAIL", f"{job['tag']}: 누를 블록이 없음 ({why}). 놓은 자리를 확인하세요")
             top = z - K_TOP
+            job["top_z"] = z
             want = job["gravel"] + TOP_DZ
             log.info(f"  {job['tag']}: 누른 뒤 가운데 윗면 {top:.1f} mm (정상 약 {want:.0f})")
             if top <= want + TOP_HIGH:
                 return
+            if lift is not None and lift_again(job, x, y, lift):
+                return True
             link.ask("INSERT_FAIL", f"{job['tag']}: 블록이 덜 들어감 (윗면 {top:.0f} mm, 정상 {want:.0f}). 눌러 넣거나 바로잡은 뒤 "
                                     "[재시도](다시 누름) / [정지]", ["retry", "stop"])
             if not use_hmi:
@@ -1616,17 +1730,59 @@ def main(args=None):
         if w > 5:
             stop_with("GRIP_FAIL", f"그리퍼가 다물어지지 않음 ({w:.1f} mm). 블록이 딸려 올라왔는지 확인하세요")
 
-    def pack(job, x, y):
+    def push_down(x, y, z, what):
+        """밀기 전에 다문 손끝을 블록 옆 z 까지 내림. 정말 내려갔을 때만 True.
+        move_down 은 실제 로봇에서 하강이 끝나기 전에 높이를 읽어 허공을 '접촉'으로 봤고, 손끝이 블록 윗면 위로 지나감 (2026-12-24)."""
+        move(x, y, z + COMPLY_DZ, DOWN_VEL, DOWN_ACC)
+        wait(0.3)
+        hit, why = descend_contact(x, y, z + COMPLY_DZ, z + prog["droop"], RZ, PLACE_VEL, STIFF_Z, PLACE_CONTACT_FORCE, PLACE_TIMEOUT, what)
+        if hit is None and "까지 내려가도" not in why:
+            move(x, y, z + PACK_UP, DOWN_VEL, DOWN_ACC)
+            stop_with("ROBOT_ERROR", f"{what} 하강이 멈춤: {why}")
+        at = get_current_posx(ref=DR_BASE)[0][2]
+        log.info(f"  {what} 하강: 목표보다 {at - z:+.1f} mm")
+        if at - z > PACK_LOW_TOL:
+            move(x, y, z + PACK_UP, DOWN_VEL, DOWN_ACC)
+            return False
+        return True
+
+    def put_back(d):
+        """쥔 블록을 집었던 적재대 자리에 돌려놓음 (12-24 사용자: 걸리면 내려놓고 밀어서 자리를 만든 뒤 다시). 못 하면 든 채 False."""
+        if not prog["from"]:
+            return False
+        i, x, y, rz, z = prog["from"]
+        check_held(d)
+        link.action(f"블록을 적재대 {i + 1}번 칸에 돌려놓기")
+        go_travel(x, y, rz=rz)
+        move(x, y, z + PICK_CLEAR_DZ, rz=rz)
+        wait(0.3)
+        hit, why = descend_contact(x, y, z + PICK_CLEAR_DZ, z + prog["droop"], rz, PLACE_VEL, STIFF_Z, PLACE_CONTACT_FORCE, PLACE_TIMEOUT, "돌려놓기")
+        at = get_current_posx(ref=DR_BASE)[0][2]
+        if (hit is None and "까지 내려가도" not in why) or at - z > 5.0:      # 그 칸에 다른 것이 있음
+            log.warn(f"  돌려놓지 못함: 집은 높이보다 {at - z:+.1f} mm 에서 멈춤")
+            go_travel(x, y, rz=rz)
+            return False
+        release(OPEN[d])
+        prog["holding"], prog["grip_up"], prog["picked"], prog["from"] = False, 0.0, None, None
+        go_travel(x, y, rz=rz)
+        log.info(f"  적재대 {i + 1}번 칸에 돌려놓음 (집은 높이 {at - z:+.1f} mm)")
+        return True
+
+    def pack(job, x, y, force=ROW_PUSH_FORCE):
         """패턴 2 의 1~3줄: 누른 뒤 뒤에서 -X 로 밀어 앞 블록(벽)에 붙임. 줄마다 1 mm 씩 남으면 마지막 줄이 안 들어감. 손은 다문 채."""
         z = job["gravel"] + PACK_DZ
         bx = x + W_HALF[job["dir"]] + TIP_HALF_X + PACK_CLEAR
         up = z + PACK_UP
         pos = get_current_posx(ref=DR_BASE)[0]
         move(pos[0], pos[1], max(pos[2], up), DOWN_VEL, DOWN_ACC)
-        move(bx, y, up)
-        move_down(bx, y, z)
-        hit = push_until_wall(axis=0, sign=-1, label=f"{job['tag']} 붙여 밀기 -X", max_dist=PACK_DIST,
-                              contact_force=ROW_PUSH_FORCE, stiffness=SLIDE_STIFFNESS)
+        for extra in (0.0, 3.0, 6.0):                           # 블록 끝에 걸리면 더 뒤에서
+            move(bx + extra, y, up)
+            if push_down(bx + extra, y, z, "뒤에서 밀기"):
+                break
+        else:
+            stop_with("INSERT_FAIL", f"{job['tag']}: 뒤에서 밀 높이까지 손끝이 내려가지 못함. 블록 뒤를 확인하세요")
+        hit = push_until_wall(axis=0, sign=-1, label=f"{job['tag']} 붙여 밀기 -X",
+                              max_dist=PACK_DIST + force - ROW_PUSH_FORCE, contact_force=force, stiffness=SLIDE_STIFFNESS, hold_z=z)
         pos = get_current_posx(ref=DR_BASE)[0]
         move(pos[0] + BACKOFF, pos[1], pos[2], DOWN_VEL, DOWN_ACC)
         move(pos[0] + BACKOFF, pos[1], up, DOWN_VEL, DOWN_ACC)
@@ -1713,12 +1869,262 @@ def main(args=None):
         first_n = next(k for k, j in enumerate(jobs) if j["area"] == area)
         for k, c in enumerate(cells_of(area, code, bed)):
             jobs[first_n + k].update(c)
-            if k < done and not prog["done"][first_n + k]:
+            if CL.put_order(jobs[first_n:first_n + 12]).index(k) < done and not prog["done"][first_n + k]:
                 prog["done"][first_n + k] = True
                 link.cell(first_n + k, CELL_DONE, "")
         beds[area] = bed
         log.info(f"{AREA_KO[area]}: 벽 X {bed['x'][0]:.1f} ~ {bed['x'][1]:.1f}, 가운데 선 {bed['mid'][1] - PL.BEDS[area]['mid'][1]:+.1f} mm, "
                  f"자갈 Z {bed['gravel']:.1f} -> 놓는 Z {bed['place_z']:.2f}" + (f", 이미 놓인 {done}개는 건너뜀" if done else ""))
+
+    def fix_tilted(k, push):
+        """기운 블록을 다문 손끝으로 눌러 눕힘. push: 먼저 뒤에서 앞으로 밀어 붙임 (뒤가 비어 있을 때만: 마지막 줄이 아니고 뒷줄을 아직 안 놓음)."""
+        job = jobs[k]
+        x, y = job.get("at") or (job["x"], job["y"])
+        free = not job["last"] and not any(prog["done"][i] and j["area"] == job["area"] and j["unit"] > job["unit"] for i, j in enumerate(jobs))
+        push = push and free
+        log.warn(f"  {job['tag']}: 기울어 있음 -> {'뒤에서 밀고 ' if push else ''}누름")
+        link.action(f"{job['tag']}: 기운 블록 바로잡기")
+        if push:
+            close_above(job, x, y, True)
+            pack(job, x, y)
+        press_in(job, x, y, resume=True)
+
+    def off_curb(k, side, snug=False, more=0.0):
+        """경계석에 걸친 블록: 다문 손끝을 바깥에서 경계석 위까지 내린 뒤 안쪽으로 밀어 떨어뜨리고 누름 (12-24 사용자).
+        손끝이 벽 안쪽 CURB_IN + more 까지만 감. 벽에서 떨어진 만큼은 다음 사진에서 빈틈을 보고 다시 붙임 (align).
+        snug: 걸친 것이 아니라 옆 블록에 붙이기 (아래쪽 인도 4번. 경계석 위로 나온 윗부분을 옆 블록에 닿을 때까지 밂)."""
+        job = jobs[k]
+        x, y = job.get("at") or (job["x"], job["y"])
+        axis, s = "XY".index(side[1]), 1 if side[0] == "+" else -1
+        tip, wall = (TIP_HALF_X, TIP_HALF_Y)[axis], CL.wall_at(job, side)
+        p = [x, y]
+        p[axis] = wall + s * (tip + CURB_OUT)
+        top = job["gravel"] + PACK_DZ + PACK_UP
+        # 경계석에 닿을 때까지 내리지 않음 (12-24 실제: 손끝이 레고 돌기에 걸려 5번이 1 mm 만에 멈춤). 누를 때 잰 블록 윗면에서 정함
+        z = (job.get("top_z") or job["gravel"] + TOP_DZ + K_TOP) - CURB_BELOW_TOP
+        z = max(z, job["gravel"] + CURB_TIP_MIN + K_TOP)
+        if snug:
+            link.action(f"{job['tag']}: 옆 블록에 붙이기")
+        else:
+            log.warn(f"  {job['tag']}: {side} 쪽 경계석에 걸침 -> 바깥에서 안으로 밂")
+            link.action(f"{job['tag']}: 경계석에 걸친 블록 밀어 넣기")
+        close_above(job, x, y, True)
+        go_travel(*p)
+        want = y + s * ((WOOD_W / 2 if job["dir"] == "H" else 37.5) + tip) if axis == 1 else None      # 이보다 CURB_SHORT 넘게 못 가면 블록에 닿기 전에 걸린 것
+        for n in range(3):
+            if not push_down(*p, z, "경계석 위에서 밀기"):
+                log.warn(f"  {job['tag']}: 경계석보다 높은 곳에 닿아 밀지 않음")
+                return
+            move(*p, z + prog["droop"] * STIFF_Z / 3000.0, DOWN_VEL, DOWN_ACC)      # 순응을 켜면 처지는 만큼 더 띄움
+            push_until_wall(axis=axis, sign=-s, label=f"{job['tag']} 경계석에서 {'붙이기' if snug else '밀기'} {'XY'[axis]}",
+                            max_dist=PACK_DIST if snug else CURB_OUT + CURB_IN + more, contact_force=ROW_PUSH_FORCE if snug else CURB_FORCE,
+                            stiffness=SLIDE_STIFFNESS, aim=True, hold_z=z)
+            q = list(get_current_posx(ref=DR_BASE)[0][:3])
+            short = s * (q[axis] - want) if snug and want is not None else 0.0
+            log.info(f"  {job['tag']}: 경계석 위 손끝 높이 {q[2] - z:+.1f} mm (목표 대비)" + (f", 블록에 닿을 자리까지 {short:+.1f} mm" if snug else ""))
+            back = list(q)
+            back[axis] += s * BACKOFF
+            move(*back, DOWN_VEL, DOWN_ACC)
+            move(back[0], back[1], top, DOWN_VEL, DOWN_ACC)
+            if short <= CURB_SHORT:
+                break
+            log.warn(f"  {job['tag']}: 블록에 닿기 전에 걸림 ({short:.1f} mm 모자람) -> {CURB_RAISE:.1f} mm 높여 다시 ({n + 1}/3)")
+            z += CURB_RAISE
+        else:
+            log.warn(f"  {job['tag']}: 경계석 위에서 밀지 못함. 놓인 자리 그대로 두고 계속")
+            return
+        if snug:
+            job["at"] = (x, job["fy"] + (x - job["fx"]) * math.tan(math.radians(PL.YAW)))
+            return
+        press_in(job, x, y, resume=True)
+
+    def look_placed(area, job=None, near=None):
+        """작업면을 찍어 이미 놓은 블록이 서거나 기울지 않았는지 확인 (12-24: 11번이 10번을 넘어뜨렸는데 모르고 계속함). 반환: (job 앞 블록의 뒷면 X, near 의 -Y 쪽 옆면 Y)."""
+        fixes = 0
+        while True:
+            ks = [k for k, j in enumerate(jobs) if prog["done"][k] and j["area"] == area]
+            go_travel(*get_current_posx(ref=DR_BASE)[0][:2])
+            move(*PL.BEDS[area]["view"], RACK_VIEW[2], ori=PLACE_ORI)
+            wait(0.3)
+            front, bad, edge = eyes.look(job, [jobs[k] for k in ks], list(get_current_posx(ref=DR_BASE)[0])[:6], near)
+            if not bad:
+                return front, edge
+            text = ", ".join(f"{jobs[ks[i]]['tag']} {kind}" for i, kind in bad)
+            log.warn(f"  놓인 블록 이상: {text}")
+            if fixes < 2 and len(bad) == 1 and bad[0][1] == "기욺":     # 기울기만 했으면 스스로 고쳐 봄 (12-24 사용자). 섰거나 빠졌으면 사람이
+                fixes += 1
+                fix_tilted(ks[bad[0][0]], push=fixes == 2)
+                continue
+            if fixes < CURB_TRIES and all(kind in ("걸침+Y", "걸침-Y", "걸침+X", "걸침-X") for _, kind in bad):
+                for i, kind in bad:
+                    off_curb(ks[i], kind[2:], more=CURB_MORE * fixes)
+                    jobs[ks[i]]["loose"] = True
+                fixes += 1
+                continue
+            link.ask("INSERT_FAIL", f"{text}: 경계석에 걸쳤거나 서 있거나 기울었거나 빠져 있음. 손으로 바로 놓은 뒤 [재시도](다시 찍음) / [정지]", ["retry", "stop"])
+            fixes = 0
+            if not use_hmi:
+                raise StopJob("놓인 블록이 바르지 않음")
+
+    def push_side(k, end=0.0):
+        """가로 블록 k 를 옆에서 다문 손끝으로 밀어 벽·옆 블록에 붙임 (위쪽 인도 +Y, 아래쪽 인도 -Y). 손끝이 들어갈 자리가 없으면 안 함.
+        end: 블록 가운데가 아니라 X 로 이만큼 떨어진 곳을 밂 (틀어진 블록 펴기)."""
+        job = jobs[k]
+        s = job.get("pack", 1)
+        x, y = job.get("at") or (job["x"], job["y"])
+        x += end
+        mid = PL.BEDS[job["area"]]["mid"]
+        wall = mid[1] + job["shift"] + (x - mid[0]) * math.tan(math.radians(PL.YAW)) - PL.HALF_WIDTH       # -Y 쪽 벽
+        wall += 0.0 if s > 0 else 2 * PL.HALF_WIDTH             # 손끝이 내려갈 쪽 벽
+        need = WOOD_W / 2 + TIP_HALF_Y                          # 손끝이 옆면에 닿을 때 가운데 사이 거리
+        room = s * (y - wall) - need - TIP_HALF_Y - 1.0
+        by = y - s * (need + min(PACK_CLEAR, room))
+        if room < 1.0:
+            log.warn(f"  {job['tag']}: 옆에 손끝이 들어갈 자리가 없어 못 밂")
+            return
+        z = job["gravel"] + PACK_DZ
+        close_above(job, x, y, True)
+        move(x, by, z + PACK_UP)
+        if not push_down(x, by, z, "옆에서 밀기"):
+            log.warn(f"  {job['tag']}: 옆에서 밀 높이까지 못 내려가 밀지 않음")
+            return
+        hit = push_until_wall(axis=1, sign=s, label=f"{job['tag']} 옆에서 붙이기 {'+' if s > 0 else '-'}Y", max_dist=PACK_DIST, contact_force=ROW_PUSH_FORCE,
+                              stiffness=SLIDE_STIFFNESS, hold_z=z)
+        pos = get_current_posx(ref=DR_BASE)[0]
+        move(pos[0], pos[1] - s * BACKOFF / 2, pos[2], DOWN_VEL, DOWN_ACC)
+        move(pos[0], pos[1] - s * BACKOFF / 2, z + PACK_UP, DOWN_VEL, DOWN_ACC)
+        if hit is not None:
+            x -= end
+            job["at"] = (x, job["fy"] + (x - job["fx"]) * math.tan(math.radians(PL.YAW)))
+
+    def make_room(n, force=ROW_PUSH_FORCE):
+        """이 칸 앞줄을 뒤에서 -X 로 밀어 붙여 틈을 없앰 (줄의 첫 블록을 놓기 전, 뒤가 비어 있을 때만)."""
+        for k, j in enumerate(jobs):
+            if j["area"] == jobs[n]["area"] and j["unit"] == jobs[n]["unit"] - 1:
+                x, y = j.get("at") or (j["x"], j["y"])
+                close_above(j, x, y, True)
+                hit = pack(j, x, y, force)
+                j["at"] = (hit - TIP_HALF_X - W_HALF[j["dir"]], y)
+
+    def align(area):
+        """누르기만 한 블록: 방금 찍은 사진에서 맞추는 쪽에 빈틈이 있을 때만 밂 (12-24 사용자). 하나라도 밀었으면 True."""
+        moved = False
+        for k, job in enumerate(jobs):
+            if job["area"] != area or not prog["done"][k] or not job.get("loose"):
+                continue
+            wall = job["dir"] == "V" or job["nth"] == 0
+            gap, what = eyes.side_gap(job), "바깥벽" if wall else "옆 블록"
+            if gap is not None and gap <= GAP_MIN:
+                x = (job.get("at") or (job["x"], job["y"]))[0]
+                log.info(f"  {job['tag']}: {what}과 빈틈 {max(gap, 0.0):.1f} mm -> 안 밂")
+                job["at"] = (x, job["fy"] + (x - job["fx"]) * math.tan(math.radians(PL.YAW)))
+            else:
+                log.info(f"  {job['tag']}: {what}과 빈틈 " + ("을 못 잼" if gap is None else f"{gap:.1f} mm") + " -> 밀어 붙임")
+                if job["dir"] == "H" and job["nth"] < 2:
+                    push_side(k)
+                    job["turn"] = 2                             # 다음 사진에서 틀어졌는지 봄 (straighten)
+                else:                                           # 세로와 줄의 마지막 칸은 옆에 손끝이 들어갈 자리가 없어 도로 쪽 경계석 위에서 밂
+                    off_curb(k, "+Y" if job["pack"] < 0 else "-Y", snug=True)
+                moved = True
+            job["loose"] = False
+        return moved
+
+    def straighten(area):
+        """밀어 붙인 가로 블록이 사진에서 벽과 틀어져 있으면 처진 쪽 끝을 밂 (12-24: 틀어진 10번 옆에 11번이 끼임). 밀었으면 True."""
+        moved = False
+        for k, job in enumerate(jobs):
+            if job["area"] != area or not prog["done"][k] or not job.get("turn"):
+                continue
+            a = eyes.side_angle(job)
+            if a is None or abs(a) <= TURN_MAX:
+                log.info(f"  {job['tag']}: 민 뒤 벽과 틀어진 각 " + ("못 잼" if a is None else f"{a:+.1f}°"))
+                job["turn"] = 0
+                continue
+            log.warn(f"  {job['tag']}: 벽과 {a:+.1f}° 틀어짐 -> {'뒤쪽' if a * job['pack'] < 0 else '앞쪽'} 끝을 밀어 폄")
+            push_side(k, end=TURN_X if a * job["pack"] < 0 else -TURN_X)
+            job["turn"] -= 1
+            moved = True
+        return moved
+
+    def lift_again(job, x, y, grip_up):
+        """덜 들어가 솟은 블록을 다시 집어 듦 (12-24 사용자: 기울면 다시 잡아 들고 다시 놓기). 옆 블록보다 솟은 부분만 물어 손끝이 옆에 안 닿음.
+        집었으면 True. 못 집으면 손을 벌려 위로 빠지고 False."""
+        d, tag, top = job["dir"], job["tag"], job["top_z"] - K_TOP
+        flat = job["gravel"] + TOP_DZ                           # 옆 블록 윗면
+        if job.get("lifts", 0) >= LIFTS or not prog["from"] or top - flat < LIFT_OVER + LIFT_BITE:
+            return False
+        job["lifts"] = job.get("lifts", 0) + 1
+        z = flat + LIFT_OVER + K_TOP
+        log.warn(f"  {tag}: 덜 들어감 (윗면 {top:.1f} mm) -> 다시 집어 듦 ({job['lifts']}/{LIFTS})")
+        link.action(f"{tag}: 덜 들어간 블록 다시 집기")
+        go_travel(x, y)
+        release(OPEN[d])
+        move(x, y, z + DROP_CLEAR_DZ)
+        wait(0.3)
+        hit, why = descend_contact(x, y, z + DROP_CLEAR_DZ, z + prog["droop"], RZ, PLACE_VEL, STIFF_Z, PLACE_CONTACT_FORCE, PLACE_TIMEOUT, "다시 집기")
+        at = get_current_posx(ref=DR_BASE)[0][2]
+        w = grip() if hit is None and "까지 내려가도" in why and abs(at - z) < LIFT_BITE / 2 else 0.0
+        if HELD[d][0] < w < HELD[d][1]:
+            b = top - BLOCK_H - at                              # 손에서 본 블록 밑면 높이
+            i, fx, fy, rz, fz = prog["from"]
+            prog["from"] = (i, fx, fy, rz, fz + (grip_depth - grip_up) - K_TOP - BLOCK_H - b)
+            prog["holding"], prog["grip_up"], prog["step"] = True, grip_depth - K_TOP - BLOCK_H - b, "place"
+            prog["off_y"] = 0.0                                 # 이번에는 블록 가운데를 잡음
+            move(x, y, at + PICK_LIFT_DZ, PICK_LIFT_VEL, PICK_LIFT_VEL)
+            go_travel(x, y)
+            check_held(d)
+            return True
+        log.warn(f"  {tag}: 다시 집지 못함 (높이 {at - z:+.1f} mm, 폭 {w:.1f} mm)")
+        release(OPEN[d])
+        go_travel(x, y)
+        return False
+
+    def look_front(n):
+        """집기 전(빈손): 작업면을 찍어 앞 블록 뒷면을 재고 이 칸의 놓을 자리를 거기에 맞춤. 첫 줄(벽)과 패턴 2(누른 뒤 밀어 붙임)는 안 함."""
+        job = jobs[n]
+        if old_way or not any(prog["done"][k] and j["area"] == job["area"] for k, j in enumerate(jobs)):
+            return
+        link.action(f"{n + 1}번 칸 ({job['tag']}): 앞 블록 위치 재기")
+        measure = job["unit"] > 0 and not job["tight"]
+        near = next((k for k, j in enumerate(jobs) if j["area"] == job["area"] and j["unit"] == job["unit"] and j["cell"] == job["cell"] - job.get("pack", 1)), None)
+        side = jobs[near] if near is not None and job["dir"] == "H" else None
+        want = job["x"] - W_HALF[job["dir"]] - CL.GAP_LINE
+        y0 = job["y"]
+        for again in (False, True):                             # 자리가 모자라면 이미 놓인 블록을 밀어 자리를 만들고 다시 찍음 (12-24 사용자)
+            front, edge = look_placed(job["area"], job if measure else None, side)
+            if not again and align(job["area"]):                # 밀었으면 다시 찍음
+                front, edge = look_placed(job["area"], job if measure else None, side)
+            while straighten(job["area"]):                      # 블록마다 두 번까지
+                front, edge = look_placed(job["area"], job if measure else None, side)
+            pushed = False
+            s = job.get("pack", 1)
+            if not again and edge is not None and s * (edge - y0) < WOOD_W / 2 - SIDE_TOL:         # 누른 뒤 이미 밀었으므로 사진 오차보다 클 때만
+                log.info(f"  {job['tag']}: 옆 블록이 {WOOD_W / 2 - s * (edge - y0):.1f} mm 들어와 있음 -> 벽 쪽으로 밀어 자리 만들기")
+                push_side(near)
+                pushed = True
+            if (not again and measure and near is None and front is not None and abs(front - want) <= FRONT_MAX
+                    and (job["last"] or job.get("backs") or not fit_x(front, job)[2])):       # 마지막 줄은 손가락 자리도 있어야 해서 늘 밂
+                log.info(f"  {job['tag']}: {'마지막 줄' if job['last'] else '남은 틈이 모자람'} -> 앞줄을 뒤에서 밀어 자리 만들기")
+                make_room(n, ROOM_FORCE if job["last"] or job.get("backs") else ROW_PUSH_FORCE)
+                pushed = True
+            if not again and not pushed and near is not None and job["dir"] == "H" and job.get("backs"):
+                push_side(near)                                 # 걸려서 돌아온 칸: 옆 블록을 한 번 더 붙임
+                pushed = True
+            if not pushed:
+                break
+        if edge is not None and s * (edge - y0) < WOOD_W / 2 - SIDE_TOL:     # 밀어도 모자라면 이 블록이 비켜 놓임 (남은 폭 안에서만)
+            job["y"] = y0 - s * min(WOOD_W / 2 + 0.3 - s * (edge - y0), SIDE_ROOM)
+            log.info(f"  {job['tag']}: 옆 블록 옆면 Y {edge:.1f} -> 놓는 Y 를 {job['y'] - y0:+.1f} mm 옮김")
+        if not measure:
+            return
+        if front is None or abs(front - want) > FRONT_MAX:
+            job["found"] = False
+            log.warn(f"  {job['tag']}: 앞 블록 뒷면을 사진으로 못 잼 ({'경계 없음' if front is None else f'{front - want:+.1f} mm'}) -> 떨어져 내려서 밀어 찾음")
+            return
+        x, gap, direct = fit_x(front, job)
+        log.info(f"  {job['tag']}: 앞 블록 뒷면 X {front:.1f} (계산보다 {front - want:+.1f} mm) -> 틈 {gap:.1f} mm, 놓는 X {x:.2f}"
+                 + ("" if direct else ", 남은 틈이 모자라 살짝 밀어 붙임"))
+        job.update(x=x, y=job["y"] + (x - job["x"]) * math.tan(math.radians(PL.YAW)), found=True, direct=direct)
 
     # 진행 상황 (이어서 하기용). 정지해도 노드가 살아 있는 동안 유지됨
     prog["done"] = [False] * len(jobs)   # 칸마다 끝났는지
@@ -1777,8 +2183,12 @@ def main(args=None):
         elif not row4:
             grip_up = TILT_GRIP_UP                              # 1차 1~3줄에서 잡던 깊이 (평소보다 5 mm 위)
         slot = results.get(n, (None, None))[1]
+        if prog["junk"]:                                        # 불량을 버리러 가다 멈췄음: 마저 버리고 새로 집음
+            drop_junk()
         if prog["step"] != "push" and not prog["holding"]:
             prog["step"] = "pick"
+            look_front(n)
+            px, py = job["x"], job["y"]
             link.action(f"{n + 1}번 칸 ({tag}): 적재대에서 집기")
             slot = pick_block(d, grip_up)
             while slot is None:
@@ -1806,7 +2216,14 @@ def main(args=None):
                        + (" (들고 있던 블록)" if resume else ""))
             away_y = 1 if cell == 3 else -1           # 벽에 걸리면 옮길 Y 방향: 3번은 -Y 벽 쪽이라 +Y, 1·2번은 -Y
             if not old_way:
-                qx, qy = drop_in(job)
+                got = drop_in(job)
+                if got is None:                                 # 적재대에 돌려놓음: 앞줄·옆 블록을 밀고 처음부터 다시 집음
+                    prog["step"] = "pick"
+                    results.pop(n, None)
+                    return do_cell(n)
+                qx, qy = got
+                job["backs"] = 0
+                job["at"] = (qx, qy)
             elif row4:
                 prog["landed"], qx, qy = place_one_row4(job, away_y, usual_y)
             elif d == "H" and prog["grip_up"] > 0 and tilt_test:        # 들고 있는 블록을 얕게 잡았을 때만
@@ -1829,7 +2246,22 @@ def main(args=None):
                 hit_x = pull_row4(job, px, py, tag)
                 if hit_x is not None:
                     px = hit_x - TIP_HALF_X - half
-            press_in(job, px, py, resume)
+            if press_in(job, px, py, resume, None if job["tight"] else grip_up):       # 다시 집어 들었음: 돌려놓고 옆을 정리한 뒤 새로 잰 자리에
+                job["backs"], prog["landed"], prog["placed"] = 1, None, None
+                if put_back(d):
+                    prog["step"] = "pick"
+                    results.pop(n, None)
+                    return do_cell(n)
+                return do_cell(n, resume=True)                  # 못 돌려놓음: 든 채 다시 놓아 봄
+            job["loose"] = True                                 # 벽 쪽 밀기는 다음 사진에서 빈틈이 보일 때만 (align)
+            if job["tight"] and not row4:                       # 패턴 2: 바로 뒤에서 -X 로 붙이므로 먼저 확인
+                prog["done"][n] = True
+                try:
+                    look_placed(job["area"])
+                    align(job["area"])
+                finally:
+                    prog["done"][n] = False
+            px, py = job["at"]
             if job["tight"] and not row4:
                 hit_x = pack(job, px, py)
         elif row4:
@@ -1857,6 +2289,12 @@ def main(args=None):
             link.action(f"{n + 1}번 칸 ({tag}): 밀기에서 벽/블록에 안 닿음 (로그 확인)")
 
         prog["done"][n] = True
+        if not old_way and all(prog["done"][k] for k, j in enumerate(jobs) if j["area"] == job["area"]):
+            look_placed(job["area"])                            # 마지막 블록까지 놓은 뒤 한 번 더
+            if align(job["area"]):
+                look_placed(job["area"])
+            while straighten(job["area"]):
+                look_placed(job["area"])
         prog["cur"], prog["step"], prog["landed"], prog["placed"] = None, None, None, None
         link.cell(n, CELL_DONE, "")
         link.force(0.0)
@@ -1943,10 +2381,11 @@ def main(args=None):
 
         # 3) 남은 칸. 양쪽 인도면 위쪽을 끝내고 아래쪽으로 넘어갈 때 적재대 개수를 확인
         link.stage(2, "③ 블록 설치")
-        for n in range(len(jobs)):
+        order = CL.put_order(jobs)
+        for q, n in enumerate(order):
             if prog["done"][n]:
                 continue
-            if n > 0 and jobs[n]["area"] != jobs[n - 1]["area"]:
+            if q > 0 and jobs[n]["area"] != jobs[order[q - 1]]["area"]:
                 next_area_stock(jobs[n]["area"])
             look_bed(jobs[n]["area"])
             if not prog["done"][n]:                             # 카메라로 보니 이미 놓여 있으면 건너뜀
@@ -1974,7 +2413,7 @@ def main(args=None):
             return {"stage": 0, "cell": None}
         if not prog["flat_done"]:
             return {"stage": 1, "cell": None}
-        nxt = next((k for k, d in enumerate(prog["done"]) if not d), None)
+        nxt = next((k for k in CL.put_order(jobs) if not prog["done"][k]), None)
         if nxt is not None:
             return {"stage": 2, "cell": nxt + 1}
         return None if prog["inspected"] else {"stage": 3, "cell": None}

@@ -181,8 +181,8 @@ def measure_slot(depth, K, u0, v0, r, base_depth, block_h, max_stack, rng=None):
         why.append(f"층 {layers:.2f} (정수에서 {abs(layers - cnt):.2f})")
     if tilt > MAX_TILT_DEG:
         why.append(f"윗면 기울기 {tilt:.1f}°")
-    if not -0.5 < layers < max_stack + 0.5:
-        why.append(f"층 {layers:.2f} 가 0~{max_stack} 밖")
+    if layers <= -0.5 or (max_stack is not None and layers >= max_stack + 0.5):
+        why.append(f"층 {layers:.2f} 가 0~{max_stack or ''} 밖")
     out["ok"] = not why
     out["why"] = ", ".join(why)
     return out
@@ -220,6 +220,8 @@ RACK_CAPTURE = [320.0, 15.0, 275.0, 131.15, 179.97, 131.66]      # 네 칸이 �
 RACK_SLOTS = {1: (280.01, 152.38), 2: (280.01, 40.01), 3: (229.01, 152.38), 4: (229.01, 40.01)}
 RACK_BASE_Z = 11.0             # 적재판 BASE Z (카메라로 잰 값. 1차 -38.39 는 TCP 접촉 높이라 쓰면 안 됨)
 BLOCK_LEN, BLOCK_WID = (70.0, 79.0), (22.0, 28.5)
+RACK_TOP_MAX = 200.0           # 더미 윗면이 이보다 높으면 집지 않음. 나르는 높이가 TCP Z 233, 쥔 블록이 그 아래로 약 12 mm (12층 = 191)
+RACK_HIGH, RACK_SEE_MAX = 123.5, 235.0      # 7층 윗면 116 과 8층 131 의 사이, 더미로 볼 가장 높은 점 (쥔 블록은 250 이상)
 TOP_TOL_MM = 6.0               # 윗면 Z 가 적재판 + 15 x 개수에서 이만큼 넘게 벗어나면 집지 않음
 PLATE_TOL_MM = 4.0             # 이번에 잰 적재판이 11.0 에서 이만큼 넘게 다르면 hand-eye 어긋남 경고
 DARK_L = (90, 110, 130, 70, 50)  # 이보다 어두우면 (LAB L) 바닥·옆면으로 보고 뺌. 크기가 맞을 때까지 차례로
@@ -276,7 +278,10 @@ def _top_block(bgr, depth, K, T, slot_xy, P, dark):
     P = points_in_base(depth, K, T) if P is None else P
     near = (depth > 0) & (abs(P[..., 0] - slot_xy[0]) < 26) & (abs(P[..., 1] - slot_xy[1]) < 52)
     z = P[..., 2][near]
-    z = z[z < 130]
+    # 8층부터 (윗면 131~): 블록 윗면만큼 점이 모여 있을 때만 더미로 봄. 쥔 블록 (Z 250 쯤) 가장자리의 튀는 점은 드문드문함
+    high = z[(z > RACK_HIGH) & (z < RACK_SEE_MAX)]
+    face = 75 * 24.5 * K[0] * K[1] / max(T[2, 3] - (np.median(high) if len(high) else 0.0), 1.0) ** 2      # 윗면 하나의 점 수
+    z = high if len(high) > 0.4 * face else z[z < 130]
     if len(z) < 200:
         return None
     top = np.percentile(z, 97)
@@ -389,9 +394,10 @@ def obb_pose(boxes, K, T, top_z, xy, win=OBB_WIN):
             "length": float(np.linalg.norm(a)), "width": float(np.linalg.norm(b)), "conf": float(conf)}
 
 
-def measure_rack(frames, color, K, tcp, T_tc, block_h=15.0, max_stack=6, slots=None, base_z=RACK_BASE_Z, detector="auto"):
+def measure_rack(frames, color, K, tcp, T_tc, block_h=15.0, max_stack=None, slots=None, base_z=RACK_BASE_Z, detector="auto"):
     """기준 파일 없이 4칸을 셈. frames: 깊이 N 장 (8 장 이상 권장), tcp: 찍을 때 TCP posx.
     칸마다 {slot, count, layers, x, y, top_z, plate_z, angle, length, width, defect, pick, ok, why}
+    max_stack: 칸마다 최대 개수. None 이면 제한 없음 (12-24 사용자), 대신 윗면이 RACK_TOP_MAX 보다 높으면 집지 않음.
     + 정보 {plate_z 칸별, plate_dz (이번에 잰 적재판 - 11.0), handeye_warn}."""
     T = posx_to_T(tcp) @ T_tc
     depth = median_depth(frames) if len(frames) > 1 else np.asarray(frames[0], np.float32)
@@ -443,8 +449,10 @@ def measure_rack(frames, color, K, tcp, T_tc, block_h=15.0, max_stack=6, slots=N
             why.append(f"윗면 Z {b['top_z']:.1f} 가 {cnt}층 높이와 {b['top_z'] - ref - block_h * cnt:+.1f} mm")
         if abs(layers - cnt) > MAX_FRAC:
             why.append(f"층 {layers:.2f}")
-        if not 0 <= cnt <= max_stack:
+        if cnt < 0 or (max_stack is not None and cnt > max_stack):
             why.append(f"{cnt}개 > 최대 {max_stack}")
+        if b["top_z"] > RACK_TOP_MAX:
+            why.append(f"더미 윗면 Z {b['top_z']:.0f} 가 너무 높음 (로봇 손이 지나가다 부딪힘, 최대 {RACK_TOP_MAX:.0f})")
         r["defect"] = None              # 12-23: 불량 판정은 YOLO/RGB 모듈 (포설 때). 여기선 개수만
         r["ok"] = not why
         r["why"] = ", ".join(why)
