@@ -7,7 +7,7 @@
 | 항목 | 이전 | 현재 | 이유 |
 | --- | --- | --- | --- |
 | `flatten_log/` | 없음. 로그는 한 컴퓨터의 `~/cobot2_ws/log`에만 있음 | 2026-12-23~24 평탄화 로그 | 다른 컴퓨터에서도 작업하기 위함(사용자 요청) |
-| 코드와 문서 | 12-24 11:54의 `flatten` | PPO까지 합친 `flatten` `cd446c1` | 코드와 로그를 맞춤 |
+| 코드와 문서 | 12-24 11:54의 `flatten` | PPO까지 합친 `flatten` `8cecc41` | 코드와 로그를 맞춤 |
 | `c1_logs`, `ppo_server`, `real_vs_sim_20261224`, `work_20261224` | `flatten-ppo-log` `8924493` | 이 브랜치. 파일은 그대로 | 로그를 하나로 모음(사용자 결정) |
 | 아래 표에서 "실험 PC"라고 적은 폴더 9개 | 실험 PC의 `~/cobot2_ws/log/`에만 있음 | 이 브랜치 | 문서가 가리키는 로그를 어디서나 볼 수 있게 함 |
 | `docs/branches/flatten-ppo-log.md` | `flatten-ppo-log`의 설명 | 삭제. 내용은 이 문서에 합침 | 로그 설명을 한 곳에 둠 |
@@ -58,6 +58,6 @@ python3 -m paving_flatten.evaluate --out ../flatten_log/<새 폴더> --height 19
 - 빌드 출력(환경 변수가 적혀 있음), 노트북 연결 점검 기록(`laptop_check_20261224_0945`), 이름과 개인 링크가 든 연표, 손이 찍힌 사진 1장
 - 홈 폴더 목록과 내부 IP가 든 `session_prep/commands.log`, `session_prep/ping_10min.txt`
 - 가상환경, 파이썬 캐시, `.pid`
-- 가상 로봇에서 만든 원본 점 `raw.npz` 64개(276 MB). 원래 컴퓨터에만 있음
+- 가상 로봇에서 만든 원본 점 `raw.npz` 64개(276 MB). 원래 컴퓨터에만 있었고 2026-12-25에 지웠습니다(사용자 승인). 가상 시험을 다시 돌리면 새로 생깁니다
 - `flatten` 문서에 나오지 않는 실험 PC의 로그: `critical_20261224`, `dir_region_20261224_172253`, `force30_20261224`, `gpu_time_20261224`, `grasp_design_20261224_1715`, `left_example_20261224_1606`, `live_watch_20261223`, `lower_test_real_20261224_1702`, `ppo_params_20261224_1602`, `scraper_check_20261223_222417`, `wifi_check_20261224`
 - `repair_20261224_172822`: `flatten-repair`의 로그. 그 브랜치를 `flatten`에 합칠 때 함께 올림
