@@ -1,0 +1,1187 @@
+2026-12-24 17:56:07 시작
+FFFFFFFFFFF.........                                                     [100%]
+=================================== FAILURES ===================================
+______________________________ test_f7_6_moved[0] ______________________________
+
+seed = 0
+
+    @pytest.mark.parametrize("seed", range(10))
+    def test_f7_6_moved(seed):
+        """5 mm, 5도까지 틀어 놓고, 멀리서 한 번, 바로 위에서 한 번 찾는다."""
+        r = np.random.default_rng(seed)
+        move = [*r.uniform(-5, 5, 2), r.uniform(-5, 5)]
+>       first, _ = look(move, VIEW, seed, last=False)
+
+test/test_grasp.py:43: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+test/test_grasp.py:25: in look
+    images, depths = dock_scene.draw(PICK, move, G @ (high() if camera is None else camera), seed=seed, frames=frames, what=what)
+test/dock_scene.py:64: in draw
+    fine = trace(ray(np.add.outer(np.arange(y0, y1), s).ravel()[:, None], np.add.outer(np.arange(x0, x1), s).ravel()[None], T), T[:3, 3], things)[1]
+test/dock_scene.py:33: in ray
+    d = np.stack([(u - K[0, 2]) / K[0, 0], (v - K[1, 2]) / K[1, 1], np.ones(np.shape(u))], -1)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+arrays = [array([[0.07096852, 0.07118841, 0.07140831, 0.07162821, 0.0718481 ,
+        0.072068  , 0.0722879 , 0.0725078 , 0.072... 1., 1., 1., 1., 1.,
+        1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1.,
+        1., 1., 1., 1.]])]
+axis = -1, out = None
+
+    @array_function_dispatch(_stack_dispatcher)
+    def stack(arrays, axis=0, out=None, *, dtype=None, casting="same_kind"):
+        """
+        Join a sequence of arrays along a new axis.
+    
+        The ``axis`` parameter specifies the index of the new axis in the
+        dimensions of the result. For example, if ``axis=0`` it will be the first
+        dimension and if ``axis=-1`` it will be the last dimension.
+    
+        .. versionadded:: 1.10.0
+    
+        Parameters
+        ----------
+        arrays : sequence of array_like
+            Each array must have the same shape.
+    
+        axis : int, optional
+            The axis in the result array along which the input arrays are stacked.
+    
+        out : ndarray, optional
+            If provided, the destination to place the result. The shape must be
+            correct, matching that of what stack would have returned if no
+            out argument were specified.
+    
+        dtype : str or dtype
+            If provided, the destination array will have this dtype. Cannot be
+            provided together with `out`.
+    
+            .. versionadded:: 1.24
+    
+        casting : {'no', 'equiv', 'safe', 'same_kind', 'unsafe'}, optional
+            Controls what kind of data casting may occur. Defaults to 'same_kind'.
+    
+            .. versionadded:: 1.24
+    
+    
+        Returns
+        -------
+        stacked : ndarray
+            The stacked array has one more dimension than the input arrays.
+    
+        See Also
+        --------
+        concatenate : Join a sequence of arrays along an existing axis.
+        block : Assemble an nd-array from nested lists of blocks.
+        split : Split array into a list of multiple sub-arrays of equal size.
+    
+        Examples
+        --------
+        >>> arrays = [np.random.randn(3, 4) for _ in range(10)]
+        >>> np.stack(arrays, axis=0).shape
+        (10, 3, 4)
+    
+        >>> np.stack(arrays, axis=1).shape
+        (3, 10, 4)
+    
+        >>> np.stack(arrays, axis=2).shape
+        (3, 4, 10)
+    
+        >>> a = np.array([1, 2, 3])
+        >>> b = np.array([4, 5, 6])
+        >>> np.stack((a, b))
+        array([[1, 2, 3],
+               [4, 5, 6]])
+    
+        >>> np.stack((a, b), axis=-1)
+        array([[1, 4],
+               [2, 5],
+               [3, 6]])
+    
+        """
+        arrays = [asanyarray(arr) for arr in arrays]
+        if not arrays:
+            raise ValueError('need at least one array to stack')
+    
+        shapes = {arr.shape for arr in arrays}
+        if len(shapes) != 1:
+>           raise ValueError('all input arrays must have the same shape')
+E           ValueError: all input arrays must have the same shape
+
+/usr/lib/python3/dist-packages/numpy/core/shape_base.py:449: ValueError
+______________________________ test_f7_6_moved[1] ______________________________
+
+seed = 1
+
+    @pytest.mark.parametrize("seed", range(10))
+    def test_f7_6_moved(seed):
+        """5 mm, 5도까지 틀어 놓고, 멀리서 한 번, 바로 위에서 한 번 찾는다."""
+        r = np.random.default_rng(seed)
+        move = [*r.uniform(-5, 5, 2), r.uniform(-5, 5)]
+>       first, _ = look(move, VIEW, seed, last=False)
+
+test/test_grasp.py:43: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+test/test_grasp.py:25: in look
+    images, depths = dock_scene.draw(PICK, move, G @ (high() if camera is None else camera), seed=seed, frames=frames, what=what)
+test/dock_scene.py:64: in draw
+    fine = trace(ray(np.add.outer(np.arange(y0, y1), s).ravel()[:, None], np.add.outer(np.arange(x0, x1), s).ravel()[None], T), T[:3, 3], things)[1]
+test/dock_scene.py:33: in ray
+    d = np.stack([(u - K[0, 2]) / K[0, 0], (v - K[1, 2]) / K[1, 1], np.ones(np.shape(u))], -1)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+arrays = [array([[0.06767006, 0.06788995, 0.06810985, 0.06832975, 0.06854965,
+        0.06876954, 0.06898944, 0.06920934, 0.069... 1., 1., 1., 1., 1.,
+        1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1.,
+        1., 1., 1., 1.]])]
+axis = -1, out = None
+
+    @array_function_dispatch(_stack_dispatcher)
+    def stack(arrays, axis=0, out=None, *, dtype=None, casting="same_kind"):
+        """
+        Join a sequence of arrays along a new axis.
+    
+        The ``axis`` parameter specifies the index of the new axis in the
+        dimensions of the result. For example, if ``axis=0`` it will be the first
+        dimension and if ``axis=-1`` it will be the last dimension.
+    
+        .. versionadded:: 1.10.0
+    
+        Parameters
+        ----------
+        arrays : sequence of array_like
+            Each array must have the same shape.
+    
+        axis : int, optional
+            The axis in the result array along which the input arrays are stacked.
+    
+        out : ndarray, optional
+            If provided, the destination to place the result. The shape must be
+            correct, matching that of what stack would have returned if no
+            out argument were specified.
+    
+        dtype : str or dtype
+            If provided, the destination array will have this dtype. Cannot be
+            provided together with `out`.
+    
+            .. versionadded:: 1.24
+    
+        casting : {'no', 'equiv', 'safe', 'same_kind', 'unsafe'}, optional
+            Controls what kind of data casting may occur. Defaults to 'same_kind'.
+    
+            .. versionadded:: 1.24
+    
+    
+        Returns
+        -------
+        stacked : ndarray
+            The stacked array has one more dimension than the input arrays.
+    
+        See Also
+        --------
+        concatenate : Join a sequence of arrays along an existing axis.
+        block : Assemble an nd-array from nested lists of blocks.
+        split : Split array into a list of multiple sub-arrays of equal size.
+    
+        Examples
+        --------
+        >>> arrays = [np.random.randn(3, 4) for _ in range(10)]
+        >>> np.stack(arrays, axis=0).shape
+        (10, 3, 4)
+    
+        >>> np.stack(arrays, axis=1).shape
+        (3, 10, 4)
+    
+        >>> np.stack(arrays, axis=2).shape
+        (3, 4, 10)
+    
+        >>> a = np.array([1, 2, 3])
+        >>> b = np.array([4, 5, 6])
+        >>> np.stack((a, b))
+        array([[1, 2, 3],
+               [4, 5, 6]])
+    
+        >>> np.stack((a, b), axis=-1)
+        array([[1, 4],
+               [2, 5],
+               [3, 6]])
+    
+        """
+        arrays = [asanyarray(arr) for arr in arrays]
+        if not arrays:
+            raise ValueError('need at least one array to stack')
+    
+        shapes = {arr.shape for arr in arrays}
+        if len(shapes) != 1:
+>           raise ValueError('all input arrays must have the same shape')
+E           ValueError: all input arrays must have the same shape
+
+/usr/lib/python3/dist-packages/numpy/core/shape_base.py:449: ValueError
+______________________________ test_f7_6_moved[2] ______________________________
+
+seed = 2
+
+    @pytest.mark.parametrize("seed", range(10))
+    def test_f7_6_moved(seed):
+        """5 mm, 5도까지 틀어 놓고, 멀리서 한 번, 바로 위에서 한 번 찾는다."""
+        r = np.random.default_rng(seed)
+        move = [*r.uniform(-5, 5, 2), r.uniform(-5, 5)]
+>       first, _ = look(move, VIEW, seed, last=False)
+
+test/test_grasp.py:43: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+test/test_grasp.py:25: in look
+    images, depths = dock_scene.draw(PICK, move, G @ (high() if camera is None else camera), seed=seed, frames=frames, what=what)
+test/dock_scene.py:64: in draw
+    fine = trace(ray(np.add.outer(np.arange(y0, y1), s).ravel()[:, None], np.add.outer(np.arange(x0, x1), s).ravel()[None], T), T[:3, 3], things)[1]
+test/dock_scene.py:33: in ray
+    d = np.stack([(u - K[0, 2]) / K[0, 0], (v - K[1, 2]) / K[1, 1], np.ones(np.shape(u))], -1)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+arrays = [array([[0.06107314, 0.06129304, 0.06151294, 0.06173283, 0.06195273,
+        0.06217263, 0.06239253, 0.06261242, 0.062... 1., 1., 1., 1., 1.,
+        1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1.,
+        1., 1., 1., 1.]])]
+axis = -1, out = None
+
+    @array_function_dispatch(_stack_dispatcher)
+    def stack(arrays, axis=0, out=None, *, dtype=None, casting="same_kind"):
+        """
+        Join a sequence of arrays along a new axis.
+    
+        The ``axis`` parameter specifies the index of the new axis in the
+        dimensions of the result. For example, if ``axis=0`` it will be the first
+        dimension and if ``axis=-1`` it will be the last dimension.
+    
+        .. versionadded:: 1.10.0
+    
+        Parameters
+        ----------
+        arrays : sequence of array_like
+            Each array must have the same shape.
+    
+        axis : int, optional
+            The axis in the result array along which the input arrays are stacked.
+    
+        out : ndarray, optional
+            If provided, the destination to place the result. The shape must be
+            correct, matching that of what stack would have returned if no
+            out argument were specified.
+    
+        dtype : str or dtype
+            If provided, the destination array will have this dtype. Cannot be
+            provided together with `out`.
+    
+            .. versionadded:: 1.24
+    
+        casting : {'no', 'equiv', 'safe', 'same_kind', 'unsafe'}, optional
+            Controls what kind of data casting may occur. Defaults to 'same_kind'.
+    
+            .. versionadded:: 1.24
+    
+    
+        Returns
+        -------
+        stacked : ndarray
+            The stacked array has one more dimension than the input arrays.
+    
+        See Also
+        --------
+        concatenate : Join a sequence of arrays along an existing axis.
+        block : Assemble an nd-array from nested lists of blocks.
+        split : Split array into a list of multiple sub-arrays of equal size.
+    
+        Examples
+        --------
+        >>> arrays = [np.random.randn(3, 4) for _ in range(10)]
+        >>> np.stack(arrays, axis=0).shape
+        (10, 3, 4)
+    
+        >>> np.stack(arrays, axis=1).shape
+        (3, 10, 4)
+    
+        >>> np.stack(arrays, axis=2).shape
+        (3, 4, 10)
+    
+        >>> a = np.array([1, 2, 3])
+        >>> b = np.array([4, 5, 6])
+        >>> np.stack((a, b))
+        array([[1, 2, 3],
+               [4, 5, 6]])
+    
+        >>> np.stack((a, b), axis=-1)
+        array([[1, 4],
+               [2, 5],
+               [3, 6]])
+    
+        """
+        arrays = [asanyarray(arr) for arr in arrays]
+        if not arrays:
+            raise ValueError('need at least one array to stack')
+    
+        shapes = {arr.shape for arr in arrays}
+        if len(shapes) != 1:
+>           raise ValueError('all input arrays must have the same shape')
+E           ValueError: all input arrays must have the same shape
+
+/usr/lib/python3/dist-packages/numpy/core/shape_base.py:449: ValueError
+______________________________ test_f7_6_moved[3] ______________________________
+
+seed = 3
+
+    @pytest.mark.parametrize("seed", range(10))
+    def test_f7_6_moved(seed):
+        """5 mm, 5도까지 틀어 놓고, 멀리서 한 번, 바로 위에서 한 번 찾는다."""
+        r = np.random.default_rng(seed)
+        move = [*r.uniform(-5, 5, 2), r.uniform(-5, 5)]
+>       first, _ = look(move, VIEW, seed, last=False)
+
+test/test_grasp.py:43: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+test/test_grasp.py:25: in look
+    images, depths = dock_scene.draw(PICK, move, G @ (high() if camera is None else camera), seed=seed, frames=frames, what=what)
+test/dock_scene.py:64: in draw
+    fine = trace(ray(np.add.outer(np.arange(y0, y1), s).ravel()[:, None], np.add.outer(np.arange(x0, x1), s).ravel()[None], T), T[:3, 3], things)[1]
+test/dock_scene.py:33: in ray
+    d = np.stack([(u - K[0, 2]) / K[0, 0], (v - K[1, 2]) / K[1, 1], np.ones(np.shape(u))], -1)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+arrays = [array([[0.0566752 , 0.0568951 , 0.05711499, 0.05733489, 0.05755479,
+        0.05777468, 0.05799458, 0.05821448, 0.058... 1., 1., 1., 1., 1.,
+        1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1.,
+        1., 1., 1., 1.]])]
+axis = -1, out = None
+
+    @array_function_dispatch(_stack_dispatcher)
+    def stack(arrays, axis=0, out=None, *, dtype=None, casting="same_kind"):
+        """
+        Join a sequence of arrays along a new axis.
+    
+        The ``axis`` parameter specifies the index of the new axis in the
+        dimensions of the result. For example, if ``axis=0`` it will be the first
+        dimension and if ``axis=-1`` it will be the last dimension.
+    
+        .. versionadded:: 1.10.0
+    
+        Parameters
+        ----------
+        arrays : sequence of array_like
+            Each array must have the same shape.
+    
+        axis : int, optional
+            The axis in the result array along which the input arrays are stacked.
+    
+        out : ndarray, optional
+            If provided, the destination to place the result. The shape must be
+            correct, matching that of what stack would have returned if no
+            out argument were specified.
+    
+        dtype : str or dtype
+            If provided, the destination array will have this dtype. Cannot be
+            provided together with `out`.
+    
+            .. versionadded:: 1.24
+    
+        casting : {'no', 'equiv', 'safe', 'same_kind', 'unsafe'}, optional
+            Controls what kind of data casting may occur. Defaults to 'same_kind'.
+    
+            .. versionadded:: 1.24
+    
+    
+        Returns
+        -------
+        stacked : ndarray
+            The stacked array has one more dimension than the input arrays.
+    
+        See Also
+        --------
+        concatenate : Join a sequence of arrays along an existing axis.
+        block : Assemble an nd-array from nested lists of blocks.
+        split : Split array into a list of multiple sub-arrays of equal size.
+    
+        Examples
+        --------
+        >>> arrays = [np.random.randn(3, 4) for _ in range(10)]
+        >>> np.stack(arrays, axis=0).shape
+        (10, 3, 4)
+    
+        >>> np.stack(arrays, axis=1).shape
+        (3, 10, 4)
+    
+        >>> np.stack(arrays, axis=2).shape
+        (3, 4, 10)
+    
+        >>> a = np.array([1, 2, 3])
+        >>> b = np.array([4, 5, 6])
+        >>> np.stack((a, b))
+        array([[1, 2, 3],
+               [4, 5, 6]])
+    
+        >>> np.stack((a, b), axis=-1)
+        array([[1, 4],
+               [2, 5],
+               [3, 6]])
+    
+        """
+        arrays = [asanyarray(arr) for arr in arrays]
+        if not arrays:
+            raise ValueError('need at least one array to stack')
+    
+        shapes = {arr.shape for arr in arrays}
+        if len(shapes) != 1:
+>           raise ValueError('all input arrays must have the same shape')
+E           ValueError: all input arrays must have the same shape
+
+/usr/lib/python3/dist-packages/numpy/core/shape_base.py:449: ValueError
+______________________________ test_f7_6_moved[4] ______________________________
+
+seed = 4
+
+    @pytest.mark.parametrize("seed", range(10))
+    def test_f7_6_moved(seed):
+        """5 mm, 5도까지 틀어 놓고, 멀리서 한 번, 바로 위에서 한 번 찾는다."""
+        r = np.random.default_rng(seed)
+        move = [*r.uniform(-5, 5, 2), r.uniform(-5, 5)]
+>       first, _ = look(move, VIEW, seed, last=False)
+
+test/test_grasp.py:43: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+test/test_grasp.py:25: in look
+    images, depths = dock_scene.draw(PICK, move, G @ (high() if camera is None else camera), seed=seed, frames=frames, what=what)
+test/dock_scene.py:64: in draw
+    fine = trace(ray(np.add.outer(np.arange(y0, y1), s).ravel()[:, None], np.add.outer(np.arange(x0, x1), s).ravel()[None], T), T[:3, 3], things)[1]
+test/dock_scene.py:33: in ray
+    d = np.stack([(u - K[0, 2]) / K[0, 0], (v - K[1, 2]) / K[1, 1], np.ones(np.shape(u))], -1)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+arrays = [array([[0.07866492, 0.07888481, 0.07910471, 0.07932461, 0.0795445 ,
+        0.0797644 , 0.0799843 , 0.0802042 , 0.080... 1., 1., 1., 1., 1.,
+        1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1.,
+        1., 1., 1., 1.]])]
+axis = -1, out = None
+
+    @array_function_dispatch(_stack_dispatcher)
+    def stack(arrays, axis=0, out=None, *, dtype=None, casting="same_kind"):
+        """
+        Join a sequence of arrays along a new axis.
+    
+        The ``axis`` parameter specifies the index of the new axis in the
+        dimensions of the result. For example, if ``axis=0`` it will be the first
+        dimension and if ``axis=-1`` it will be the last dimension.
+    
+        .. versionadded:: 1.10.0
+    
+        Parameters
+        ----------
+        arrays : sequence of array_like
+            Each array must have the same shape.
+    
+        axis : int, optional
+            The axis in the result array along which the input arrays are stacked.
+    
+        out : ndarray, optional
+            If provided, the destination to place the result. The shape must be
+            correct, matching that of what stack would have returned if no
+            out argument were specified.
+    
+        dtype : str or dtype
+            If provided, the destination array will have this dtype. Cannot be
+            provided together with `out`.
+    
+            .. versionadded:: 1.24
+    
+        casting : {'no', 'equiv', 'safe', 'same_kind', 'unsafe'}, optional
+            Controls what kind of data casting may occur. Defaults to 'same_kind'.
+    
+            .. versionadded:: 1.24
+    
+    
+        Returns
+        -------
+        stacked : ndarray
+            The stacked array has one more dimension than the input arrays.
+    
+        See Also
+        --------
+        concatenate : Join a sequence of arrays along an existing axis.
+        block : Assemble an nd-array from nested lists of blocks.
+        split : Split array into a list of multiple sub-arrays of equal size.
+    
+        Examples
+        --------
+        >>> arrays = [np.random.randn(3, 4) for _ in range(10)]
+        >>> np.stack(arrays, axis=0).shape
+        (10, 3, 4)
+    
+        >>> np.stack(arrays, axis=1).shape
+        (3, 10, 4)
+    
+        >>> np.stack(arrays, axis=2).shape
+        (3, 4, 10)
+    
+        >>> a = np.array([1, 2, 3])
+        >>> b = np.array([4, 5, 6])
+        >>> np.stack((a, b))
+        array([[1, 2, 3],
+               [4, 5, 6]])
+    
+        >>> np.stack((a, b), axis=-1)
+        array([[1, 4],
+               [2, 5],
+               [3, 6]])
+    
+        """
+        arrays = [asanyarray(arr) for arr in arrays]
+        if not arrays:
+            raise ValueError('need at least one array to stack')
+    
+        shapes = {arr.shape for arr in arrays}
+        if len(shapes) != 1:
+>           raise ValueError('all input arrays must have the same shape')
+E           ValueError: all input arrays must have the same shape
+
+/usr/lib/python3/dist-packages/numpy/core/shape_base.py:449: ValueError
+______________________________ test_f7_6_moved[5] ______________________________
+
+seed = 5
+
+    @pytest.mark.parametrize("seed", range(10))
+    def test_f7_6_moved(seed):
+        """5 mm, 5도까지 틀어 놓고, 멀리서 한 번, 바로 위에서 한 번 찾는다."""
+        r = np.random.default_rng(seed)
+        move = [*r.uniform(-5, 5, 2), r.uniform(-5, 5)]
+>       first, _ = look(move, VIEW, seed, last=False)
+
+test/test_grasp.py:43: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+test/test_grasp.py:25: in look
+    images, depths = dock_scene.draw(PICK, move, G @ (high() if camera is None else camera), seed=seed, frames=frames, what=what)
+test/dock_scene.py:64: in draw
+    fine = trace(ray(np.add.outer(np.arange(y0, y1), s).ravel()[:, None], np.add.outer(np.arange(x0, x1), s).ravel()[None], T), T[:3, 3], things)[1]
+test/dock_scene.py:33: in ray
+    d = np.stack([(u - K[0, 2]) / K[0, 0], (v - K[1, 2]) / K[1, 1], np.ones(np.shape(u))], -1)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+arrays = [array([[0.07536646, 0.07558636, 0.07580625, 0.07602615, 0.07624605,
+        0.07646594, 0.07668584, 0.07690574, 0.077... 1., 1., 1., 1., 1.,
+        1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1.,
+        1., 1., 1., 1.]])]
+axis = -1, out = None
+
+    @array_function_dispatch(_stack_dispatcher)
+    def stack(arrays, axis=0, out=None, *, dtype=None, casting="same_kind"):
+        """
+        Join a sequence of arrays along a new axis.
+    
+        The ``axis`` parameter specifies the index of the new axis in the
+        dimensions of the result. For example, if ``axis=0`` it will be the first
+        dimension and if ``axis=-1`` it will be the last dimension.
+    
+        .. versionadded:: 1.10.0
+    
+        Parameters
+        ----------
+        arrays : sequence of array_like
+            Each array must have the same shape.
+    
+        axis : int, optional
+            The axis in the result array along which the input arrays are stacked.
+    
+        out : ndarray, optional
+            If provided, the destination to place the result. The shape must be
+            correct, matching that of what stack would have returned if no
+            out argument were specified.
+    
+        dtype : str or dtype
+            If provided, the destination array will have this dtype. Cannot be
+            provided together with `out`.
+    
+            .. versionadded:: 1.24
+    
+        casting : {'no', 'equiv', 'safe', 'same_kind', 'unsafe'}, optional
+            Controls what kind of data casting may occur. Defaults to 'same_kind'.
+    
+            .. versionadded:: 1.24
+    
+    
+        Returns
+        -------
+        stacked : ndarray
+            The stacked array has one more dimension than the input arrays.
+    
+        See Also
+        --------
+        concatenate : Join a sequence of arrays along an existing axis.
+        block : Assemble an nd-array from nested lists of blocks.
+        split : Split array into a list of multiple sub-arrays of equal size.
+    
+        Examples
+        --------
+        >>> arrays = [np.random.randn(3, 4) for _ in range(10)]
+        >>> np.stack(arrays, axis=0).shape
+        (10, 3, 4)
+    
+        >>> np.stack(arrays, axis=1).shape
+        (3, 10, 4)
+    
+        >>> np.stack(arrays, axis=2).shape
+        (3, 4, 10)
+    
+        >>> a = np.array([1, 2, 3])
+        >>> b = np.array([4, 5, 6])
+        >>> np.stack((a, b))
+        array([[1, 2, 3],
+               [4, 5, 6]])
+    
+        >>> np.stack((a, b), axis=-1)
+        array([[1, 4],
+               [2, 5],
+               [3, 6]])
+    
+        """
+        arrays = [asanyarray(arr) for arr in arrays]
+        if not arrays:
+            raise ValueError('need at least one array to stack')
+    
+        shapes = {arr.shape for arr in arrays}
+        if len(shapes) != 1:
+>           raise ValueError('all input arrays must have the same shape')
+E           ValueError: all input arrays must have the same shape
+
+/usr/lib/python3/dist-packages/numpy/core/shape_base.py:449: ValueError
+______________________________ test_f7_6_moved[6] ______________________________
+
+seed = 6
+
+    @pytest.mark.parametrize("seed", range(10))
+    def test_f7_6_moved(seed):
+        """5 mm, 5도까지 틀어 놓고, 멀리서 한 번, 바로 위에서 한 번 찾는다."""
+        r = np.random.default_rng(seed)
+        move = [*r.uniform(-5, 5, 2), r.uniform(-5, 5)]
+>       first, _ = look(move, VIEW, seed, last=False)
+
+test/test_grasp.py:43: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+test/test_grasp.py:25: in look
+    images, depths = dock_scene.draw(PICK, move, G @ (high() if camera is None else camera), seed=seed, frames=frames, what=what)
+test/dock_scene.py:64: in draw
+    fine = trace(ray(np.add.outer(np.arange(y0, y1), s).ravel()[:, None], np.add.outer(np.arange(x0, x1), s).ravel()[None], T), T[:3, 3], things)[1]
+test/dock_scene.py:33: in ray
+    d = np.stack([(u - K[0, 2]) / K[0, 0], (v - K[1, 2]) / K[1, 1], np.ones(np.shape(u))], -1)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+arrays = [array([[0.06876954, 0.06898944, 0.06920934, 0.06942923, 0.06964913,
+        0.06986903, 0.07008893, 0.07030882, 0.070... 1., 1., 1., 1., 1.,
+        1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1.,
+        1., 1., 1., 1.]])]
+axis = -1, out = None
+
+    @array_function_dispatch(_stack_dispatcher)
+    def stack(arrays, axis=0, out=None, *, dtype=None, casting="same_kind"):
+        """
+        Join a sequence of arrays along a new axis.
+    
+        The ``axis`` parameter specifies the index of the new axis in the
+        dimensions of the result. For example, if ``axis=0`` it will be the first
+        dimension and if ``axis=-1`` it will be the last dimension.
+    
+        .. versionadded:: 1.10.0
+    
+        Parameters
+        ----------
+        arrays : sequence of array_like
+            Each array must have the same shape.
+    
+        axis : int, optional
+            The axis in the result array along which the input arrays are stacked.
+    
+        out : ndarray, optional
+            If provided, the destination to place the result. The shape must be
+            correct, matching that of what stack would have returned if no
+            out argument were specified.
+    
+        dtype : str or dtype
+            If provided, the destination array will have this dtype. Cannot be
+            provided together with `out`.
+    
+            .. versionadded:: 1.24
+    
+        casting : {'no', 'equiv', 'safe', 'same_kind', 'unsafe'}, optional
+            Controls what kind of data casting may occur. Defaults to 'same_kind'.
+    
+            .. versionadded:: 1.24
+    
+    
+        Returns
+        -------
+        stacked : ndarray
+            The stacked array has one more dimension than the input arrays.
+    
+        See Also
+        --------
+        concatenate : Join a sequence of arrays along an existing axis.
+        block : Assemble an nd-array from nested lists of blocks.
+        split : Split array into a list of multiple sub-arrays of equal size.
+    
+        Examples
+        --------
+        >>> arrays = [np.random.randn(3, 4) for _ in range(10)]
+        >>> np.stack(arrays, axis=0).shape
+        (10, 3, 4)
+    
+        >>> np.stack(arrays, axis=1).shape
+        (3, 10, 4)
+    
+        >>> np.stack(arrays, axis=2).shape
+        (3, 4, 10)
+    
+        >>> a = np.array([1, 2, 3])
+        >>> b = np.array([4, 5, 6])
+        >>> np.stack((a, b))
+        array([[1, 2, 3],
+               [4, 5, 6]])
+    
+        >>> np.stack((a, b), axis=-1)
+        array([[1, 4],
+               [2, 5],
+               [3, 6]])
+    
+        """
+        arrays = [asanyarray(arr) for arr in arrays]
+        if not arrays:
+            raise ValueError('need at least one array to stack')
+    
+        shapes = {arr.shape for arr in arrays}
+        if len(shapes) != 1:
+>           raise ValueError('all input arrays must have the same shape')
+E           ValueError: all input arrays must have the same shape
+
+/usr/lib/python3/dist-packages/numpy/core/shape_base.py:449: ValueError
+______________________________ test_f7_6_moved[7] ______________________________
+
+seed = 7
+
+    @pytest.mark.parametrize("seed", range(10))
+    def test_f7_6_moved(seed):
+        """5 mm, 5도까지 틀어 놓고, 멀리서 한 번, 바로 위에서 한 번 찾는다."""
+        r = np.random.default_rng(seed)
+        move = [*r.uniform(-5, 5, 2), r.uniform(-5, 5)]
+>       first, _ = look(move, VIEW, seed, last=False)
+
+test/test_grasp.py:43: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+test/test_grasp.py:25: in look
+    images, depths = dock_scene.draw(PICK, move, G @ (high() if camera is None else camera), seed=seed, frames=frames, what=what)
+test/dock_scene.py:64: in draw
+    fine = trace(ray(np.add.outer(np.arange(y0, y1), s).ravel()[:, None], np.add.outer(np.arange(x0, x1), s).ravel()[None], T), T[:3, 3], things)[1]
+test/dock_scene.py:33: in ray
+    d = np.stack([(u - K[0, 2]) / K[0, 0], (v - K[1, 2]) / K[1, 1], np.ones(np.shape(u))], -1)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+arrays = [array([[0.07096852, 0.07118841, 0.07140831, 0.07162821, 0.0718481 ,
+        0.072068  , 0.0722879 , 0.0725078 , 0.072... 1., 1., 1., 1., 1.,
+        1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1.,
+        1., 1., 1., 1.]])]
+axis = -1, out = None
+
+    @array_function_dispatch(_stack_dispatcher)
+    def stack(arrays, axis=0, out=None, *, dtype=None, casting="same_kind"):
+        """
+        Join a sequence of arrays along a new axis.
+    
+        The ``axis`` parameter specifies the index of the new axis in the
+        dimensions of the result. For example, if ``axis=0`` it will be the first
+        dimension and if ``axis=-1`` it will be the last dimension.
+    
+        .. versionadded:: 1.10.0
+    
+        Parameters
+        ----------
+        arrays : sequence of array_like
+            Each array must have the same shape.
+    
+        axis : int, optional
+            The axis in the result array along which the input arrays are stacked.
+    
+        out : ndarray, optional
+            If provided, the destination to place the result. The shape must be
+            correct, matching that of what stack would have returned if no
+            out argument were specified.
+    
+        dtype : str or dtype
+            If provided, the destination array will have this dtype. Cannot be
+            provided together with `out`.
+    
+            .. versionadded:: 1.24
+    
+        casting : {'no', 'equiv', 'safe', 'same_kind', 'unsafe'}, optional
+            Controls what kind of data casting may occur. Defaults to 'same_kind'.
+    
+            .. versionadded:: 1.24
+    
+    
+        Returns
+        -------
+        stacked : ndarray
+            The stacked array has one more dimension than the input arrays.
+    
+        See Also
+        --------
+        concatenate : Join a sequence of arrays along an existing axis.
+        block : Assemble an nd-array from nested lists of blocks.
+        split : Split array into a list of multiple sub-arrays of equal size.
+    
+        Examples
+        --------
+        >>> arrays = [np.random.randn(3, 4) for _ in range(10)]
+        >>> np.stack(arrays, axis=0).shape
+        (10, 3, 4)
+    
+        >>> np.stack(arrays, axis=1).shape
+        (3, 10, 4)
+    
+        >>> np.stack(arrays, axis=2).shape
+        (3, 4, 10)
+    
+        >>> a = np.array([1, 2, 3])
+        >>> b = np.array([4, 5, 6])
+        >>> np.stack((a, b))
+        array([[1, 2, 3],
+               [4, 5, 6]])
+    
+        >>> np.stack((a, b), axis=-1)
+        array([[1, 4],
+               [2, 5],
+               [3, 6]])
+    
+        """
+        arrays = [asanyarray(arr) for arr in arrays]
+        if not arrays:
+            raise ValueError('need at least one array to stack')
+    
+        shapes = {arr.shape for arr in arrays}
+        if len(shapes) != 1:
+>           raise ValueError('all input arrays must have the same shape')
+E           ValueError: all input arrays must have the same shape
+
+/usr/lib/python3/dist-packages/numpy/core/shape_base.py:449: ValueError
+______________________________ test_f7_6_moved[8] ______________________________
+
+seed = 8
+
+    @pytest.mark.parametrize("seed", range(10))
+    def test_f7_6_moved(seed):
+        """5 mm, 5도까지 틀어 놓고, 멀리서 한 번, 바로 위에서 한 번 찾는다."""
+        r = np.random.default_rng(seed)
+        move = [*r.uniform(-5, 5, 2), r.uniform(-5, 5)]
+>       first, _ = look(move, VIEW, seed, last=False)
+
+test/test_grasp.py:43: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+test/test_grasp.py:25: in look
+    images, depths = dock_scene.draw(PICK, move, G @ (high() if camera is None else camera), seed=seed, frames=frames, what=what)
+test/dock_scene.py:64: in draw
+    fine = trace(ray(np.add.outer(np.arange(y0, y1), s).ravel()[:, None], np.add.outer(np.arange(x0, x1), s).ravel()[None], T), T[:3, 3], things)[1]
+test/dock_scene.py:33: in ray
+    d = np.stack([(u - K[0, 2]) / K[0, 0], (v - K[1, 2]) / K[1, 1], np.ones(np.shape(u))], -1)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+arrays = [array([[0.06327211, 0.06349201, 0.06371191, 0.06393181, 0.0641517 ,
+        0.0643716 , 0.0645915 , 0.06481139, 0.065... 1., 1., 1., 1., 1.,
+        1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1.,
+        1., 1., 1., 1.]])]
+axis = -1, out = None
+
+    @array_function_dispatch(_stack_dispatcher)
+    def stack(arrays, axis=0, out=None, *, dtype=None, casting="same_kind"):
+        """
+        Join a sequence of arrays along a new axis.
+    
+        The ``axis`` parameter specifies the index of the new axis in the
+        dimensions of the result. For example, if ``axis=0`` it will be the first
+        dimension and if ``axis=-1`` it will be the last dimension.
+    
+        .. versionadded:: 1.10.0
+    
+        Parameters
+        ----------
+        arrays : sequence of array_like
+            Each array must have the same shape.
+    
+        axis : int, optional
+            The axis in the result array along which the input arrays are stacked.
+    
+        out : ndarray, optional
+            If provided, the destination to place the result. The shape must be
+            correct, matching that of what stack would have returned if no
+            out argument were specified.
+    
+        dtype : str or dtype
+            If provided, the destination array will have this dtype. Cannot be
+            provided together with `out`.
+    
+            .. versionadded:: 1.24
+    
+        casting : {'no', 'equiv', 'safe', 'same_kind', 'unsafe'}, optional
+            Controls what kind of data casting may occur. Defaults to 'same_kind'.
+    
+            .. versionadded:: 1.24
+    
+    
+        Returns
+        -------
+        stacked : ndarray
+            The stacked array has one more dimension than the input arrays.
+    
+        See Also
+        --------
+        concatenate : Join a sequence of arrays along an existing axis.
+        block : Assemble an nd-array from nested lists of blocks.
+        split : Split array into a list of multiple sub-arrays of equal size.
+    
+        Examples
+        --------
+        >>> arrays = [np.random.randn(3, 4) for _ in range(10)]
+        >>> np.stack(arrays, axis=0).shape
+        (10, 3, 4)
+    
+        >>> np.stack(arrays, axis=1).shape
+        (3, 10, 4)
+    
+        >>> np.stack(arrays, axis=2).shape
+        (3, 4, 10)
+    
+        >>> a = np.array([1, 2, 3])
+        >>> b = np.array([4, 5, 6])
+        >>> np.stack((a, b))
+        array([[1, 2, 3],
+               [4, 5, 6]])
+    
+        >>> np.stack((a, b), axis=-1)
+        array([[1, 4],
+               [2, 5],
+               [3, 6]])
+    
+        """
+        arrays = [asanyarray(arr) for arr in arrays]
+        if not arrays:
+            raise ValueError('need at least one array to stack')
+    
+        shapes = {arr.shape for arr in arrays}
+        if len(shapes) != 1:
+>           raise ValueError('all input arrays must have the same shape')
+E           ValueError: all input arrays must have the same shape
+
+/usr/lib/python3/dist-packages/numpy/core/shape_base.py:449: ValueError
+______________________________ test_f7_6_moved[9] ______________________________
+
+seed = 9
+
+    @pytest.mark.parametrize("seed", range(10))
+    def test_f7_6_moved(seed):
+        """5 mm, 5도까지 틀어 놓고, 멀리서 한 번, 바로 위에서 한 번 찾는다."""
+        r = np.random.default_rng(seed)
+        move = [*r.uniform(-5, 5, 2), r.uniform(-5, 5)]
+>       first, _ = look(move, VIEW, seed, last=False)
+
+test/test_grasp.py:43: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+test/test_grasp.py:25: in look
+    images, depths = dock_scene.draw(PICK, move, G @ (high() if camera is None else camera), seed=seed, frames=frames, what=what)
+test/dock_scene.py:64: in draw
+    fine = trace(ray(np.add.outer(np.arange(y0, y1), s).ravel()[:, None], np.add.outer(np.arange(x0, x1), s).ravel()[None], T), T[:3, 3], things)[1]
+test/dock_scene.py:33: in ray
+    d = np.stack([(u - K[0, 2]) / K[0, 0], (v - K[1, 2]) / K[1, 1], np.ones(np.shape(u))], -1)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+arrays = [array([[0.07646594, 0.07668584, 0.07690574, 0.07712564, 0.07734553,
+        0.07756543, 0.07778533, 0.07800522, 0.078... 1., 1., 1., 1., 1.,
+        1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1.,
+        1., 1., 1., 1.]])]
+axis = -1, out = None
+
+    @array_function_dispatch(_stack_dispatcher)
+    def stack(arrays, axis=0, out=None, *, dtype=None, casting="same_kind"):
+        """
+        Join a sequence of arrays along a new axis.
+    
+        The ``axis`` parameter specifies the index of the new axis in the
+        dimensions of the result. For example, if ``axis=0`` it will be the first
+        dimension and if ``axis=-1`` it will be the last dimension.
+    
+        .. versionadded:: 1.10.0
+    
+        Parameters
+        ----------
+        arrays : sequence of array_like
+            Each array must have the same shape.
+    
+        axis : int, optional
+            The axis in the result array along which the input arrays are stacked.
+    
+        out : ndarray, optional
+            If provided, the destination to place the result. The shape must be
+            correct, matching that of what stack would have returned if no
+            out argument were specified.
+    
+        dtype : str or dtype
+            If provided, the destination array will have this dtype. Cannot be
+            provided together with `out`.
+    
+            .. versionadded:: 1.24
+    
+        casting : {'no', 'equiv', 'safe', 'same_kind', 'unsafe'}, optional
+            Controls what kind of data casting may occur. Defaults to 'same_kind'.
+    
+            .. versionadded:: 1.24
+    
+    
+        Returns
+        -------
+        stacked : ndarray
+            The stacked array has one more dimension than the input arrays.
+    
+        See Also
+        --------
+        concatenate : Join a sequence of arrays along an existing axis.
+        block : Assemble an nd-array from nested lists of blocks.
+        split : Split array into a list of multiple sub-arrays of equal size.
+    
+        Examples
+        --------
+        >>> arrays = [np.random.randn(3, 4) for _ in range(10)]
+        >>> np.stack(arrays, axis=0).shape
+        (10, 3, 4)
+    
+        >>> np.stack(arrays, axis=1).shape
+        (3, 10, 4)
+    
+        >>> np.stack(arrays, axis=2).shape
+        (3, 4, 10)
+    
+        >>> a = np.array([1, 2, 3])
+        >>> b = np.array([4, 5, 6])
+        >>> np.stack((a, b))
+        array([[1, 2, 3],
+               [4, 5, 6]])
+    
+        >>> np.stack((a, b), axis=-1)
+        array([[1, 4],
+               [2, 5],
+               [3, 6]])
+    
+        """
+        arrays = [asanyarray(arr) for arr in arrays]
+        if not arrays:
+            raise ValueError('need at least one array to stack')
+    
+        shapes = {arr.shape for arr in arrays}
+        if len(shapes) != 1:
+>           raise ValueError('all input arrays must have the same shape')
+E           ValueError: all input arrays must have the same shape
+
+/usr/lib/python3/dist-packages/numpy/core/shape_base.py:449: ValueError
+_______________________________ test_f7_1_repeat _______________________________
+
+    def test_f7_1_repeat():
+>       got = np.array([look(NONE, above(PICK), s)[0] for s in range(10)])
+
+test/test_grasp.py:52: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+test/test_grasp.py:25: in look
+    images, depths = dock_scene.draw(PICK, move, G @ (high() if camera is None else camera), seed=seed, frames=frames, what=what)
+test/dock_scene.py:64: in draw
+    fine = trace(ray(np.add.outer(np.arange(y0, y1), s).ravel()[:, None], np.add.outer(np.arange(x0, x1), s).ravel()[None], T), T[:3, 3], things)[1]
+test/dock_scene.py:33: in ray
+    d = np.stack([(u - K[0, 2]) / K[0, 0], (v - K[1, 2]) / K[1, 1], np.ones(np.shape(u))], -1)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+arrays = [array([[0.00280039, 0.00302029, 0.00324018, 0.00346008, 0.00367998,
+        0.00389988, 0.00411977, 0.00433967, 0.004... 1., 1., 1., 1., 1.,
+        1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1.,
+        1., 1., 1., 1.]])]
+axis = -1, out = None
+
+    @array_function_dispatch(_stack_dispatcher)
+    def stack(arrays, axis=0, out=None, *, dtype=None, casting="same_kind"):
+        """
+        Join a sequence of arrays along a new axis.
+    
+        The ``axis`` parameter specifies the index of the new axis in the
+        dimensions of the result. For example, if ``axis=0`` it will be the first
+        dimension and if ``axis=-1`` it will be the last dimension.
+    
+        .. versionadded:: 1.10.0
+    
+        Parameters
+        ----------
+        arrays : sequence of array_like
+            Each array must have the same shape.
+    
+        axis : int, optional
+            The axis in the result array along which the input arrays are stacked.
+    
+        out : ndarray, optional
+            If provided, the destination to place the result. The shape must be
+            correct, matching that of what stack would have returned if no
+            out argument were specified.
+    
+        dtype : str or dtype
+            If provided, the destination array will have this dtype. Cannot be
+            provided together with `out`.
+    
+            .. versionadded:: 1.24
+    
+        casting : {'no', 'equiv', 'safe', 'same_kind', 'unsafe'}, optional
+            Controls what kind of data casting may occur. Defaults to 'same_kind'.
+    
+            .. versionadded:: 1.24
+    
+    
+        Returns
+        -------
+        stacked : ndarray
+            The stacked array has one more dimension than the input arrays.
+    
+        See Also
+        --------
+        concatenate : Join a sequence of arrays along an existing axis.
+        block : Assemble an nd-array from nested lists of blocks.
+        split : Split array into a list of multiple sub-arrays of equal size.
+    
+        Examples
+        --------
+        >>> arrays = [np.random.randn(3, 4) for _ in range(10)]
+        >>> np.stack(arrays, axis=0).shape
+        (10, 3, 4)
+    
+        >>> np.stack(arrays, axis=1).shape
+        (3, 10, 4)
+    
+        >>> np.stack(arrays, axis=2).shape
+        (3, 4, 10)
+    
+        >>> a = np.array([1, 2, 3])
+        >>> b = np.array([4, 5, 6])
+        >>> np.stack((a, b))
+        array([[1, 2, 3],
+               [4, 5, 6]])
+    
+        >>> np.stack((a, b), axis=-1)
+        array([[1, 4],
+               [2, 5],
+               [3, 6]])
+    
+        """
+        arrays = [asanyarray(arr) for arr in arrays]
+        if not arrays:
+            raise ValueError('need at least one array to stack')
+    
+        shapes = {arr.shape for arr in arrays}
+        if len(shapes) != 1:
+>           raise ValueError('all input arrays must have the same shape')
+E           ValueError: all input arrays must have the same shape
+
+/usr/lib/python3/dist-packages/numpy/core/shape_base.py:449: ValueError
+11 failed, 9 passed in 13.75s
+2026-12-24 17:56:22 끝

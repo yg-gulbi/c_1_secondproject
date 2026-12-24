@@ -1,0 +1,8 @@
+시작 2026-12-24 15:00:32 전체 시험, ROS 환경
+........................................................................ [ 59%]
+..sssss........................ss.................                       [100%]
+=========================== short test summary info ============================
+SKIPPED [5] test/test_ppo.py:12: could not import 'torch': No module named 'torch'
+SKIPPED [2] test/test_sand_torch.py:10: could not import 'torch': No module named 'torch'
+115 passed, 7 skipped in 118.65s (0:01:58)
+끝 2026-12-24 15:02:32

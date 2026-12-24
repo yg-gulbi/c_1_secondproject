@@ -1,0 +1,10 @@
+시작 2026-12-24 15:29:23 받는 명령 확인
+From https://github.com/yg-gulbi/c_1_secondproject
+ * branch            flatten-records -> FETCH_HEAD
+700
+Only in /home/yg-gulbi/cobot2_ws/log/rl_first_20261224_1410/play0: run.log
+git 상태에 잡히는 파일 0개, 브랜치 flatten
+2026-12-24T15:29:34+09:00 시작 {'what': 'play', 'out': '..
+2026-12-24T15:29:34+09:00 끝
+3번이 읽는 것: 기록 700개, 지도 7362장 / 4번이 읽는 것: 기록 678개, 쓸기 6460번
+끝 2026-12-24 15:29:38

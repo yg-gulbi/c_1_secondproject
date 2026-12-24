@@ -1,0 +1,12 @@
+2026-12-24 16:42:07 시작 (PyTorch)
+..s.....                                                                 [100%]
+=============================== warnings summary ===============================
+test/test_ppo.py::test_f14_5_runs_to_the_end
+  /usr/lib/python3.12/multiprocessing/popen_fork.py:66: DeprecationWarning: This process (pid=1596580) is multi-threaded, use of fork() may lead to deadlocks in the child.
+    self.pid = os.fork()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+SKIPPED [1] test/test_sand_torch.py:13: GPU 를 쓸 수 없음
+7 passed, 1 skipped, 1 warning in 140.30s (0:02:20)
+2026-12-24 16:44:29 끝

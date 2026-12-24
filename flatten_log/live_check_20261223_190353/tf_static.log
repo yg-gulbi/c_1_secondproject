@@ -1,0 +1,69 @@
+bash: cannot set terminal process group (-1): Inappropriate ioctl for device
+bash: no job control in this shell
+RMW=rmw_cyclonedds_cpp DOMAIN=10 URI=file:///home/yg-gulbi/.config/cyclonedds/cyclonedds-team.xml
+transforms:
+- header:
+    stamp:
+      sec: 1798017143
+      nanosec: 21325307
+    frame_id: camera_link
+  child_frame_id: camera_depth_frame
+  transform:
+    translation:
+      x: 0.0
+      y: -0.0
+      z: -0.0
+    rotation:
+      x: 0.0
+      y: 0.0
+      z: 0.0
+      w: 1.0
+- header:
+    stamp:
+      sec: 1798017143
+      nanosec: 21325307
+    frame_id: camera_depth_frame
+  child_frame_id: camera_depth_optical_frame
+  transform:
+    translation:
+      x: 0.0
+      y: -0.0
+      z: -0.0
+    rotation:
+      x: -0.5
+      y: 0.4999999999999999
+      z: -0.5
+      w: 0.5000000000000001
+- header:
+    stamp:
+      sec: 1798017143
+      nanosec: 24767698
+    frame_id: camera_link
+  child_frame_id: camera_color_frame
+  transform:
+    translation:
+      x: -0.0003238501085434109
+      y: 0.014868519268929958
+      z: 0.00022607410210184753
+    rotation:
+      x: 0.014458135701715946
+      y: -6.591412966372445e-05
+      z: -0.00043932427070103586
+      w: 0.9998953938484192
+- header:
+    stamp:
+      sec: 1798017143
+      nanosec: 24767698
+    frame_id: camera_color_frame
+  child_frame_id: camera_color_optical_frame
+  transform:
+    translation:
+      x: 0.0
+      y: -0.0
+      z: -0.0
+    rotation:
+      x: -0.5
+      y: 0.4999999999999999
+      z: -0.5
+      w: 0.5000000000000001
+---

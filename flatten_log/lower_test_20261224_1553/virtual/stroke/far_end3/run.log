@@ -1,0 +1,7 @@
+[INFO] [1798097541.768487983] [one_stroke]: TCP 'GripperDA_v1' 기준 228 mm 와 차이 0.00 mm, 모드 1, 상태 1, 그리퍼 폭 80.0, 자세 [540.7, -203.2, 276.0, 81.6, 179.7, 81.7]
+[INFO] [1798097541.782415147] [height_map]: 시작 topic=/v/points frames=10 그리퍼 자세=[540.6613159179688, -203.21536254882812, 275.9622497558594, 81.55447387695312, 179.7172088623047, 81.65839385986328] (로봇에서 읽음) handeye=/home/yg-gulbi/cobot2_ws/log/lower_test_20261224_1553/virtual/stroke/far_end3/handeye.npy z_max=45.0
+[INFO] [1798097541.783276286] [height_map]: 구역 lower 위치=카메라 측정 Area(length=304.79, width=80.21, center=(509.6, -116.10000000000001), yaw=1.1)
+[INFO] [1798097542.772067088] [height_map]: 깊이 -> 색 카메라 변환: TF [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]]
+[INFO] [1798097544.460441497] [height_map]: 완료 유효=True 확인=100.0% 계획가능=True  벽이 네모에서 옮겨진 양 [0.1, 0.0, 0.1] mm 저장=/home/yg-gulbi/cobot2_ws/log/lower_test_20261224_1553/virtual/stroke/far_end3/node/20261224_163221_695746/before
+[INFO] [1798097544.490004252] [one_stroke]: 중단 RuntimeError: 미는 양 16.8 mL 가 15.0 mL 보다 많음
+[INFO] [1798097544.490627023] [one_stroke]: 종료 code=1 저장=/home/yg-gulbi/cobot2_ws/log/lower_test_20261224_1553/virtual/stroke/far_end3/node/20261224_163221_695746

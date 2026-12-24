@@ -1,0 +1,29 @@
+시작 2026-12-24 13:43:24
+.......................F..                                               [100%]
+=================================== FAILURES ===================================
+____________________ test_f12_5_only_moved_gravel_lies_flat ____________________
+
+    def test_f12_5_only_moved_gravel_lies_flat():
+        z = np.maximum(24 - 0.55 * np.abs(U - 252), 14.0)                         # 안식각(32도)보다 완만한 29도 비탈
+        a, b = (sim.Bed(x, [40.0] * 4).push((s, 40, e, 40, 0, 12 + DIG, 12 + DIG, 0)).z for x, s, e in ((z, 20.5, 120.5), (z[::-1], 283.5, 183.5)))
+        assert np.abs(a - z)[100:].max() <= 0.02                                  # 쓸지 않은 비탈은 그대로
+        pile = a - z > 0.5
+        steep = np.degrees(np.arctan(np.abs(np.diff(a, axis=0))[pile[1:] & pile[:-1]].max() / sim.CELL))
+        assert pile.sum() > 100 and steep == pytest.approx(sim.Params().moving, abs=2)
+>       assert a == pytest.approx(b[::-1], abs=1e-6)                              # 반대로 밀면 좌우만 바뀐 결과
+E       AssertionError: assert array([[14., ...ape=(152, 40)) == approx([[14.0...0 ± 1.0e-06]])
+E         comparison failed. Mismatched elements: 1006 / 6080:
+E         Max absolute difference: 0.8868460981292863
+E         Max relative difference: 0.06957445042788708
+E         Index    | Obtained           | Expected                    
+E         (52, 11) | 12.0               | 12.043078407518065 ± 1.0e-06
+E         (52, 12) | 12.0               | 12.131172462963722 ± 1.0e-06
+E         (52, 13) | 12.0               | 12.164581461137777 ± 1.0e-06...
+E         
+E         ...Full output truncated (1003 lines hidden), use '-vv' to show
+
+test/test_sand_sim.py:179: AssertionError
+=========================== short test summary info ============================
+FAILED test/test_sand_sim.py::test_f12_5_only_moved_gravel_lies_flat - Assert...
+1 failed, 25 passed in 172.20s (0:02:52)
+끝 2026-12-24 13:46:20

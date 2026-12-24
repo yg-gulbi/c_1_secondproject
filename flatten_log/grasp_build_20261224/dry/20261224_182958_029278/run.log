@@ -1,0 +1,2 @@
+2026-12-24T18:30:01.103+09:00 오류 RuntimeError: 로봇 자세 서비스 없음: /none/aux_control/get_current_tool_flange_posx
+2026-12-24T18:30:01.330+09:00 종료 code=1 저장=/home/yg-gulbi/cobot2_ws/log/grasp_build_20261224/dry/20261224_182958_029278

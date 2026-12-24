@@ -1,0 +1,32 @@
+Thu Dec 24 01:35:21 PM KST 2026
+/home/yg-gulbi/cobot2_ws/C_1_second_project/ws_cobot2/src/paving_flatten/paving_flatten/__init__.py
+........................................................................ [ 64%]
+.......F................................                                 [100%]
+=================================== FAILURES ===================================
+____________________________ test_f2_7_swapped_axes ____________________________
+
+    def test_f2_7_swapped_axes():
+        z = sim.terrain(np.random.default_rng(3))
+        a = acts(2, 100)
+        b = a[:, [1, 0, 3, 2, 4, 5, 6, 7]]
+        b[:, 4] = 90 - b[:, 4]
+        x, y = sim.sweep(z, a)[0], sim.sweep(z.T, b)[0].transpose(0, 2, 1)
+        keep = a[:, 4] >= 0                                                # yaw < 0 이면 tilt 의 + 쪽 끝이 서로 반대
+        x, y = np.where(keep[:, None, None], x, 0), np.where(keep[:, None, None], y, 0)
+>       assert keep.sum() > 30 and np.abs(x - y).max() <= 1e-9
+E       AssertionError: assert (66 > 30 and 8.128397590998398 <= 1e-09)
+E        +  where 66 = <built-in method sum of numpy.ndarray object at 0x7445f0a1fe10>()
+E        +    where <built-in method sum of numpy.ndarray object at 0x7445f0a1fe10> = array([ True,  True,  True,  True,  True,  True,  True, False,  True,\n        True,  True, False, False,  True, False,... True,  True, False, False,  True,\n        True, False,  True,  True,  True,  True, False,  True,  True,\n       False]).sum
+E        +  and   8.128397590998398 = <built-in method max of numpy.ndarray object at 0x7445f0b64ab0>()
+E        +    where <built-in method max of numpy.ndarray object at 0x7445f0b64ab0> = array([[[0.00000000e+00, 0.00000000e+00, 0.00000000e+00, ...,\n         0.00000000e+00, 0.00000000e+00, 0.00000000e+00]...      [0.00000000e+00, 0.00000000e+00, 0.00000000e+00, ...,\n         0.00000000e+00, 0.00000000e+00, 0.00000000e+00]]]).max
+E        +      where array([[[0.00000000e+00, 0.00000000e+00, 0.00000000e+00, ...,\n         0.00000000e+00, 0.00000000e+00, 0.00000000e+00]...      [0.00000000e+00, 0.00000000e+00, 0.00000000e+00, ...,\n         0.00000000e+00, 0.00000000e+00, 0.00000000e+00]]]) = <ufunc 'absolute'>((array([[[26.07699547, 16.28804608, 16.41832244, ..., 14.66009086,\n         14.56902572, 14.56057174],\n        [24.1053...,  0.        ],\n        [ 0.        ,  0.        ,  0.        , ...,  0.        ,\n          0.        ,  0.        ]]]) - array([[[26.07699547, 16.28804608, 16.41832244, ..., 14.66009086,\n         14.56902572, 14.56057174],\n        [24.1053...,  0.        ],\n        [ 0.        ,  0.        ,  0.        , ...,  0.        ,\n          0.        ,  0.        ]]])))
+E        +        where <ufunc 'absolute'> = np.abs
+
+test/test_sand_sim.py:80: AssertionError
+=========================== short test summary info ============================
+FAILED test/test_sand_sim.py::test_f2_7_swapped_axes - AssertionError: assert...
+1 failed, 111 passed in 110.31s (0:01:50)
+
+real	1m51.190s
+user	1m17.386s
+sys	0m2.378s

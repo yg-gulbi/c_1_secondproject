@@ -1,0 +1,17 @@
+/usr/lib/python3/dist-packages/numpy/lib/nanfunctions.py:1879: RuntimeWarning: Degrees of freedom <= 0 for slice.
+  var = nanvar(a, axis=axis, dtype=dtype, out=out, ddof=ddof,
+handeye
+ [[-9.99000e-01  2.80000e-02 -1.70000e-02  3.15780e+01]
+ [-2.80000e-02 -1.00000e+00  3.00000e-03  7.82670e+01]
+ [-1.70000e-02  3.00000e-03  1.00000e+00 -2.06813e+02]
+ [ 0.00000e+00  0.00000e+00  0.00000e+00  1.00000e+00]]
+camera BASE [508.2 151.5 481.9]
+visible BASE x,y,z pct1/99 [[126.2, -22.7, -242.7], [841.8, 448.7, 70.2]]
+all find_bed 실패 x0 경계를 못 찾음 (0/14)
+f0 find_bed 실패 x0 경계를 못 찾음 (0/14)
+f1 find_bed 실패 x0 경계를 못 찾음 (0/14)
+f2 find_bed 실패 x0 경계를 못 찾음 (0/14)
+registered:
+배치값 valid True known 0.964 z min/5/50/95/max [30.33 35.56 39.99 43.24 44.8 ]
+  장간 칸별 표준편차 중앙값 0.468
+  profile [42.3, None, 42.9, 42.7, 42.5, 41.4, 42.1, 42.0, 41.9, 41.6, 41.5, 41.3, 40.2, 40.1, 40.8, 40.6, 40.4, 38.3, 38.2, 38.0, 37.8, 37.6, 37.5, 37.3, 37.1, 36.9, 36.7, 36.6, 36.3, 34.2]

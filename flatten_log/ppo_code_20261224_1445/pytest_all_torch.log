@@ -1,0 +1,10 @@
+시작 2026-12-24 15:02:32 PyTorch 환경
+.......                                                                  [100%]
+=============================== warnings summary ===============================
+test/test_ppo.py::test_f14_5_runs_to_the_end
+  /usr/lib/python3.12/multiprocessing/popen_fork.py:66: DeprecationWarning: This process (pid=1535417) is multi-threaded, use of fork() may lead to deadlocks in the child.
+    self.pid = os.fork()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+7 passed, 1 warning in 97.72s (0:01:37)
+끝 2026-12-24 15:04:12

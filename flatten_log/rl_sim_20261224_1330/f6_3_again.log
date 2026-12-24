@@ -1,0 +1,34 @@
+시작 2026-12-24 14:02:43 Params(blade=75.0, half_thick=2.5, clear=1.0, repose=32.0, moving=14.0, shift=2.5, slip=0.5, spread=0.8, dig=2.9, rim=16.0) 쓸기 전 최대 차이 11.9 mm
+{'kind': '그때와 같은 자갈', 'dig': 0.5, 'moving': 90, 'shift': 0, 'seed': 0, 'strokes': 10, 'passed': True, 'worst': 0.56, 'fitted': 0.4, 'lost': 0.0}
+{'kind': '그때와 같은 자갈', 'dig': 0.5, 'moving': 90, 'shift': 0, 'seed': 1, 'strokes': 13, 'passed': True, 'worst': 0.9, 'fitted': 0.4, 'lost': 0.0}
+{'kind': '그때와 같은 자갈', 'dig': 0.5, 'moving': 90, 'shift': 0, 'seed': 2, 'strokes': 12, 'passed': True, 'worst': 0.91, 'fitted': 0.4, 'lost': 0.0}
+{'kind': '그때와 같은 자갈', 'dig': 0.5, 'moving': 90, 'shift': 0, 'seed': 3, 'strokes': 11, 'passed': True, 'worst': 0.81, 'fitted': 0.4, 'lost': 0.0}
+{'kind': '그때와 같은 자갈', 'dig': 0.5, 'moving': 90, 'shift': 0, 'seed': 4, 'strokes': 12, 'passed': True, 'worst': 0.87, 'fitted': 0.4, 'lost': 0.0}
+{'kind': '그때와 같은 자갈', 'dig': 1.5, 'moving': 90, 'shift': 0, 'seed': 0, 'strokes': 11, 'passed': True, 'worst': 0.81, 'fitted': 1.4, 'lost': 0.0}
+{'kind': '그때와 같은 자갈', 'dig': 1.5, 'moving': 90, 'shift': 0, 'seed': 1, 'strokes': 10, 'passed': True, 'worst': 0.87, 'fitted': 1.4, 'lost': 0.0}
+{'kind': '그때와 같은 자갈', 'dig': 1.5, 'moving': 90, 'shift': 0, 'seed': 2, 'strokes': 10, 'passed': True, 'worst': 0.84, 'fitted': 1.4, 'lost': 0.0}
+{'kind': '그때와 같은 자갈', 'dig': 1.5, 'moving': 90, 'shift': 0, 'seed': 3, 'strokes': 11, 'passed': True, 'worst': 0.81, 'fitted': 1.4, 'lost': 0.0}
+{'kind': '그때와 같은 자갈', 'dig': 1.5, 'moving': 90, 'shift': 0, 'seed': 4, 'strokes': 10, 'passed': True, 'worst': 0.74, 'fitted': 1.4, 'lost': 0.0}
+{'kind': '그때와 같은 자갈', 'dig': 2.5, 'moving': 90, 'shift': 0, 'seed': 0, 'strokes': 10, 'passed': True, 'worst': 0.74, 'fitted': 2.4, 'lost': 0.0}
+{'kind': '그때와 같은 자갈', 'dig': 2.5, 'moving': 90, 'shift': 0, 'seed': 1, 'strokes': 10, 'passed': True, 'worst': 0.82, 'fitted': 2.4, 'lost': 0.0}
+{'kind': '그때와 같은 자갈', 'dig': 2.5, 'moving': 90, 'shift': 0, 'seed': 2, 'strokes': 10, 'passed': True, 'worst': 0.93, 'fitted': 2.4, 'lost': 0.0}
+{'kind': '그때와 같은 자갈', 'dig': 2.5, 'moving': 90, 'shift': 0, 'seed': 3, 'strokes': 9, 'passed': True, 'worst': 0.88, 'fitted': 2.4, 'lost': 0.0}
+{'kind': '그때와 같은 자갈', 'dig': 2.5, 'moving': 90, 'shift': 0, 'seed': 4, 'strokes': 9, 'passed': True, 'worst': 0.87, 'fitted': 2.4, 'lost': 0.0}
+{'kind': '오늘 잰 값의 자갈', 'dig': 2.6, 'moving': 12, 'shift': 2, 'seed': 0, 'strokes': 10, 'passed': True, 'worst': 0.86, 'fitted': 2.5, 'lost': 0.0}
+{'kind': '오늘 잰 값의 자갈', 'dig': 2.6, 'moving': 12, 'shift': 2, 'seed': 1, 'strokes': 9, 'passed': True, 'worst': 0.9, 'fitted': 2.6, 'lost': 0.0}
+{'kind': '오늘 잰 값의 자갈', 'dig': 2.6, 'moving': 12, 'shift': 2, 'seed': 2, 'strokes': 8, 'passed': True, 'worst': 0.87, 'fitted': 2.6, 'lost': 0.0}
+{'kind': '오늘 잰 값의 자갈', 'dig': 2.6, 'moving': 12, 'shift': 2, 'seed': 3, 'strokes': 14, 'passed': True, 'worst': 0.9, 'fitted': 2.6, 'lost': 0.0}
+{'kind': '오늘 잰 값의 자갈', 'dig': 2.6, 'moving': 12, 'shift': 2, 'seed': 4, 'strokes': 9, 'passed': True, 'worst': 0.86, 'fitted': 2.6, 'lost': 0.0}
+{'kind': '오늘 잰 값의 자갈', 'dig': 2.9, 'moving': 14, 'shift': 2.5, 'seed': 0, 'strokes': 10, 'passed': True, 'worst': 0.71, 'fitted': 2.8, 'lost': 0.0}
+{'kind': '오늘 잰 값의 자갈', 'dig': 2.9, 'moving': 14, 'shift': 2.5, 'seed': 1, 'strokes': 8, 'passed': True, 'worst': 0.75, 'fitted': 2.8, 'lost': 0.0}
+{'kind': '오늘 잰 값의 자갈', 'dig': 2.9, 'moving': 14, 'shift': 2.5, 'seed': 2, 'strokes': 7, 'passed': True, 'worst': 0.67, 'fitted': 2.9, 'lost': 0.0}
+{'kind': '오늘 잰 값의 자갈', 'dig': 2.9, 'moving': 14, 'shift': 2.5, 'seed': 3, 'strokes': 11, 'passed': True, 'worst': 0.93, 'fitted': 2.9, 'lost': 0.0}
+{'kind': '오늘 잰 값의 자갈', 'dig': 2.9, 'moving': 14, 'shift': 2.5, 'seed': 4, 'strokes': 9, 'passed': True, 'worst': 0.9, 'fitted': 2.9, 'lost': 0.0}
+{'kind': '오늘 잰 값의 자갈', 'dig': 3.2, 'moving': 16, 'shift': 3, 'seed': 0, 'strokes': 11, 'passed': True, 'worst': 0.77, 'fitted': 3.1, 'lost': 0.0}
+{'kind': '오늘 잰 값의 자갈', 'dig': 3.2, 'moving': 16, 'shift': 3, 'seed': 1, 'strokes': 9, 'passed': True, 'worst': 0.84, 'fitted': 3.1, 'lost': 0.0}
+{'kind': '오늘 잰 값의 자갈', 'dig': 3.2, 'moving': 16, 'shift': 3, 'seed': 2, 'strokes': 10, 'passed': True, 'worst': 0.7, 'fitted': 3.2, 'lost': 0.0}
+{'kind': '오늘 잰 값의 자갈', 'dig': 3.2, 'moving': 16, 'shift': 3, 'seed': 3, 'strokes': 10, 'passed': True, 'worst': 0.76, 'fitted': 3.1, 'lost': 0.0}
+{'kind': '오늘 잰 값의 자갈', 'dig': 3.2, 'moving': 16, 'shift': 3, 'seed': 4, 'strokes': 13, 'passed': True, 'worst': 0.91, 'fitted': 3.1, 'lost': 0.0}
+그때와 같은 자갈: 합격 15/15, 쓸기 중앙 10 최대 13, 최대 차이 중앙 0.84 가장 큰 것 0.93, 밖 최대 0.00 mL
+오늘 잰 값의 자갈: 합격 15/15, 쓸기 중앙 10 최대 14, 최대 차이 중앙 0.86 가장 큰 것 0.93, 밖 최대 0.00 mL
+끝 2026-12-24 14:04:37

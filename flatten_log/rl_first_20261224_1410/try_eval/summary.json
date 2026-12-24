@@ -1,0 +1,21 @@
+{
+ "full": {
+  "passed": 1,
+  "n": 1,
+  "strokes": 13.0,
+  "mean_before": 2.2165157156842445,
+  "mean_after": 0.17204483441405022,
+  "rmse_before": 4.070393343690086,
+  "rmse_after": 0.6560833104198333,
+  "worst_after": 0.9539366743743352,
+  "seconds": 144.54742129200895,
+  "on_wall_mL": 1.7617842159921064,
+  "on_wall_max": 1.7617842159921064,
+  "lost_max": 0.0,
+  "lowest_blade": 0.6545479861977626,
+  "strokes_max": 13,
+  "mean_max": 0.17204483441405022,
+  "worst_max": 0.9539366743743352,
+  "volume_error_max": 0.0
+ }
+}

@@ -1,0 +1,14 @@
+2026-12-24 16:16:49
+수동 True
+TCP 만들기 True
+TCP 고르기 True
+자동 True
+이동 True
+TCP 이름 GripperDA_v1
+TCP 자세 [540.66, -203.22, 275.96, 81.55, 179.72, 81.66, 2.0]
+플랜지   [540.5, -204.33, 503.96, 179.9, 0.04, 179.72] (20:47 실제: 539.22, -206.15, 502.70, 148.21, 179.94, 148.72)
+aux_control/get_tool_force: 한 번에 0.4 ms
+aux_control/get_current_posj: 한 번에 0.4 ms
+aux_control/get_joint_torque: 한 번에 0.4 ms
+aux_control/get_external_torque: 한 번에 0.4 ms
+motion/check_motion: 한 번에 1.1 ms

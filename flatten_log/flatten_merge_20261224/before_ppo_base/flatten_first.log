@@ -1,0 +1,43 @@
+2026-12-24 23:07:54 시작
+F
+=================================== FAILURES ===================================
+________________________ test_f15_1_holds_until_the_end ________________________
+test/test_flatten_node.py:84: in test_f15_1_holds_until_the_end
+    assert code == 0, log
+E   AssertionError: 2026-12-24T23:07:57.711+09:00 TCP 'GripperDA_v1' 기준 228 mm 와 차이 0.00 mm, 모드 1, 상태 1, 그리퍼 폭 80.0, 자세 [539.2, -206.2, 274.7, 148.2, 179.9, 148.7]
+E     2026-12-24T23:08:00.288+09:00 0번 쓴 뒤 블록 폭으로 평균 낸 높이의 최대 차이 4.35 mm (합격 1.0 이하)
+E     2026-12-24T23:08:01.967+09:00 1번째 쓸기: 길이 297 → 60 mm, 폭 40 → 40 mm, 날 3도, 날끝 높이 26.0 → 26.0 mm, 미는 양 5.0 mL. 예상 최대 차이 4.35 → 5.32 mm. 그림 /tmp/pytest-of-yg-gulbi/pytest-92/test_f15_1_holds_until_the_end0/out/20261224_230757_668950/plan_1.png
+E     2026-12-24T23:08:03.732+09:00 그리퍼 450 폭 37.7
+E     2026-12-24T23:08:07.402+09:00 그리퍼 c 폭 19.6
+E     2026-12-24T23:08:16.593+09:00 이어서 할 수 없음: tuple indices must be integers or slices, not str. 스크래퍼를 반납함
+E     2026-12-24T23:08:20.011+09:00 그리퍼 450 폭 37.7
+E     2026-12-24T23:08:21.480+09:00 중단 TypeError: tuple indices must be integers or slices, not str
+E     2026-12-24T23:08:21.483+09:00 정지 명령을 보냄. 로봇은 그 자리에 있음
+E     2026-12-24T23:08:21.483+09:00 종료 code=1 저장=/tmp/pytest-of-yg-gulbi/pytest-92/test_f15_1_holds_until_the_end0/out/20261224_230757_668950
+E     
+E   assert 1 == 0
+----------------------------- Captured stderr call -----------------------------
+[INFO] [1798121277.847608289] [flatten]: TCP 'GripperDA_v1' 기준 228 mm 와 차이 0.00 mm, 모드 1, 상태 1, 그리퍼 폭 80.0, 자세 [539.2, -206.2, 274.7, 148.2, 179.9, 148.7]
+[INFO] [1798121278.392384094] [height_map]: 시작 topic=/f5_1845554/points frames=2 그리퍼 자세=[539.2, -206.2, 274.69999999999993, 148.2, 179.94, 148.7] (로봇에서 읽음) handeye=/tmp/pytest-of-yg-gulbi/pytest-92/test_f15_1_holds_until_the_end0/he.npy z_max=45.0
+[INFO] [1798121278.393747138] [height_map]: 구역 lower 위치=카메라 측정 Area(length=304.79, width=80.21, center=(509.6, -116.10000000000001), yaw=1.1)
+[INFO] [1798121278.484129864] [height_map]: 깊이 -> 색 카메라 변환: TF [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]]
+[INFO] [1798121280.270549543] [height_map]: 완료 유효=True 확인=100.0% 계획가능=True  벽이 네모에서 옮겨진 양 [nan, -0.1, -0.1] mm 저장=/tmp/pytest-of-yg-gulbi/pytest-92/test_f15_1_holds_until_the_end0/out/20261224_230757_668950/map_0
+[INFO] [1798121280.289582830] [flatten]: 0번 쓴 뒤 블록 폭으로 평균 낸 높이의 최대 차이 4.35 mm (합격 1.0 이하)
+[INFO] [1798121281.968409472] [flatten]: 1번째 쓸기: 길이 297 → 60 mm, 폭 40 → 40 mm, 날 3도, 날끝 높이 26.0 → 26.0 mm, 미는 양 5.0 mL. 예상 최대 차이 4.35 → 5.32 mm. 그림 /tmp/pytest-of-yg-gulbi/pytest-92/test_f15_1_holds_until_the_end0/out/20261224_230757_668950/plan_1.png
+[INFO] [1798121283.733081408] [flatten]: 그리퍼 450 폭 37.7
+[INFO] [1798121287.403119186] [flatten]: 그리퍼 c 폭 19.6
+[INFO] [1798121290.640312458] [measure_gap]: 시작 영상=/f5_1845554/image 그리퍼 자세=[654.32, -113.43, 82.6, 88.1, 180.0, 0.0] handeye=/tmp/pytest-of-yg-gulbi/pytest-92/test_f15_1_holds_until_the_end0/he.npy 구역=Area(length=304.79, width=80.21, center=(509.6, -116.10000000000001), yaw=1.1)
+[INFO] [1798121292.334510596] [measure_gap]: 1장: 인도 가운데 [509.6, -116.1] 각도 1.10도, 돌기 23/23 어긋남 0.01 mm
+[INFO] [1798121294.492644774] [measure_gap]: 1장: 간격 [291.5, 2.02, 2.35, 2.6] 날끝 [0.01, 0.1, 39.8, -0.41, -0.03, -0.02] 어긋남 0.02 화소
+[INFO] [1798121295.283261855] [measure_gap]: 2장: 인도 가운데 [509.6, -116.1] 각도 1.10도, 돌기 23/23 어긋남 0.01 mm
+[INFO] [1798121296.528919588] [measure_gap]: 2장: 간격 [291.5, 2.02, 2.35, 2.6] 날끝 [0.01, 0.1, 39.8, -0.41, -0.03, -0.02] 어긋남 0.02 화소
+[INFO] [1798121296.580900532] [measure_gap]: 그대로 내렸을 때 벽과의 간격 로봇 쪽 291.50, 먼 쪽 2.02, -Y 쪽 2.35, +Y 쪽 2.60 mm (2장 사이 차이 최대 0.00) 저장=/tmp/pytest-of-yg-gulbi/pytest-92/test_f15_1_holds_until_the_end0/out/20261224_230810_634256
+[INFO] [1798121296.594258297] [flatten]: 이어서 할 수 없음: tuple indices must be integers or slices, not str. 스크래퍼를 반납함
+[INFO] [1798121300.012468804] [flatten]: 그리퍼 450 폭 37.7
+[INFO] [1798121301.481085355] [flatten]: 중단 TypeError: tuple indices must be integers or slices, not str
+[INFO] [1798121301.483610204] [flatten]: 정지 명령을 보냄. 로봇은 그 자리에 있음
+[INFO] [1798121301.484149404] [flatten]: 종료 code=1 저장=/tmp/pytest-of-yg-gulbi/pytest-92/test_f15_1_holds_until_the_end0/out/20261224_230757_668950
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+1 failed in 26.25s
+종료 1
+2026-12-24 23:08:22 끝

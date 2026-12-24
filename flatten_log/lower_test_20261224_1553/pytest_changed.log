@@ -1,0 +1,11 @@
+2026-12-24 16:13:05 시작
+........................................................................ [ 86%]
+...........                                                              [100%]
+============================= slowest 5 durations ==============================
+17.16s call     test/test_stroke_node.py::test_f5_2_whole_run
+13.45s call     test/test_lower_node.py::test_f8_8_touch
+13.45s call     test/test_stroke_node.py::test_f5_6_old_picture
+12.71s call     test/test_lower_node.py::test_f8_8_wrong_gap
+12.19s call     test/test_lower_node.py::test_f8_8_not_approved_to_lower
+83 passed, 1 deselected in 190.23s (0:03:10)
+2026-12-24 16:16:16 끝

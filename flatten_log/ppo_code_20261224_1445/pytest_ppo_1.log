@@ -1,0 +1,38 @@
+시작 2026-12-24 14:46:01 F14-1~F14-5, PyTorch 환경
+F
+=================================== FAILURES ===================================
+_______________________________ test_f14_1_code ________________________________
+
+    def test_f14_1_code():
+        torch, ppo, st = parts()
+        code, height = codes(torch, ppo, 200, torch.float64), torch.full((200,), 25.0, dtype=torch.float64)
+        acts = ppo.decode(code, height)
+        assert acts[:, 4].abs().max() <= 90 and len(acts) == 200
+        for x, y in zip(code, ppo.encode(acts, height)):
+            assert (x - y).abs().max() <= 1e-4
+    
+        z = torch.tensor(np.stack([sim.terrain(np.random.default_rng(k), 24.0) for k in range(10)])).repeat(20, 1, 1)
+        p = st.Gravel(sim.Params(), 200, dtype=torch.float64)
+        want = st.sweep(z, acts, p)[0]
+        assert (want - z).abs().amax((1, 2)).median() > 1                          # 지형이 실제로 바뀐 쓸기
+        for axis in (0, 1):
+            z2, code2 = ppo.flip(z, code, axis)
+>           assert (st.sweep(z2, ppo.decode(code2, height), p)[0].flip(axis + 1) - want).abs().max() <= 0.01
+E           assert tensor(9.9971, dtype=torch.float64) <= 0.01
+E            +  where tensor(9.9971, dtype=torch.float64) = <built-in method max of Tensor object at 0x719bca61a440>()
+E            +    where <built-in method max of Tensor object at 0x719bca61a440> = tensor([[[0., 0., 0.,  ..., 0., 0., 0.],\n         [0., 0., 0.,  ..., 0., 0., 0.],\n         [0., 0., 0.,  ..., 0., 0., ..., 0., 0., 0.],\n         [0., 0., 0.,  ..., 0., 0., 0.],\n         [0., 0., 0.,  ..., 0., 0., 0.]]], dtype=torch.float64).max
+E            +      where tensor([[[0., 0., 0.,  ..., 0., 0., 0.],\n         [0., 0., 0.,  ..., 0., 0., 0.],\n         [0., 0., 0.,  ..., 0., 0., ..., 0., 0., 0.],\n         [0., 0., 0.,  ..., 0., 0., 0.],\n         [0., 0., 0.,  ..., 0., 0., 0.]]], dtype=torch.float64) = <built-in method abs of Tensor object at 0x719bca619590>()
+E            +        where <built-in method abs of Tensor object at 0x719bca619590> = (tensor([[[24.9023, 24.8366, 24.7585,  ..., 20.0293, 19.9658, 19.9072],\n         [24.9126, 24.8469, 24.7688,  ..., 20.0...24.9284, 24.9209],\n         [24.5480, 24.5444, 24.5454,  ..., 24.9710, 24.9641, 24.9567]]],\n       dtype=torch.float64) - tensor([[[24.9023, 24.8366, 24.7585,  ..., 20.0293, 19.9658, 19.9072],\n         [24.9126, 24.8469, 24.7688,  ..., 20.0...24.9284, 24.9209],\n         [24.5480, 24.5444, 24.5454,  ..., 24.9710, 24.9641, 24.9567]]],\n       dtype=torch.float64)).abs
+E            +          where tensor([[[24.9023, 24.8366, 24.7585,  ..., 20.0293, 19.9658, 19.9072],\n         [24.9126, 24.8469, 24.7688,  ..., 20.0...24.9284, 24.9209],\n         [24.5480, 24.5444, 24.5454,  ..., 24.9710, 24.9641, 24.9567]]],\n       dtype=torch.float64) = <built-in method flip of Tensor object at 0x719bca61a3f0>((0 + 1))
+E            +            where <built-in method flip of Tensor object at 0x719bca61a3f0> = tensor([[[26.0891, 26.0344, 25.9790,  ..., 24.9411, 24.8988, 24.8509],\n         [26.0734, 26.0187, 25.9633,  ..., 24.9...21.4666, 21.4511],\n         [22.8913, 22.8836, 22.8762,  ..., 21.4499, 21.4271, 21.4115]]],\n       dtype=torch.float64).flip
+
+test/test_ppo.py:47: AssertionError
+============================= slowest 8 durations ==============================
+4.53s call     test/test_ppo.py::test_f14_1_code
+
+(2 durations < 0.005s hidden.  Use -vv to show these durations.)
+=========================== short test summary info ============================
+FAILED test/test_ppo.py::test_f14_1_code - assert tensor(9.9971, dtype=torch....
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+1 failed in 5.35s
+끝 2026-12-24 14:46:11

@@ -1,0 +1,12 @@
+시작 2026-12-24 15:28:48 기록 700개를 임시 브랜치 flatten-records 로 올리기
+담은 파일 701개 (기록 700개), 기록 말고 다른 것: README.md 
+102c596 data: 지금 방식으로 쓴 학습용 기록 700개 (받은 뒤 지울 임시 브랜치)
+remote: 
+remote: Create a pull request for 'flatten-records' on GitHub by visiting:        
+remote:      https://github.com/yg-gulbi/c_1_secondproject/pull/new/flatten-records        
+remote: 
+To github.com:yg-gulbi/c_1_secondproject.git
+ * [new branch]      flatten-records -> flatten-records
+푸시 종료 코드 0
+원격: 102c596ea88ec9879a1fac8300b379b4f6b986d3	refs/heads/flatten-records
+끝 2026-12-24 15:29:15

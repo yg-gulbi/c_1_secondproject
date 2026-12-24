@@ -1,0 +1,2 @@
+cd /home/yg-gulbi/cobot2_ws/C_1_flatten_merge/ws_cobot2/src/paving_flatten; unset PYTHONNOUSERSITE; export PYTHONPATH=/home/yg-gulbi/cobot2_ws/C_1_flatten_merge/ws_cobot2/src/paving_flatten PYTHONDONTWRITEBYTECODE=1 OMP_NUM_THREADS=4 CUDA_VISIBLE_DEVICES=
+{ date '+%F %T 시작'; echo "코드 $(cat paving_flatten/*.py test/*.py setup.py | sha1sum | cut -c1-12)"; /usr/bin/python3 -m pytest -q -rs --tb=short -p no:cacheprovider test/test_ppo.py test/test_sand_torch.py; echo "종료 $?"; date '+%F %T 끝'; } > /home/yg-gulbi/cobot2_ws/log/flatten_merge_20261224/torch.log 2>&1

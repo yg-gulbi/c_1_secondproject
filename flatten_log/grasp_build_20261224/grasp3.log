@@ -1,0 +1,8 @@
+2026-12-24 18:00:32 시작
+....................                                                     [100%]
+============================= slowest 3 durations ==============================
+58.91s call     test/test_grasp.py::test_f7_1_repeat
+14.79s call     test/test_grasp.py::test_f7_6_moved[5]
+13.26s call     test/test_grasp.py::test_f7_6_moved[7]
+20 passed in 193.37s (0:03:13)
+2026-12-24 18:03:50 끝

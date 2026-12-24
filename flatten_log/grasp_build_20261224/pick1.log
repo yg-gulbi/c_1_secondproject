@@ -1,0 +1,71 @@
+2026-12-24 18:04:24 시작
+......FFFFFF                                                             [100%]
+=================================== FAILURES ===================================
+_______________________________ test_f7_7_touch ________________________________
+test/test_pick_node.py:136: in test_f7_7_touch
+    assert code == 1 and "Touch" in log and w.calls[-1] == ("stop", 1) and [c[1] for c in w.calls if c[0] == "grip"] == ["450"]
+E   assert (1 == 1 and 'Touch' in "2026-12-24T18:05:28.106+09:00 TCP 'GripperDA_v1' 기준 228 mm 와 차이 0.00 mm, 모드 1, 상태 1, 그리퍼 폭 80.0, 자세 [539.2, -206.2, 2...-12-24T18:05:48.090+09:00 종료 code=1 저장=/tmp/pytest-of-yg-gulbi/pytest-87/test_f7_7_touch0/out/20261224_180528_024179\n")
+----------------------------- Captured stderr call -----------------------------
+[INFO] [1798103128.108009554] [pick_test]: TCP 'GripperDA_v1' 기준 228 mm 와 차이 0.00 mm, 모드 1, 상태 1, 그리퍼 폭 80.0, 자세 [539.2, -206.2, 274.7, 148.2, 179.9, 148.7]
+[INFO] [1798103128.145533916] [find_scraper]: 시작 영상=('/f5_1662175/pick_image', '/f5_1662175/pick_depth') 그리퍼 자세=[539.2, -206.2, 274.7, 148.2, 179.94, 148.7] handeye=/tmp/pytest-of-yg-gulbi/pytest-87/test_f7_7_touch0/he.npy pick=[573.4, -222.3, 55.92, 170.6, 179.02, 82.32]
+[INFO] [1798103134.876496796] [find_scraper]: 찾음. 원래 자리에서 [2.68, -7.62] mm. 잡을 자세 [576.08, -229.92, 55.92, 170.6, 179.02, 82.32]. 깊이 18984 -> 3313 -> 3313점, 크기 [23.6, 29.4], 윗면 87.5 mm
+[INFO] [1798103134.885596642] [pick_test]: >> file:///tmp/pytest-of-yg-gulbi/pytest-87/test_f7_7_touch0/out/20261224_180528_024179/far/found.png 에서 초록 네모가 손잡이에 걸쳐 있으면 바로 위로 감 (5 mm 쯤 어긋나 보일 수 있음). 비상정지에 손을 둘 것 (y / 그만두려면 Enter): 'y'
+[INFO] [1798103139.897472791] [find_scraper]: 시작 영상=('/f5_1662175/pick_image', '/f5_1662175/pick_depth') 그리퍼 자세=[576.08, -229.92, 182.0, 170.6, 179.02, 82.32] handeye=/tmp/pytest-of-yg-gulbi/pytest-87/test_f7_7_touch0/he.npy pick=[573.4, -222.3, 55.92, 170.6, 179.02, 82.32]
+[INFO] [1798103142.731292350] [find_scraper]: 찾음. 원래 자리에서 [3.24, -3.96] mm. 잡을 자세 [576.64, -226.26, 55.92, 174.8, 179.02, 82.32]. 깊이 32895 -> 5523 -> 5511점, 크기 [22.4, 30.3], 윗면 86.6 mm
+[INFO] [1798103142.732330708] [find_scraper]: 색 영상 2/2장에서 윗면을 찾음. +4.20도 돌아감, 사진마다 차이 [0.0, 0.01, 0.07] (mm, mm, 도), 깊이와의 차이 2.4 mm, 어긋남 0.27 화소
+[INFO] [1798103142.744059231] [pick_test]: >> file:///tmp/pytest-of-yg-gulbi/pytest-87/test_f7_7_touch0/out/20261224_180528_024179/near/found.png 에서 초록 네모가 손잡이 윗면의 네 변에 맞으면 내려가 잡음. 원래 자리에서 [3.2, -4.0] mm, +4.2도 (y / 그만두려면 Enter): 'y'
+[INFO] [1798103144.457319038] [pick_test]: 그리퍼 450 폭 37.7
+[INFO] [1798103147.536172793] [pick_test]: 중단 RuntimeError: 서비스 응답 없음 또는 실패: /f5_1662175/robot/aux_control/get_current_posx
+[INFO] [1798103148.090586697] [pick_test]: 정지 명령을 보냄. 로봇은 그 자리에 있음
+[INFO] [1798103148.091296289] [pick_test]: 종료 code=1 저장=/tmp/pytest-of-yg-gulbi/pytest-87/test_f7_7_touch0/out/20261224_180528_024179
+____________________________ test_f7_4_other_finder ____________________________
+test/test_pick_node.py:151: in test_f7_4_other_finder
+    assert code == 0 and "잡기 통과" in log and w.got
+E   assert (0 == 0 and '잡기 통과' in "2026-12-24T18:05:48.274+09:00 TCP 'GripperDA_v1' 기준 228 mm 와 차이 0.00 mm, 모드 1, 상태 1, 그리퍼 폭 80.0, 자세 [539.2, -206.2, 2...18:05:48.280+09:00 종료 code=0 저장=/tmp/pytest-of-yg-gulbi/pytest-87/test_f7_4_other_finder0/out/20261224_180548_228740\n")
+----------------------------- Captured stderr call -----------------------------
+[INFO] [1798103148.276038576] [pick_test]: TCP 'GripperDA_v1' 기준 228 mm 와 차이 0.00 mm, 모드 1, 상태 1, 그리퍼 폭 80.0, 자세 [539.2, -206.2, 274.7, 148.2, 179.9, 148.7]
+[INFO] [1798103148.279477633] [pick_test]: >> file://없음 에서 초록 네모가 손잡이에 걸쳐 있으면 바로 위로 감 (5 mm 쯤 어긋나 보일 수 있음). 비상정지에 손을 둘 것 (y / 그만두려면 Enter): ''
+[INFO] [1798103148.280482271] [pick_test]: 작업자가 승인하지 않음. 로봇은 움직이지 않음
+[INFO] [1798103148.281311259] [pick_test]: 종료 code=0 저장=/tmp/pytest-of-yg-gulbi/pytest-87/test_f7_4_other_finder0/out/20261224_180548_228740
+________________ test_f7_7_second_look[kw0-\uac00\ub824\uc9d0] _________________
+test/test_pick_node.py:158: in test_f7_7_second_look
+    assert code == 1 and "잡지 않고 멈춤" in log and why in log and min(p[2] for p in w.path) > stroke_node.TRAVEL - 0.1
+E   assert (0 == 1)
+----------------------------- Captured stderr call -----------------------------
+[INFO] [1798103148.483280882] [pick_test]: TCP 'GripperDA_v1' 기준 228 mm 와 차이 0.00 mm, 모드 1, 상태 1, 그리퍼 폭 80.0, 자세 [539.2, -206.2, 274.7, 148.2, 179.9, 148.7]
+[INFO] [1798103148.484326132] [pick_test]: >> file://없음 에서 초록 네모가 손잡이에 걸쳐 있으면 바로 위로 감 (5 mm 쯤 어긋나 보일 수 있음). 비상정지에 손을 둘 것 (y / 그만두려면 Enter): ''
+[INFO] [1798103148.487168972] [pick_test]: 작업자가 승인하지 않음. 로봇은 움직이지 않음
+[INFO] [1798103148.487999546] [pick_test]: 종료 code=0 저장=/tmp/pytest-of-yg-gulbi/pytest-87/test_f7_7_second_look_kw0__uac0/out/20261224_180548_436260
+________________ test_f7_7_second_look[kw1-7.0 mm \ub2e4\ub984] ________________
+test/test_pick_node.py:158: in test_f7_7_second_look
+    assert code == 1 and "잡지 않고 멈춤" in log and why in log and min(p[2] for p in w.path) > stroke_node.TRAVEL - 0.1
+E   assert (0 == 1)
+----------------------------- Captured stderr call -----------------------------
+[INFO] [1798103148.679237071] [pick_test]: TCP 'GripperDA_v1' 기준 228 mm 와 차이 0.00 mm, 모드 1, 상태 1, 그리퍼 폭 80.0, 자세 [539.2, -206.2, 274.7, 148.2, 179.9, 148.7]
+[INFO] [1798103148.680194019] [pick_test]: >> file://없음 에서 초록 네모가 손잡이에 걸쳐 있으면 바로 위로 감 (5 mm 쯤 어긋나 보일 수 있음). 비상정지에 손을 둘 것 (y / 그만두려면 Enter): ''
+[INFO] [1798103148.683010219] [pick_test]: 작업자가 승인하지 않음. 로봇은 움직이지 않음
+[INFO] [1798103148.683813742] [pick_test]: 종료 code=0 저장=/tmp/pytest-of-yg-gulbi/pytest-87/test_f7_7_second_look_kw1_7_0_0/out/20261224_180548_629184
+______________________________ test_f7_7_bad_grip ______________________________
+test/test_pick_node.py:164: in test_f7_7_bad_grip
+    k = w.calls.index(("grip", "c"))
+E   ValueError: ('grip', 'c') is not in list
+----------------------------- Captured stderr call -----------------------------
+[INFO] [1798103148.935816850] [pick_test]: TCP 'GripperDA_v1' 기준 228 mm 와 차이 0.00 mm, 모드 1, 상태 1, 그리퍼 폭 80.0, 자세 [539.2, -206.2, 274.7, 148.2, 179.9, 148.7]
+[INFO] [1798103148.941378880] [pick_test]: >> file://없음 에서 초록 네모가 손잡이에 걸쳐 있으면 바로 위로 감 (5 mm 쯤 어긋나 보일 수 있음). 비상정지에 손을 둘 것 (y / 그만두려면 Enter): ''
+[INFO] [1798103148.942634046] [pick_test]: 작업자가 승인하지 않음. 로봇은 움직이지 않음
+[INFO] [1798103148.943705059] [pick_test]: 종료 code=0 저장=/tmp/pytest-of-yg-gulbi/pytest-87/test_f7_7_bad_grip0/out/20261224_180548_871274
+______________________________ test_f7_7_dropped _______________________________
+test/test_pick_node.py:170: in test_f7_7_dropped
+    assert code == 1 and "놓침" in log and "잡기 통과" not in log
+E   assert (0 == 1)
+----------------------------- Captured stderr call -----------------------------
+[INFO] [1798103149.117768025] [pick_test]: TCP 'GripperDA_v1' 기준 228 mm 와 차이 0.00 mm, 모드 1, 상태 1, 그리퍼 폭 80.0, 자세 [539.2, -206.2, 274.7, 148.2, 179.9, 148.7]
+[INFO] [1798103149.118709613] [pick_test]: >> file://없음 에서 초록 네모가 손잡이에 걸쳐 있으면 바로 위로 감 (5 mm 쯤 어긋나 보일 수 있음). 비상정지에 손을 둘 것 (y / 그만두려면 Enter): ''
+[INFO] [1798103149.122631992] [pick_test]: 작업자가 승인하지 않음. 로봇은 움직이지 않음
+[INFO] [1798103149.123486003] [pick_test]: 종료 code=0 저장=/tmp/pytest-of-yg-gulbi/pytest-87/test_f7_7_dropped0/out/20261224_180549_072151
+============================= slowest 3 durations ==============================
+20.66s call     test/test_pick_node.py::test_f7_7_whole_run[move1]
+20.23s call     test/test_pick_node.py::test_f7_7_touch
+18.28s call     test/test_pick_node.py::test_f7_7_whole_run[move0]
+6 failed, 6 passed in 83.98s (0:01:23)
+2026-12-24 18:05:50 끝

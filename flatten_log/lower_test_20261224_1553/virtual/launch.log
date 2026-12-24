@@ -1,0 +1,797 @@
+2026-12-24 16:16:30 가상 로봇 시작
+[INFO] [launch]: All log files can be found below /home/yg-gulbi/.ros/log/2026-12-24-16-16-31-064819-yg-gulbi-1574310
+[INFO] [launch]: Default logging verbosity is set to INFO
+[INFO] [run_emulator-1]: process started with pid [1574350]
+[INFO] [ros2_control_node-2]: process started with pid [1574351]
+[INFO] [robot_state_publisher-3]: process started with pid [1574352]
+[INFO] [spawner-4]: process started with pid [1574353]
+[robot_state_publisher-3] [INFO] [1798096591.424756242] [dsr01.robot_state_publisher]: Robot initialized
+[ros2_control_node-2] [INFO] [1798096591.443904519] [dsr01.controller_manager]: Using Steady (Monotonic) clock for triggering controller manager cycles.
+[ros2_control_node-2] [INFO] [1798096591.455296304] [dsr01.controller_manager]: Subscribing to '/dsr01/robot_description' topic for robot description.
+[ros2_control_node-2] [INFO] [1798096591.455390882] [dsr01.controller_manager]: update rate is 100 Hz
+[ros2_control_node-2] [INFO] [1798096591.455403798] [dsr01.controller_manager]: Overruns handling is : enabled
+[ros2_control_node-2] [INFO] [1798096591.455412254] [dsr01.controller_manager]: Spawning controller_manager RT thread with scheduler priority: 50
+[ros2_control_node-2] [WARN] [1798096591.455500160] [dsr01.controller_manager]: Could not enable FIFO RT scheduling policy: with error number <1>(Operation not permitted). See [https://control.ros.org/master/doc/ros2_control/controller_manager/doc/userdoc.html] for details on how to enable realtime scheduling.
+[ros2_control_node-2] [INFO] [1798096591.457030092] [dsr01.controller_manager]: Received robot description from topic.
+[ros2_control_node-2] [INFO] [1798096591.457084317] [dsr01.controller_manager]: Enforcing command limits is disabled. Command limits from URDF will be ignored.
+[ros2_control_node-2] text not specified in the rt_host tag
+[ros2_control_node-2] [INFO] [1798096591.461593061] [dsr01.controller_manager]: Loading hardware 'm0609' 
+[ros2_control_node-2] [INFO] [1798096591.477434838] [dsr01.controller_manager]: Loaded hardware 'm0609' from plugin 'dsr_hardware2/DRHWInterface'
+[ros2_control_node-2] [INFO] [1798096591.477552250] [dsr01.controller_manager]: Initialize hardware 'm0609' 
+[ros2_control_node-2] [INFO] [1798096591.481097432] [dsr_hw_interface2]: model : m0609
+[ros2_control_node-2] [INFO] [1798096591.481135428] [dsr_hw_interface2]: mode : virtual
+[ros2_control_node-2] [INFO] [1798096591.481141965] [dsr_hw_interface2]: update_rate : 100
+[ros2_control_node-2] [INFO] [1798096591.481158083] [dsr_hw_interface2]: port : 12345
+[ros2_control_node-2] [INFO] [1798096591.481163101] [dsr_hw_interface2]: rt_host : 
+[ros2_control_node-2] [INFO] [1798096591.481167382] [dsr_hw_interface2]: host : 127.0.0.1
+[ros2_control_node-2] [INFO] [1798096591.481235092] [dsr_hw_interface2]: [on_init] Hardware name : m0609, type : system, plugin name : dsr_hardware2/DRHWInterface
+[ros2_control_node-2] [INFO] [1798096591.481337345] [dsr_hw_interface2]: _______________________________________________
+[ros2_control_node-2] 
+[ros2_control_node-2] [INFO] [1798096591.481343210] [dsr_hw_interface2]:     INITAILIZE
+[ros2_control_node-2] [INFO] [1798096591.481346974] [dsr_hw_interface2]: _______________________________________________
+[ros2_control_node-2] 
+[ros2_control_node-2] Connection refused
+[ros2_control_node-2] Connect Failed Please check network state : Connection refused
+[ros2_control_node-2] [INFO] [1798096591.482441036] [dsr_hw_interface2]: Connecting failure.. retry...
+[run_emulator-1] Run Emulator of the Doosan Robot Controller
+[run_emulator-1] dirname: /home/yg-gulbi/ws_cobot_pjt/ws_dsr/install/dsr_common2/share/dsr_common2/bin/run_drcf.sh
+[run_emulator-1] server_port: 12345
+[run_emulator-1] robot model: M0609 
+[run_emulator-1] ns: dsr01
+[run_emulator-1] run : 'dsr01_emulator' ...
+[spawner-4] [INFO] [1798096591.718548456] [dsr01.spawner_joint_state_broadcaster]: waiting for service /dsr01/controller_manager/list_controllers to become available...
+[run_emulator-1] 02f30f47af56503c961eff41c3c769372dcc3cfe9115aee44f8ea5529f414963
+[ros2_control_node-2] Connection refused
+[ros2_control_node-2] Connect Failed Please check network state : Connection refused
+[ros2_control_node-2] [INFO] [1798096591.982720522] [dsr_hw_interface2]: Connecting failure.. retry...
+[run_emulator-1] docker run -dit --rm --name dsr01_emulator --env ROBOT_MODEL=M0609 --cpuset-cpus 0-3 -p 12345:12345 doosanrobot/dsr_emulator:3.0.1
+[run_emulator-1] ARCH: 64-bit
+[ros2_control_node-2] [INFO] [1798096592.587493349] [dsr_hw_interface2]: Connected to DRCF
+[ros2_control_node-2] [INFO] [1798096592.587562398] [dsr_hw_interface2]: INITIAL MANAGE_ACCESS_CONTROL_FORCE_REQUEST called
+[ros2_control_node-2] [INFO] [1798096592.587978035] [dsr_hw_interface2]: ROBOT_STATE : STATE_SAFE_OFF
+[ros2_control_node-2] [INFO] [1798096592.587996563] [dsr_hw_interface2]: AUTHORITY : MONITORING_ACCESS_CONTROL_GRANT
+[ros2_control_node-2] [INFO] [1798096592.587999040] [dsr_hw_interface2]: INITIAL AUTHORITY GRANTED !!!
+[ros2_control_node-2] [INFO] [1798096593.264544620] [dsr_hw_interface2]: AUTHORITY : MONITORING_ACCESS_CONTROL_LOSS
+[ros2_control_node-2] [INFO] [1798096593.264783485] [dsr_hw_interface2]: ROBOT_STATE : STATE_SAFE_OFF
+[ros2_control_node-2] [INFO] [1798096593.265121323] [dsr_hw_interface2]: ROBOT_STATE : STATE_SAFE_OFF
+[ros2_control_node-2] [INFO] [1798096593.587713034] [dsr_hw_interface2]: INITIAL MANAGE_ACCESS_CONTROL_FORCE_REQUEST called
+[ros2_control_node-2] [INFO] [1798096593.588446388] [dsr_hw_interface2]: AUTHORITY : MONITORING_ACCESS_CONTROL_GRANT
+[ros2_control_node-2] [INFO] [1798096593.588463897] [dsr_hw_interface2]: INITIAL AUTHORITY GRANTED !!!
+[ros2_control_node-2] [INFO] [1798096593.588481996] [dsr_hw_interface2]: ROBOT_STATE : STATE_SAFE_OFF
+[ros2_control_node-2] [INFO] [1798096594.588203362] [dsr_hw_interface2]: INITIAL CONTROL_SERVO_ON called
+[ros2_control_node-2] [INFO] [1798096594.588855339] [dsr_hw_interface2]: ROBOT_STATE : STATE_STANDBY
+[ros2_control_node-2] [INFO] [1798096594.588869872] [dsr_hw_interface2]: INITIAL STATE_STANDBY !!!
+[ros2_control_node-2] [INFO] [1798096595.588306072] [dsr_hw_interface2]: _______________________________________________
+[ros2_control_node-2] 
+[ros2_control_node-2] [INFO] [1798096595.588334046] [dsr_hw_interface2]:     OPEN CONNECTION
+[ros2_control_node-2] [INFO] [1798096595.588339641] [dsr_hw_interface2]: _______________________________________________
+[ros2_control_node-2] 
+[ros2_control_node-2] [INFO] [1798096595.588345325] [dsr_hw_interface2]:     Emulator Mode
+[ros2_control_node-2] [INFO] [1798096595.588652692] [dsr_hw_interface2]:     DRCF version = GF03020000
+[ros2_control_node-2] [INFO] [1798096595.588674572] [dsr_hw_interface2]:     DRFL version = GL013303
+[ros2_control_node-2] [INFO] [1798096595.588713379] [dsr_hw_interface2]:     m_nVersionDRCF = 3020000
+[ros2_control_node-2] [INFO] [1798096595.588719124] [dsr_hw_interface2]: _______________________________________________
+[ros2_control_node-2] 
+[ros2_control_node-2] [INFO] [1798096595.589463732] [dsr01.controller_manager]: Successful initialization of hardware 'm0609'
+[ros2_control_node-2] [INFO] [1798096595.590344671] [dsr01.controller_manager]: Activating component 'm0609'.
+[ros2_control_node-2] [INFO] [1798096595.590377783] [resource_manager]: 'configure' hardware 'm0609' 
+[ros2_control_node-2] [INFO] [1798096595.590385772] [resource_manager]: Successful 'configure' of hardware 'm0609'
+[ros2_control_node-2] [INFO] [1798096595.590396758] [resource_manager]: 'activate' hardware 'm0609' 
+[ros2_control_node-2] [INFO] [1798096595.590407559] [resource_manager]: Successful 'activate' of hardware 'm0609'
+[ros2_control_node-2] [INFO] [1798096595.590443605] [dsr01.controller_manager]: Registering statistics for : m0609
+[ros2_control_node-2] [INFO] [1798096595.590523489] [dsr01.controller_manager]: Resource Manager has been successfully initialized. Starting Controller Manager services...
+[ros2_control_node-2] [INFO] [1798096595.731679703] [dsr01.controller_manager]: Loading controller : 'joint_state_broadcaster' of type 'joint_state_broadcaster/JointStateBroadcaster'
+[ros2_control_node-2] [INFO] [1798096595.731741335] [dsr01.controller_manager]: Loading controller 'joint_state_broadcaster'
+[ros2_control_node-2] [INFO] [1798096595.738822945] [dsr01.controller_manager]: Controller 'joint_state_broadcaster' node arguments: --ros-args --params-file /tmp/launch_params_fi0vcy8f --params-file /tmp/launch_params_pg00jpn3 --params-file /home/yg-gulbi/ws_cobot_pjt/ws_dsr/install/dsr_controller2/share/dsr_controller2/config/dsr_controller2.yaml 
+[spawner-4] [INFO] [1798096595.747904624] [dsr01.spawner_joint_state_broadcaster]: Loaded joint_state_broadcaster
+[ros2_control_node-2] [INFO] [1798096595.748713542] [dsr01.controller_manager]: Configuring controller: 'joint_state_broadcaster'
+[ros2_control_node-2] [INFO] [1798096595.748826145] [dsr01.joint_state_broadcaster]: 'joints' or 'interfaces' parameter is empty. All available state interfaces will be published
+[ros2_control_node-2] [INFO] [1798096595.757569213] [dsr01.controller_manager]: Activating controllers: [ joint_state_broadcaster ]
+[ros2_control_node-2] [INFO] [1798096595.766030494] [dsr01.controller_manager]: Successfully switched controllers!
+[spawner-4] [INFO] [1798096595.777657041] [dsr01.spawner_joint_state_broadcaster]: Configured and activated joint_state_broadcaster
+[INFO] [spawner-4]: process has finished cleanly [pid 1574353]
+[INFO] [spawner-5]: process started with pid [1574703]
+[ros2_control_node-2] [INFO] [1798096596.415522998] [dsr01.controller_manager]: Loading controller : 'dsr_controller2' of type 'dsr_controller2/RobotController'
+[ros2_control_node-2] [INFO] [1798096596.415568153] [dsr01.controller_manager]: Loading controller 'dsr_controller2'
+[ros2_control_node-2] [INFO] [1798096596.490882641] [dsr01.controller_manager]: Controller 'dsr_controller2' node arguments: --ros-args --params-file /tmp/launch_params_fi0vcy8f --params-file /tmp/launch_params_pg00jpn3 --params-file /home/yg-gulbi/ws_cobot_pjt/ws_dsr/install/dsr_controller2/share/dsr_controller2/config/dsr_controller2.yaml 
+[spawner-5] [INFO] [1798096596.516974395] [dsr01.spawner_dsr_controller2]: Loaded dsr_controller2
+[ros2_control_node-2] [INFO] [1798096596.517748910] [dsr01.controller_manager]: Configuring controller: 'dsr_controller2'
+[ros2_control_node-2] Depreciated API.. deleted soon.
+[ros2_control_node-2]  Please use 'set_on_monitoring_data_ex'
+[ros2_control_node-2] Depreciated API.. deleted soon.
+[ros2_control_node-2]  Please use 'set_on_monitoring_ctrl_io_ex'.
+[ros2_control_node-2] [INFO] [1798096596.527207279] [dsr01.controller_manager]: Activating controllers: [ dsr_controller2 ]
+[ros2_control_node-2] [INFO] [1798096596.536088464] [dsr01.dsr_controller2]: Service prefix: dsr_controller2/
+[ros2_control_node-2] [INFO] [1798096596.700558477] [dsr01.controller_manager]: Successfully switched controllers!
+[ros2_control_node-2] [WARN] [1798096596.700574580] [dsr01.controller_manager]: Overrun might occur, Total time : 164817.217 us (Expected < 10000.000 us) --> Read time : 15.029 us, Update time : 164780.583 us (Switch time : 164747.949 us (Switch chained mode time : 0.694 us, perform mode change time : 0.627 us, Activation time : 164744.096 us, Deactivation time : 0.527 us)), Write time : 21.605 us
+[ros2_control_node-2] [WARN] [1798096596.700643489] [dsr01.controller_manager]: Overrun detected! The controller manager missed its desired rate of 100 Hz. The loop took 164.951122 ms (missed cycles : 17).
+[spawner-5] [INFO] [1798096596.707631508] [dsr01.spawner_dsr_controller2]: Configured and activated dsr_controller2
+[INFO] [spawner-5]: process has finished cleanly [pid 1574703]
+[ros2_control_node-2] [INFO] [1798096609.464385516] [dsr_controller2]: set_robot_mode_cb() called and calling Drfl->set_robot_mode(0)
+[ros2_control_node-2] [INFO] [1798096609.470368203] [dsr_controller2]: set_robot_mode_cb() called and calling Drfl->set_robot_mode(1)
+[ros2_control_node-2] [INFO] [1798096609.470915726] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798096609.470931661] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798096609.470934545] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798096609.470936477] [dsr_controller2]:  index : 1110
+[ros2_control_node-2] [INFO] [1798096609.470938434] [dsr_controller2]:  param : pos(x,y,z)=(0.0, 0.0, 228.0)mm[(0.0, 0.0, 9.0)in]/ length=228.0mm[9.0in]/ rot(a,b,c)=(0.0, -0.0, 0.0)deg
+[ros2_control_node-2] [INFO] [1798096609.470941356] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798096609.470943312] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798096610.482501597] [dsr_controller2]: movej_cb() 0x782b1403d110
+[ros2_control_node-2] [INFO] [1798096610.482560581] [dsr_controller2]: movej_cb() called and calling Drfl->movej
+[ros2_control_node-2] [INFO] [1798096620.024938330] [dsr_controller2]: get_robot_mode_cb() called and calling Drfl->get_robot_mode()
+[ros2_control_node-2] [INFO] [1798096620.036569938] [dsr_controller2]: get_robot_state_cb() called and calling Drfl->get_robot_state()
+[ros2_control_node-2] [INFO] [1798096627.946216170] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798096627.957202320] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798096627.957230927] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798096627.957235179] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798096627.957237580] [dsr_controller2]:  index : 3205
+[ros2_control_node-2] [INFO] [1798096627.957240064] [dsr_controller2]:  param : Change singularity region status(Outside -> Inside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798096627.957243582] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798096627.957246024] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798096631.776452602] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798096631.779242558] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798096631.779267551] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798096631.779271674] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798096631.779274171] [dsr_controller2]:  index : 3205
+[ros2_control_node-2] [INFO] [1798096631.779276689] [dsr_controller2]:  param : Change singularity region status(Outside -> Inside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798096631.779280390] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798096631.779282872] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798096632.032782314] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798096632.032811424] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798096632.032814972] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798096632.032817476] [dsr_controller2]:  index : 3206
+[ros2_control_node-2] [INFO] [1798096632.032820073] [dsr_controller2]:  param : Change singularity region status(Inside -> Outside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798096632.032823613] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798096632.032826127] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798096633.045516885] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798096634.570224407] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798096640.150863140] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798096644.829961295] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798096647.267768471] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798096648.136604120] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798096648.136638770] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798096648.136644258] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798096648.136648434] [dsr_controller2]:  index : 3205
+[ros2_control_node-2] [INFO] [1798096648.136653044] [dsr_controller2]:  param : Change singularity region status(Outside -> Inside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798096648.136659048] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798096648.136663465] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798096648.549909649] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798096648.554743003] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798096648.554774959] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798096648.554779912] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798096648.554783738] [dsr_controller2]:  index : 3205
+[ros2_control_node-2] [INFO] [1798096648.554787580] [dsr_controller2]:  param : Change singularity region status(Outside -> Inside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798096648.554792873] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798096648.554796675] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798096648.888215164] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798096648.888249685] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798096648.888254366] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798096648.888257976] [dsr_controller2]:  index : 3206
+[ros2_control_node-2] [INFO] [1798096648.888261448] [dsr_controller2]:  param : Change singularity region status(Inside -> Outside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798096648.888266539] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798096648.888270094] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798096652.359758310] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798096663.476340773] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798096677.834202465] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798096678.865985108] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798096682.233511083] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798096683.994555897] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798096685.717683719] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798096686.155874556] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798096696.663296099] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798096706.250425399] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798096707.306922629] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798096710.670975557] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798096712.427726734] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798096714.159341149] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798096715.615004562] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798096723.557763130] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798096731.808120193] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798096732.846056142] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798096736.222333177] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798096738.177786081] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798096739.962967885] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798096743.904964981] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798096755.110657860] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [WARN] [1798096768.420993702] [dsr01.controller_manager]: Overrun detected! The controller manager missed its desired rate of 100 Hz. The loop took 15.300981 ms (missed cycles : 2).
+[ros2_control_node-2] [INFO] [1798096769.260988674] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798096770.318194949] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798096773.698867739] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798096775.461999039] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798096777.189329103] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798096779.439012459] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798096791.227525071] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798096802.723787411] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798096803.764317982] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798096807.147327395] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798096808.902138374] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798096810.631344965] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798096813.787218642] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798096813.787241194] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798096813.787244619] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798096813.787246878] [dsr_controller2]:  index : 3205
+[ros2_control_node-2] [INFO] [1798096813.787249280] [dsr_controller2]:  param : Change singularity region status(Outside -> Inside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798096813.787252533] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798096813.787254948] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798096814.576748877] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [WARN] [1798096814.579510861] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [WARN] [1798096814.579529542] [dsr_controller2]:  level : 2
+[ros2_control_node-2] [WARN] [1798096814.579532560] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [WARN] [1798096814.579534720] [dsr_controller2]:  index : 1206
+[ros2_control_node-2] [WARN] [1798096814.579536880] [dsr_controller2]:  param : [ERR] Pose(664.86mm[26.1758in], -114.74mm[-4.5174in], 182.00mm[7.1654in], 90.80deg, 0.00deg, 180.00deg) is NOT REACHABLE
+[ros2_control_node-2] [WARN] [1798096814.579540091] [dsr_controller2]:  param : 
+[ros2_control_node-2] [WARN] [1798096814.579542260] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097112.957816014] [dsr_controller2]: get_robot_mode_cb() called and calling Drfl->get_robot_mode()
+[ros2_control_node-2] [INFO] [1798097112.959902145] [dsr_controller2]: get_robot_state_cb() called and calling Drfl->get_robot_state()
+[ros2_control_node-2] [INFO] [1798097118.983275284] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097118.986248423] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798097118.986266500] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798097118.986269777] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798097118.986272025] [dsr_controller2]:  index : 3205
+[ros2_control_node-2] [INFO] [1798097118.986274322] [dsr_controller2]:  param : Change singularity region status(Outside -> Inside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798097118.986277713] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097118.986279985] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097122.806940067] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097122.810094383] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798097122.810111566] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798097122.810115519] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798097122.810117860] [dsr_controller2]:  index : 3205
+[ros2_control_node-2] [INFO] [1798097122.810120053] [dsr_controller2]:  param : Change singularity region status(Outside -> Inside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798097122.810123233] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097122.810125433] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097123.063108549] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798097123.063130560] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798097123.063134510] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798097123.063136774] [dsr_controller2]:  index : 3206
+[ros2_control_node-2] [INFO] [1798097123.063138958] [dsr_controller2]:  param : Change singularity region status(Inside -> Outside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798097123.063142106] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097123.063144329] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097124.054501571] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097125.573535539] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097131.141999462] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097134.976834746] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097136.856642573] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097137.724803600] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798097137.724833331] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798097137.724838545] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798097137.724841751] [dsr_controller2]:  index : 3205
+[ros2_control_node-2] [INFO] [1798097137.724844584] [dsr_controller2]:  param : Change singularity region status(Outside -> Inside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798097137.724849066] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097137.724851938] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097138.111670360] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097138.114164826] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798097138.114182697] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798097138.114186582] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798097138.114189056] [dsr_controller2]:  index : 3205
+[ros2_control_node-2] [INFO] [1798097138.114191233] [dsr_controller2]:  param : Change singularity region status(Outside -> Inside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798097138.114194674] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097138.114196729] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097138.447779467] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798097138.447805933] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798097138.447810230] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798097138.447812714] [dsr_controller2]:  index : 3206
+[ros2_control_node-2] [INFO] [1798097138.447814931] [dsr_controller2]:  param : Change singularity region status(Inside -> Outside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798097138.447818347] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097138.447820775] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097141.903173813] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097151.065431914] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097160.069244979] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097161.088125292] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097164.483218814] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097166.237299082] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097167.976215944] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097168.415486400] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097177.040300627] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097185.966254032] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097186.988034738] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097190.377089656] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097192.112356263] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097193.835968351] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097195.265073768] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097203.956031900] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097212.090848282] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097213.118926880] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097216.482770287] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097218.241979576] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097219.964051748] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097223.767113514] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097232.191856393] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097240.591643857] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097241.637890527] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097244.995310891] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097246.754717100] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097248.464780789] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097250.706279030] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097261.707203499] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097270.717541225] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097271.776358896] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097275.139522858] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097276.880198969] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097278.605583348] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097281.761939482] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798097281.761967561] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798097281.761972814] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798097281.761976310] [dsr_controller2]:  index : 3205
+[ros2_control_node-2] [INFO] [1798097281.761980207] [dsr_controller2]:  param : Change singularity region status(Outside -> Inside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798097281.761985470] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097281.761989298] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097282.551922374] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097282.553648953] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798097282.553671083] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798097282.553676313] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798097282.553680004] [dsr_controller2]:  index : 3205
+[ros2_control_node-2] [INFO] [1798097282.553683364] [dsr_controller2]:  param : Change singularity region status(Outside -> Inside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798097282.553688045] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097282.553692506] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097286.361093523] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097286.363868453] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798097286.363886821] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798097286.363891526] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798097286.363894022] [dsr_controller2]:  index : 3205
+[ros2_control_node-2] [INFO] [1798097286.363896433] [dsr_controller2]:  param : Change singularity region status(Outside -> Inside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798097286.363899829] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097286.363902311] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097295.098226497] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097295.101129025] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798097295.101155671] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798097295.101159848] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798097295.101162448] [dsr_controller2]:  index : 3205
+[ros2_control_node-2] [INFO] [1798097295.101165119] [dsr_controller2]:  param : Change singularity region status(Outside -> Inside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798097295.101168856] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097295.101171532] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097295.585838451] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798097295.585873319] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798097295.585877673] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798097295.585880809] [dsr_controller2]:  index : 3206
+[ros2_control_node-2] [INFO] [1798097295.585883869] [dsr_controller2]:  param : Change singularity region status(Inside -> Outside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798097295.585888314] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097295.585891494] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097310.479613494] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097311.502537319] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097314.880419139] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097316.615626983] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097316.872174508] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798097316.872201270] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798097316.872206449] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798097316.872209656] [dsr_controller2]:  index : 3205
+[ros2_control_node-2] [INFO] [1798097316.872212541] [dsr_controller2]:  param : Change singularity region status(Outside -> Inside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798097316.872216804] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097316.872219702] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097318.397702632] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097318.400492032] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798097318.400512057] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798097318.400515198] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798097318.400517450] [dsr_controller2]:  index : 3205
+[ros2_control_node-2] [INFO] [1798097318.400519729] [dsr_controller2]:  param : Change singularity region status(Outside -> Inside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798097318.400522966] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097318.400525197] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097322.233992874] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097322.236422791] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798097322.236441415] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798097322.236444849] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798097322.236447039] [dsr_controller2]:  index : 3205
+[ros2_control_node-2] [INFO] [1798097322.236449353] [dsr_controller2]:  param : Change singularity region status(Outside -> Inside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798097322.236452869] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097322.236455274] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097326.056978172] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097326.060227113] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798097326.060245383] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798097326.060248586] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798097326.060250819] [dsr_controller2]:  index : 3205
+[ros2_control_node-2] [INFO] [1798097326.060253052] [dsr_controller2]:  param : Change singularity region status(Outside -> Inside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798097326.060256166] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097326.060258413] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097326.313335538] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798097326.313365856] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798097326.313369234] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798097326.313371659] [dsr_controller2]:  index : 3206
+[ros2_control_node-2] [INFO] [1798097326.313374065] [dsr_controller2]:  param : Change singularity region status(Inside -> Outside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798097326.313377615] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097326.313379922] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097327.337734481] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097328.865616149] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097333.879962556] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097337.185054344] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097339.056674806] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097339.925996229] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798097339.926023024] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798097339.926028497] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798097339.926031531] [dsr_controller2]:  index : 3205
+[ros2_control_node-2] [INFO] [1798097339.926034438] [dsr_controller2]:  param : Change singularity region status(Outside -> Inside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798097339.926038479] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097339.926041242] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097340.338273358] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097340.341056807] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798097340.341074221] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798097340.341077401] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798097340.341079629] [dsr_controller2]:  index : 3205
+[ros2_control_node-2] [INFO] [1798097340.341081831] [dsr_controller2]:  param : Change singularity region status(Outside -> Inside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798097340.341085084] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097340.341087423] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097371.549364129] [dsr_controller2]: movej_cb() 0x782b1403d110
+[ros2_control_node-2] [INFO] [1798097371.549408897] [dsr_controller2]: movej_cb() called and calling Drfl->movej
+[ros2_control_node-2] [INFO] [1798097371.660755415] [dsr_controller2]: get_robot_mode_cb() called and calling Drfl->get_robot_mode()
+[ros2_control_node-2] [INFO] [1798097382.841485694] [dsr_controller2]: get_robot_mode_cb() called and calling Drfl->get_robot_mode()
+[ros2_control_node-2] [INFO] [1798097382.843859422] [dsr_controller2]: get_robot_state_cb() called and calling Drfl->get_robot_state()
+[ros2_control_node-2] [INFO] [1798097389.773901285] [dsr_controller2]: get_robot_mode_cb() called and calling Drfl->get_robot_mode()
+[ros2_control_node-2] [INFO] [1798097389.775712189] [dsr_controller2]: get_robot_state_cb() called and calling Drfl->get_robot_state()
+[ros2_control_node-2] [INFO] [1798097395.067525332] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097395.070080273] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798097395.070095758] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798097395.070098878] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798097395.070100983] [dsr_controller2]:  index : 3205
+[ros2_control_node-2] [INFO] [1798097395.070103122] [dsr_controller2]:  param : Change singularity region status(Outside -> Inside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798097395.070106173] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097395.070108380] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097398.881668784] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097398.883710024] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798097398.883728283] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798097398.883732788] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798097398.883736582] [dsr_controller2]:  index : 3205
+[ros2_control_node-2] [INFO] [1798097398.883740214] [dsr_controller2]:  param : Change singularity region status(Outside -> Inside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798097398.883745517] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097398.883749013] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097399.137389566] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798097399.137414737] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798097399.137420053] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798097399.137423803] [dsr_controller2]:  index : 3206
+[ros2_control_node-2] [INFO] [1798097399.137427196] [dsr_controller2]:  param : Change singularity region status(Inside -> Outside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798097399.137432417] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097399.137435738] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097400.135016769] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097401.647679251] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097407.209065972] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097411.036003476] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097412.546046728] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097413.414207204] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798097413.414236504] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798097413.414240347] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798097413.414242695] [dsr_controller2]:  index : 3205
+[ros2_control_node-2] [INFO] [1798097413.414245082] [dsr_controller2]:  param : Change singularity region status(Outside -> Inside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798097413.414248289] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097413.414250591] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097413.807095697] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097413.809958065] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798097413.809975806] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798097413.809979240] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798097413.809983251] [dsr_controller2]:  index : 3205
+[ros2_control_node-2] [INFO] [1798097413.809987033] [dsr_controller2]:  param : Change singularity region status(Outside -> Inside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798097413.809990734] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097413.809993127] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097414.177848303] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798097414.177879963] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798097414.177884277] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798097414.177887040] [dsr_controller2]:  index : 3206
+[ros2_control_node-2] [INFO] [1798097414.177889923] [dsr_controller2]:  param : Change singularity region status(Inside -> Outside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798097414.177893915] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097414.177896895] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097419.589341925] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097422.114057644] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097423.741151014] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097424.690180580] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097439.025993772] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097440.128173148] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097441.177132854] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798097441.177163969] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798097441.177168341] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798097441.177170825] [dsr_controller2]:  index : 3205
+[ros2_control_node-2] [INFO] [1798097441.177173180] [dsr_controller2]:  param : Change singularity region status(Outside -> Inside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798097441.177176558] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097441.177178998] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097441.841437009] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097441.843898416] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798097441.843918725] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798097441.843924230] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798097441.843928190] [dsr_controller2]:  index : 3205
+[ros2_control_node-2] [INFO] [1798097441.843931772] [dsr_controller2]:  param : Change singularity region status(Outside -> Inside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798097441.843936729] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097441.843940960] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097447.630880056] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097447.633464787] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798097447.633488609] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798097447.633495200] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798097447.633499436] [dsr_controller2]:  index : 3205
+[ros2_control_node-2] [INFO] [1798097447.633503112] [dsr_controller2]:  param : Change singularity region status(Outside -> Inside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798097447.633508034] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097447.633511489] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097447.887301741] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798097447.887326243] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798097447.887330004] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798097447.887333739] [dsr_controller2]:  index : 3206
+[ros2_control_node-2] [INFO] [1798097447.887337450] [dsr_controller2]:  param : Change singularity region status(Inside -> Outside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798097447.887342016] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097447.887344493] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097448.875984925] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097450.375109268] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097455.425725864] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097458.732818001] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097460.237522746] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097461.107098431] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798097461.107122245] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798097461.107125775] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798097461.107128359] [dsr_controller2]:  index : 3205
+[ros2_control_node-2] [INFO] [1798097461.107130865] [dsr_controller2]:  param : Change singularity region status(Outside -> Inside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798097461.107134300] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097461.107136689] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097461.493796117] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097461.496103559] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798097461.496125878] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798097461.496132202] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798097461.496136856] [dsr_controller2]:  index : 3205
+[ros2_control_node-2] [INFO] [1798097461.496141666] [dsr_controller2]:  param : Change singularity region status(Outside -> Inside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798097461.496147996] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097461.496153312] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097472.784544440] [dsr_controller2]: movej_cb() 0x782b1403d110
+[ros2_control_node-2] [INFO] [1798097472.784581415] [dsr_controller2]: movej_cb() called and calling Drfl->movej
+[ros2_control_node-2] [INFO] [1798097472.895355878] [dsr_controller2]: get_robot_mode_cb() called and calling Drfl->get_robot_mode()
+[ros2_control_node-2] [INFO] [1798097484.203482828] [dsr_controller2]: get_robot_mode_cb() called and calling Drfl->get_robot_mode()
+[ros2_control_node-2] [INFO] [1798097484.205818159] [dsr_controller2]: get_robot_state_cb() called and calling Drfl->get_robot_state()
+[ros2_control_node-2] [INFO] [1798097500.304074486] [dsr_controller2]: movej_cb() 0x782b1403d110
+[ros2_control_node-2] [INFO] [1798097500.304111407] [dsr_controller2]: movej_cb() called and calling Drfl->movej
+[ros2_control_node-2] [INFO] [1798097500.414582704] [dsr_controller2]: get_robot_mode_cb() called and calling Drfl->get_robot_mode()
+[ros2_control_node-2] [INFO] [1798097511.704942776] [dsr_controller2]: get_robot_mode_cb() called and calling Drfl->get_robot_mode()
+[ros2_control_node-2] [INFO] [1798097511.706736150] [dsr_controller2]: get_robot_state_cb() called and calling Drfl->get_robot_state()
+[ros2_control_node-2] [INFO] [1798097530.447985681] [dsr_controller2]: movej_cb() 0x782b1403d110
+[ros2_control_node-2] [INFO] [1798097530.448023088] [dsr_controller2]: movej_cb() called and calling Drfl->movej
+[ros2_control_node-2] [INFO] [1798097530.558700807] [dsr_controller2]: get_robot_mode_cb() called and calling Drfl->get_robot_mode()
+[ros2_control_node-2] [INFO] [1798097541.730857590] [dsr_controller2]: get_robot_mode_cb() called and calling Drfl->get_robot_mode()
+[ros2_control_node-2] [INFO] [1798097541.733764895] [dsr_controller2]: get_robot_state_cb() called and calling Drfl->get_robot_state()
+[ros2_control_node-2] [INFO] [1798097554.882571996] [dsr_controller2]: movej_cb() 0x782b1403d110
+[ros2_control_node-2] [INFO] [1798097554.882604187] [dsr_controller2]: movej_cb() called and calling Drfl->movej
+[ros2_control_node-2] [INFO] [1798097554.993489630] [dsr_controller2]: get_robot_mode_cb() called and calling Drfl->get_robot_mode()
+[ros2_control_node-2] [INFO] [1798097566.318474433] [dsr_controller2]: get_robot_mode_cb() called and calling Drfl->get_robot_mode()
+[ros2_control_node-2] [INFO] [1798097566.320340653] [dsr_controller2]: get_robot_state_cb() called and calling Drfl->get_robot_state()
+[ros2_control_node-2] [INFO] [1798097571.567320123] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097571.569950259] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798097571.569971941] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798097571.569976573] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798097571.569978892] [dsr_controller2]:  index : 3205
+[ros2_control_node-2] [INFO] [1798097571.569980946] [dsr_controller2]:  param : Change singularity region status(Outside -> Inside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798097571.569984074] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097571.569986284] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097575.376386031] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097575.377981125] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798097575.378002727] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798097575.378006906] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798097575.378009238] [dsr_controller2]:  index : 3205
+[ros2_control_node-2] [INFO] [1798097575.378011442] [dsr_controller2]:  param : Change singularity region status(Outside -> Inside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798097575.378014697] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097575.378016906] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097575.632141561] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798097575.632164160] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798097575.632167368] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798097575.632169527] [dsr_controller2]:  index : 3206
+[ros2_control_node-2] [INFO] [1798097575.632171730] [dsr_controller2]:  param : Change singularity region status(Inside -> Outside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798097575.632174909] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097575.632177063] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097576.626338107] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097578.130115205] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097583.668675678] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097587.502429010] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097589.036823363] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097589.904359907] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798097589.904383488] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798097589.904386961] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798097589.904389413] [dsr_controller2]:  index : 3205
+[ros2_control_node-2] [INFO] [1798097589.904393675] [dsr_controller2]:  param : Change singularity region status(Outside -> Inside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798097589.904398533] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097589.904402581] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097590.284710574] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097590.287506864] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798097590.287532076] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798097590.287539821] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798097590.287545615] [dsr_controller2]:  index : 3205
+[ros2_control_node-2] [INFO] [1798097590.287551186] [dsr_controller2]:  param : Change singularity region status(Outside -> Inside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798097590.287560067] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097590.287565620] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097590.608648819] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798097590.608670597] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798097590.608673911] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798097590.608676272] [dsr_controller2]:  index : 3206
+[ros2_control_node-2] [INFO] [1798097590.608678662] [dsr_controller2]:  param : Change singularity region status(Inside -> Outside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798097590.608682103] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097590.608684486] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097592.083783504] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097594.606640842] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097596.086460680] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097600.426431774] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097606.576960802] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097607.840427585] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097608.785850804] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798097608.785882515] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798097608.785886922] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798097608.785889753] [dsr_controller2]:  index : 3205
+[ros2_control_node-2] [INFO] [1798097608.785892543] [dsr_controller2]:  param : Change singularity region status(Outside -> Inside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798097608.785896548] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097608.785899324] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097609.551608325] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097609.554097634] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798097609.554117652] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798097609.554121378] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798097609.554123682] [dsr_controller2]:  index : 3205
+[ros2_control_node-2] [INFO] [1798097609.554126126] [dsr_controller2]:  param : Change singularity region status(Outside -> Inside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798097609.554129588] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097609.554131934] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097611.526821438] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097611.529841646] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798097611.529863201] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798097611.529866952] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798097611.529869295] [dsr_controller2]:  index : 3205
+[ros2_control_node-2] [INFO] [1798097611.529871640] [dsr_controller2]:  param : Change singularity region status(Outside -> Inside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798097611.529875309] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097611.529877726] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097611.783356964] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798097611.783389055] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798097611.783392870] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798097611.783395110] [dsr_controller2]:  index : 3206
+[ros2_control_node-2] [INFO] [1798097611.783397389] [dsr_controller2]:  param : Change singularity region status(Inside -> Outside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798097611.783400665] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097611.783402903] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097612.773770569] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097614.279256903] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097619.319755740] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097622.631264550] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097624.152970362] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097625.024957108] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798097625.025002840] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798097625.025012354] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798097625.025018926] [dsr_controller2]:  index : 3205
+[ros2_control_node-2] [INFO] [1798097625.025025154] [dsr_controller2]:  param : Change singularity region status(Outside -> Inside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798097625.025033531] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097625.025039965] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097625.429595380] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097625.432097375] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798097625.432129527] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798097625.432138078] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798097625.432144249] [dsr_controller2]:  index : 3205
+[ros2_control_node-2] [INFO] [1798097625.432150440] [dsr_controller2]:  param : Change singularity region status(Outside -> Inside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798097625.432158526] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097625.432164754] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097720.040493778] [dsr_controller2]: movej_cb() 0x782b1403d110
+[ros2_control_node-2] [INFO] [1798097720.040532803] [dsr_controller2]: movej_cb() called and calling Drfl->movej
+[ros2_control_node-2] [INFO] [1798097720.151652299] [dsr_controller2]: get_robot_mode_cb() called and calling Drfl->get_robot_mode()
+[ros2_control_node-2] [INFO] [1798097731.158223481] [dsr_controller2]: get_robot_mode_cb() called and calling Drfl->get_robot_mode()
+[ros2_control_node-2] [INFO] [1798097731.161432323] [dsr_controller2]: get_robot_state_cb() called and calling Drfl->get_robot_state()
+[ros2_control_node-2] [INFO] [1798097737.104421984] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097737.106899509] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798097737.106919948] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798097737.106924318] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798097737.106927129] [dsr_controller2]:  index : 3205
+[ros2_control_node-2] [INFO] [1798097737.106929584] [dsr_controller2]:  param : Change singularity region status(Outside -> Inside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798097737.106932952] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097737.106935113] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097740.918471274] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097740.921483703] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798097740.921506084] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798097740.921510275] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798097740.921513407] [dsr_controller2]:  index : 3205
+[ros2_control_node-2] [INFO] [1798097740.921517070] [dsr_controller2]:  param : Change singularity region status(Outside -> Inside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798097740.921521382] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097740.921524602] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097741.174835013] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798097741.174868493] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798097741.174875139] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798097741.174880182] [dsr_controller2]:  index : 3206
+[ros2_control_node-2] [INFO] [1798097741.174885230] [dsr_controller2]:  param : Change singularity region status(Inside -> Outside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798097741.174891687] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097741.174896454] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097742.166050878] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097743.665814983] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097749.188106521] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097753.010184514] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097754.523741762] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097755.392951215] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798097755.392985181] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798097755.392991890] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798097755.392995073] [dsr_controller2]:  index : 3205
+[ros2_control_node-2] [INFO] [1798097755.392997893] [dsr_controller2]:  param : Change singularity region status(Outside -> Inside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798097755.393001749] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097755.393004502] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097755.775917987] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097755.778487009] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798097755.778508027] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798097755.778514576] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798097755.778517202] [dsr_controller2]:  index : 3205
+[ros2_control_node-2] [INFO] [1798097755.778519598] [dsr_controller2]:  param : Change singularity region status(Outside -> Inside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798097755.778523624] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097755.778527433] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097756.006289455] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798097756.006311821] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798097756.006315701] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798097756.006318612] [dsr_controller2]:  index : 3206
+[ros2_control_node-2] [INFO] [1798097756.006321793] [dsr_controller2]:  param : Change singularity region status(Inside -> Outside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798097756.006326462] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097756.006329980] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097757.752234405] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097764.773172267] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097771.746342270] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097772.762111009] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097776.106684580] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097777.824383714] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097779.551378226] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097782.376375453] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798097782.376399355] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798097782.376403593] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798097782.376405882] [dsr_controller2]:  index : 3205
+[ros2_control_node-2] [INFO] [1798097782.376408133] [dsr_controller2]:  param : Change singularity region status(Outside -> Inside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798097782.376411518] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097782.376413795] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097783.477857024] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097783.480156161] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798097783.480179267] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798097783.480183991] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798097783.480186602] [dsr_controller2]:  index : 3205
+[ros2_control_node-2] [INFO] [1798097783.480189081] [dsr_controller2]:  param : Change singularity region status(Outside -> Inside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798097783.480192440] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097783.480194841] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097787.294255112] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097787.296888559] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798097787.296910568] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798097787.296915337] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798097787.296918096] [dsr_controller2]:  index : 3205
+[ros2_control_node-2] [INFO] [1798097787.296920744] [dsr_controller2]:  param : Change singularity region status(Outside -> Inside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798097787.296924500] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097787.296926995] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097787.550660478] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798097787.550685032] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798097787.550690230] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798097787.550693432] [dsr_controller2]:  index : 3206
+[ros2_control_node-2] [INFO] [1798097787.550696398] [dsr_controller2]:  param : Change singularity region status(Inside -> Outside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798097787.550700724] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097787.550703669] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097788.554204597] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097790.066996373] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097795.048500169] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097798.354374518] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097799.869473367] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097800.738459201] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798097800.738486528] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798097800.738491279] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798097800.738493827] [dsr_controller2]:  index : 3205
+[ros2_control_node-2] [INFO] [1798097800.738496247] [dsr_controller2]:  param : Change singularity region status(Outside -> Inside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798097800.738499737] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097800.738502059] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097801.124154388] [dsr_controller2]: movel_cb() called and calling Drfl->amovel
+[ros2_control_node-2] [INFO] [1798097801.126333694] [dsr_controller2]: [callback OnLogAlarm]
+[ros2_control_node-2] [INFO] [1798097801.126348074] [dsr_controller2]:  level : 1
+[ros2_control_node-2] [INFO] [1798097801.126351161] [dsr_controller2]:  group : 2
+[ros2_control_node-2] [INFO] [1798097801.126353545] [dsr_controller2]:  index : 3205
+[ros2_control_node-2] [INFO] [1798097801.126355889] [dsr_controller2]:  param : Change singularity region status(Outside -> Inside), Singularity handling mode(1)
+[ros2_control_node-2] [INFO] [1798097801.126359028] [dsr_controller2]:  param : 
+[ros2_control_node-2] [INFO] [1798097801.126361336] [dsr_controller2]:  param : 
+[WARNING] [launch]: user interrupted with ctrl-c (SIGINT)
+[INFO] [robot_state_publisher-3]: sending signal 'SIGINT' to process[robot_state_publisher-3]
+[INFO] [ros2_control_node-2]: sending signal 'SIGINT' to process[ros2_control_node-2]
+[INFO] [run_emulator-1]: sending signal 'SIGINT' to process[run_emulator-1]
+[robot_state_publisher-3] [INFO] [1798097814.122478574] [rclcpp]: signal_handler(SIGINT/SIGTERM)
+[ros2_control_node-2] [INFO] [1798097814.123257326] [rclcpp]: signal_handler(SIGINT/SIGTERM)
+[ros2_control_node-2] [INFO] [1798097814.123917748] [dsr01.controller_manager]: Shutdown request received....
+[ros2_control_node-2] [INFO] [1798097814.123978611] [dsr01.controller_manager]: Shutting down all controllers in the controller manager.
+[ros2_control_node-2] [INFO] [1798097814.124008600] [dsr01.controller_manager]: Deactivating controller 'dsr_controller2'
+[ros2_control_node-2] [INFO] [1798097814.124053832] [dsr01.controller_manager]: Shutting down controller 'dsr_controller2'
+[ros2_control_node-2] [INFO] [1798097814.124322294] [dsr_controller2]: on deactivate
+[ros2_control_node-2] [INFO] [1798097814.124921351] [dsr01.controller_manager]: Deactivating controller 'joint_state_broadcaster'
+[ros2_control_node-2] [INFO] [1798097814.124963638] [dsr01.controller_manager]: Shutting down controller 'joint_state_broadcaster'
+[ros2_control_node-2] [INFO] [1798097814.125033430] [resource_manager]: 'deactivate' hardware 'm0609' 
+[ros2_control_node-2] [INFO] [1798097814.125049165] [resource_manager]: Successful 'deactivate' of hardware 'm0609'
+[ros2_control_node-2] [INFO] [1798097814.125057516] [resource_manager]: 'shutdown' hardware 'm0609' 
+[ros2_control_node-2] [INFO] [1798097814.125062546] [resource_manager]: Successful 'shutdown' of hardware 'm0609'
+[ros2_control_node-2] [INFO] [1798097814.125113099] [dsr01.controller_manager]: Shutting down the controller manager.
+[ros2_control_node-2] [ERROR] [1798097814.125557445] [dsr01.controller_manager.pal_statistics]: Exception in publisher thread: context cannot be slept with because it's invalid!. Aborting!
+[ros2_control_node-2] [ERROR] [1798097814.125558026] [dsr01.controller_manager.pal_statistics]: Exception in publisher thread: context cannot be slept with because it's invalid!. Aborting!
+[ros2_control_node-2] [INFO] [1798097814.126521143] [dsr01.controller_manager.pal_statistics]: Async messages lost 0
+[ros2_control_node-2] [INFO] [1798097814.126536455] [dsr01.controller_manager.pal_statistics]: publish_async_failures_ 0
+[ros2_control_node-2] [INFO] [1798097814.129930314] [dsr01.controller_manager.pal_statistics]: Async messages lost 0
+[ros2_control_node-2] [INFO] [1798097814.129947799] [dsr01.controller_manager.pal_statistics]: publish_async_failures_ 0
+[ros2_control_node-2] [ERROR] [1798097814.211856383] [dsr_controller2]: Disconnected.. Please check out Ethernet Cable.. 
+[INFO] [robot_state_publisher-3]: process has finished cleanly [pid 1574352]
+[ros2_control_node-2] RTControl is already stopped
+[ros2_control_node-2] [INFO] [1798097814.400856187] [dsr_hw_interface2]: _______________________________________________
+[ros2_control_node-2] 
+[ros2_control_node-2] [INFO] [1798097814.400883474] [dsr_hw_interface2]:     CONNECTION IS CLOSED
+[ros2_control_node-2] [INFO] [1798097814.400892775] [dsr_hw_interface2]: _______________________________________________
+[ros2_control_node-2] 
+[run_emulator-1] 02f30f47af56
+[run_emulator-1] stop_cmd :  docker ps -a --filter name=dsr01_emulator -q | xargs -r docker rm -f
+[INFO] [ros2_control_node-2]: process has finished cleanly [pid 1574351]
+[INFO] [run_emulator-1]: process has finished cleanly [pid 1574350]

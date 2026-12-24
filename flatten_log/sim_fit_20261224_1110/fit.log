@@ -1,0 +1,21 @@
+start 2026-12-24 11:07:59
+path moved by held-blade offset (u,v): [[-2.8, -3.0], [1.2, -3.9], [0.0, 0.0], [0.0, 0.0]] unchanged rmse [2.86, 1.36, 2.13, 2.14]
+now, dig 1.5   : [1.71 1.18 1.8  1.83]
+now, common dig: 2.4 [1.34 1.04 1.44 1.47]
+best {'shift': 2, 'repose': 20, 'slip': 0.5, 'spread': 0.8} dig 2.8 mean 1.040 [1.27 0.81 0.9  1.17]
+best {'shift': 4, 'repose': 20, 'slip': 0.5, 'spread': 0.8} dig 2.8 mean 1.042 [1.27 0.86 0.87 1.17]
+best {'shift': 2, 'repose': 20, 'slip': 0.8, 'spread': 0.8} dig 2.8 mean 1.043 [1.3  0.81 0.9  1.16]
+best {'shift': 4, 'repose': 20, 'slip': 0.8, 'spread': 0.8} dig 2.8 mean 1.045 [1.29 0.86 0.87 1.16]
+best {'shift': 2, 'repose': 20, 'slip': 0.2, 'spread': 0.8} dig 2.8 mean 1.045 [1.27 0.81 0.92 1.18]
+best {'shift': 4, 'repose': 20, 'slip': 0.2, 'spread': 0.8} dig 2.8 mean 1.047 [1.26 0.86 0.89 1.17]
+best {'shift': 4, 'repose': 20, 'slip': 0.8, 'spread': 0.8} dig 3.2 mean 1.081 [1.54 0.96 0.84 0.98]
+best {'shift': 4, 'repose': 20, 'slip': 0.5, 'spread': 0.8} dig 3.2 mean 1.085 [1.54 0.96 0.85 0.98]
+left out 1_length chosen (4, 20, 0.8, 0.8) 3.2 error 1.54 (now 1.71)
+left out 2_diagonal chosen (4, 20, 0.5, 0.8) 2.8 error 0.86 (now 1.18)
+left out 3_diagonal_retest chosen (2, 20, 0.5, 0.8) 2.8 error 0.90 (now 1.80)
+left out 4_width chosen (2, 20, 0.5, 0.8) 2.8 error 1.17 (now 1.83)
+shift {0: 1.12, 2: 1.04, 4: 1.042, 6: 1.113}
+repose {20: 1.04, 26: 1.131, 32: 1.222}
+slip {0.2: 1.045, 0.5: 1.04, 0.8: 1.043}
+spread {0.8: 1.04, 3.0: 3.013}
+end 2026-12-24 11:08:18

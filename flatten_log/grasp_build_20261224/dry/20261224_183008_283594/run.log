@@ -1,0 +1,2 @@
+2026-12-24T18:30:13.392+09:00 중단 RuntimeError: 서비스 없음: /none/tcp/get_current_tcp
+2026-12-24T18:30:13.668+09:00 종료 code=1 저장=/home/yg-gulbi/cobot2_ws/log/grasp_build_20261224/dry/20261224_183008_283594

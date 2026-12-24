@@ -1,0 +1,16 @@
+시작 2026-12-24 15:15:20 프롬프트의 명령 그대로 (지형 수만 2개로 줄임, 학습 명령은 빼고)
+d3038b8 feat: 쓸기 선택을 모방학습과 PPO로 학습하는 코드와 GPU용 쓸기 계산 추가
+2.14.0+cu130 False
+시작 지형 200000~200001 자갈 높이=[19.0, 27.0] 파고듦=[0.5, 3.5] 안식각=[26.0, 38.0] 옮겨진 자갈의 비탈=[12.0, 38.0] 닿는 면=[0.0, 3.0] 거칠기=[2.0, 12.0] 다시 찍기=True 신경망=None 후보=6 정책=None walls=[29.1, 30.8, 29.9, 30.4] params=Params(blade=75.0, half_thick=2.5, clear=1.0, repose=32.0, moving=14.0, shift=2.5, slip=0.5, spread=0.8, dig=2.9, rim=16.0)
+full {'passed': 1, 'n': 2, 'strokes': 12.5, 'mean_before': 2.3546429687804595, 'mean_after': 0.20392527826163254, 'rmse_before': 3.2345861465783736, 'rmse_after': 0.5792463043257526, 'worst_after': 0.9751818887380346, 'seconds': 12.35157921249629, 'on_wall_mL': 0.47838390070082687, 'on_wall_max': 0.8721499283444195, 'lost_max': 0.0, 'lowest_blade': -1.1937042947206962, 'strokes_max': 15, 'mean_max': 0.2622712096448186, 'worst_max': 1.0710812042869338, 'volume_error_max': 1.504274346323872e-14}
+/home/yg-gulbi/.local/lib/python3.12/site-packages/matplotlib/projections/__init__.py:63: UserWarning: Unable to import Axes3D. This may be due to multiple versions of Matplotlib being installed (e.g. as a system package and as a pip package). As a result, the 3D projection is not available.
+  warnings.warn("Unable to import Axes3D. This may be due to multiple versions of "
+종료
+ls: cannot access '../../../AGENTS.md': No such file or directory
+../../../docs/parts/flatten/learning.md
+result.csv
+result.png
+run.log
+summary.json
+0
+끝 2026-12-24 15:15:48

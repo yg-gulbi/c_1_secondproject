@@ -1,0 +1,2 @@
+2026-12-24T14:07:01+09:00 시작 {'what': 'play', 'out': '/home/yg-gulbi/cobot2_ws/log/rl_first_20261224_1410/try', 'n': 14, 'first': 200000, 'jobs': 14, 'net': None, 'data': [], 'epochs': 40} Params(blade=75.0, half_thick=2.5, clear=1.0, repose=32.0, moving=14.0, shift=2.5, slip=0.5, spread=0.8, dig=2.9, rim=16.0) 범위 {'dig': (0.5, 3.5), 'repose': (26, 38), 'moving': (12, 38), 'shift': (0, 3)} 높이 (19, 27) 거칠기 (2, 12) 최대 25번
+2026-12-24T14:07:33+09:00 끝

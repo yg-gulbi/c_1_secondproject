@@ -1,0 +1,12 @@
+시작 2026-12-24 15:11:32 새로 받은 사본에서 서버 순서의 1번(시험)
+..........................s.....                                         [100%]
+=============================== warnings summary ===============================
+test/test_ppo.py::test_f14_5_runs_to_the_end
+  /usr/lib/python3.12/multiprocessing/popen_fork.py:66: DeprecationWarning: This process (pid=1540495) is multi-threaded, use of fork() may lead to deadlocks in the child.
+    self.pid = os.fork()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+SKIPPED [1] test/test_sand_torch.py:13: GPU 를 쓸 수 없음
+31 passed, 1 skipped, 1 warning in 106.82s (0:01:46)
+끝 2026-12-24 15:13:21

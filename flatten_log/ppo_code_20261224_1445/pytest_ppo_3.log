@@ -1,0 +1,18 @@
+시작 2026-12-24 14:55:07 F14-1~F14-5, PyTorch 환경. safe 를 반씩 좁혀 찾게 바꿈, F14-3 의 벽 높이 반올림 고침
+.....                                                                    [100%]
+=============================== warnings summary ===============================
+test/test_ppo.py::test_f14_5_runs_to_the_end
+  /usr/lib/python3.12/multiprocessing/popen_fork.py:66: DeprecationWarning: This process (pid=1529075) is multi-threaded, use of fork() may lead to deadlocks in the child.
+    self.pid = os.fork()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+============================= slowest 8 durations ==============================
+32.23s call     test/test_ppo.py::test_f14_5_runs_to_the_end
+27.48s call     test/test_ppo.py::test_f14_3_env
+21.47s call     test/test_ppo.py::test_f14_2_limits
+1.24s call     test/test_ppo.py::test_f14_4_probability
+1.20s call     test/test_ppo.py::test_f14_1_code
+
+(3 durations < 0.005s hidden.  Use -vv to show these durations.)
+5 passed, 1 warning in 83.82s (0:01:23)
+끝 2026-12-24 14:56:32

@@ -1,0 +1,4 @@
+2026-12-24T14:08:04+09:00 시작 {'what': 'fit', 'out': '/home/yg-gulbi/cobot2_ws/log/rl_first_20261224_1410/try_net', 'n': 600, 'first': 100000, 'jobs': 16, 'net': None, 'data': ['/home/yg-gulbi/cobot2_ws/log/rl_first_20261224_1410/try'], 'epochs': 3} Params(blade=75.0, half_thick=2.5, clear=1.0, repose=32.0, moving=14.0, shift=2.5, slip=0.5, spread=0.8, dig=2.9, rim=16.0) 범위 {'dig': (0.5, 3.5), 'repose': (26, 38), 'moving': (12, 38), 'shift': (0, 3)} 높이 (19, 27) 거칠기 (2, 12) 최대 25번
+2026-12-24T14:08:07+09:00 기록 14개, 지도 133장 (채점용 23), cpu. 지금 점수만으로 맞힌 남은 횟수의 오차 평균 0.96번
+2026-12-24T14:08:08+09:00 3/3회 학습 오차 3.863, 배우지 않은 기록에서 남은 횟수의 오차 평균 4.96번 (가장 좋은 것 4.96)
+2026-12-24T14:08:08+09:00 끝

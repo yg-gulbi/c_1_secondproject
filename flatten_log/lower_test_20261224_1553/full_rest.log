@@ -1,0 +1,8 @@
+2026-12-24 16:37:21 시작 (나머지)
+........................................................................ [ 52%]
+...............sssss........................sss...................       [100%]
+=========================== short test summary info ============================
+SKIPPED [5] test/test_ppo.py:12: could not import 'torch': No module named 'torch'
+SKIPPED [3] test/test_sand_torch.py:10: could not import 'torch': No module named 'torch'
+130 passed, 8 skipped in 284.73s (0:04:44)
+2026-12-24 16:42:07 끝

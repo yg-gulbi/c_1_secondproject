@@ -1,0 +1,30 @@
+시작 2026-12-24 15:13:31 프롬프트에 적을 명령을 아주 작은 수로 확인 (학습 명령은 F14-5 에서 확인)
+2026-12-24T15:13:32+09:00 시작 {'what': 'play', 'out': '/tmp/claude-1000/s/590390508319/scratchpad/clone/log/ppo_server/play', 'n': 2, 'first': 100000, 'jobs': 2, 'net': None, 'data': [], 'epochs': 40} Params(blade=75.0, half_thick=2.5, clear=1.0, repose=32.0, moving=14.0, shift=2.5, slip=0.5, spread=0.8, dig=2.9, rim=16.0) 범위 {'dig': (0.5, 3.5), 'repose': (26, 38), 'moving': (12, 38), 'shift': (0, 3)} 높이 (19, 27) 거칠기 (2, 12) 최대 25번
+2026-12-24T15:13:47+09:00 끝
+시작 지형 200000~200001 자갈 높이=[19.0, 27.0] 파고듦=[0.5, 3.5] 안식각=[26.0, 38.0] 옮겨진 자갈의 비탈=[12.0, 38.0] 닿는 면=[0.0, 3.0] 거칠기=[2.0, 12.0] 다시 찍기=True 신경망=None 후보=6 정책=None walls=[29.1, 30.8, 29.9, 30.4] params=Params(blade=75.0, half_thick=2.5, clear=1.0, repose=32.0, moving=14.0, shift=2.5, slip=0.5, spread=0.8, dig=2.9, rim=16.0)
+full {'passed': 1, 'n': 2, 'strokes': 12.5, 'mean_before': 2.3546429687804595, 'mean_after': 0.20392527826163254, 'rmse_before': 3.2345861465783736, 'rmse_after': 0.5792463043257526, 'worst_after': 0.9751818887380346, 'seconds': 14.028435362008167, 'on_wall_mL': 0.47838390070082687, 'on_wall_max': 0.8721499283444195, 'lost_max': 0.0, 'lowest_blade': -1.1937042947206962, 'strokes_max': 15, 'mean_max': 0.2622712096448186, 'worst_max': 1.0710812042869338, 'volume_error_max': 1.504274346323872e-14}
+/home/yg-gulbi/.local/lib/python3.12/site-packages/matplotlib/projections/__init__.py:63: UserWarning: Unable to import Axes3D. This may be due to multiple versions of Matplotlib being installed (e.g. as a system package and as a pip package). As a result, the 3D projection is not available.
+  warnings.warn("Unable to import Axes3D. This may be due to multiple versions of "
+종료
+시작 지형 200000~200001 자갈 높이=[19.0, 27.0] 파고듦=[0.5, 3.5] 안식각=[26.0, 38.0] 옮겨진 자갈의 비탈=[12.0, 38.0] 닿는 면=[0.0, 3.0] 거칠기=[2.0, 12.0] 다시 찍기=True 신경망=None 후보=6 정책=/home/yg-gulbi/cobot2_ws/log/ppo_code_20261224_1445/random_policy.pt walls=[29.1, 30.8, 29.9, 30.4] params=Params(blade=75.0, half_thick=2.5, clear=1.0, repose=32.0, moving=14.0, shift=2.5, slip=0.5, spread=0.8, dig=2.9, rim=16.0)
+full {'passed': 0, 'n': 2, 'strokes': 15.0, 'mean_before': 2.3546429687804595, 'mean_after': 1.4188059944812315, 'rmse_before': 3.2345861465783736, 'rmse_after': 2.5347509294510218, 'worst_after': 5.9673996917996295, 'seconds': 3.769306897505885, 'on_wall_mL': 0.2718213557594501, 'on_wall_max': 0.44456107157976293, 'lost_max': 0.0, 'lowest_blade': -1.1327720929975449, 'strokes_max': 15, 'mean_max': 1.6818484306804382, 'worst_max': 7.716303467822705, 'volume_error_max': 7.52137173161936e-15}
+/home/yg-gulbi/.local/lib/python3.12/site-packages/matplotlib/projections/__init__.py:63: UserWarning: Unable to import Axes3D. This may be due to multiple versions of Matplotlib being installed (e.g. as a system package and as a pip package). As a result, the 3D projection is not available.
+  warnings.warn("Unable to import Axes3D. This may be due to multiple versions of "
+종료
+/tmp/claude-1000/s/590390508319/scratchpad/clone/log/ppo_server:
+play
+test_now
+test_policy
+
+/tmp/claude-1000/s/590390508319/scratchpad/clone/log/ppo_server/play:
+100000.npz
+100001.npz
+run.log
+
+/tmp/claude-1000/s/590390508319/scratchpad/clone/log/ppo_server/test_now:
+result.csv
+result.png
+run.log
+summary.json
+git 에 잡히는 결과 파일: 0개
+끝 2026-12-24 15:14:11

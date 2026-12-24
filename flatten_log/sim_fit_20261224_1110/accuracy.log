@@ -1,0 +1,13 @@
+per stroke: cells within 1 mm | block-width(24 mm) error mean / max | share of the real change explained
+1_length unchanged  30% | 2.24 / 6.35 |   0% | map error total 2.36
+1_length now        36% | 1.21 / 2.38 |  64% | map error total 1.43
+1_length fixed      63% | 0.62 / 3.41 |  73% | map error total 1.30
+2_diagonal unchanged  53% | 0.75 / 1.67 |   0% | map error total 0.78
+2_diagonal now        54% | 0.63 / 1.52 |  24% | map error total 0.70
+2_diagonal fixed      79% | 0.27 / 0.79 |  63% | map error total 0.59
+3_diagonal_retest unchanged  46% | 1.31 / 4.05 |   0% | map error total 1.22
+3_diagonal_retest now        46% | 1.01 / 3.75 |  29% | map error total 1.05
+3_diagonal_retest fixed      80% | 0.27 / 1.10 |  85% | map error total 0.68
+4_width unchanged  41% | 1.21 / 3.61 |   0% | map error total 1.15
+4_width now        38% | 1.09 / 3.02 |  27% | map error total 1.00
+4_width fixed      58% | 0.63 / 1.85 |  66% | map error total 0.75
