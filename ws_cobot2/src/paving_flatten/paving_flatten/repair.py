@@ -16,7 +16,9 @@ from . import planner, sand_sim as sim
 
 LENGTH, WIDTH = 0.0, 90.0                                              # 날 각도. 0 이면 길이 방향, 90 이면 폭 방향으로 민다
 REACH = 80.0                                                           # 영역 밖 이 거리의 자갈까지 끌어온다 (mm)
-PUSH = 12.0                                                            # 계획에서 한 번에 미는 양의 상한 (mL). 실제 한도 15 에 여유를 둔 값이지만 날이 깊이 파고들면 넘을 수 있다 (F15-5 에서 100개 중 3개)
+PUSH = 12.0                                                            # 계획에서 한 번에 미는 양의 상한 (mL). 실제 한도 15 에 여유를 둔 값이지만 날이 깊이 파고들면 넘을 수 있다 (300개 중 2개)
+FAR = 5.0                                                              # 내리기 전에 옮길 수 있는 양 (mm). 카메라와 로봇의 옆 방향 차이가 2~3 mm
+TURN = 0.3                                                             # 시작점과 끝점에서 잰 날 각도의 차이 한도 (도)
 N = 12                                                                 # 블록 폭 24 mm
 
 
@@ -46,14 +48,6 @@ def off(z, area, height=None):
 
 def worst(z, area, height=None):
     return np.abs(windows(off(z, area, height))).max((-2, -1))
-
-
-def sideways(z, area):
-    """영역 안에서 좌우 절반의 평균 높이 차이. 길이 24 mm 마다 재어 가장 큰 값."""
-    e = z[cells(area)]
-    h = e.shape[1] // 2
-    d = e[:, -h:].mean(1) - e[:, :h].mean(1)
-    return float(np.abs(np.convolve(d, np.ones(N) / N, "valid")).max())
 
 
 def cost(z, area, height=None):
@@ -97,6 +91,26 @@ def clear(acts, blocks, p=sim.Params()):
     return ok
 
 
+def adjust(act, start, end):
+    """내리기 전에 시작점과 끝점을 함께 옮긴 쓸기. 반환 (쓸기 또는 None, 이유).
+
+    start, end: 시작점과 끝점 위에서 잰 날끝의 어긋남 (길이 mm, 폭 mm, 각도). 실제 자리 - 계획한 자리.
+    잴 수 없거나(None, nan) FAR 보다 많이 옮겨야 하거나 두 곳의 각도가 다르면 내리지 않는다.
+    """
+    if start is None or end is None or not np.isfinite([start, end]).all():
+        return None, "날이나 벽을 재지 못함"
+    d = np.array([start, end], float)
+    if np.hypot(d[:, 0], d[:, 1]).max() > FAR:
+        return None, f"{np.hypot(d[:, 0], d[:, 1]).max():.1f} mm 옮겨야 함 (한도 {FAR:.0f})"
+    if np.ptp(d[:, 2]) > TURN:
+        return None, f"시작점과 끝점의 날 각도가 {np.ptp(d[:, 2]):.2f}도 다름 (한도 {TURN})"
+    a = np.array(act, float)
+    a[:2] -= d[0, :2]
+    a[2:4] -= d[1, :2]
+    a[4] -= d[:, 2].mean()
+    return a, ""
+
+
 def covered(blocks):
     """블록이 조금이라도 덮은 칸."""
     m = np.zeros(sim.SHAPE, bool)
@@ -115,7 +129,7 @@ def make(z, walls, blocks=(), p=sim.Params()):
 def choose(bed, area, blocks, rng, height=None, push_max=PUSH, look=6):
     """다음 쓸기 하나. 반환 (쓸기 또는 None, 이유)."""
     z, p = bed.z, bed.p
-    base, now = off(z, area, height), float(cost(z, area, height))
+    now = float(cost(z, area, height))
     level = float(z[cells(area)].mean()) if height is None else height
     before = sum(bed.amount())
     room = False
@@ -130,8 +144,8 @@ def choose(bed, area, blocks, rng, height=None, push_max=PUSH, look=6):
             out[ok] = np.where(peak <= push_max, cost(new, area, height), np.inf)
         return out
 
-    order = (WIDTH, LENGTH) if sideways(z, area) > planner.LIMIT else (LENGTH, WIDTH)
-    for way in order:
+    best = None
+    for way in (LENGTH, WIDTH):                                        # 두 방향을 모두 보고 더 나은 쪽을 고른다
         a = candidates(rng, way, area, level + p.dig)
         c = rate(a)
         good = a[np.argsort(c)[:10]]
@@ -143,23 +157,25 @@ def choose(bed, area, blocks, rng, height=None, push_max=PUSH, look=6):
                 break
             if all(np.abs(a[i] - a[k])[:5].max() > 15 for k in pick):
                 pick.append(i)
-        best = None
         for i in pick:
             new = bed.push(a[i])
             w = float(cost(new.z, area, height)) + 10 * (sum(new.amount()) - before)      # 벽이나 블록 위, 밖으로 나간 자갈
             if w < now - 1e-3 and (best is None or w < best[0]):
                 best = w, a[i]
-        if best:
-            return best[1], ""
+    if best:
+        return best[1], ""
     return None, "stuck" if room else "no_room"
 
 
-def run(world, see, walls, area, rng, height=None, blocks=(), max_strokes=15):
-    """영역이 합격할 때까지 한 번 쓸고 다시 찍는다. world 와 see 는 planner.run 과 같다. 반환 (쓸기 목록, 끝난 world, 결과)."""
+def run(world, see, walls, area, rng, height=None, blocks=(), max_strokes=15, measure=None):
+    """영역이 합격할 때까지 한 번 쓸고 다시 찍는다. world 와 see 는 planner.run 과 같다. 반환 (쓸기 목록, 끝난 world, 결과).
+
+    measure(쓸기) 는 시작점과 끝점 위에서 잰 날끝의 어긋남 두 개. 주면 adjust 로 옮긴 쓸기를 world.push 에 넘기고, 옮길 수 없으면 내리지 않고 멈춘다.
+    """
     target, m = cells(area), covered(blocks)
     if m[target].any():
         raise ValueError("영역이 블록과 겹침")
-    p, first, acts, err, why = sim.Params(), see(world), [], 0.0, "limit"
+    p, first, acts, err, why, note = sim.Params(), see(world), [], 0.0, "limit", ""
     z = first
     if height is not None and z[~m].mean() < height - planner.LIMIT:
         why = "short"
@@ -173,7 +189,13 @@ def run(world, see, walls, area, rng, height=None, blocks=(), max_strokes=15):
         if act is None:
             why = no
             break
-        world = world.push(act)
+        go = act
+        if measure:
+            go, note = adjust(act, *measure(act))
+            if go is None:
+                why = "align"
+                break
+        world = world.push(go)
         before, z = z, see(world)
         err = err + planner.dig_error(before, z, act, p)
         p = replace(p, dig=float(planner.DIGS[np.argmin(err)]))
@@ -182,7 +204,7 @@ def run(world, see, walls, area, rng, height=None, blocks=(), max_strokes=15):
     ring[target] = False
     d = np.where(ring, z - first, 0)
     need = 0.0 if height is None else max(0.0, float((height - first[~m]).sum()) * sim.CELL ** 2 / 1000)
-    return acts, world, dict(why=why, strokes=len(acts), before=float(worst(first, area, height)), after=float(worst(z, area, height)),
+    return acts, world, dict(why=why, note=note, strokes=len(acts), before=float(worst(first, area, height)), after=float(worst(z, area, height)),
                              outside=[float(d.min()), float(d.max())], short_mL=need)
 
 

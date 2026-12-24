@@ -2,20 +2,24 @@
 
 2026-12-24 · 기준 커밋 `754c646` (`flatten`) · 설계와 결과 [repair.md](../parts/flatten/repair.md)
 
+2026-12-24 두 번째 커밋에서 방향 규칙을 바꾸고 내리기 전 조정을 더했습니다.
+
 새 파일만 더했고 기존 파일은 바꾸지 않았습니다. 시뮬레이션까지이며 로봇은 움직이지 않습니다.
 
 | 파일 | 이전 | 현재 | 이유 |
 | --- | --- | --- | --- |
 | `ws_cobot2/src/paving_flatten/paving_flatten/repair.py` | 없음. 인도 전체만 계획 | 입력한 영역만 판정하고 쓸기를 하나씩 고름. 길이와 폭 방향만, 블록 자리는 피함 | 블록을 놓다가 자갈이 밟혔을 때 그곳만 다시 고르기 위함(2026-12-24 사용자 결정) |
-| `ws_cobot2/src/paving_flatten/test/test_repair.py` | 없음 | F15-1~F15-4 | 단위시험 |
-| `ws_cobot2/src/paving_flatten/test/eval_repair.py` | 없음 | F15-5~F15-7. 지형 100개씩 약 14분 | 성적 확인 |
-| `docs/parts/flatten/repair.md`, `evidence/20261224-repair-real-map.png`, `evidence/20261224-repair-final.csv` | 없음 | 설계, 시험 기준, 결과 | 기록 |
+| `repair.py`의 `choose`, 삭제한 `sideways` | 좌우 차이가 1 mm를 넘으면 폭 방향부터 보고, 나아지면 다른 방향은 보지 않음 | 길이와 폭을 모두 비교해 더 나은 쓸기를 고름 | 한 방향만 15번 반복하던 문제. 블록 옆 발자국 87 → 100 / 100 |
+| `repair.py`의 `adjust`, `FAR` 5 mm, `TURN` 0.3°, `run`의 `measure`, 결과의 `note`와 `align` | 없음. 계획한 자리에 그대로 내려간다고 봄 | 시작점과 끝점에서 잰 어긋남만큼 둘 다 옮김. 옮길 수 없으면 내리지 않음. `measure`를 주지 않으면 전과 같음 | 카메라와 로봇의 옆 방향 차이가 2~3 mm인데 간격은 1 mm |
+| `ws_cobot2/src/paving_flatten/test/test_repair.py` | 없음 | F15-1~F15-4, F15-8, F15-9 | 단위시험 |
+| `ws_cobot2/src/paving_flatten/test/eval_repair.py` | 없음 | F15-5~F15-7. 지형 100개씩 약 22분 | 성적 확인 |
+| `docs/parts/flatten/repair.md`, `evidence/20261224-repair-real-map.png`, `evidence/20261224-repair-final.csv`(처음 규칙), `evidence/20261224-repair-final2.csv`(지금 규칙) | 없음 | 설계, 시험 기준, 결과 | 기록 |
 
 ## 주요 값 (`repair.py`)
 
 | 값 | 현재 | 이유 |
 | --- | --- | --- |
-| `PUSH` | 12 mL (`planner.plan`은 15) | 실제 한도 15 mL에 여유. 그래도 100개 중 3개가 넘음 |
+| `PUSH` | 12 mL (`planner.plan`은 15) | 실제 한도 15 mL에 여유. 그래도 300개 중 2개가 넘음 |
 | `REACH` | 80 mm | 200 mm로 넓혀도 나아지지 않음 |
 | `N` | 12칸(24 mm) | 블록 폭. `planner.score`와 같은 크기 |
 | `max_strokes` | 15 | `planner.run`과 같음 |
@@ -29,4 +33,4 @@
 
 ## 남은 일
 
-F15-7(블록 옆 발자국)은 87 / 100으로 불합격입니다. 나머지는 [repair.md](../parts/flatten/repair.md#남은-일)에 있습니다.
+F15-5(영역만 쓸기)는 93 / 100으로 불합격이고, F15-7은 블록 위 자갈 기준을 1개가 넘었습니다. 내리기 전 조정은 카메라와 로봇에 연결하지 않았습니다. 나머지는 [repair.md](../parts/flatten/repair.md#남은-일)에 있습니다.
