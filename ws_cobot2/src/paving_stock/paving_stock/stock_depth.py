@@ -337,18 +337,22 @@ def recenter(b, color, depth, K, T, xy, P):
 # ------------------------------------------------------------------ 12-24 chan: YOLO 회전 박스(OBB)로 블록 중심·각도
 # 사용자 "지금 코드에서 가운데를 못 잡는 게 보여서 정확하게 가운데를 → 회전 박스". 높이(윗면 Z·개수)는 그대로 깊이로,
 # 중심 X·Y·각도만 OBB 꼭짓점을 윗면 높이 평면에 투영해서 얻음. 가중치가 없거나 칸에 맞는 박스가 없으면 깊이 결과 그대로.
-OBB_MODEL = os.path.expanduser("~/c1_logs/yolo/block_obb.pt")     # Colab 에서 학습한 yolo11n-obb best.pt 를 여기에
+OBB_MODEL = os.path.expanduser("~/c1_logs/yolo/block_obb_v4.pt")  # 12-24 chan: 4차 (실제 적재대 22장 중 21장 통과, 1차 8장). 1차는 block_obb.pt
 OBB_WIN = (20.0, 45.0)          # 깊이로 찾은 중심에서 박스 중심이 이 안 [mm] (X, Y) 이어야 그 칸 블록. 칸 간격(51, 112)의 절반보다 작게 (옆 칸 박스 안 잡게)
 _obb = {"det": None, "tried": False}
 
 
-def obb_bundled():
-    """패키지 models/block_obb_yolo11n.pt (설치본 share → 소스 순서)."""
+def obb_bundled(name="block_obb_v4.pt"):
+    """패키지 models/<name> (설치본 share → 소스 순서). 12-24 chan: 기본 4차, 없으면 1차 block_obb_yolo11n.pt."""
     try:
         from ament_index_python.packages import get_package_share_directory
-        return os.path.join(get_package_share_directory("paving_stock"), "models", "block_obb_yolo11n.pt")
+        base = os.path.join(get_package_share_directory("paving_stock"), "models")
     except Exception:                                        # noqa: BLE001  ROS 없이 시험할 때
-        return os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "models", "block_obb_yolo11n.pt")
+        base = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "models")
+    for n in (name, "block_obb_yolo11n.pt"):
+        if os.path.exists(os.path.join(base, n)):
+            return os.path.join(base, n)
+    return None
 
 
 def obb_detector():
@@ -358,7 +362,7 @@ def obb_detector():
     _obb["tried"] = True
     path = os.environ.get("PAVING_RACK_OBB") or OBB_MODEL
     if not os.path.exists(path):
-        path = obb_bundled()                                  # 12-24: 패키지에 넣어 둔 1차 모델 (합성 3000장, 실사진 mAP50 0.987)
+        path = obb_bundled()                                  # 12-24: 패키지에 넣어 둔 4차 모델 (없으면 1차)
     if not path or not os.path.exists(path):
         return None
     try:

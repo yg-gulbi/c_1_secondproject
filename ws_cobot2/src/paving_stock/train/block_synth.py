@@ -215,7 +215,7 @@ def rotate_rgba(rgba, ang, scale):
     return cv2.warpAffine(rgba, M, (nw, nh), flags=cv2.INTER_LINEAR, borderValue=(0, 0, 0, 0))
 
 
-def paste(canvas, rgba, x, y, rng):
+def paste(canvas, rgba, x, y, rng, shadow=True):
     """알파 합성 + 그림자. 반환 블록 마스크 (캔버스 크기)."""
     H, W = canvas.shape[:2]
     h, w = rgba.shape[:2]
@@ -223,7 +223,7 @@ def paste(canvas, rgba, x, y, rng):
     if x1 <= x0 or y1 <= y0:
         return None
     a = rgba[y0 - y:y1 - y, x0 - x:x1 - x, 3:4].astype(np.float32) / 255
-    if rng.random() < 0.7:                                    # 그림자: 아래·옆으로 조금 밀린 흐린 어둠
+    if shadow and rng.random() < 0.7:                         # 그림자: 아래·옆으로 조금 밀린 흐린 어둠
         dx, dy = rng.randint(-8, 8), rng.randint(2, 10)
         sh = np.zeros((H, W), np.float32)
         sx0, sy0, sx1, sy1 = max(0, x0 + dx), max(0, y0 + dy), min(W, x1 + dx), min(H, y1 + dy)
@@ -236,6 +236,33 @@ def paste(canvas, rgba, x, y, rng):
     canvas[y0:y1, x0:x1] = (fg * a + roi * (1 - a)).astype(np.uint8)
     m = np.zeros((H, W), np.uint8)
     m[y0:y1, x0:x1] = (a[..., 0] > 0.5)
+    return m
+
+
+def short_side(rgba):
+    cnts, _ = cv2.findContours((rgba[..., 3] > 127).astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    if not cnts:
+        return min(rgba.shape[:2])
+    (_, _), (w, h), _ = cv2.minAreaRect(max(cnts, key=cv2.contourArea))
+    return min(w, h)
+
+
+def paste_side(canvas, r, x, y, rng, frac):
+    """12-24 chan (jhk 비교 문서: 3·4번 칸은 옆면까지 덮어 박스 폭 29~34 mm): 비스듬히 본 블록 옆면.
+    윗면 모양을 어둡게 해서 한쪽으로 조금씩 밀어 겹쳐 그림 (윗면은 그 위에 따로 붙임, 라벨은 윗면만).
+    frac: 옆면 폭 / 짧은 변 (적재대 사진 3·4번 칸은 약 0.2~0.35). 반환 옆면 마스크."""
+    L = frac * short_side(r)
+    if L < 1.0:
+        return None
+    a = rng.uniform(0, 2 * np.pi)
+    dark = darken(r, rng.uniform(0.35, 0.7))
+    dark[..., :3] = cv2.GaussianBlur(dark[..., :3], (0, 0), 0.8)
+    steps, m = max(2, int(L)), None
+    for k in range(steps, 0, -1):                             # 먼 쪽부터 (마지막 장이 윗면 바로 밑)
+        off = k / steps * L
+        mk = paste(canvas, dark, x + int(round(off * np.cos(a))), y + int(round(off * np.sin(a))), rng, shadow=(k == steps))
+        if mk is not None:
+            m = mk if m is None else (m | mk)
     return m
 
 
@@ -254,7 +281,7 @@ def own_angle(rgba):
     return -(a if w >= h else a + 90.0)                       # minAreaRect 는 영상 좌표(y 아래) → cv2 회전(반시계 +)으로
 
 
-def place_stack(canvas, occ, cut, load, rng, scale, W, H):
+def place_stack(canvas, occ, cut, load, rng, scale, W, H, side=0.0):
     """12-24: 적재대 더미 하나. 반환 (클래스, 맨 위 블록 마스크) 또는 None. 아래 장부터 붙이고 맨 위를 마지막에."""
     c = rng.randrange(2)
     top = load(rng.choice(cut[CLASSES[c]])).copy()
@@ -281,10 +308,19 @@ def place_stack(canvas, occ, cut, load, rng, scale, W, H):
         rl = rotate_rgba(low, ang - own_angle(low) + rng.uniform(-12, 12), sc)
         dx, dy = (rng.uniform(-0.35, 0.35) * short * sc for _ in range(2))
         lh, lw = rl.shape[:2]
-        m = paste(canvas, rl, int(cx + dx - lw / 2), int(cy + dy - lh / 2), rng)
+        lx, ly = int(cx + dx - lw / 2), int(cy + dy - lh / 2)
+        if side > 0:
+            ms = paste_side(canvas, rl, lx, ly, rng, rng.uniform(0, side))
+            if ms is not None:
+                occ |= ms
+        m = paste(canvas, rl, lx, ly, rng)
         if m is not None:
             occ |= m
-    m = paste(canvas, rt, x, y, rng)
+    if side > 0:
+        ms = paste_side(canvas, rt, x, y, rng, rng.uniform(0, side))
+        if ms is not None:
+            occ |= ms
+    m = paste(canvas, rt, x, y, rng, shadow=side <= 0)
     if m is None or m.sum() < 400:
         return None
     occ |= m
@@ -292,7 +328,7 @@ def place_stack(canvas, occ, cut, load, rng, scale, W, H):
 
 
 def synth(work, n=2000, size=(1280, 720), nmin=2, nmax=10, scale=(0.85, 1.15), val=0.1, bg_dirs=(), seed=0, photo_bg=False,
-          stack=0.0):
+          stack=0.0, side=0.0, side_p=0.6, out_bg=False):
     rng = random.Random(seed)
     W, H = size
     cut = {c: sorted(glob.glob(os.path.join(work, "cutouts", c, "*.png"))) for c in CLASSES}
@@ -308,6 +344,8 @@ def synth(work, n=2000, size=(1280, 720), nmin=2, nmax=10, scale=(0.85, 1.15), v
     # 12-23: 사진에서 자른 배경은 기본으로 안 씀 — 지운 블록 자리가 얼룩으로 남고, 작업대 쪽엔 라벨 없는 진짜 블록(젠가 더미)이 찍혀 있어서
     #   모델이 '블록인데 배경'으로 배움. 블록 없는 현장 사진을 --bg 로 주는 게 가장 좋음. 꼭 쓰려면 --photo_bg
     bgs = glob.glob(os.path.join(work, "backgrounds", "*.jpg")) if photo_bg else []
+    if out_bg and not photo_bg:                               # 12-24: 스펀지 밖(작업대·검은 판·레고 쪽) 조각만. 지운 블록 얼룩이 없음
+        bgs = glob.glob(os.path.join(work, "backgrounds", "*_out*.jpg"))
     for d in bg_dirs:
         bgs += [p for e in ("jpg", "jpeg", "png") for p in glob.glob(os.path.join(d, "**", "*." + e), recursive=True)]
     out = os.path.join(work, "synth")
@@ -323,7 +361,7 @@ def synth(work, n=2000, size=(1280, 720), nmin=2, nmax=10, scale=(0.85, 1.15), v
         k = rng.randint(nmin, nmax)
         if stack > 0 and rng.random() < stack:                # 12-24: 더미 장면 1~3개 먼저 (맨 위만 라벨)
             for _ in range(rng.randint(1, 3)):
-                got = place_stack(canvas, occ, cut, load, rng, scale, W, H)
+                got = place_stack(canvas, occ, cut, load, rng, scale, W, H, side if rng.random() < side_p else 0.0)
                 if got is None:
                     continue
                 c, m = got
@@ -353,10 +391,14 @@ def synth(work, n=2000, size=(1280, 720), nmin=2, nmax=10, scale=(0.85, 1.15), v
                     break
             else:
                 continue
-            m = paste(canvas, r, x, y, rng)
+            sd = side if side > 0 and rng.random() < side_p else 0.0
+            ms = paste_side(canvas, r, x, y, rng, rng.uniform(0.05, sd)) if sd else None
+            m = paste(canvas, r, x, y, rng, shadow=not sd)
             if m is None or m.sum() < 400:
                 continue
             occ |= m
+            if ms is not None:
+                occ |= ms
             cnts, _ = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
             pts = cv2.boxPoints(cv2.minAreaRect(max(cnts, key=cv2.contourArea)))
             cx, cy, bw, bh = yolo_box(pts, W, H)
@@ -429,6 +471,9 @@ def main():
     s.add_argument("--seed", type=int, default=0)
     s.add_argument("--photo_bg", action="store_true", help="extract 가 자른 사진 배경도 씀 (라벨 없는 블록이 섞일 수 있음)")
     s.add_argument("--stack", type=float, default=0.0, help="적재대 더미 장면을 넣을 그림 비율 (12-24, 맨 위 블록만 라벨)")
+    s.add_argument("--side", type=float, default=0.0, help="옆면 폭 최대 (짧은 변 비율, 12-24 3차: 0.35). 라벨은 윗면만")
+    s.add_argument("--side_p", type=float, default=0.6, help="옆면을 그릴 블록 비율")
+    s.add_argument("--out_bg", action="store_true", help="extract 의 스펀지 밖 배경 조각(*_out*.jpg)만 배경으로 씀")
     a = ap.parse_args()
     if a.cmd == "extract":
         st = extract(a.src, a.work, a.red_th)
@@ -437,7 +482,7 @@ def main():
         print(f"미리보기: {os.path.join(a.work, 'check_real.jpg')}")
     else:
         W, H = map(int, a.size.lower().split("x"))
-        c = synth(a.work, a.n, (W, H), a.min, a.max, tuple(a.scale), a.val, a.bg, a.seed, a.photo_bg, a.stack)
+        c = synth(a.work, a.n, (W, H), a.min, a.max, tuple(a.scale), a.val, a.bg, a.seed, a.photo_bg, a.stack, a.side, a.side_p, a.out_bg)
         out = os.path.join(a.work, "synth")
         preview(os.path.join(out, "images/train"), os.path.join(out, "labels/train"), os.path.join(a.work, "check_synth.jpg"))
         print(f"합성 {a.n}장: 정상 {c['normal']}개, 불량 {c['defect']}개 → {out}/data.yaml (OBB: {a.work}/synth_obb/data.yaml)")

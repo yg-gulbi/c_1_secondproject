@@ -120,3 +120,18 @@ $P --no-deps ultralytics==8.4.254 ultralytics-thop nvidia-ml-py ultralytics-plat
 - 찾는 순서: env `PAVING_RACK_OBB` → `~/c1_logs/yolo/block_obb.pt` → 패키지 models. ultralytics 가 없으면 깊이만
 - 중심 X·Y·각도만 박스로, 개수·윗면 높이는 깊이 그대로. 박스가 블록 크기가 아니거나 칸에서 멀면 깊이 결과
 - 2차(더미 장면 `--stack 0.5`) 학습 중 → 결과 보고 교체
+
+## OBB 4차 모델 (12-24)
+
+`models/block_obb_v4.pt` (md5 `ddac3ac729d8df74e92917af2619a0a5`, 구글 드라이브 `MyDrive/paving_models/`에도 있음). `stock_depth.obb_detector()`가 기본으로 씁니다 (`~/c1_logs/yolo/block_obb_v4.pt` → 패키지 4차 → 패키지 1차 순서, `PAVING_RACK_OBB`로 바꿈).
+
+- 학습 (`train/colab_v4.py`, Colab T4 44분): 1차 모델에서 이어 학습 50 epoch. 합성 3000장(옆면·더미·실배경) + 실제 적재대 사진 12장을 20장씩 복사해 섞음.
+- 실제 적재대 사진 22장을 칸마다 번갈아 나눠 12장은 학습, **10장은 평가용으로 떼어 둠**.
+
+| 실제 적재대 사진 | 1차 | 4차 |
+|---|---|---|
+| 평가 10장 (학습에 안 씀) | 5/10 | **10/10** |
+| 22장 전체 (12장은 학습에 씀) | 8/22 | 21/22 |
+
+통과 = 박스 크기가 블록 크기 범위 안 (`_size_ok`). 평가 10장에서 4차 박스 중심과 깊이 중심 차이: 평균 X +0.73 Y +0.26 mm, 최대 X 1.71 Y 0.75 mm, 각 1.39°.
+평가 사진이 10장뿐이고 같은 날 같은 적재대라, 실기에서 다시 확인해야 합니다. 이 PC에는 `ultralytics`가 없어서 OBB를 못 쓰고 깊이 결과로 돌아갑니다 (`pip install ultralytics` 필요).

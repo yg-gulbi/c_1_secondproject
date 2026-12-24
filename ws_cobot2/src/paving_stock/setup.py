@@ -10,7 +10,7 @@ setup(
         ('share/ament_index/resource_index/packages', ['resource/' + package_name]),
         ('share/' + package_name, ['package.xml']),
         ('share/' + package_name + '/config', ['config/T_gripper2camera.npy']),   # 12-23 chan: 손목 D435 hand-eye (cobot2 교육 값)
-        ('share/' + package_name + '/models', ['models/block_defect_yolo11n.pt', 'models/block_obb_yolo11n.pt']),  # 12-24: OBB 1차  # 12-23 chan: 블록 불량 YOLO (Colab 학습)
+        ('share/' + package_name + '/models', ['models/block_defect_yolo11n.pt', 'models/block_obb_yolo11n.pt', 'models/block_obb_v4.pt']),  # 12-24 chan: OBB 4차  # 12-24: OBB 1차  # 12-23 chan: 블록 불량 YOLO (Colab 학습)
     ],
     install_requires=['setuptools'],
     zip_safe=True,
