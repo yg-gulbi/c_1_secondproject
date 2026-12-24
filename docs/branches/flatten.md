@@ -17,6 +17,17 @@
 | `test_sand_sim.py`의 F3-6, F6-1 | 칸 비율을 `score`에서 읽음. F6-1 없음 | 비율을 시험에서 직접 계산. F6-1 추가 | `score`의 반환값이 바뀜 |
 | `height_map_node.py`의 `extrinsics`, `extrinsics_to_matrix`, `package.xml` | 깊이 → 색 카메라 변환을 TF에서 읽음 | 카메라 드라이버의 공장 보정값(`/camera/extrinsics/depth_to_color`)을 씀. 드라이버 토픽이 없을 때만 TF. `realsense2_camera_msgs` 필요 | 로봇 모형과 카메라가 같은 이름의 TF를 1.66° 다르게 내보내 벽이 약 2 mm 옮겨져 보임 (`flatten-log` `9aae6a0`에서 가져옴) |
 | `stroke_node.py`의 `pick`, `blade_side`, `gripper.from_stroke`의 `side` | 없음 | 옮겨진 받침의 집는 자세, 쥔 날끝의 어긋남 보정(10 mm 초과면 중단). 기본값은 이전과 같음 | 받침이 옮겨졌고 스크래퍼가 기울어 잡힘 (같은 커밋) |
+| `sand_sim.py`의 `Params`, `relax`, `sweep`, `_push`, `step`, `Bed.push`, 새 함수 `ahead` | 옮겨진 자갈도 멈춘 자갈처럼 32°까지 버팀. 자갈이 닿는 면은 날 중심 | 옮겨진 자갈은 `moving` 14°, 멈춘 자갈은 `repose` 32°. 닿는 면은 날 중심보다 `shift` 2.5 mm 앞. `relax`는 쓸기 전 지형 `old`를 주지 않으면 전과 같음. `moving` 90, `shift` 0, `dig` 1.5면 이전 모델과 똑같음 | 실제 쓸기 4번에 맞춘 값(F12-1). 이전 값으로 시작하면 실제 같은 자갈에서 140번 중 56번 밖으로 흘림 |
+| `sand_torch.py`, `test/test_sand_torch.py` | 없음 | `sand_sim.py`의 쓸기를 여러 지형에 한꺼번에 계산(PyTorch). `Beds.push`, `sweep`, `limit`, `fits`, `score`. 시험 F12-2 | 강화학습을 GPU 서버에서 돌리기 위함. 로봇 코드는 쓰지 않음 |
+| `planner.py`의 `rough` | 없음 | 지형의 높낮이를 키우거나 줄여 최대 차이를 정한 값에 맞춤 | 연습 지형(중앙값 4.0 mm)이 실제 자갈(11.9 mm)보다 완만함 |
+| `evaluate.py`의 `--moving`, `--shift`, `--rough`, 결과 열 `moving`, `shift` | 없음 | 계획이 모르는 자갈 값과 거칠기의 범위. 주지 않으면 시작값 그대로. 지형과 `dig`, `repose`의 난수는 전과 같음 | 연습 범위를 넓혀 시험(F12-3) |
+| `learn.py` | 없음 | 쓸기 선택 학습. `play`는 새 지형을 끝까지 쓸어 본 기록을 모으고, `fit`은 앞으로 남은 쓸기 횟수를 신경망에 가르침. 시험 지형 0~1099번은 쓰지 않음. PyTorch 필요 | 강화학습 시작(2026-12-24 사용자 결정: 지금 시뮬레이션으로 먼저 학습) |
+| `planner.py`의 `plan`에 `judge`, `run`에 `**how` | 마지막 후보를 `cost`로 고르고, 모두 나빠지면 멈춤 | `judge`를 주면 후보를 추리는 것은 그대로 두고 마지막 선택만 신경망 값으로 함. 멈추지 않음. 주지 않으면 전과 같음 | 쓸기를 고르는 방식만 바꿔 끼우기 위함(팀 노션 03-5) |
+| `ppo.py`, `test/test_ppo.py`, [learning.md](../parts/flatten/learning.md) | 없음 | 다음 쓸기 하나를 고르는 정책의 모방학습(`imitate`)과 PPO(`train`). `Policy`(신경망), `Env`(학습용 환경), `safe`(한도를 넘는 쓸기의 날을 올림), `decode`/`encode`(정책의 출력 ↔ 쓸기 8개 값), `picker`(`planner.run`에 끼우는 함수). 시험 F14. **학습은 하지 않음** | 사용자가 승인한 PPO 설계(2026-12-24). 벽 높이는 입력에 넣지 않음 |
+| `planner.py`의 `run`에 `pick`, `evaluate.py`의 `--policy` | 없음 | `pick(찍은 Bed, 쓴 횟수)`를 주면 그것이 쓸기를 고름. 주지 않으면 전과 같음 | 학습한 정책을 지금 방식과 같은 조건으로 시험하기 위함(F14-6) |
+| `learn.py`의 `left`, `logger` | `judge` 안에서 지도 한 장씩 계산, 로그는 `main` 안 | 지도 여러 장을 한꺼번에 계산하는 `left`와 로그 함수로 나눔. `judge`의 값은 같음(지형 40개, 차이 1e-5번 이하) | `ppo.py`의 보상과 로그에 씀 |
+| `evaluate.py`의 `--net`, `--look` | 없음 | 신경망 파일과, 벽까지 넣어 다시 계산할 후보 수(기본 6) | F13-1 |
+| `test_sand_sim.py`의 F12-4, F12-5 | 없음 | 거칠기 맞추기, 두 비탈과 닿는 면 시험 | 위 변경 확인 |
 | `gripper.py` | 없음 | `from_flange`: 플랜지 자세 → 그리퍼 자세. `from_stroke`: 쓸기 → 시작·끝 그리퍼 자세 | 그리퍼 기준으로 한다는 사용자 결정. 날끝용 TCP는 만들지 않음 |
 | `gripper.py`의 `from_stroke` | `drop`을 직접 넣음(기본값 없음). 높이를 로봇 높이로 봄. 날 방향은 한 가지 | `blade` 47.3 mm, `high` 9.7 mm가 기본값. 카메라 높이를 받아 로봇 높이로 바꿈. 6번 축이 덜 도는 쪽으로 날을 쥠 | 스크래퍼는 우선 1차와 같다는 사용자 결정. 카메라 높이가 로봇보다 약 9.7 mm 큼 |
 | `stroke_node.py`, [one-stroke.md](../parts/flatten/one-stroke.md) | 없음 | 한 번 쓸고 전후 지도를 예상과 비교하는 노드 `one_stroke`. `act`를 주지 않으면 로봇을 움직이지 않음 | 팀 노션 03의 4단계 |
@@ -65,8 +76,9 @@
 | `margin` | 벽에서 3 mm | 임시 |
 | `register`의 `tol` | 5 mm | 임시. 측정 차이는 위쪽 3.1, 아래쪽 3.5 mm |
 | `cell` | 2 mm | 임시 |
-| `Params.dig` (`sand_sim.py`) | 0 → 1.5 mm | 1차 실기 6번에 맞춤. 계획의 날 높이도 이만큼 올라감. `run`에서는 시작값일 뿐이고 쓸 때마다 다시 맞춤 |
-| `Params.repose` | 32° | 재지 않음. 실제 더미가 31~33°까지 버티는 것만 확인 |
+| `Params.dig` (`sand_sim.py`) | 0 → 1.5 → 2.9 mm | 1.5는 1차 실기 6번, 2.9는 2026-12-24 실제 쓸기 4번에 맞춤. 계획의 날 높이도 이만큼 올라가므로 `one_stroke`의 첫 계획은 전보다 1.4 mm 높음. `run`에서는 시작값일 뿐이고 쓸 때마다 다시 맞춤 |
+| `Params.moving`, `Params.shift` | 없음 → 14°, 2.5 mm | 같은 실제 쓸기 4번에 맞춤. 쓰는 동안 다시 맞추지 않음 |
+| `Params.repose` | 32° | 멈춰 있는 자갈에만 씀. 재지 않음. 실제 더미가 31~33°까지 버티는 것만 확인 |
 | `Params.rim` | 16 mm | 벽돌 한 줄 |
 | `plan`의 `push_max` | 30 → 15 mL | 1차 로봇이 실제로 민 최대량(계산 15.1 mL). 30 mL에서는 더미가 판 높이 31 mm를 넘음 |
 | `evaluate.py`의 `WALLS` | BASE 29.1, 30.8, 29.9, 30.4 mm (로봇 쪽, 먼 쪽, v 작은 쪽, v 큰 쪽). 이전 표기는 자갈 평균 + 6.6, 8.3, 7.4, 7.9로 같은 값 | 2026-12-23 위·아래 인도에서 잰 값 중 낮은 쪽 |
@@ -78,6 +90,8 @@
 
 ## 함께 옮길 항목
 
+- `sand_torch.py`는 `sand_sim.py`의 상수와 `Params`를 씁니다. 한쪽의 계산을 고치면 다른 쪽도 고치고 F12-2로 확인합니다. PyTorch가 필요하지만 로봇 코드에는 필요 없어 `package.xml`에 넣지 않았습니다. PyTorch가 없으면 F12-2와 F14는 건너뜁니다.
+- `ppo.py`는 `learn.py`(`RANGE`, `HEIGHT`, `ROUGH`, `left`, `logger`), `sand_torch.py`, `planner.py`, `evaluate.py`의 `WALLS`와 `NOISE`를 씁니다. 함께 옮깁니다. 한도 17 mm와 15 mL는 `stroke_node.py`의 `LOWEST`, `PUSH`와 같은 값으로 따로 적었으므로(ROS 없이 돌리기 위함) 한쪽을 바꾸면 다른 쪽도 바꿉니다.
 - 실행 로그는 `flatten-log` 브랜치의 `flatten_log/`에 있습니다. 문서의 `log/<폴더>`는 그곳의 같은 이름 폴더입니다.
 - 카메라 보정 행렬은 복사하지 않았습니다. `CHAN` 또는 `jhk`의 `T_gripper2camera.npy` 경로를 `handeye`로 지정합니다. TCP 228 mm 기준이며 컬러 카메라 좌표계로 간주했습니다.
 - `gripper.py`는 `height_map.py`의 `posx_to_matrix`와 `site.py`의 `Area`를 씁니다. 함께 옮깁니다. 노드는 `dsr_msgs2`가 있어야 자세를 읽습니다.
@@ -100,7 +114,10 @@
 - 여러 번 쓰는 로봇 코드. 지금은 한 번만 쓸고 끝남
 - 새 기준(최대 1 mm)을 실물에서 지키는지 확인. 1차 실기 6번은 최대 1.11~3.14 mm로 모두 넘음. 지도 기울기 1.44 mm가 카메라 오차인지 벽 양 끝에 날을 대어 확인해야 함
 - 벽 옆 6 mm 안에 남는 좁은 둔덕 처리. 지금 합격 기준은 이것을 놓침([한계](../parts/flatten/sand-sim.md#결과))
-- 알갱이 요철을 넣은 시험, 강화학습과 규칙 방식 비교. 이 PC에는 GPU와 PyTorch가 없음
+- 알갱이 요철을 넣은 시험, 강화학습과 규칙 방식 비교. 이 PC에는 PyTorch 2.14.0이 있고 GPU는 없음
+- F12-3(88 / 100)은 고치지 않았음. 거친 지형에서 쓸 것이 없다고 멈추는 경우가 100개 중 2개. 신경망으로 고를 때는 멈추지 않음(`plan`의 `judge`)
+- GPU에서 `sand_torch.py`의 결과(F12-2의 `cuda`)와 속도 확인. 코드를 만든 PC에는 GPU가 없어 하지 못함
+- PPO 학습 실행과 F14-6([순서](../parts/flatten/learning.md#실행-순서)). 사용자 지시가 있을 때 함. 팀 노션 03의 6단계는 모의 담금질과 PPO의 비교로 적혀 있음
 - 날 두께와 판 높이 실측 (현재 두께 5 mm로 가정, 1차 판 높이는 날끝 위 31 mm)
 - 경계 자동 찾기. 대략적인 자리(7 mm 안)를 주면 `walkway.find`가 찾음. `one_stroke`에는 아직 연결하지 않아 손으로 읽은 모서리(`bed`)를 씀. `find_bed`는 새 보정 행렬에서 실패
 

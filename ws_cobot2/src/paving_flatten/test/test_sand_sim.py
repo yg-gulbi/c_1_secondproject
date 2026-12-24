@@ -1,4 +1,4 @@
-"""F2-1 ~ F2-4, F2-6 ~ F2-9, F3-1 ~ F3-3, F3-6, F4-1, F4-5, F6-1: docs/parts/flatten/sand-sim.md"""
+"""F2-1 ~ F2-4, F2-6 ~ F2-9, F3-1 ~ F3-3, F3-6, F4-1, F4-5, F6-1, F12-4, F12-5: docs/parts/flatten/sand-sim.md"""
 import numpy as np
 import pytest
 
@@ -155,7 +155,25 @@ def test_f4_1_no_fixed_height():
 @pytest.mark.parametrize("dig", [0.5, 2.5])
 def test_f4_5_learns_how_deep_the_blade_digs(dig):
     z, walls = sim.terrain(np.random.default_rng(5)), np.array([20.6, 22.3, 21.4, 21.9])
-    bed = sim.Bed(z, walls, sim.Params(dig=dig))                              # 계획은 dig 를 모르고 1.5 로 시작한다
+    bed = sim.Bed(z, walls, sim.Params(dig=dig))                              # 계획은 dig 를 모르고 Params().dig 로 시작한다
     acts, after, fitted = planner.run(bed, lambda b: b.z, walls, np.random.default_rng(0), max_strokes=2)
     assert len(acts) == 2 and fitted == pytest.approx(dig, abs=0.2)
     assert planner.cost(after.z) < planner.cost(z)
+
+
+def test_f12_4_rough_terrain():
+    for seed in range(1000, 1010):
+        z = sim.terrain(np.random.default_rng(seed), 23.0)
+        for top in (2, 7, 12):
+            x = planner.rough(z, top)
+            assert planner.score(x)[1] == pytest.approx(top, abs=0.1) and x.mean() == pytest.approx(23.0, abs=1e-9)
+
+
+def test_f12_5_only_moved_gravel_lies_flat():
+    z = np.maximum(24 - 0.55 * np.abs(U - 252), 14.0)                         # 안식각(32도)보다 완만한 29도 비탈
+    a, b = (sim.Bed(x, [40.0] * 4).push((s, 40, e, 40, 0, 12 + DIG, 12 + DIG, 0)).z for x, s, e in ((z, 21.3, 120.7), (z[::-1], 282.7, 183.3)))
+    assert np.abs(a - z)[100:].max() <= 0.02                                  # 쓸지 않은 비탈은 그대로
+    pile = a - z > 0.5
+    steep = np.degrees(np.arctan(np.abs(np.diff(a, axis=0))[pile[1:] & pile[:-1]].max() / sim.CELL))
+    assert pile.sum() > 100 and steep == pytest.approx(sim.Params().moving, abs=2)
+    assert a == pytest.approx(b[::-1], abs=1e-6)                              # 반대로 밀면 좌우만 바뀐 결과. 닿는 면이 칸 가운데에 정확히 놓이면 한 칸 다르다

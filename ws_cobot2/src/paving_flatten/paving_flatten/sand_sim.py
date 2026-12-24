@@ -17,29 +17,35 @@ STEP = 1.25                      # 날이 한 번에 나아가는 거리. 한 �
 
 
 @dataclass(frozen=True)
-class Params:                    # dig 를 빼면 실제 자갈로 재지 않은 임시값
+class Params:                    # moving, shift, dig 는 2026-12-24 실제 쓸기 4번에 맞춘 시작값. slip, spread 는 재지 않은 임시값
     blade: float = 75.0
     half_thick: float = 2.5
     clear: float = 1.0           # 날과 벽 사이 최소 간격
-    repose: float = 32.0         # 안식각 (도)
+    repose: float = 32.0         # 멈춰 있던 자갈의 안식각 (도)
+    moving: float = 14.0         # 이번 쓸기로 옮겨진 자갈의 비탈 (도). repose 를 넘지 않는다
+    shift: float = 2.5           # 자갈이 닿는 면이 날 중심보다 앞선 양
     slip: float = 0.5            # 비스듬한 날을 따라 옆으로 흐르는 비율 (1 = 마찰 없음)
     spread: float = 0.8          # 날 앞의 모래가 날을 따라 퍼지는 정도 (mm^2 / 나아간 mm)
-    dig: float = 1.5             # 날이 제 높이보다 더 깊이 끌어내는 양. 1차 실기 6번에 맞춘 값
+    dig: float = 2.9             # 날이 제 높이보다 더 깊이 끌어내는 양. 쓸 때마다 다시 맞춘다 (planner.run)
     rim: float = 16.0            # 벽 윗면 폭 (벽돌 한 줄)
 
 
-def relax(z, p=Params(), iters=300, floor=-np.inf, free=(1.0, 1.0)):
+def relax(z, p=Params(), iters=300, floor=-np.inf, free=(1.0, 1.0), old=None):
     """안식각보다 가파른 곳을 무너뜨린다. 총량 유지.
 
     floor: 자갈이 그 아래로 내려가지 못하는 높이. free: 이웃 칸으로 지나갈 수 있으면 1, 막혔으면 0 (u 방향, v 방향).
+    old: 쓸기 전 지형. 주면 그 위에 새로 쌓인 자갈은 p.moving 까지만 버틴다.
     """
-    z = z.copy()
-    limit = np.tan(np.radians(p.repose)) * CELL
+    hi = np.tan(np.radians(p.repose)) * CELL
+    lo = hi if old is None else np.tan(np.radians(min(p.moving, p.repose))) * CELL
+    old, z = z if old is None else old, z.copy()
     for _ in range(iters):
         worst = 0.0
         for (a, b), ok in zip(NEXT, free):
-            d, left = z[b] - z[a], z - floor
-            q = np.minimum(np.maximum(np.abs(d) - limit, 0), np.where(d > 0, left[b], left[a])) / 4 * ok
+            d, left, new = z[b] - z[a], z - floor, np.maximum(z - old, 0)
+            s, up = np.abs(d), d > 0
+            q = np.maximum(s - hi, 0) + np.minimum(np.maximum(np.minimum(s, hi) - lo, 0), np.where(up, new[b], new[a]))
+            q = np.minimum(q, np.where(up, left[b], left[a])) / 4 * ok
             worst = max(worst, float(q.max()))
             q = np.copysign(q, d)
             z[a] += q
@@ -66,6 +72,13 @@ def fits(acts, shape=SHAPE, p=Params()):
     return (half <= np.array(shape) * CELL / 2).all(1)
 
 
+def ahead(a):
+    """날의 앞쪽 단위 벡터 (u, v)에 앞으로 미는 정도를 곱한 값. 날을 따라 미끄러지거나 움직이지 않으면 0."""
+    yaw, move = np.radians(a[:, 4]), a[:, 2:4] - a[:, :2]
+    n = np.column_stack([np.cos(yaw), -np.sin(yaw)])
+    return n * ((n * move).sum(1) / np.maximum(np.linalg.norm(move, axis=1), 1e-9))[:, None]
+
+
 def sweep(z, acts, p=Params()):
     """쓸기 B 개를 각각 적용. z 는 공통 지형 [u, v] 또는 행동마다 다른 [B, u, v].
 
@@ -73,6 +86,7 @@ def sweep(z, acts, p=Params()):
     """
     shape = z.shape[-2:]
     a = limit(acts, shape, p)
+    a[:, :4] += np.tile(p.shift * ahead(a), 2)
     B = len(a)
     z = np.broadcast_to(z, (B, *shape))
     yaw = np.radians(a[:, 4])
@@ -129,8 +143,8 @@ def _push(z, start, end, t, height, slope, p):
         q[:, :-1] += y[:, 1:]
         carry[:m] = q
 
-    # 날 앞에 남은 모래를 안식각 쐐기로 내려놓는다
-    tan = np.tan(np.radians(p.repose))
+    # 날 앞에 남은 모래를 p.moving 비탈의 쐐기로 내려놓는다
+    tan = np.tan(np.radians(min(p.moving, p.repose)))
     far = (np.arange(1, 26) * CELL)[:, None, None]
     carry = np.maximum(carry, 0)                                      # 반올림으로 생긴 -1e-16 제거
     top = np.sqrt(2 * carry * CELL * t[:, 1:] * tan)
@@ -149,7 +163,7 @@ def _push(z, start, end, t, height, slope, p):
 def step(z, act, p=Params()):
     """쓸기 한 번. 반환 (새 지형, 밀린 최대량 mL)."""
     out, peak = sweep(z, act, p)
-    return relax(out[0], p), float(peak[0])
+    return relax(out[0], p, old=z), float(peak[0])
 
 
 class Bed:
@@ -182,6 +196,7 @@ class Bed:
         """쓸기 한 번 뒤의 새 Bed. seg mm 나아갈 때마다 날 둘레의 더미를 무너뜨린다. see(bed, 날 자세): 단계마다 부른다."""
         p, r = self.p, self.inside[0].start
         a = limit(act, self.z.shape, p)[0]
+        off = p.shift * ahead(a[None])[0]
         new = copy.copy(self)
         new.map = m = self.map.copy()
         yaw = np.radians(a[4])
@@ -192,16 +207,18 @@ class Bed:
             b[:2], b[2:4] = (a[:2] + x * (a[2:4] - a[:2]) for x in k)
             b[5:7] = a[5] + np.array(k) * (a[6] - a[5])
             m[self.inside] = sweep(m[self.inside], b, p)[0][0]
+            b[2:4] += off                                              # 자갈이 닿는 면
             w = slice(max(0, int((b[2] - reach) / CELL) + r), int((b[2] + reach) / CELL) + r + 1)
             u, v = np.ogrid[:m.shape[0], :m.shape[1]]
             du, dv = (u[w] - r + 0.5) * CELL - b[2], (v - r + 0.5) * CELL - b[3]
             front = du * np.cos(yaw) > dv * np.sin(yaw)                 # 자갈은 날을 통과하지 못한다
             near = np.abs(du * np.sin(yaw) + dv * np.cos(yaw)) <= p.blade / 2 + 1
             free = [~((front[i] != front[j]) & (near[i] | near[j])) for i, j in NEXT]
-            m[w] = relax(m[w], p, iters, self.floor[w], free)
+            m[w] = relax(m[w], p, iters, self.floor[w], free, self.map[w])
             if see:
+                b[2:4] -= off
                 see(new, b)
-        new.map = relax(m, p, floor=self.floor)
+        new.map = relax(m, p, floor=self.floor, old=self.map)
         return new
 
 
