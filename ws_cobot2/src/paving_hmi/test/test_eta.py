@@ -108,3 +108,16 @@ def test_save_load(tmp_path):
 def test_text():
     assert "남은 약" in E.text({"mode": "sim", "remain": 600, "lo": 500, "hi": 700, "end": 0, "learned": 0, "mae": None})
     assert "멈춤" in E.text({"mode": "paused", "remain": 600, "lo": 500, "hi": 700, "end": None, "learned": 5, "mae": 3.0})
+
+
+def test_top_text_start_end_seconds():
+    """12-24 chan: 맨 위 줄 = 시작 · 남은 (1초 단위) · 종료 예정. 시작 전·멈춤·끝."""
+    import time as _t
+    now = _t.mktime((2026, 12, 24, 13, 30, 0, 0, 0, -1))
+    r = {"mode": "ok", "remain": 125.4, "start": now - 600, "end": now + 125.4}
+    assert E.top_text(r, now) == "시작 13:20 · 남은 시간 2분 05초 · 종료 예정 13:32"
+    assert E.fmt(119.6) == "2분 00초" and E.fmt(61) == "1분 01초"
+    assert E.top_text(dict(r, start=None, end=None), now).startswith("시작 전 · 예상 시간 2분 05초")
+    assert E.top_text(dict(r, mode="paused", end=None), now).endswith("13:32 (멈춤)")
+    assert E.top_text({"mode": "done", "took": 900}, now) == "설치 끝 · 걸린 시간 15분 00초"
+    assert E.top_text(None, now) == ""

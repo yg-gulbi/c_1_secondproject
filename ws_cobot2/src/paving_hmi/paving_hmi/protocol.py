@@ -484,7 +484,7 @@ def check_stock(d):
 
 # 12-23 chan (리뷰 7): 작업 노드(paving_task)가 아직 못 하는 것 → HMI 버튼을 임시로 끔. 구현되면 True 로
 CAPS = {
-    "move_joint": False,      # 수동 관절 조작 (control move_joint)
+    "move_joint": True,       # 수동 관절 조작 (control move_joint). 12-24 chan (사용자 "관절 조작 살려라"): block_place_stock manual() 에 movej 있음
     "run_flat": False,        # ② 평탄화만 (run_stage 1)
     "flat_in_start": False,   # [시작] 전체 공정에 평탄화 포함
     "inspect_in_start": False,  # [시작] 전체 공정에 단차 검사 포함

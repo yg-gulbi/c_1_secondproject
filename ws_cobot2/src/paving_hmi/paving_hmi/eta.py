@@ -92,6 +92,7 @@ class Eta:
         self.retries, self.cells_seen = 0, 0
         self.shown = None
         self.first_total, self.t_start, self.run_paused, self._dt = None, None, 0.0, 0.0
+        self.start_wall = None          # 12-24 chan: 설치 시작 벽시계 시각 (HMI 맨 위 "시작 HH:MM")
         self._band_t, self._band, self._band_mean = None, (0.0, 0.0), 0.0
 
     def set_sim(self, sim):
@@ -150,6 +151,7 @@ class Eta:
         if running and phase in PHASES and cur in self.by_cell:
             if self.t_start is None:
                 self.t_start = t
+                self.start_wall = time.time()
             if not self.seg or self.seg[0] != cur or self.seg[1] != phase:
                 self._close(t)
                 self.seg = [cur, phase, t, 0.0, True]
@@ -183,7 +185,7 @@ class Eta:
         if state == "DONE" or (cells and all(c == CELL_DONE for c in cells)):
             took = None if self.t_start is None else t - self.t_start - self.run_paused
             return {"mode": "done", "remain": 0.0, "lo": 0.0, "hi": 0.0, "end": None, "took": took,
-                    "first": self.first_total, "mae": self.mae(), "learned": self.learned}
+                    "first": self.first_total, "mae": self.mae(), "learned": self.learned, "start": self.start_wall}
         parts = self.remaining_parts(cells, t)
         base = self.sim["finish"] + (self.sim["prep"] if self.t_start is None else 0.0)
         mean = base
@@ -207,7 +209,7 @@ class Eta:
             "sim" if self.learned == 0 else "learning" if self.learned < MIN_LEARN else "ok"
         return {"mode": mode, "remain": self.shown, "lo": lo, "hi": hi,
                 "end": None if mode == "paused" else time.time() + self.shown,
-                "mae": self.mae(), "learned": self.learned, "first": self.first_total}
+                "mae": self.mae(), "learned": self.learned, "first": self.first_total, "start": self.start_wall}
 
     def band(self, parts, base, n=1000):
         """몬테카를로 P5, P95."""
@@ -241,9 +243,10 @@ class Eta:
 
 
 def fmt(sec):
+    # 12-24 chan (사용자 "남은 2분 00초 이런 것도 실시간으로"): 1분 넘으면 10초 단위로 반올림하던 것을 1초 단위로
     if sec is None:
         return "-"
-    sec = int(round(sec / 10.0) * 10) if sec >= 60 else int(round(sec))
+    sec = int(round(sec))
     return f"{sec // 60}분 {sec % 60:02d}초" if sec >= 60 else f"{sec}초"
 
 
@@ -261,3 +264,20 @@ def text(r):
            "ok": "실측 보정", "paused": "멈춤"}[r["mode"]]
     mae = f" · MAE {r['mae']:.1f}초" if r.get("mae") is not None else ""
     return f"남은 약 {fmt(r['remain'])} · 끝 {end} · 90% {fmt(r['lo'])}~{fmt(r['hi'])} ({tag}{mae})"
+
+
+def top_text(r, now=None):
+    """12-24 chan (사용자 "시작 시간 띄우고 예상 종료 시간 같이, 남은 시간은 실시간"): HMI 맨 위 한 줄.
+    시작 전: 예상 소요 + 지금 시작하면 끝나는 시각. 멈춤: 남은 시간은 그대로, 끝 시각은 지금 + 남은 시간 (밀려남)."""
+    if not r:
+        return ""
+    now = time.time() if now is None else now
+    hm = lambda x: time.strftime("%H:%M", time.localtime(x))      # noqa: E731
+    if r["mode"] == "done":
+        took = f" · 걸린 시간 {fmt(r['took'])}" if r.get("took") else ""
+        return f"설치 끝{took}"
+    end = r.get("end") or now + r["remain"]
+    if not r.get("start"):
+        return f"시작 전 · 예상 시간 {fmt(r['remain'])} · 지금 시작하면 {hm(end)} 종료"
+    tail = " (멈춤)" if r["mode"] == "paused" else ""
+    return f"시작 {hm(r['start'])} · 남은 시간 {fmt(r['remain'])} · 종료 예정 {hm(end)}{tail}"
