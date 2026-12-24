@@ -2992,8 +2992,9 @@ def main(args=None):
     app = QApplication(sys.argv)
     win = MainWindow(node)
     # 12-23 chan (리뷰 5): Ctrl+C·종료 신호도 창 닫기와 같은 종료 경로 (로봇 정지 후 끝). 전엔 바로 quit
-    signal.signal(signal.SIGINT, lambda *_: win.shutdown("Ctrl+C"))
-    signal.signal(signal.SIGTERM, lambda *_: win.shutdown("종료 신호"))
+    # 12-24 jhk: 신호가 spin_once 도중에 오면 shutdown 안의 spin_once 와 겹쳐 "Executor is already spinning" 으로 죽고 창이 남았음 → 다음 차례에 실행
+    signal.signal(signal.SIGINT, lambda *_: QTimer.singleShot(0, lambda: win.shutdown("Ctrl+C")))
+    signal.signal(signal.SIGTERM, lambda *_: QTimer.singleShot(0, lambda: win.shutdown("종료 신호")))
     win.show()                                              # 12-23 chan: 일반 창으로 시작, 최대화·F11 전체화면 가능
     win.apply_role()                                        # 로그인 전: 비상정지·정지만
     QTimer.singleShot(300, win.login_dialog)                # 켜자마자 로그인 창 (취소하면 보기만)

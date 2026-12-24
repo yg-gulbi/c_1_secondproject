@@ -1849,6 +1849,8 @@ def main(args=None):
                     break
                 continue                                        # HMI: [계획 적용]을 다시 누르면 처음부터 할 수 있음
             except (StopJob, Exception) as e:
+                if not rclpy.ok():                              # Ctrl+C·launch 종료로 통신이 끊겨서 난 예외 -> 다시 기다리지 않고 끝냄
+                    raise KeyboardInterrupt from e
                 first = first and not prog["measured"]          # 적재대를 다 쟀으면 다음은 '이어서'
                 if isinstance(e, EyeError):
                     log.error(f"{e}")
@@ -1875,7 +1877,7 @@ def main(args=None):
         log.info("Program Stopped")
     finally:
         try:
-            if use_hmi and wait_hmi:
+            if use_hmi and wait_hmi and rclpy.ok():     # Ctrl+C 한 번(HMI 창 닫기 포함)이면 바로 끝남
                 log.info("끝. HMI 에 결과를 계속 보여 줌 (Ctrl+C 로 종료)")
                 while True:                         # 완료 뒤에도 수동 조작(홈·그리퍼·재고 측정)은 받음
                     link.serve_controls(manual)
@@ -1884,7 +1886,8 @@ def main(args=None):
             pass
         link.close()
         node.destroy_node()
-        rclpy.shutdown()
+        if rclpy.ok():
+            rclpy.shutdown()
 
 if __name__ == "__main__":
     main()

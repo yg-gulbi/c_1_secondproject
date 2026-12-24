@@ -116,6 +116,7 @@ ros2 run paving_hmi paving_hmi
 ## 2026-12-23 알람·팝업·종료 수정 (chan)
 
 - **실행**: `ros2 launch paving_hmi paving.launch.py [real_robot:=true]` → HMI 창을 닫으면 작업 노드도 같이 꺼짐.
+  `real_robot:=true`는 `block_place_stock`(실제 로봇), 없으면 `paving_task` 모의 로봇을 켬 (2026-12-24 jhk).
   `ros2 run` 으로 따로 띄우면 작업 노드가 남아서 지난 알람·상태를 계속 발행하고, 다음 HMI 를 켜면 그 알람이 바로 뜸.
 - HMI 가 SIGTERM·ROS 종료 신호에도 끝남 (전엔 rclpy 만 꺼지고 창이 남아 오류를 계속 찍어 launch 가 안 끝났음).
 - 로그인 창이 떠 있는 동안 온 팝업은 로그인이 끝난 뒤 띄움 (로그인 창을 가리지 않음). 모든 팝업은 X·Esc 로 닫힘.

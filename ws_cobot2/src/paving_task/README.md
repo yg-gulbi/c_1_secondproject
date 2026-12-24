@@ -5,7 +5,8 @@
 1차 `block_place_stock.py`를 복사해 고정 좌표를 카메라 값으로 바꾼 노드입니다. 아래 `paving_task` 노드와 **같이 켜지 마세요.** 둘 다 같은 HMI 명령을 받습니다.
 
 ```bash
-ros2 run paving_task block_place_stock        # HMI [계획 적용] -> [시작] 또는 [③ 블록 설치]
+ros2 launch paving_hmi paving.launch.py real_robot:=true   # HMI + block_place_stock + DB 기록을 한 번에. HMI 창을 닫으면 모두 꺼짐
+ros2 run paving_task block_place_stock        # 작업 노드만: HMI [계획 적용] -> [시작] 또는 [③ 블록 설치]
 ```
 
 | 파일 | 하는 일 |
@@ -14,6 +15,8 @@ ros2 run paving_task block_place_stock        # HMI [계획 적용] -> [시작] 
 | `cells.py` | 카메라로 잰 벽·자갈 높이에서 놓을 자리 계산 |
 | `eyes.py` | 카메라 측정(적재대·인도)과 그리퍼 |
 | `hmi_link.py` | HMI 연결 (1차 + 인도별 패턴) |
+
+실제 로봇은 이 노드로 움직입니다. 모의 모드가 없어서, launch를 `real_robot:=true` 없이 켜면 아래 `paving_task`의 모의 로봇이 대신 켜집니다.
 
 놓는 순서: 앞 블록에서 3 mm 옆으로 내림 → 쥔 채 붙임 → 놓음 → 가운데를 누름. 닿는 동작은 모두 순응 제어입니다.
 

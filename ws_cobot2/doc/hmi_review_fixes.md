@@ -6,8 +6,8 @@
 ## 실행
 
 ```
-ros2 launch paving_hmi paving.launch.py                  # 모의
-ros2 launch paving_hmi paving.launch.py real_robot:=true # 실제 로봇
+ros2 launch paving_hmi paving.launch.py                  # 모의 (paving_task)
+ros2 launch paving_hmi paving.launch.py real_robot:=true # 실제 로봇 (block_place_stock, 2026-12-24부터)
 ```
 HMI 창을 닫으면(또는 Ctrl+C) 같이 띄운 작업 노드·DB 기록 노드가 모두 꺼짐.
 

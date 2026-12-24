@@ -302,7 +302,7 @@ def run(monkeypatch, world, link=None, **params):
     monkeypatch.delitem(sys.modules, "paving_task.block_place_stock", raising=False)
     import importlib
     B = importlib.import_module("paving_task.block_place_stock")
-    monkeypatch.setattr(B, "rclpy", types.SimpleNamespace(init=lambda args=None: None, create_node=lambda *a, **k: node, shutdown=lambda: None,
+    monkeypatch.setattr(B, "rclpy", types.SimpleNamespace(init=lambda args=None: None, create_node=lambda *a, **k: node, shutdown=lambda: None, ok=lambda: True,
                                                           spin_until_future_complete=lambda *a, **k: None))
     monkeypatch.setattr(B, "time", types.SimpleNamespace(monotonic=lambda: W.t, sleep=W.sleep, strftime=lambda *a: "",))
     monkeypatch.setattr(B, "Eyes", lambda log: W)
