@@ -7,6 +7,7 @@ import cv2
 import numpy as np
 
 from .depth_step import MISSING, OK, OVER, UNCERTAIN, joints
+from .pattern_cells import cell_size
 
 COLOR = {OK: (60, 150, 40), OVER: (40, 40, 210), UNCERTAIN: (0, 170, 230), MISSING: (130, 130, 130)}     # BGR
 SCALE, MARGIN, RANGE = 4, 30.0, 4.0            # px/mm, 블록 바깥 여유 mm, 색 범위 ±mm
@@ -35,7 +36,7 @@ def render(depths, K, T, cells, frame, block, res, edge=5.0):
     boxes = {}
     for c in cells:
         u, v = c.center_uv
-        a, b = block['length'] / 2, block['width'] / 2
+        a, b = (q / 2 for q in cell_size(c, block))
         boxes[c.cell_id] = np.array([frame.to_base(u + i * a, v + j * b) for i, j in ((1, 1), (1, -1), (-1, -1), (-1, 1))])
     allp = np.concatenate(list(boxes.values()))
     (x0, y0), (x1, y1) = allp.min(0) - MARGIN, allp.max(0) + MARGIN
@@ -67,8 +68,9 @@ def render(depths, K, T, cells, frame, block, res, edge=5.0):
         c = info[cid]
         cv2.polylines(img, [np.round([px(q) for q in b]).astype(np.int32)], True, (90, 90, 90), 1, cv2.LINE_AA)
         x, y = px(b.mean(0))
-        _text(img, f'#{cid}', (x - 48, y), 0.8, (20, 20, 20))
-        _text(img, f"{c['dev_mm']:+.1f}" if c['dev_mm'] is not None and c['status'] == OK else c['status'], (x + 42, y), 0.6, (20, 20, 20), 1)
+        dx, dy = (48, 0) if np.ptp(b[:, 0]) > np.ptp(b[:, 1]) else (0, 34)         # 세로 블록은 번호 아래에 높이
+        _text(img, f'#{cid}', (x - dx, y - dy), 0.8, (20, 20, 20))
+        _text(img, f"{c['dev_mm']:+.1f}" if c['status'] == OK else c['status'][:4 if dy else 9], (x + dx, y + dy), 0.6, (20, 20, 20), 1)
     steps = {(j['cell_a'], j['cell_b']): j for j in res['joints']}
     marks = [(steps[(a, b)], xys) for a, b, xys in joints(cells, frame, block, edge)]
     for j, xys in marks:
@@ -114,11 +116,12 @@ def render_camera(depth, K, T, cells, frame, block, res, title, width=960):
         c = T[:3, :3].T @ (np.array([xy[0], xy[1], ref[0] * xy[0] + ref[1] * xy[1] + ref[2]]) - T[:3, 3])
         return ((K[0, 0] * c[0] / c[2] + K[0, 2]) * s, (K[1, 1] * c[1] / c[2] + K[1, 2]) * s) if c[2] > 1 else None
 
-    a, b = block['length'] / 2, block['width'] / 2
     info = {c['cell_id']: c for c in res['cells']}
     for c in cells:
         uu, vv = c.center_uv
-        q = [px(frame.to_base(uu + i * a, vv + j * b)) for i, j in ((1, 1), (1, -1), (-1, -1), (-1, 1), (-0.45, 0), (0.4, 0))]
+        a, b = (q / 2 for q in cell_size(c, block))
+        at = ((-0.45, 0), (0.4, 0)) if a > b else ((0, 0.35), (0, -0.35))            # 번호, 높이를 쓸 곳
+        q = [px(frame.to_base(uu + i * a, vv + j * b)) for i, j in ((1, 1), (1, -1), (-1, -1), (-1, 1), *at)]
         if None in q:
             continue
         cv2.polylines(img, [np.round(q[:4]).astype(np.int32)], True, (90, 90, 90), 1, cv2.LINE_AA)

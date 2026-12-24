@@ -4,6 +4,7 @@
 
   ros2 run paving_inspect depth_step                                        # 위쪽 인도 전체
   ros2 run paving_inspect depth_step --ros-args -p move:=false              # 안 움직이고 지금 자세에서 (TCP 설정도 안 바꿈)
+  ros2 run paving_inspect depth_step --ros-args -p pattern:=2               # 블록 배치 (설정 기본은 depth_step.yaml 의 layout.pattern)
   ros2 run paving_inspect depth_step --ros-args -p area:=lower -p cells:="[3,6]"
   ros2 run paving_inspect depth_step --ros-args -p watch:=true              # 측정·이동 없이 실시간 화면만 (q 로 끝)
   ros2 run paving_inspect depth_step --ros-args -p show:=false              # 측정 중 실시간 화면 끄기
@@ -23,6 +24,7 @@ from paving_common.geometry import AreaFrame, Workspace
 from .depth_step import UNCERTAIN, camera_pose, measure_steps, moved, result_lines, view_pose
 from .depth_step_view import render, render_camera
 from .layout import build_cells, grid_extent
+from .pattern_cells import pattern_cells, pattern_code
 from .tcp_check import check_tcp
 
 
@@ -44,8 +46,9 @@ def load_hand_eye(path):
     return m
 
 
-def scene(insp, area, ids):
-    """inspect.yaml → (칸 목록, 좌표계, 블록 크기)."""
+def scene(insp, area, ids, pattern='2', layout=None):
+    """→ (칸 목록, 좌표계, 블록 크기). 패턴 2 는 inspect.yaml 의 격자, 나머지는 layout (depth_step.yaml) 의 인도 경계로 계산."""
+    code = pattern_code(pattern)
     if insp['layout'].get('pattern', 'grid') != 'grid':
         raise ValueError('깊이 단차는 grid 배치만 지원합니다')
     offs = insp['area'].get('offset_y') or {'upper': 0.0}
@@ -53,13 +56,17 @@ def scene(insp, area, ids):
         raise ValueError(f'area 는 {sorted(offs)} 중 하나: {area}')
     o, p = ([q[0], q[1] + offs[area]] for q in (insp['area']['origin_xy'], insp['area']['x_axis_point_xy']))
     size = insp['area'].get('size_uv')
-    cells = build_cells(insp['layout'], tuple(size) if size else None)
+    frame = AreaFrame(tuple(o), tuple(p))
+    if code == 'grid':
+        cells = build_cells(insp['layout'], tuple(size) if size else None)
+    else:
+        cells = pattern_cells(code, layout['beds'][area], layout['gap_mm'], frame, insp['layout']['block'])
     if ids:
         unknown = set(ids) - {c.cell_id for c in cells}
         if unknown:
             raise ValueError(f'없는 칸 번호: {sorted(unknown)}')
         cells = [c for c in cells if c.cell_id in ids]
-    return cells, AreaFrame(tuple(o), tuple(p)), insp['layout']['block']
+    return cells, frame, insp['layout']['block']
 
 
 def plan_view(insp, frame, cfg, hand_eye):
@@ -215,6 +222,13 @@ def capture(node, cfg, robot_id, view=None):
     return depths, np.array(info[-1].k, float).reshape(3, 3), camera_pose(before, cfg['tcp_len_mm'], hand_eye)
 
 
+def param_text(node, name):
+    """-p pattern:=1 은 정수, -p pattern:=VVVHHH 는 문자열로 들어오므로 둘 다 받는다. 안 주면 ''."""
+    from rcl_interfaces.msg import ParameterDescriptor
+    v = node.declare_parameter(name, '', ParameterDescriptor(dynamic_typing=True)).value
+    return '' if v is None else str(v)
+
+
 def main(args=None):
     import rclpy
     import yaml
@@ -229,6 +243,7 @@ def main(args=None):
         return tmp.declare_parameter(name, default).value
     path, insp_path = (param(k, os.path.join(share, f)) for k, f in (('config', 'depth_step.yaml'), ('inspect_config', 'inspect.yaml')))
     area, replay, move = param('area', 'upper'), param('replay', ''), bool(param('move', True))
+    pattern = param_text(tmp, 'pattern')
     show, only_watch = bool(param('show', True)), bool(param('watch', False))
     ids = [int(i) for i in param('cells', [0]) if i > 0]
     tmp.destroy_node()
@@ -241,8 +256,16 @@ def main(args=None):
         r, base = insp['robot'], None
         node = rclpy.create_node('paving_depth_step', namespace=r['id'])     # 두산 함수가 이 이름공간의 서비스를 부른다
         log = node.get_logger()
-        cells, frame, block = scene(insp, area, ids)
-        whole = scene(insp, area, [])[0]
+        if replay and not pattern:                          # 옛 자료에는 패턴이 없다
+            with np.load(os.path.expanduser(replay), allow_pickle=False) as z:
+                pattern = str(z['pattern']) if 'pattern' in z else ''
+        given = bool(pattern)
+        pattern = pattern or str(cfg['layout']['pattern'])
+        cells, frame, block = scene(insp, area, ids, pattern, cfg['layout'])
+        whole = scene(insp, area, [], pattern, cfg['layout'])[0]
+        log.info(f"패턴 {pattern} ({pattern_code(pattern)}). 실제 배치와 다르면 단차가 틀림 → -p pattern:=번호")
+        if replay and not given:
+            log.warn('저장 자료에 패턴이 없어 설정값을 씀')
 
         def judge(depths, K, T):
             return measure_steps(depths, K, T, cells, frame, block, cfg['surface'], cfg['joint'], cfg['level'], whole, area)
@@ -271,7 +294,7 @@ def main(args=None):
             d = os.path.expanduser(cfg['log_dir'])
             os.makedirs(d, exist_ok=True)
             base = os.path.join(d, time.strftime('depth_%Y%m%d_%H%M%S'))
-            np.savez_compressed(base + '.npz', depths=np.stack(depths), K=K, T=T)
+            np.savez_compressed(base + '.npz', depths=np.stack(depths), K=K, T=T, pattern=pattern)
         log.info(f'카메라 위치 (BASE) {T[:3, 3].round(1).tolist()}, 깊이 {len(depths)}장, {area} 인도')
         res = judge(depths, K, T)
         if view is not None:
@@ -282,7 +305,7 @@ def main(args=None):
             log.warn('블록 면을 찾지 못함 → 블록이 절반 넘게 놓였는지, 도로면이 가려지지 않았는지 확인')
         if base:
             with open(base + '.json', 'w', encoding='utf-8') as f:
-                json.dump({'area': area, **res, 'surface': cfg['surface'], 'joint': cfg['joint']}, f, ensure_ascii=False, indent=1)
+                json.dump({'area': area, 'pattern': pattern, **res, 'surface': cfg['surface'], 'joint': cfg['joint']}, f, ensure_ascii=False, indent=1)
             log.info(f'기록 {base}.npz / .json')
         try:                                               # 그림이 실패해도 홈 복귀는 한다
             png = (base or os.path.splitext(os.path.expanduser(replay))[0]) + '.png'

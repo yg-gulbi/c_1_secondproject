@@ -10,6 +10,8 @@ from itertools import combinations
 import cv2
 import numpy as np
 
+from .pattern_cells import cell_size
+
 OK, OVER, MISSING, UNCERTAIN = 'OK', 'OVER', 'MISSING', 'UNCERTAIN'
 
 
@@ -85,8 +87,9 @@ def roi_points(depth, K, T, uv, half, z, frame):
     return T[:3, :3] @ np.stack([(u - K[0, 2]) * d / K[0, 0], (v - K[1, 2]) * d / K[1, 1], d]) + T[:3, 3:4], float(ok.mean())
 
 
-def _half(block, edge):
-    return block['length'] / 2 - edge, block['width'] / 2 - edge
+def _half(cell, block, edge):
+    lu, lv = cell_size(cell, block)
+    return lu / 2 - edge, lv / 2 - edge
 
 
 def rough_height(depth, K, T, uv, half, z, frame):
@@ -103,7 +106,7 @@ def find_level(depth, K, T, cells, frame, block, surface, level, area='upper'):
     """배치 전체 칸의 높이에서 블록 윗면 기준면 z = a x + b y + c 를 찾는다. 반환 (계수 또는 None, 이유, 도로면과의 높이 차)."""
     pts = []
     for c in cells:
-        z = rough_height(depth, K, T, c.center_uv, _half(block, surface['edge_mm']), surface['expected_top_z'], frame)
+        z = rough_height(depth, K, T, c.center_uv, _half(c, block, surface['edge_mm']), surface['expected_top_z'], frame)
         if z is not None:
             pts.append([*frame.to_base(*c.center_uv), z])
     need = max(3, math.ceil(level['min_ratio'] * len(cells)))
@@ -137,10 +140,12 @@ def find_level(depth, K, T, cells, frame, block, surface, level, area='upper'):
 
 
 def cell_plane(depth, K, T, cell, frame, block, cfg, level):
-    """한 프레임에서 칸 윗면. 반환 (상태, 계수 또는 None, 기준면에서 벗어난 높이 또는 None, 이유). 계수의 x, y 는 BASE."""
+    """한 프레임에서 칸 윗면. 반환 (상태, 계수 또는 None, 기준면에서 벗어난 높이 또는 None, 이유). 계수의 x, y 는 BASE.
+    많이 높아도 윗면이 평평하면 솟은 블록 (OK, 'high') 으로 재고, 평평하지 않거나 너무 높으면 가린 것 (blocked) 으로 본다."""
     x0, y0 = frame.to_base(*cell.center_uv)
     z_ref = _height(level, (x0, y0))
-    got = roi_points(depth, K, T, cell.center_uv, _half(block, cfg['edge_mm']), z_ref, frame)
+    half = _half(cell, block, cfg['edge_mm'])
+    got = roi_points(depth, K, T, cell.center_uv, half, z_ref, frame)
     if got is None:
         return UNCERTAIN, None, None, 'out_of_view'
     p, valid = got
@@ -149,29 +154,41 @@ def cell_plane(depth, K, T, cell, frame, block, cfg, level):
     mid = float(np.median(p[2] - _height(level, p)))
     if mid < -cfg['missing_below']:
         return MISSING, None, mid, 'low'
-    if mid > cfg['blocked_above']:
+    high = mid > cfg['blocked_above']
+    if mid > cfg['high_max']:
         return UNCERTAIN, None, mid, 'blocked'
+    if high:                                               # 높은 만큼 화면에서 밀려 보이므로 그 높이로 다시 잡는다
+        got = roi_points(depth, K, T, cell.center_uv, half, z_ref + mid, frame)
+        if got is None or got[0].shape[1] < cfg['min_pixels'] or got[1] < cfg['min_valid']:
+            return UNCERTAIN, None, mid, 'blocked'
+        p = got[0]
     coef, ratio = fit_plane(p[0] - x0, p[1] - y0, p[2], cfg['inlier_mm'])
-    if coef is None or ratio < cfg['min_inlier']:
-        return UNCERTAIN, None, mid, 'not_flat'
+    if coef is None or ratio < cfg['min_inlier'] or (high and math.hypot(coef[0], coef[1]) > cfg['high_max_slope']):
+        return UNCERTAIN, None, mid, 'blocked' if high else 'not_flat'
     a, b, z0 = (float(q) for q in coef)
-    return OK, (a, b, z0 - a * x0 - b * y0), z0 - z_ref, None
+    return OK, (a, b, z0 - a * x0 - b * y0), z0 - z_ref, 'high' if high else None
 
 
 # ---- 줄눈
-def joints(cells, frame, block, edge):
-    """맞닿은 두 칸과 그 줄눈 위의 비교 위치 3곳 (가운데, 양 끝에서 edge 안쪽). BASE xy."""
-    at = {(c.pr, c.pc): c for c in cells}
+def joints(cells, frame, block, edge, max_gap=5.0):
+    """맞닿은 두 칸과 그 줄눈 위의 비교 위치 3곳 (맞닿은 구간의 가운데, 양 끝에서 edge 안쪽). BASE xy.
+    칸이 가로든 세로든 변이 max_gap 안에서 마주 보고, 마주 본 길이가 edge 두 번보다 길면 이웃이다."""
+    box = {}
+    for c in cells:
+        lu, lv = cell_size(c, block)
+        box[c.cell_id] = ((c.center_uv[0] - lu / 2, c.center_uv[0] + lu / 2), (c.center_uv[1] - lv / 2, c.center_uv[1] + lv / 2))
     out = []
-    for c in sorted(cells, key=lambda q: q.cell_id):
-        for dr, dc, half in ((0, 1, block['width'] / 2), (1, 0, block['length'] / 2)):
-            n = at.get((c.pr + dr, c.pc + dc))
-            if n is None:
-                continue
-            mu, mv = ((p + q) / 2 for p, q in zip(c.center_uv, n.center_uv))
-            s = half - edge
-            uv = [(mu, mv + k * s) if dc else (mu + k * s, mv) for k in (0, -1, 1)]
-            out.append((c.cell_id, n.cell_id, [frame.to_base(*q) for q in uv]))
+    for a in sorted(box):
+        for axis in (0, 1):                                # 0: u 방향으로 이웃, 1: v 방향으로 이웃
+            for b in sorted(box):
+                gap = box[b][axis][0] - box[a][axis][1]
+                lo = max(box[a][1 - axis][0], box[b][1 - axis][0])
+                hi = min(box[a][1 - axis][1], box[b][1 - axis][1])
+                if a == b or abs(gap) > max_gap or hi - lo <= 2 * edge:
+                    continue
+                m, mid, s = box[a][axis][1] + gap / 2, (lo + hi) / 2, (hi - lo) / 2 - edge
+                uv = [(m, mid + k * s) if axis == 0 else (mid + k * s, m) for k in (0, -1, 1)]
+                out.append((a, b, [frame.to_base(*q) for q in uv]))
     return out
 
 
@@ -182,7 +199,8 @@ def _height(plane, xy):
 def measure_steps(depths, K, T, cells, frame, block, surface, joint, level, all_cells=None, area='upper'):
     """depths: 같은 자세에서 찍은 깊이 영상(mm) 목록. all_cells: 기준면을 찾을 배치 전체 (없으면 cells).
     반환 {'level': {...}, 'cells': [...], 'joints': [...]}. cells 의 dev_mm = 기준면에서 벗어난 높이.
-    joints 의 step_mm = cell_a 높이 - cell_b 높이 (줄눈 가운데), worst_mm = 비교 위치 3곳 중 가장 큰 차이(부호 포함)."""
+    joints 의 step_mm = cell_a 높이 - cell_b 높이 (줄눈 가운데), worst_mm = 비교 위치 3곳 중 가장 큰 차이(부호 포함).
+    err_mm = worst 의 판정 여유. 여유를 더해도 허용값 안이면 OK, 빼도 넘으면 OVER, 그 사이만 UNCERTAIN (near_limit)."""
     if not depths:
         raise ValueError('깊이 영상이 없습니다')
     need = joint['min_frames'] * len(depths)
@@ -199,9 +217,9 @@ def measure_steps(depths, K, T, cells, frame, block, surface, joint, level, all_
         kinds = [r[0] for r in rs]
         top = max((OK, MISSING, UNCERTAIN), key=kinds.count)
         st, why = (top, None) if kinds.count(top) >= need else (UNCERTAIN, 'frames_disagree')
-        if st == UNCERTAIN and why is None:
-            ws = [r[3] for r in rs if r[0] == UNCERTAIN]
-            why = max(sorted(set(ws)), key=ws.count)
+        if st in (OK, UNCERTAIN) and why is None:
+            ws = [r[3] for r in rs if r[0] == st]
+            why = max(set(ws), key=lambda q: (ws.count(q), str(q)))
         zs = [r[2] for r in rs if r[0] == st and r[2] is not None]
         state[cid] = st
         out_cells.append({'cell_id': cid, 'status': st, 'reason': why,
@@ -210,7 +228,7 @@ def measure_steps(depths, K, T, cells, frame, block, surface, joint, level, all_
     out_joints = []
     for a, b, xys in joints(cells, frame, block, surface['edge_mm']):
         res = {'cell_a': a, 'cell_b': b, 'status': UNCERTAIN, 'step_mm': None, 'worst_mm': None,
-               'spread_mm': None, 'frames': 0, 'reason': None}
+               'spread_mm': None, 'err_mm': None, 'frames': 0, 'reason': None}
         out_joints.append(res)
         if MISSING in (state[a], state[b]):
             res.update(status=MISSING, reason='missing_cell')
@@ -224,13 +242,20 @@ def measure_steps(depths, K, T, cells, frame, block, surface, joint, level, all_
         if len(d) < need or len(d) == 0:
             res['reason'] = 'few_frames'
             continue
-        med = np.median(d, 0)
-        worst, spread = float(med[np.argmax(np.abs(med))]), float(d.std(0).max())
-        res.update(step_mm=round(float(med[0]), 2), worst_mm=round(worst, 2), spread_mm=round(spread, 2))
-        if spread > joint['max_spread_mm']:
-            res['reason'] = 'spread'
+        med, std = np.median(d, 0), d.std(0)
+        # 중앙값의 노이즈 = 1.253 std / sqrt(장수). 그 noise_k 배에 되풀이 오차를 더해 판정 여유로 쓴다
+        err = joint['noise_k'] * 1.253 * std / math.sqrt(len(d)) + joint['repeat_mm']
+        w = int(np.argmax(np.abs(med)))
+        res.update(step_mm=round(float(med[0]), 2), worst_mm=round(float(med[w]), 2),
+                   spread_mm=round(float(std.max()), 2), err_mm=round(float(err[w]), 2))
+        if std.max() > joint['max_spread_mm']:
+            res['reason'] = 'spread'                       # 장면이 바뀌었거나 깊이가 불안정함
+        elif (np.abs(med) - err > joint['limit_mm']).any():
+            res['status'] = OVER
+        elif (np.abs(med) + err <= joint['limit_mm']).all():
+            res['status'] = OK
         else:
-            res['status'] = OK if abs(worst) <= joint['limit_mm'] + 1e-6 else OVER
+            res['reason'] = 'near_limit'                   # 오차를 감안하면 합격도 불합격도 될 수 있음
     return {'level': out_level, 'cells': out_cells, 'joints': out_joints}
 
 
@@ -247,5 +272,5 @@ def result_lines(res):
         else:
             hi = j['cell_a'] if j['worst_mm'] > 0 else j['cell_b']
             out.append(f"  {j['cell_a']:>2} - {j['cell_b']:<2} {j['status']:<9} 단차 {j['step_mm']:+.2f}, 최대 {j['worst_mm']:+.2f} mm "
-                       f"({hi}번이 높음), 노이즈 {j['spread_mm']:.2f}" + (f" → {j['reason']}" if j['reason'] else ''))
+                       f"({hi}번이 높음), 오차 여유 ±{j['err_mm']:.2f}" + (f" → {j['reason']}" if j['reason'] else ''))
     return out

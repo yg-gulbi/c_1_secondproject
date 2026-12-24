@@ -9,6 +9,7 @@ import yaml
 
 from paving_inspect.depth_step import MISSING, OK, OVER, UNCERTAIN, camera_pose, measure_steps, moved, posx_to_matrix
 from paving_inspect.depth_step_node import decode_depth, go_view, load_hand_eye, plan_view, scene
+from paving_inspect.pattern_cells import cell_size, pattern_code
 
 CFG_DIR = os.path.join(os.path.dirname(__file__), '..', 'config')
 
@@ -33,26 +34,27 @@ def cam(x=512.0, y=151.7, z=377.0, tilt=1.0):
     return T
 
 
-def render(T, dz=None, slope=None, gone=()):
+def render(T, dz=None, slope=None, gone=(), cells=CELLS):
     """dz {칸: 높이 차}, slope {칸: u 방향 기울기}. 바닥은 윗면보다 14 낮다."""
     v, u = np.mgrid[:SHAPE[0], :SHAPE[1]]
     ray = T[:3, :3] @ np.stack([(u.ravel() - K[0, 2]) / K[0, 0], (v.ravel() - K[1, 2]) / K[1, 1], np.ones(u.size)])
     o = T[:3, 3]
     out = (TOP - 14 - o[2]) / ray[2]
-    for c in CELLS:
+    for c in cells:
         if c.cell_id in gone:
             continue
         x0, y0 = FRAME.to_base(*c.center_uv)
         a, h = (slope or {}).get(c.cell_id, 0.0), TOP + (dz or {}).get(c.cell_id, 0.0)
         t = (h + a * (o[0] - x0) - o[2]) / (ray[2] - a * ray[0])
         x, y = o[0] + t * ray[0], o[1] + t * ray[1]
-        hit = (abs(x - x0) <= BLOCK['length'] / 2) & (abs(y - y0) <= BLOCK['width'] / 2)
+        lu, lv = cell_size(c, BLOCK)
+        hit = (abs(x - x0) <= lu / 2) & (abs(y - y0) <= lv / 2)
         out[hit] = np.minimum(out[hit], t[hit])
     return out.reshape(SHAPE)
 
 
-def full(depths, T):
-    return measure_steps(depths, K, T, CELLS, FRAME, BLOCK, CFG['surface'], CFG['joint'], CFG['level'])
+def full(depths, T, cells=CELLS):
+    return measure_steps(depths, K, T, cells, FRAME, BLOCK, CFG['surface'], CFG['joint'], CFG['level'])
 
 
 def run(depths, T):
@@ -261,3 +263,79 @@ def test_subset_uses_whole_layout_for_level():
     r = measure_steps([render(cam(), dz={5: 3.0})] * 2, K, cam(), [BY_ID[5], BY_ID[8]], FRAME, BLOCK, CFG['surface'], CFG['joint'],
                       CFG['level'], CELLS)
     assert len(r['cells']) == 2 and len(r['joints']) == 1 and abs(r['joints'][0]['step_mm'] - 3.0) < 0.1
+
+
+# ---- 패턴 배치 (12-24 실물에서 나온 문제 1)
+P1, P3 = (scene(INSP, 'upper', [], p, CFG['layout'])[0] for p in ('1', '3'))
+
+
+def pairs(cells, T=None, **kw):
+    r = full([render(T or cam(), cells=cells, **kw)] * 3, T or cam(), cells)
+    return {c['cell_id']: c for c in r['cells']}, {(j['cell_a'], j['cell_b']): j for j in r['joints']}
+
+
+def test_pattern_places_match_team_layout():
+    """jhk bed.py layout() 을 인도 경계 355~659, 115~194 로 계산한 값."""
+    xy = {c.cell_id: tuple(round(q, 1) for q in FRAME.to_base(*c.center_uv)) for c in P1}
+    assert [xy[i] for i in (1, 2, 3)] == [(367.7, 154.5), (392.4, 154.5), (417.1, 154.5)]
+    assert [xy[i] for i in (4, 5, 6)] == [(467.3, 181.3), (467.3, 156.6), (467.3, 131.9)]
+    assert xy[7] == (517.5, 154.5) and xy[12] == (617.1, 131.9)
+
+
+def test_pattern_joints_are_real_neighbours():
+    _, js = pairs(P1)
+    assert set(js) == {(1, 2), (2, 3), (3, 4), (3, 5), (3, 6), (5, 4), (6, 5), (4, 7), (5, 7), (6, 7), (7, 8), (8, 9),
+                       (9, 10), (9, 11), (9, 12), (11, 10), (12, 11)}
+    assert all(j['status'] == OK and abs(j['worst_mm']) < 0.05 for j in js.values())
+    _, js = pairs(P3)
+    assert {(1, 4), (2, 4), (3, 4), (4, 5), (8, 9), (9, 10), (9, 12)} <= set(js) and len(js) == 15
+
+
+@pytest.mark.parametrize('cells, cid, n', [(P1, 2, 2), (P1, 7, 4), (P1, 5, 4), (P3, 6, 2)])
+def test_pattern_high_block_only_changes_its_joints(cells, cid, n):
+    _, js = pairs(cells, dz={cid: 3.0})
+    over = {k for k, j in js.items() if j['status'] == OVER}
+    assert over == {k for k in js if cid in k} and len(over) == n
+    assert all(abs(abs(js[k]['step_mm']) - 3.0) < 0.05 for k in over)
+
+
+def test_lower_area_pattern_and_bad_codes():
+    c, f, _ = scene(INSP, 'lower', [], 1, CFG['layout'])
+    assert [round(q, 1) for q in f.to_base(*c[0].center_uv)] == [369.7, -127.0]
+    for bad in ('VH', 'HH', 'VX', '4'):
+        with pytest.raises(ValueError):
+            pattern_code(bad)
+    with pytest.raises(ValueError):                                # 인도보다 긴 패턴
+        scene(INSP, 'upper', [], 'HHH' * 5, CFG['layout'])
+
+
+# ---- 솟은 블록과 가림 (문제 2)
+def test_block_stacked_on_top_is_over_not_blocked():
+    cells, js = pairs(P1, dz={5: 14.5})
+    assert cells[5]['status'] == OK and cells[5]['reason'] == 'high' and abs(cells[5]['dev_mm'] - 14.5) < 0.1
+    assert {k for k, j in js.items() if j['status'] == OVER} == {k for k in js if 5 in k}
+
+
+def test_uneven_thing_on_block_is_blocked():
+    """손처럼 울퉁불퉁하거나 크게 기운 것은 같은 높이라도 가린 것으로 본다."""
+    c5 = next(c for c in P1 if c.cell_id == 5)
+    d = render(cam(), dz={5: 14.0}, cells=P1)
+    base = render(cam(), cells=P1)
+    v, u = np.nonzero(base - d > 5)
+    d[v, u] -= 5 * np.sin(u / 6.0)
+    for e in (d, render(cam(), dz={5: 14.0}, slope={5: 0.2}, cells=P1)):
+        r = full([e] * 3, cam(), P1)
+        assert next(c for c in r['cells'] if c['cell_id'] == c5.cell_id)['reason'] == 'blocked'
+
+
+# ---- 오차를 감안한 판정 (문제 3)
+def test_only_near_limit_is_remeasured():
+    """프레임마다 0.5 mm 씩 달라져도 단차가 작으면 OK, 크면 OVER, 2 mm 에 걸치면 재측정."""
+    rng = np.random.default_rng(1)
+    noise = rng.normal(0, 0.5, 10)
+    noise -= np.median(noise)
+    for step, want in ((0.2, OK), (2.0, UNCERTAIN), (4.0, OVER)):
+        r = full([render(cam(), dz={5: step + n}, cells=P1) for n in noise], cam(), P1)
+        j = next(j for j in r['joints'] if (j['cell_a'], j['cell_b']) == (5, 4))
+        assert 0.3 < j['spread_mm'] < 0.8 and j['status'] == want
+        assert j['reason'] == ('near_limit' if want == UNCERTAIN else None)

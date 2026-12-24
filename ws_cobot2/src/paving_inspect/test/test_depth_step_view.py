@@ -1,6 +1,6 @@
 """결과 그림: 색과 방향이 실제 높이와 맞는지."""
 import numpy as np
-from test_depth_step import BLOCK, BY_ID, CELLS, FRAME, K, cam, full
+from test_depth_step import BLOCK, BY_ID, CELLS, FRAME, K, P1, cam, full
 from test_depth_step import render as scene_depth
 
 from paving_inspect.depth_step_view import MARGIN, SCALE, render, render_camera
@@ -45,3 +45,10 @@ def test_camera_view_marks_cells_where_blocks_are():
     assert b > r + 60
     e = scene_depth(T, gone=range(1, 13))
     assert render_camera(e, K, T, CELLS, FRAME, BLOCK, full([e], T), 'x').ndim == 3
+
+
+def test_pattern_cells_are_drawn():
+    d = [scene_depth(cam(), dz={2: 3.0}, cells=P1)] * 2
+    r = full(d, cam(), P1)
+    assert render(d, K, cam(), P1, FRAME, BLOCK, r).ndim == 3
+    assert render_camera(d[0], K, cam(), P1, FRAME, BLOCK, r, 'x').ndim == 3
