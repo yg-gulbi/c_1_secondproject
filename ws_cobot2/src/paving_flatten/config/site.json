@@ -1,0 +1,25 @@
+{
+ "drawing": {
+  "source": "1차 docs/parts/system/작업맵/AI_절대좌표.json (6764740)",
+  "sha256": "adb85d2c9d3c6f0b9a228622622d0a9adda048f92bb3953d3c32bb1c124eed4b",
+  "length_mm": 304.79,
+  "width_mm": 80.21
+ },
+ "note": "크기는 도면, 위치는 1차 배치값. 2차 작업대에서 bed 파일로 다시 맞춰야 한다. x 는 1차 실측 벽 354.6~659.4 의 가운데, y 는 도면값",
+ "areas": {
+  "upper": {
+   "center": [
+    507.0,
+    153.85
+   ],
+   "yaw_deg": 0.0
+  },
+  "lower": {
+   "center": [
+    507.0,
+    -118.85
+   ],
+   "yaw_deg": 0.0
+  }
+ }
+}
