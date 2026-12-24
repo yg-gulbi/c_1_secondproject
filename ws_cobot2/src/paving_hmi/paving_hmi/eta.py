@@ -274,10 +274,10 @@ def top_text(r, now=None):
     now = time.time() if now is None else now
     hm = lambda x: time.strftime("%H:%M", time.localtime(x))      # noqa: E731
     if r["mode"] == "done":
-        took = f" · 걸린 {fmt(r['took'])}" if r.get("took") else ""
+        took = f" · 걸린 시간 {fmt(r['took'])}" if r.get("took") else ""
         return f"설치 끝{took}"
     end = r.get("end") or now + r["remain"]
     if not r.get("start"):
-        return f"시작 전 · 예상 {fmt(r['remain'])} · 지금 시작하면 {hm(end)} 종료"
+        return f"시작 전 · 예상 시간 {fmt(r['remain'])} · 지금 시작하면 {hm(end)} 종료"
     tail = " (멈춤)" if r["mode"] == "paused" else ""
-    return f"시작 {hm(r['start'])} · 남은 {fmt(r['remain'])} · 종료 예정 {hm(end)}{tail}"
+    return f"시작 {hm(r['start'])} · 남은 시간 {fmt(r['remain'])} · 종료 예정 {hm(end)}{tail}"
