@@ -306,6 +306,29 @@ def _top_block(bgr, depth, K, T, slot_xy, P, dark):
             "length": float(np.linalg.norm(a)), "width": float(np.linalg.norm(b))}
 
 
+RECENTER_MIN, RECENTER_MAX = 1.5, 25.0   # 블록 중심이 칸 중앙에서 이만큼 [mm] 벗어나면 블록 중심으로 다시 잼 (X 칸 간격 51 의 절반까지)
+
+
+def _size_ok(b):
+    return b is not None and BLOCK_LEN[0] <= b["length"] <= BLOCK_LEN[1] and BLOCK_WID[0] <= b["width"] <= BLOCK_WID[1]
+
+
+def recenter(b, color, depth, K, T, xy, P):
+    """12-24 chan (rack-vision.md "갯수: 칸 중앙이 아니라 찾은 x, y 에서"): 더미가 칸 중앙에서 밀려 있으면
+    찾는 창(±26 x ±52 mm)이 블록 끝을 잘라 크기가 틀려 보류됨 → 찾은 블록 중심으로 창을 옮겨 한 번 더.
+    새 결과가 크기 맞으면 그걸, 아니면 처음 것. 로봇 동작은 안 늘어남 (같은 사진)."""
+    if b is None:
+        return b
+    off = float(np.hypot(b["x"] - xy[0], b["y"] - xy[1]))
+    if not RECENTER_MIN <= off <= RECENTER_MAX:
+        return b
+    b2 = find_top_block(color, depth, K, T, (b["x"], b["y"]), P)
+    if b2 is not None and (_size_ok(b2) or not _size_ok(b)):
+        b2["recentered"] = round(off, 1)
+        return b2
+    return b
+
+
 def measure_rack(frames, color, K, tcp, T_tc, block_h=15.0, max_stack=6, slots=None, base_z=RACK_BASE_Z):
     """기준 파일 없이 4칸을 셈. frames: 깊이 N 장 (8 장 이상 권장), tcp: 찍을 때 TCP posx.
     칸마다 {slot, count, layers, x, y, top_z, plate_z, angle, length, width, defect, pick, ok, why}
@@ -327,6 +350,7 @@ def measure_rack(frames, color, K, tcp, T_tc, block_h=15.0, max_stack=6, slots=N
     for k, xy in slots.items():
         r = {"slot": k, "count": None, "layers": None, "ok": False, "why": "", "defect": None, "pick": None}
         b = find_top_block(color, depth, K, T, xy, P)
+        b = recenter(b, color, depth, K, T, xy, P)
         ref = plates[k] if plates[k] is not None else (live if live is not None else base_z)   # 적재판 기준 높이
         r["plate_z"] = ref
         if b is None:

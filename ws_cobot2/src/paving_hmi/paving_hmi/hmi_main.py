@@ -1744,7 +1744,7 @@ class MainWindow(QMainWindow):
         if then == "start":
             self.cmd("start", "INFO", "자동 시공 시작")
         elif then == "fresh":
-            self._start_if_reset()
+            self._start_if_reset(pr.get("msg") or "")
 
     def reset_inspect_data(self):
         m = self.node.insp_meas or {}
@@ -1814,15 +1814,19 @@ class MainWindow(QMainWindow):
         # 12-23 chan (리뷰 2): 1.5 s 단발 타이머 대신, 같은 요청 번호의 승인 답을 받은 뒤 시작 (정지·로그아웃 등이면 버림)
         self.send_plan(plan, "fresh")
 
-    def _start_if_reset(self):
-        """초기화가 받아들여졌을 때만 시작 (블록을 들고 있거나 밀기 중이면 작업 노드가 초기화를 거부함)."""
-        s = self.node.status or {}
+    def _start_if_reset(self, msg=""):
+        """초기화가 받아들여졌을 때만 시작 (블록을 들고 있거나 밀기 중이면 작업 노드가 초기화를 거부함).
+        12-24 chan (실기 "밀기 중이나 블록 집은 상태라 할 수 없다고 뜸"): 전엔 계획 답 직후의 상태(stage_st·resume)로 판단 →
+        작업 스레드가 아직 [시작]을 기다리는 자리에 안 들어와 화면 초기화(_reset_view)가 [시작] 뒤로 미뤄진 경우에도
+        "초기화 안 됨" 으로 막았음. 작업 노드는 [시작]을 받을 때 _take_reset 으로 초기화하므로,
+        거부 여부는 작업 노드 답 문구("초기화 안 함: 이유")로만 판단."""
         if not self.check_lock("task", "처음부터 시작"):
             return
-        if s.get("resume") or any(s.get("stage_st") or []):
-            self.log("WARN", "초기화가 안 됨 (블록을 들고 있거나 밀기 중). 작업 노드 메시지 확인 후 [시작] = 이어서")
+        if "초기화 안 함" in msg:
+            why = msg.split("초기화 안 함", 1)[1].strip(" :()")
+            self.log("WARN", f"초기화가 안 됨 ({why}). [시작] = 이어서")
             self.popup("resume", QMessageBox.Warning, "초기화 안 됨",
-                       "블록을 들고 있거나 밀기 중이라 처음부터 할 수 없습니다.<br>이어서 하거나, 블록을 정리한 뒤 다시 시도하세요.",
+                       f"처음부터 할 수 없습니다: {why}<br>이어서 하거나, 정리한 뒤 다시 시도하세요.",
                        [("이어서 하기", self.resume_clicked), ("닫기", None)])
             return
         self.cmd("start", "INFO", "자동 시공 시작 (처음부터)")
