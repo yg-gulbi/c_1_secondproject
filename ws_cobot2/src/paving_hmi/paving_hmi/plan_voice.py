@@ -5,7 +5,7 @@
 
 키워드 (이것만 허용)
   area=both|upper|lower          설치 구역
-  upper=1|2|3  lower=1|2|3       인도별 패턴 (1=B, 2=C, 3=D). pattern=1|2|3 은 켜진 인도 모두
+  upper=1|2|3  lower=1|2|3       인도별 패턴 (1=B, 2=1차 가로 12, 3=D). pattern=1|2|3 은 켜진 인도 모두
   flat=precise|fast  passes=1~9  평탄화 모드·횟수
   tol=0.2~5.0                    단차 허용 (mm)
   steps=4자리 0/1                 ①재고 ②평탄화 ③설치 ④검사 켜기·끄기 (예: 0011 = 설치·검사만)
@@ -20,8 +20,8 @@ PROMPT = """
 
 <키워드 목록> (이 밖의 키·값은 절대 쓰지 마세요)
 - area=both|upper|lower        (양쪽/위쪽만/아래쪽만 인도)
-- upper=1|3, lower=1|3     (위쪽·아래쪽 인도 패턴 번호)
-- pattern=1|3                (인도를 말하지 않고 패턴만 말한 경우)
+- upper=1|2|3, lower=1|2|3     (위쪽·아래쪽 인도 패턴 번호, 12-24 chan: 병합 때 빠진 2 다시)
+- pattern=1|2|3                (인도를 말하지 않고 패턴만 말한 경우)
 - flat=precise|fast            (정밀/고속 평탄화)
 - passes=1~9                   (고속 평탄화 횟수)
 - tol=0.2~5.0                  (단차 허용 mm)

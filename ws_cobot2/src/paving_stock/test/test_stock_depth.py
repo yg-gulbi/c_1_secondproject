@@ -153,3 +153,24 @@ def test_rack_empty_slots_depth_only():
     res, _ = S.measure_rack([_render_rack(S.RACK_CAPTURE, [3, 0, 2, 0])] * 8, None, K, S.RACK_CAPTURE, T_TC)
     assert [(r["count"], r["ok"]) for r in res] == [(3, True), (0, True), (2, True), (0, True)], [r["why"] for r in res]
     assert res[1]["pick"] is None
+
+
+def test_rack_recenter_on_shifted_stack():
+    """12-24 chan: 더미가 칸 중앙에서 긴 변(Y)으로 22 mm 밀림 → 찾는 창이 블록 끝을 자름 → 블록 중심으로 다시 재서 통과."""
+    d = _render_rack(S.RACK_CAPTURE, [3, 3, 3, 3], shift=(0.0, 22.0))
+    res, _ = S.measure_rack([d] * 8, None, K, S.RACK_CAPTURE, T_TC)
+    for r, (x, y) in zip(res, S.RACK_SLOTS.values()):
+        assert r["ok"] and r["count"] == 3, r["why"]
+        assert abs(r["y"] - (y + 22.0)) < 2.0 and 70 <= r["length"] <= 79
+
+
+def test_rack_recenter_off_keeps_old_failure():
+    """다시 재기를 끄면 (RECENTER_MAX=0) 같은 사진에서 보류 → 개선이 실제로 다시 재기 때문인지 확인."""
+    d = _render_rack(S.RACK_CAPTURE, [3, 3, 3, 3], shift=(0.0, 22.0))
+    old = S.RECENTER_MAX
+    try:
+        S.RECENTER_MAX = 0.0
+        res, _ = S.measure_rack([d] * 8, None, K, S.RACK_CAPTURE, T_TC)
+    finally:
+        S.RECENTER_MAX = old
+    assert not all(r["ok"] for r in res)

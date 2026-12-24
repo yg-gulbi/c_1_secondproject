@@ -16,7 +16,8 @@ YAW = math.radians(PL.YAW)
 
 class World:
     """TCP 와 블록. 인도 좌표 u(길이), v(폭)."""
-    def __init__(self, counts=(6, 6, 6, 6), defects=(), droop=0.0, tcp_len=228.0, slip=0, askew=0.0, off=0.0, stuck=False, extra=0, blind=0):
+    def __init__(self, counts=(6, 6, 6, 6), defects=(), droop=0.0, tcp_len=228.0, slip=0, askew=0.0, off=0.0, stuck=False, extra=0, blind=0,
+                 discard=False):
         self.t, self.p, self.out = 0.0, [400.0, 100.0, 300.0, 131.15, 179.97, 131.66], []
         self.cmd = None                     # (시작, 목표, 속도, 시작 시각)
         self.sag = 0.0
@@ -33,6 +34,7 @@ class World:
         self.lag, self.grips_v, self.curb_note = None, [], ""
         self.toppled, self.kind, self.fixes = None, "섬", 0     # grips: 블록마다 Y 로 치우쳐 잡힌 정도
         self.askew, self.photos = askew, 0       # askew: 첫 사진에서 적재대 위치가 틀린 정도
+        self.discard, self.junk = discard, []    # 12-24 chan: 불량 버리기 켬 / 철판에 놓은 자리 (TCP)
 
     # ---- 좌표
     def uv(self, x, y):
@@ -198,6 +200,11 @@ class World:
     def grip(self, w):
         self.sleep(.5)
         if w != "close":
+            if self.held and self.held.get("junk"):          # 12-24: 불량 블록은 인도가 아니라 철판에
+                self.junk.append(tuple(round(v, 1) for v in self.p[:3]))
+                self.held = None
+                self.w = float(w)
+                return self.w
             if self.held:
                 h, (a, u, v), t = self.held, self.uv(*self.p[:2]), self.tilt()
                 if t:
@@ -226,7 +233,13 @@ class World:
                     self.slip -= 1
                     self.w = 3.0
                     return self.w
-                assert i not in self.defects, "불량을 집음"
+                if i in self.defects:                           # 12-24: 버리기가 켜져 있을 때만 맨 위 불량을 집어도 됨
+                    assert self.discard and d == "H", "불량을 집음"
+                    self.defects.discard(i)
+                    self.counts[i] -= 1
+                    self.held = {"d": d, "junk": True}
+                    self.w = 74.5
+                    return self.w
                 assert self.counts[i] == max(c for k, c in enumerate(self.counts) if k not in self.defects), "더 높은 칸이 있음"
                 self.picked.append((i, round(depth, 1)))
                 self.counts[i] -= 1 + self.extra
@@ -253,6 +266,10 @@ class World:
             out.append(judge({"slot": i + 1, "count": n, "ok": True, "why": "", "defect": i in self.defects,
                               "pick": [*self.slot_xy(i), top, 90.0] if n else None}))
         return out
+
+    def plate(self):
+        """12-24: 보라 판 빈 자리 (가짜). 버린 블록마다 Y 로 40 mm 옆."""
+        return {"x": 150.0, "y": 260.0 + 40.0 * len(self.junk), "z": 10.0}, ""
 
     def bed(self, area, code, tcp):
         assert np.allclose(tcp[:2], PL.BEDS[area]["view"], atol=.5)
@@ -451,9 +468,19 @@ def test_both_beds(monkeypatch):
     check(w, "lower", PL.CODES["1"], 1.6)
 
 
+def test_defect_top_discarded_to_plate(monkeypatch):
+    """12-24 chan: 버리기를 켜면 1번 칸 맨 위 불량 한 장을 철판에 놓고, 그 칸 나머지는 평소처럼 씀."""
+    w = World(defects=[0], discard=True)
+    no_hmi(monkeypatch, w, pattern="3", area="lower")          # 자리는 사진(가짜 plate)에서
+    check(w, "lower", PL.CODES["3"], 1.6)
+    assert len(w.junk) == 1 and abs(w.junk[0][0] - 150.0) < 1 and abs(w.junk[0][1] - 260.0) < 1
+    assert abs(w.junk[0][2] - (10.0 + 15.0 - 2.77 + 3.0)) < 1          # 철판 위 3 mm 에서 벌림
+    assert 0 not in w.defects and sum(w.counts) == 24 - 1 - 12
+
+
 def test_defect_is_never_picked(monkeypatch):
     w = World(defects=[0])
-    no_hmi(monkeypatch, w, pattern="3", area="lower")
+    no_hmi(monkeypatch, w, pattern="3", area="lower", discard=False)     # 12-24: 버리기를 끄면 예전처럼 그 칸은 안 건드림
     check(w, "lower", PL.CODES["3"], 1.6)
     assert w.counts[0] == 6
 
@@ -860,6 +887,43 @@ def test_worker_decides_when_pick_is_unclear(monkeypatch):
     assert [a[0] for a in k.asked] == ["GRIP_FAIL"] * 3 and all(a[1] == (0, None) for a in k.asked), k.asked
     check(w, "lower", PL.CODES["3"], 1.6)
     assert len(w.picked) == 12
+
+
+class Notices(Answers):
+    """12-24 chan: 알림(notice)을 기억하는 HMI."""
+    def __init__(self, *answers):
+        super().__init__(*answers)
+        self.notices = []
+
+    def update(self, **kw):
+        if "notice" in kw:
+            self.notices.append(kw["notice"])
+
+
+def test_defect_auto_discard_only_notifies(monkeypatch):
+    """12-24 chan: 묻지 않고 알림만 띄운 뒤 보라 판 빈 자리에 자동으로 버림."""
+    w, k = World(defects=[0], discard=True), Notices()
+    run(monkeypatch, w, link=k, hmi=True, wait_hmi=True, area="lower")
+    check(w, "lower", PL.CODES["3"], 1.6)
+    assert not k.asked and len(w.junk) == 1
+    assert len(k.notices) == 1 and "1번 칸" in k.notices[0]["msg"] and "5개" in k.notices[0]["msg"]
+
+
+def test_defect_without_plate_asks_to_remove_top_only(monkeypatch):
+    """12-24 chan: 보라 판을 못 찾으면 물음. 작업자가 맨 위 한 장만 치우면 그 칸 나머지도 씀."""
+    w = World(defects=[0])
+    w.plate = lambda: (None, "연보라 판을 못 찾음")
+
+    class K(Answers):
+        def ask(self, code, msg, actions):
+            if "못 찾음" in msg:                      # 작업자가 맨 위만 치움
+                w.defects.discard(0)
+                w.counts[0] -= 1
+            return super().ask(code, msg, actions)
+    k = K("retry")
+    run(monkeypatch, w, link=k, hmi=True, wait_hmi=True, area="lower")
+    check(w, "lower", PL.CODES["3"], 1.6)
+    assert [a[0] for a in k.asked] == ["STOCK_SHORT"] and not w.junk
 
 
 def test_plan_applied_before_node_is_ready(monkeypatch):

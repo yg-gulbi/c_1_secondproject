@@ -131,9 +131,20 @@ class Eyes:
         self.rack_bgr, K = bgr, self.K
         K = (K[0, 0], K[1, 1], K[0, 2], K[1, 2])
         slots, info = measure_rack(frames, bgr, K, tcp, self.g2c)
+        self.last_rack = (frames, bgr, K, posx_to_T(tcp) @ self.g2c)      # 12-24 chan: 불량 버릴 보라 판도 이 사진에서 찾음
         if info.get("handeye_warn"):
             self.log.warn(info["handeye_warn"])
         return [judge(r) for r in add_defect(slots, self.defect, bgr, K, posx_to_T(tcp) @ self.g2c)]
+
+    def plate(self):
+        """12-24 chan: 마지막 적재대 사진에서 연보라 테이프 판의 빈 자리 → ({"x","y","z",...} | None, 이유).
+        사진에 판이 안 들어오면 None, "연보라 판을 못 찾음"."""
+        from paving_stock.discard_plate import find_spot
+        from paving_stock.stock_depth import median_depth
+        if getattr(self, "last_rack", None) is None:
+            return None, "적재대 사진이 아직 없음"
+        frames, bgr, K, T = self.last_rack
+        return find_spot(bgr, median_depth(frames) if len(frames) > 1 else frames[0], K, T)
 
     def bed(self, area, code, tcp):
         """인도 하나: (잰 위치, 앞에서부터 이미 놓인 블록 수). 믿을 수 없으면 EyeError."""
