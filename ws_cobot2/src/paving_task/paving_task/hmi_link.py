@@ -311,8 +311,6 @@ class HmiLink:
                 # 인도별 패턴 (2차): V 와 HHH 의 조합 12장
                 try:
                     codes = {a: PL.pattern_code(c, a) for a in PL.areas(c)}
-                    if PL.CODES["2"] in codes.values():
-                        raise ValueError(PL.NOT_YET)
                     for a, code in codes.items():
                         CL.cells(code, CL.bed(a))
                 except (ValueError, TypeError) as e:

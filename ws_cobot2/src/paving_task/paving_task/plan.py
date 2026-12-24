@@ -6,7 +6,7 @@ import numpy as np
 # HMI 패턴 번호 (jhk B, D). 끝줄은 항상 가로: 세로로 끝나면 12번이 X 649 라 팔이 다 펴짐 (가로 끝줄은 621).
 # 2 = 12-24 chan (사용자 "1차 때 놓던 방식 패턴 2로"): 세로 12(C) → 가로 3장씩 4줄 (협동1 block_place_rows)
 CODES = {"1": "VVVHHHVVVHHH", "2": "H" * 12, "3": "HHHVVVVVVHHH"}
-NOT_YET = "패턴 2(가로 12장)는 마지막 줄이 끝 벽에 걸려 이 작업 노드로는 아직 못 놓습니다. 패턴 1 이나 3 을 고르세요"     # block_place_stock
+SHORT_OK = 2.0                  # 패턴 2: 카메라로 잰 인도가 블록 길이 300 mm 보다 이만큼 짧아도 잰 오차로 보고 틈 0 으로 놓음 [mm]
 L, W = 75.0, 24.0
 GAP, MIN_GAP = 0.9, 0.3       # 블록 사이 틈. 길이가 모자라면 X 방향 틈을 고르게 줄임
 YAW = 1.2                       # 위쪽 인도가 BASE X 와 이루는 각 (2026-12-23 측정)
@@ -56,6 +56,8 @@ def layout(code, area="upper", bed_x=None, max_gap=GAP):
     gap = min(max_gap, (bed_x[1] - bed_x[0] - n_v * W - n_h * L) / (n_v + n_h + 1))
     # 12-24 chan (사용자 "패턴 2만 틈 0 허용"): 가로 12 는 300 mm 라 잰 인도(위 300.5, 아래 301.4)에 틈 0.1~0.28 mm.
     #   1차처럼 틈 없이 놓고 옆으로 밀어 붙임. 다른 패턴은 최소 틈 그대로
+    if code == CODES["2"] and gap < 0 and gap * (n_v + n_h + 1) >= -SHORT_OK:
+        gap = 0.0
     if gap < (0.0 if code == CODES["2"] else MIN_GAP):
         raise ValueError(f"인도 길이가 모자랍니다 (블록 {n_v * W + n_h * L:.0f} mm, 인도 {bed_x[1] - bed_x[0]:.1f} mm)")
     t, x, i, out = math.radians(YAW), bed_x[0] + gap, 0, []

@@ -347,6 +347,26 @@ def test_pattern(monkeypatch, pid, area, old):
     assert w.max_force < 25 and sum(w.counts) == 12
 
 
+@pytest.mark.parametrize("area", ["upper", "lower"])
+@pytest.mark.parametrize("kw", [{}, {"droop": 4.6}, {"off": -2.0}, {"off": 1.5}])
+def test_pattern_2_fits(monkeypatch, area, kw):
+    """가로 12장: 남는 틈이 0.5~1.5 mm 뿐이라 줄마다 밀어 붙여야 마지막 줄이 들어감."""
+    w = World(**kw)
+    no_hmi(monkeypatch, w, pattern="2", area=area)
+    check(w, area, PL.CODES["2"], .3)
+    assert w.max_force < 25
+
+
+@pytest.mark.parametrize("err", [-1.5, 1.5])
+def test_pattern_2_with_bed_measured_wrong(monkeypatch, err):
+    """카메라가 끝 벽을 1.5 mm 짧거나 길게 재도 놓음."""
+    w = World()
+    real = w.beds["upper"]
+    monkeypatch.setattr(w, "bed", lambda area, code, tcp: (dict(real, x=(real["x"][0], real["x"][1] + err)), len(w.blocks)))
+    no_hmi(monkeypatch, w, pattern="2", area="upper")
+    check(w, "upper", PL.CODES["2"], .3)
+
+
 def test_both_beds(monkeypatch):
     w = World()
     no_hmi(monkeypatch, w, pattern="1", area="both")
@@ -565,15 +585,10 @@ def test_hmi_old_patterns_refused():
         assert not k.st["plan_result"]["accepted"]
 
 
-def test_pattern_2_is_refused(monkeypatch):
-    """가로 12장은 마지막 줄이 끝 벽에 걸림 (모의에서 9장까지만 됨). 움직이기 전에 거절."""
+def test_hmi_accepts_pattern_2():
     k = make_link()
     k.send(**dict(PLAN, area="upper", patterns={"upper": {"id": "2", "code": PL.CODES["2"]}}))
-    assert not k.st["plan_result"]["accepted"] and "패턴 2" in k.st["plan_result"]["msg"] and k.st["state"] == "IDLE"
-    w = World()
-    with pytest.raises(ValueError, match="패턴 2"):
-        no_hmi(monkeypatch, w, pattern="2")
-    assert not w.picked
+    assert k.st["plan_result"]["accepted"] and k.codes() == {"upper": "H" * 12}
 
 
 def test_hmi_plan_locked_while_holding():

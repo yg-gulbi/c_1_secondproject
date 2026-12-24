@@ -15,6 +15,7 @@
   - 놓는 방법 (사용자 결정): 앞 블록에서 3 mm 떨어진 곳에 자갈 위 약 9 mm 까지 내림 -> 쥔 채 제자리로 옮겨 붙임 -> 놓음 -> 누름.
     놓기: 붙인 뒤 1차처럼 앞을 들어 기울이고, 뒤쪽 모서리가 자갈에 닿으면 놓음 (끝줄 제외). -p place_tilt:=false 면 기울이지 않고 자갈 바로 위에서 놓음
     1차처럼 멀리 놓고 뒤에서 -X 로 밀지 않음. 닿는 동작은 모두 1차의 순응 제어 + 접촉 감지
+  - 패턴 2 (가로 12장): 틈이 거의 없어 1~3줄은 한 장마다 뒤에서 -X 로 밀어 붙이고, 마지막 줄은 1차처럼 끝 벽 뒤에서 밀어 넣음
   - 집기 확인 (05-1): 잡은 폭을 본 뒤, 든 채로 적재대를 다시 찍어 한 장만 줄었을 때 놓으러 감 (-p pick_check:=false 면 폭만 봄)
   - 뺀 것: 기본으로 꺼져 있던 시험 동작 두 가지 (떨어뜨리기, 누른 채 끌기)
 
@@ -283,6 +284,9 @@ DROP_CLEAR_DZ = 20.0       # 놓는 높이보다 이만큼 위에서 접촉 감�
 DROP_Z_TOL = 1.5           # 이만큼 넘게 덜 내려갔으면 걸린 것 [mm]
 SLIDE_FORCE, SLIDE_STIFFNESS = 8.0, 1000    # 쥔 채 붙이기: 멈추는 힘 [N], 강성 [N/m] (1 mm 먼저 닿으면 1 N 이라 미는 힘은 3~4 N 을 안 넘음)
                            # 4 N 이었을 때 0.3~0.8 mm 만에 4.2~4.6 N 으로 잘못 멈춰 틈이 남음 (2026-12-23 5·11번)
+# 패턴 2 (가로 12장, 남는 틈 0.1~0.3 mm): 누른 뒤 뒤에서 밀어 붙임. 미는 높이는 1차 1~3줄과 같은 TCP Z 34
+PACK_DZ, PACK_UP = 10.8, 25.0       # 미는 TCP Z = 자갈 + PACK_DZ, 그 위로 드는 거리 [mm]
+PACK_CLEAR, PACK_DIST = 5.0, 20.0   # 블록 뒷면에서 떨어져 내려가는 거리, 최대로 미는 거리 [mm] (6 N 이 나오는 거리 6 포함)
 TOP_DZ, TOP_HIGH = 15.8, 3.0        # 다 들어갔을 때 윗면 = 자갈 + TOP_DZ. 이보다 TOP_HIGH 넘게 높으면 덜 들어간 것
                                     # 가운데만 누르므로 (사용자 결정) 5 -> 3: 한쪽 끝만 6 mm 들려도 가운데는 3 mm 만 높음
 V_RETRY_Y = 0.8            # 세로 블록이 옆 벽에 걸리면 Y 로 옮겨 볼 거리 [mm]
@@ -1486,16 +1490,12 @@ def main(args=None):
         move(pos[0], pos[1], up, DOWN_VEL, DOWN_ACC)
         return hit_y
 
-    def push_one_row4(job, place_x, place_y, usual_y, landed_z, side_y=True, resume=False):
-        """마지막 줄 밀기: 뒤쪽에서 -X 로 당기듯 밀기 -> (H 만) 옆에서 +Y 밀기 -> 윗면 누르기.
-        usual_y: 다 밀렸을 때 블록 가운데 Y. side_y False 면 옆에서 +Y 밀기 안 함. 반환: (-X 에서 멈춘 X, +Y 에서 멈춘 Y)."""
-        d, cell, name = job["dir"], job["cell"], f"마지막 줄 {job['cell']}번"
-        link.phase("누르기")
-        if resume:                                              # 멈춘 자리에서 오므로 수직 상승 먼저
-            go_travel(place_x, place_y)
+    def pull_row4(job, place_x, place_y, name):
+        """마지막 줄: 다문 손으로 끝 벽 위에서 -X 로 두 번 밂 (벽에 걸친 채 한 번, 떨어진 뒤 벽 바로 위에서 한 번). 반환: 멈춘 X."""
+        d = job["dir"]
         pull_x = place_x + ROW4_PULL_DX - (BLOCK_HALF_X - W_HALF[d])
         pull_y = place_y + (ROW4_PULL_DY if d == "H" else 0.0)
-        grip()
+        far_x = job.get("end_x", job["x"] + W_HALF[d])          # 끝 벽 (자리 계산이 벽을 안 주면 블록 뒷면 자리)
         move(pull_x, pull_y, ROW4_PULL_Z + APPROACH_DZ)
         move(pull_x, pull_y, ROW4_PULL_Z, DOWN_VEL, DOWN_ACC)
         hit_x = push_until_wall(axis=0, sign=-1, label=f"{name} -X", max_dist=ROW4_PUSH_MAX_DIST,
@@ -1506,7 +1506,7 @@ def main(args=None):
         move(pos[0] + BACKOFF, pos[1], ROW4_PULL_Z + APPROACH_DZ, DOWN_VEL, DOWN_ACC)
         # 블록이 벽에서 자갈로 떨어지면 윗면이 손끝보다 낮아져 더 안 밀림 (앞 블록과 6~13 mm 틈).
         #   -> 경계석 바로 위 높이로 내려가 한 번 더 밂 (2차 추가. 1차 4줄 3번 +Y 밀기와 같은 내려가기)
-        x2 = min(pull_x, job["end_x"] + TIP_HALF_X + 12.0)
+        x2 = min(pull_x, far_x + TIP_HALF_X + 12.0)
         move(x2, pull_y, ROW4_PULL_Z + APPROACH_DZ)
         if descend_over_curb(x2, pull_y, f"{name} 다시 -X 밀기"):
             hit_x = push_until_wall(axis=0, sign=-1, label=f"{name} 다시 -X", max_dist=ROW4_PUSH_MAX_DIST,
@@ -1514,6 +1514,46 @@ def main(args=None):
             pos, _ = get_current_posx(ref=DR_BASE)
             move(pos[0] + BACKOFF, pos[1], pos[2], DOWN_VEL, DOWN_ACC)
             move(pos[0] + BACKOFF, pos[1], ROW4_PULL_Z + APPROACH_DZ, DOWN_VEL, DOWN_ACC)
+        return hit_x
+
+    def close_above(job, x, y, resume):
+        """놓은 블록 위로 손을 빼서 다묾."""
+        if resume:
+            go_travel(x, y)
+        pos = get_current_posx(ref=DR_BASE)[0]
+        up = job["gravel"] + RELEASE_DZ + BLOCK_H + K_TOP + 14.0        # 블록이 놓은 높이에 걸려 있어도 그 위
+        move(pos[0], pos[1], max(pos[2], up), DOWN_VEL, DOWN_ACC)
+        w = grip()
+        if w > 5:
+            stop_with("GRIP_FAIL", f"그리퍼가 다물어지지 않음 ({w:.1f} mm). 블록이 딸려 올라왔는지 확인하세요")
+
+    def pack(job, x, y):
+        """패턴 2 의 1~3줄: 누른 뒤 뒤에서 -X 로 밀어 앞 블록(벽)에 붙임. 줄마다 1 mm 씩 남으면 마지막 줄이 안 들어감. 손은 다문 채."""
+        z = job["gravel"] + PACK_DZ
+        bx = x + W_HALF[job["dir"]] + TIP_HALF_X + PACK_CLEAR
+        up = z + PACK_UP
+        pos = get_current_posx(ref=DR_BASE)[0]
+        move(pos[0], pos[1], max(pos[2], up), DOWN_VEL, DOWN_ACC)
+        move(bx, y, up)
+        move_down(bx, y, z)
+        hit = push_until_wall(axis=0, sign=-1, label=f"{job['tag']} 붙여 밀기 -X", max_dist=PACK_DIST,
+                              contact_force=ROW_PUSH_FORCE, stiffness=SLIDE_STIFFNESS)
+        pos = get_current_posx(ref=DR_BASE)[0]
+        move(pos[0] + BACKOFF, pos[1], pos[2], DOWN_VEL, DOWN_ACC)
+        move(pos[0] + BACKOFF, pos[1], up, DOWN_VEL, DOWN_ACC)
+        if hit is None:
+            stop_with("INSERT_FAIL", f"{job['tag']}: 뒤에서 밀었는데 블록이 앞에 붙지 않음. 블록 자리를 확인하세요")
+        return hit
+
+    def push_one_row4(job, place_x, place_y, usual_y, landed_z, side_y=True, resume=False):
+        """마지막 줄 밀기: 뒤쪽에서 -X 로 당기듯 밀기 -> (H 만) 옆에서 +Y 밀기 -> 윗면 누르기.
+        usual_y: 다 밀렸을 때 블록 가운데 Y. side_y False 면 옆에서 +Y 밀기 안 함. 반환: (-X 에서 멈춘 X, +Y 에서 멈춘 Y)."""
+        d, cell, name = job["dir"], job["cell"], f"마지막 줄 {job['cell']}번"
+        link.phase("누르기")
+        if resume:                                              # 멈춘 자리에서 오므로 수직 상승 먼저
+            go_travel(place_x, place_y)
+        grip()
+        hit_x = pull_row4(job, place_x, place_y, name)
         hit_y = push_y_row4(job["fx"], place_y, cell) if side_y else None
         y, risky = place_y, landed_z - job["place_z"] - LAST_DZ > PLACE_HIGH_DZ
         if hit_y is not None:
@@ -1553,8 +1593,6 @@ def main(args=None):
     def build_jobs(area):
         codes = link.codes() if use_hmi else None
         if not codes:
-            if pattern0 == "2":
-                raise ValueError(PL.NOT_YET)
             codes = {a: PL.CODES[pattern0] for a in (["upper", "lower"] if area == "both" else [area])}
         out = []
         for a in (["upper", "lower"] if area == "both" else [area]):
@@ -1695,7 +1733,14 @@ def main(args=None):
         hit_x = hit_y = None
         push_y = False
         if not old_way:
+            if job["tight"] and row4:                           # 패턴 2 마지막 줄: 끝 벽에 걸쳐 있으므로 1차처럼 뒤에서 밀어 넣고 누름
+                close_above(job, px, py, resume)
+                hit_x = pull_row4(job, px, py, tag)
+                if hit_x is not None:
+                    px = hit_x - TIP_HALF_X - half
             press_in(job, px, py, resume)
+            if job["tight"] and not row4:
+                hit_x = pack(job, px, py)
         elif row4:
             # 아래쪽 인도 마지막 줄 3번: 옆 밀기 시작점이 스크래퍼 받침 모서리와 4 mm 남짓 -> 안 함 (12-16). 세로는 폭이 꽉 차서 안 함
             side_y = d == "H" and not (cell == 3 and job["area"] == "lower")
