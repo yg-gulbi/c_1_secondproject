@@ -1589,9 +1589,9 @@ class MainWindow(QMainWindow):
         self.tts = TTS.Speaker(on_error=lambda m: self.stt_q.append(("error", m)))
         self.chk_tts = QCheckBox("음성 안내")
         self.chk_tts.setChecked(self.tts.enabled)
-        self.chk_tts.setEnabled(self.tts.key is not None)
-        self.chk_tts.setToolTip("공정이 끝날 때 결과를 소리로 알림 (OpenAI TTS, 기록 ~/c1_logs/tts)" if self.tts.key
-                                else "OPENAI_API_KEY 없음 (ws_cobot2/.env)")
+        self.chk_tts.setEnabled(self.tts.ready)    # 12-24 chan: edge-tts 로 바꿈 (키 대신 엔진 준비 여부)
+        self.chk_tts.setToolTip(f"공정이 끝날 때 결과를 소리로 알림 ({TTS.ENGINE} TTS, 기록 ~/c1_logs/tts)" if self.tts.ready
+                                else self.tts.why_off)
         self.chk_tts.toggled.connect(lambda on: setattr(self.tts, "enabled", on))
         self.statusBar().addPermanentWidget(self.chk_tts)
         self.tts_prev = None
