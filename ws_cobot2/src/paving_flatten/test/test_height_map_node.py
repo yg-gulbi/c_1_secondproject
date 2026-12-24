@@ -10,6 +10,9 @@ rclpy = pytest.importorskip("rclpy")
 srv = pytest.importorskip("dsr_msgs2.srv")
 from geometry_msgs.msg import TransformStamped
 from rclpy.executors import SingleThreadedExecutor
+from rclpy.qos import DurabilityPolicy, QoSProfile
+from realsense2_camera_msgs.msg import Extrinsics
+from scipy.spatial.transform import Rotation
 from sensor_msgs_py import point_cloud2
 from std_msgs.msg import Header
 from sensor_msgs.msg import PointCloud2
@@ -27,7 +30,14 @@ def test_f4_4_gripper_pose_from_flange():
     assert gripper.from_flange(flange) == pytest.approx(robot, abs=0.1)
 
 
-@pytest.mark.parametrize("pose", ["input", "robot", "moved"])
+def test_factory_rotation_order():
+    """2026-12-24 실제 카메라가 알려 준 값. 드라이버가 낸 TF 와 같은 -1.657도여야 한다."""
+    R = Rotation.from_rotvec([-0.008, -0.05, -1.657], degrees=True).as_matrix()
+    T = height_map_node.extrinsics_to_matrix(Extrinsics(rotation=R.T.ravel().tolist(), translation=[0.014869, -0.000204, 0.000337]))
+    assert np.allclose(T[:3, :3], R) and np.allclose(T[:3, 3], [14.869, -0.204, 0.337])
+
+
+@pytest.mark.parametrize("pose", ["input", "robot", "moved", "wrong_tf"])          # wrong_tf: 로봇 모형의 TF 가 공장 보정값과 다름
 def test_f1_5_f4_4_node(tmp_path, monkeypatch, pose):
     f = lambda x, y: 12 + 0.02 * (x - 355) + 3 * np.exp(-((x - 500) ** 2 + (y - 150) ** 2) / 200)
     tcp = [470.0, 80.0, 400.0, 10.0, 175.0, 5.0]
@@ -49,10 +59,10 @@ def test_f1_5_f4_4_node(tmp_path, monkeypatch, pose):
         assert (cam[:, 2] > 0).all()
         msgs.append(point_cloud2.create_cloud_xyz32(Header(frame_id="f1_5_depth"), (cam / 1000).astype(np.float32)))
 
-    source = f"tcp:={tcp}" if pose == "input" else "robot:=/f4_4"                 # 실제 로봇과 겹치지 않는 시험용 이름
+    source = f"tcp:={tcp}" if pose in ("input", "wrong_tf") else "robot:=/f4_4"                 # 실제 로봇과 겹치지 않는 시험용 이름
     rclpy.init(args=["--ros-args", "-p", source, "-p", f"handeye:={tmp_path/'he.npy'}",
                      "-p", f"out:={tmp_path/'out'}", "-p", "topic:=/f1_5/points", "-p", "frames:=10",
-                     "-p", "color_frame:=f1_5_color", "-p", f"bed:={tmp_path/'bed.json'}",
+                     "-p", "color_frame:=f1_5_color", "-p", "extrinsics:=/f1_5/extrinsics", "-p", f"bed:={tmp_path/'bed.json'}",
                      "-p", f"site:={PKG/'config/site.json'}"])
     monkeypatch.setattr(height_map_node.rclpy, "init", lambda: None)
     monkeypatch.setattr(height_map_node.rclpy, "try_shutdown", lambda: None)
@@ -60,6 +70,10 @@ def test_f1_5_f4_4_node(tmp_path, monkeypatch, pose):
     tf = TransformStamped()
     tf.header.frame_id, tf.child_frame_id = "f1_5_color", "f1_5_depth"
     tf.transform.translation.x, tf.transform.rotation.w = 0.015, 1.0
+    if pose == "wrong_tf":
+        tf.transform.rotation.z, tf.transform.rotation.w = np.sin(np.radians(3)), np.cos(np.radians(3))
+        factory = pub_node.create_publisher(Extrinsics, "/f1_5/extrinsics", QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+        factory.publish(Extrinsics(rotation=np.eye(3).ravel().tolist(), translation=[0.015, 0.0, 0.0]))
     caster = StaticTransformBroadcaster(pub_node)
     caster.sendTransform(tf)
     pub = pub_node.create_publisher(PointCloud2, "/f1_5/points", 5)
@@ -98,7 +112,7 @@ def test_f1_5_f4_4_node(tmp_path, monkeypatch, pose):
         rclpy.shutdown()
 
     out = next((tmp_path / "out").iterdir())
-    assert len(asked) == (0 if pose == "input" else 2)
+    assert len(asked) == (0 if pose in ("input", "wrong_tf") else 2)
     if pose == "moved":
         assert "움직임" in (out / "run.log").read_text() and not (out / "map.npz").exists()
         return

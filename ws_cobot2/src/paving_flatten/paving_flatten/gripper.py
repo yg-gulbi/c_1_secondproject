@@ -20,10 +20,11 @@ def from_flange(flange):
     return [*(T[:3, 3] + LENGTH * T[:3, 2]).tolist(), *flange[3:6]]
 
 
-def from_stroke(act, area, blade=BLADE, high=CAMERA_HIGH):
+def from_stroke(act, area, blade=BLADE, high=CAMERA_HIGH, side=(0.0, 0.0)):
     """쓸기 한 번(날끝, 인도 좌표, 카메라로 잰 높이) -> 시작과 끝의 그리퍼 자세 posx.
 
     스크래퍼나 잡는 위치가 바뀌면 blade 를, 카메라 보정이 바뀌면 high 를 다시 잰다.
+    side: 쥔 날끝이 기준점에서 벗어난 양 (공구 x = 날을 따라, 공구 y = 날 앞뒤). 그만큼 반대로 보내 날끝이 계획한 길을 지나게 한다.
     """
     u0, v0, u1, v1, yaw, h0, h1, tilt = act
     y, k = np.radians([yaw, tilt])
@@ -36,4 +37,4 @@ def from_stroke(act, area, blade=BLADE, high=CAMERA_HIGH):
     with warnings.catch_warnings():                                                 # 공구가 수직이면 셋째 각을 0 으로 둔다
         warnings.simplefilter("ignore")
         abc = Rotation.from_matrix(R).as_euler("ZYZ", degrees=True).tolist()
-    return [[*(np.append(area.to_base((u, v)), h - high) - blade * R[:, 2]).tolist(), *abc] for u, v, h in ((u0, v0, h0), (u1, v1, h1))]
+    return [[*(np.append(area.to_base((u, v)), h - high) - R @ [*side, blade]).tolist(), *abc] for u, v, h in ((u0, v0, h0), (u1, v1, h1))]

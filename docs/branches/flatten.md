@@ -15,6 +15,8 @@
 | `evaluate.py`의 결과 열과 그림 제목 | `ok_before`, `ok_after`, `ok_worst` | `mean_before`, `mean_after`, `mean_max`, `strokes_max`. 제목은 가장 튀는 곳(mm) | 위와 같음 |
 | `stroke_node.py`의 `result.json` | `inside_before`, `inside_after` (±1.5 mm 안 비율) | `flat_before`, `flat_after` ([평균, 최대] mm) | 위와 같음. 이전 기록을 읽을 때 이름이 다름 |
 | `test_sand_sim.py`의 F3-6, F6-1 | 칸 비율을 `score`에서 읽음. F6-1 없음 | 비율을 시험에서 직접 계산. F6-1 추가 | `score`의 반환값이 바뀜 |
+| `height_map_node.py`의 `extrinsics`, `extrinsics_to_matrix`, `package.xml` | 깊이 → 색 카메라 변환을 TF에서 읽음 | 카메라 드라이버의 공장 보정값(`/camera/extrinsics/depth_to_color`)을 씀. 드라이버 토픽이 없을 때만 TF. `realsense2_camera_msgs` 필요 | 로봇 모형과 카메라가 같은 이름의 TF를 1.66° 다르게 내보내 벽이 약 2 mm 옮겨져 보임 (`flatten-log` `9aae6a0`에서 가져옴) |
+| `stroke_node.py`의 `pick`, `blade_side`, `gripper.from_stroke`의 `side` | 없음 | 옮겨진 받침의 집는 자세, 쥔 날끝의 어긋남 보정(10 mm 초과면 중단). 기본값은 이전과 같음 | 받침이 옮겨졌고 스크래퍼가 기울어 잡힘 (같은 커밋) |
 | `gripper.py` | 없음 | `from_flange`: 플랜지 자세 → 그리퍼 자세. `from_stroke`: 쓸기 → 시작·끝 그리퍼 자세 | 그리퍼 기준으로 한다는 사용자 결정. 날끝용 TCP는 만들지 않음 |
 | `gripper.py`의 `from_stroke` | `drop`을 직접 넣음(기본값 없음). 높이를 로봇 높이로 봄. 날 방향은 한 가지 | `blade` 47.3 mm, `high` 9.7 mm가 기본값. 카메라 높이를 받아 로봇 높이로 바꿈. 6번 축이 덜 도는 쪽으로 날을 쥠 | 스크래퍼는 우선 1차와 같다는 사용자 결정. 카메라 높이가 로봇보다 약 9.7 mm 큼 |
 | `stroke_node.py`, [one-stroke.md](../parts/flatten/one-stroke.md) | 없음 | 한 번 쓸고 전후 지도를 예상과 비교하는 노드 `one_stroke`. `act`를 주지 않으면 로봇을 움직이지 않음 | 팀 노션 03의 4단계 |

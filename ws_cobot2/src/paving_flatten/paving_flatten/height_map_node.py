@@ -15,8 +15,9 @@ from ament_index_python.packages import get_package_share_directory
 from numpy.lib.recfunctions import structured_to_unstructured
 from rclpy.duration import Duration
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from rclpy.time import Time
+from realsense2_camera_msgs.msg import Extrinsics
 from scipy.spatial.transform import Rotation
 from sensor_msgs.msg import PointCloud2
 from sensor_msgs_py import point_cloud2
@@ -32,6 +33,14 @@ def tf_to_matrix(t):
     T = np.eye(4)
     T[:3, :3] = Rotation.from_quat([t.rotation.x, t.rotation.y, t.rotation.z, t.rotation.w]).as_matrix()
     T[:3, 3] = np.array([t.translation.x, t.translation.y, t.translation.z]) * 1000.0
+    return T
+
+
+def extrinsics_to_matrix(m):
+    """드라이버의 공장 보정값(깊이 -> 색). 회전은 열 순서로 들어 있고 위치는 m 이다."""
+    T = np.eye(4)
+    T[:3, :3] = np.array(m.rotation).reshape(3, 3).T
+    T[:3, 3] = np.array(m.translation) * 1000.0
     return T
 
 
@@ -88,6 +97,9 @@ class HeightMapNode(Node):
         self.tf = Buffer()
         self.tf_listener = TransformListener(self.tf, self)
         self.create_subscription(PointCloud2, self.topic, self.on_cloud, qos_profile_sensor_data)
+        # 로봇 모형(robot_state_publisher)도 같은 이름의 TF 를 도면값으로 내보내, TF 만 보면 실행마다 다른 값을 쓴다 (2026-12-24 실측 1.66도 차이)
+        self.factory, self.factory_topic = None, p("extrinsics", "/camera/extrinsics/depth_to_color")
+        self.create_subscription(Extrinsics, self.factory_topic, lambda m: setattr(self, "factory", m), QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
 
     def log(self, text):
         self.log_file.write(f"{datetime.now().astimezone().isoformat(timespec='milliseconds')} {text}\n")
@@ -123,10 +135,15 @@ class HeightMapNode(Node):
                 area = sites.register(area, json.load(f))
         self.log(f"구역 {self.area_name} 위치={'카메라 측정' if self.bed else '1차 배치값 (미확인)'} {area}")
         end = time.monotonic() + self.timeout
-        T_color_cloud = None
+        T_color_cloud, source = None, "TF"
         while time.monotonic() < end and (len(self.clouds) < self.frames or T_color_cloud is None):
             rclpy.spin_once(self, timeout_sec=0.1)
-            if self.clouds and T_color_cloud is None:
+            if len(self.clouds) < self.frames:
+                continue
+            if self.count_publishers(self.factory_topic):               # 카메라 드라이버가 켜져 있으면 TF 로 대신하지 않는다
+                if self.factory is not None:
+                    T_color_cloud, source = extrinsics_to_matrix(self.factory), "카메라 공장 보정값"
+            else:
                 try:
                     T_color_cloud = tf_to_matrix(self.tf.lookup_transform(
                         self.color_frame, self.clouds[0].header.frame_id, Time(), Duration()).transform)
@@ -135,7 +152,8 @@ class HeightMapNode(Node):
         if len(self.clouds) < self.frames:
             raise RuntimeError(f"포인트클라우드 {len(self.clouds)}/{self.frames}장만 받음")
         if T_color_cloud is None:
-            raise RuntimeError(f"TF 없음: {self.clouds[0].header.frame_id} -> {self.color_frame}")
+            raise RuntimeError(f"깊이 -> 색 카메라 변환 없음: {self.clouds[0].header.frame_id} -> {self.color_frame}")
+        self.log(f"깊이 -> 색 카메라 변환: {source} {np.round(T_color_cloud[:3], 4).tolist()}")
         if ask:
             a, b = ((hmap.posx_to_matrix(q) @ T_tcp_color)[:3, 3] for q in (self.tcp, self.read_pose()))
             if np.linalg.norm(a - b) > 0.5:
@@ -165,7 +183,7 @@ class HeightMapNode(Node):
                 "occluded": float((hm.state == hmap.OCCLUDED).mean()),
                 "points": len(pts), "frames": len(self.clouds), "stamp": [min(stamps), max(stamps)],
                 "cloud_frame": self.clouds[0].header.frame_id, "tcp": self.tcp, "handeye": self.handeye,
-                "T_base_cloud": T.tolist(), "area_name": self.area_name, "placed_by": "bed" if self.bed else "site",
+                "T_base_cloud": T.tolist(), "T_color_cloud": T_color_cloud.tolist(), "T_color_cloud_from": source, "area_name": self.area_name, "placed_by": "bed" if self.bed else "site",
                 "size": [area.length, area.width], "center": area.center, "yaw": area.yaw, "cell_mm": hm.cell, "z_max": self.z_max, "bed_shift": shift.tolist()}
         save(hm, wide, area, self.out, info, grid)
         self.log(f"완료 유효={hm.valid} 확인={hm.known:.1%} 계획가능={ready} {why} 벽이 네모에서 옮겨진 양 {np.round(shift, 1).tolist()} mm 저장={self.out}")
