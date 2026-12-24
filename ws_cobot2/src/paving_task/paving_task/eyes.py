@@ -214,6 +214,9 @@ def trusted_ends(area, ends, done):
     return (PL.BEDS[area]["x"][0], ends[1]) if done else tuple(ends)
 
 
+HUMP_MAX = 2.5      # 빈 자리 자갈이 놓인 블록 밑보다 이만큼 넘게 높으면 고르라고 함 [mm]
+
+
 def read_bed(area, code, bgr, P, valid, K, T):
     name = PL.NAMES[area]
     gravel = CL.gravel_z(P, valid, area)
@@ -230,6 +233,11 @@ def read_bed(area, code, bgr, P, valid, K, T):
     if done is None:
         k = max(i for i, o in enumerate(occ) if o)
         raise EyeError(f"{name}의 {order[k] + 1}번 자리에 블록이나 물건이 있는데 그 앞이 비어 있음. 치운 뒤 다시 시작하세요")
+    if done >= 2:                                       # 땅 높이는 놓인 블록 윗면에서 구함. 남은 칸의 자갈만 보면 거기만 솟았을 때 멀쩡한 블록을 기운 것으로 봄 (12-24 실제 +3.7)
+        under = float(np.median([PL.top(P, valid, {"x": guess[k]["fx"], "y": guess[k]["fy"]}) for k in order[:done]])) - 15.8
+        if gravel is not None and gravel - under > HUMP_MAX:
+            raise EyeError(f"{name}의 빈 자리 자갈이 놓인 블록 밑보다 {gravel - under:.1f} mm 높음. 자갈을 고르게 편 뒤 다시 시작하세요")
+        g = under
     if area == "lower":
         ends, hi, lo = PL.measure_lower(bgr, K, T, g) or (None, None, None)
         shift = None

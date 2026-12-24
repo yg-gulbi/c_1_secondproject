@@ -1238,3 +1238,23 @@ def test_start_position_from_photo():
     """cells: 벽이 옮겨지면 자리도 같은 만큼 옮겨짐."""
     a, b = CL.cells("V" * 12, CL.bed("upper")), CL.cells("V" * 12, CL.bed("upper", (358.0, 658.5), 1.0))
     assert a[0]["x"] + 3 == pytest.approx(b[0]["x"], abs=.05) and b[0]["y"] - a[0]["y"] == pytest.approx(1.0, abs=.1)
+
+
+@pytest.mark.parametrize("ground,ok", [(22.5, True), (26.5, False)])
+def test_ground_height_comes_from_placed_blocks(monkeypatch, ground, ok):
+    """남은 두 칸의 자갈만 솟았으면 고르라고 함. 전에는 그 높이를 인도 전체에 써서 멀쩡한 1번을 기울었다고 봄 (2026-12-24 실제)."""
+    from paving_task import eyes as E
+    x, y = np.meshgrid(np.arange(340, 680, .5), np.arange(90, 215, .5))      # 실제 사진과 비슷한 간격
+    P = np.stack([x, y, np.full(x.shape, 32.0)], -1)
+    g = CL.cells(PL.CODES["1"], CL.bed("upper"))
+    for i, k in enumerate(CL.put_order(g)):
+        hx, hy = (12.3, 37.5) if g[k]["dir"] == "V" else (37.5, 12.3)
+        P[(abs(x - g[k]["fx"]) < hx) & (abs(y - g[k]["fy"]) < hy), 2] = 38.0 if i < 10 else ground
+    monkeypatch.setattr(PL, "measure_bed_x", lambda *a: None)
+    read = lambda: E.read_bed("upper", PL.CODES["1"], None, P, np.ones(x.shape, bool), None, None)
+    if ok:
+        bed, done = read()
+        assert done == 10 and abs(bed["gravel"] - 22.2) < .1
+    else:
+        with pytest.raises(E.EyeError, match="4.3 mm 높음"):
+            read()
