@@ -13,6 +13,7 @@ import numpy as np
 from dsr_msgs2 import srv
 
 from . import blade, gripper, stroke_node, walkway
+from .camera_pick import TOUCH
 from .flatten_node import back
 from .gap_node import WALLS, GapNode
 from .height_map import posx_to_matrix
@@ -21,7 +22,6 @@ from .stroke_node import FAST, NEAR, UP, OneStroke, Touch, gap
 WALL, STUD = 30.3, 35.0          # 벽 블록 윗면과 그 위 돌기 윗면 (카메라 높이). height-map.md 의 측정값과 돌기 4.5 mm
 DEEP = 5.0                       # 날을 벽 안으로 넣는 깊이
 BESIDE = 5.0                     # 벽 옆을 지나며 내리는 속도 (mm/s)
-TOUCH = 5.0                      # 힘이 이만큼 넘게 변하면 닿은 것이다 (N). 공중에서 내릴 때의 변화는 최대 1.8 (2026-12-24 실제 쓸기 4번)
 CORNER, THICK = blade.EDGE[-1]   # 날끝에서 폭이 줄기 시작하는 모서리까지, 그 높이의 두께 절반
 LIMIT = 1.0                      # 계산한 값과 잰 값의 차이가 이보다 작아야 한다 (mm)
 OFF = 1.4, 1.4, 0.5              # 일부러 틀리게 가는 양 (u, v mm, 도). 저장된 자리가 틀려도 고치는지 본다

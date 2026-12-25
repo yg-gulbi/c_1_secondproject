@@ -50,7 +50,7 @@ def test_f7_6_moved(seed):
 
 def test_f7_1_repeat():
     got = np.array([look(NONE, above(PICK), s)[0] for s in range(10)])
-    assert np.ptp(got[:, :2], axis=0).max() < 1 and np.ptp(got[:, 3]) < 1
+    assert np.ptp(got[:, :2], axis=0).max() < 0.3 and np.ptp(got[:, 3]) < 1
 
 
 @pytest.mark.parametrize("what", [dict(scraper=False), dict(scraper=False, roller=False)], ids=["롤러만", "빈 받침"])

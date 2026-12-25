@@ -38,7 +38,7 @@ CLEAR = 5.0                      # 날과 벽 사이. 카메라와 로봇의 옆
 LOWEST = 17.0                    # 날끝의 가장 낮은 높이 (카메라 높이). 바닥 돌기 윗면 16 + 1
 PUSH = 15.0                      # 한 번에 미는 양의 상한 (mL)
 UP = 45.0                        # 날을 내리기 전에 멈추는 날끝 높이 (카메라 높이). 벽 돌기보다 약 10 mm 위
-NEAR = 3.0                       # 날 아래에서 가장 높은 것 위로 이만큼 남을 때까지 빠르게 내린다. 날끝이 2.2 mm 낮을 수 있고 지도 오차가 약 1 mm
+NEAR = 3.0                       # 날 아래에서 가장 높은 것 위로 이만큼 남을 때까지 빠르게 내린다. 카메라 높이 보정의 흔들림 약 1 mm와 지도 오차 약 1 mm에 여유
 FAST, SLOW = 20.0, 2.0           # 빠르게, 천천히 내리는 속도 (mm/s)
 MOVED = 1.5                      # 찍은 벽이 bed 파일의 자리와 이보다 많이 다르면 움직이지 않는다 (mm)
 WAYS = {"": None, "length": (0, 20), "diagonal": (20, 70), "width": (70, 90)}      # 고를 이동 방향. 길이 방향 0도, 폭 방향 90도
@@ -82,7 +82,7 @@ class OneStroke(Node):
         hand = self.declare_parameter("gripper", "/onrobot").value
         self.pick_pose = [float(v) for v in self.declare_parameter("pick", PICK).value]      # 받침이 1차 자리에서 옮겨졌을 때만 준다
         self.side = [float(v) for v in self.declare_parameter("blade_side", [0.0, 0.0]).value]    # 쥔 날끝이 기준점에서 벗어난 양 (공구 x, y mm)
-        self.out = os.path.join(os.path.expanduser(self.declare_parameter("out", f"~/c1_logs/{name}").value),
+        self.out = os.path.join(os.path.expanduser(self.declare_parameter("out", f"~/workspace/00_프로젝트/03_도구와_자료/로봇_실습/c1_logs/{name}").value),
                                 datetime.now().strftime("%Y%m%d_%H%M%S_%f"))
         os.makedirs(self.out)
         self.log_file = open(os.path.join(self.out, "run.log"), "a", buffering=1)

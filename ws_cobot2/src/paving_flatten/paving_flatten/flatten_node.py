@@ -1,4 +1,4 @@
-"""학습한 정책이 고른 쓸기를 평평해질 때까지 이어서 쓴다. 이동, 잡기, 반납은 one_stroke 와 같다.
+"""학습한 정책이 고른 쓸기를 평평해질 때까지 이어서 쓴다. 이동과 반납은 one_stroke 와 같다.
 
 찍기 → 평평하면 끝 → 정책이 쓸기 하나를 고름 → 많이 밀면 날끝을 올림 → 벽 간격을 재고 맞추기 → 쓸기 → 찍는 자리로 가서 다시 찍기 → 되풀이
 한 번 쓸 때마다 자갈이 날끝보다 얼마나 더 파였는지 재서 다음 쓸기의 높이에 쓴다. 스크래퍼가 손 안에서 돌아갔으면 받침에 꽂았다가 다시 쥔다.
@@ -9,10 +9,11 @@ ros2 run paving_flatten flatten --ros-args -p area:=lower -p bed:=bed.json -p ha
 go 를 주지 않으면 첫 쓸기만 골라 저장하고 로봇을 움직이지 않는다.
 go:=true 여도 쓸 때마다 이 터미널에서 y 를 눌러야 움직인다. 한 번의 승인은 쓸기 하나에만 쓴다.
 go:=true each:=false 면 묻지 않고 평평해질 때까지 이어서 쓴다 (2026-12-24 사용자 결정). 비상정지에 손을 두고 실행할 것.
-스크래퍼를 쥔 채 멈췄으면 held:=true 를 더해 이어서 한다. 집지 않고 시작하고, 끝나면 반납한다.
+find:=true 면 스크래퍼를 카메라로 찾아 잡는다 (camera_pick.py). 주지 않으면 one_stroke 처럼 정해진 자리 pick 에서 잡는다. each:=true 면 내려가기 전에 한 번 더 묻는다.
+스크래퍼를 쥔 채 멈췄으면 held:=true 를 더해 이어서 한다. 집지 않고 시작하고, 끝나면 반납한다. 카메라로 잡았으면 run.log 의 잡을 자세를 pick 에 준다.
 view:="[관절 각도 6개]" 를 주면 go:=true 일 때 먼저 곧게 위로 올라간 뒤 그 자리(찍는 자리)로 간다. 주지 않으면 찍는 자리에서 시작해야 한다.
 
-그 자리에 멈추는 때 (스크래퍼를 쥔 채): 힘이 한도를 넘음, 로봇이 도착하지 못함, 스크래퍼를 잡지 못함, 로봇이나 그리퍼가 대답하지 않음.
+그 자리에 멈추는 때 (스크래퍼를 쥔 채): 힘이 한도를 넘음, 로봇이 도착하지 못함, 스크래퍼를 찾거나 잡지 못함, 로봇이나 그리퍼가 대답하지 않음.
 스크래퍼를 반납하고 끝내는 때: 평평함, 15번을 다 씀, 60초 동안 지도를 쓸 수 없음, 고른 쓸기 네 개를 모두 할 수 없음.
 인도 위에 손이나 물건이 있으면 치워질 때까지 기다리고, 치워진 뒤 5초 동안 그대로면 이어서 한다.
 나머지(벽이 옮겨져 찍힘, 벽 위에 자갈이 쌓임, 나아지지 않음, 그림이나 비교를 저장하지 못함)는 기록만 하고 이어서 쓴다 (2026-12-24 사용자 결정).
@@ -31,6 +32,7 @@ from scipy.stats import binned_statistic_2d
 from dsr_msgs2 import srv
 
 from . import blade, gripper, height_map as hmap, planner, sand_sim as sim, stroke_node
+from .camera_pick import CameraPick
 from .choose import DEPTH, cut_depth, gentle
 from .evaluate import WALLS
 from .gap_node import GapNode
@@ -108,7 +110,7 @@ class Turned(RuntimeError):
     """스크래퍼가 손 안에서 돌아갔다. 날을 내리지 않았으므로 받침에 꽂았다가 다시 쥐면 된다."""
 
 
-class Flatten(stroke_node.OneStroke):
+class Flatten(CameraPick):
     force = 20.0                 # 힘이 이만큼 넘게 변하면 멈춘다 (N)
 
     def __init__(self):
@@ -116,6 +118,7 @@ class Flatten(stroke_node.OneStroke):
         p = lambda name, default: self.declare_parameter(name, default).value
         self.policy, self.python = (os.path.expanduser(p(k, d)) for k, d in (("policy", ""), ("python", "python3")))
         self.start, self.each, self.clear = p("go", False), p("each", True), float(p("clear", CLEAR))
+        self.find, self.picks = p("find", False), 0                     # 카메라로 찾아 잡을지, 그렇게 잡은 횟수
         self.holding, self.fault, self.shift = p("held", False), False, np.zeros(2)
         self.joints = np.array(p("view", [0.0] * 6), float)
         self.fresh, self.tilt = False, None                              # 쥔 뒤 아직 쓸지 않았는지, 처음 쥐었을 때의 기울기
@@ -152,9 +155,32 @@ class Flatten(stroke_node.OneStroke):
         self.fault = False
         return width
 
-    def pick(self):
-        super().pick()
+    def pick(self, again=False):
+        """스크래퍼를 쥔다. again: 방금 꽂은 자리를 알므로 멀리서 찾지 않는다. 작업자가 잡지 말라고 하면 쥐지 않고 돌아온다."""
+        if not self.find:
+            super().pick()
+        elif not self.hunt(again):
+            return
         self.holding, self.fresh, self.tilt = True, True, None
+
+    def hunt(self, again):
+        """카메라로 찾아 잡는다. 반환: 잡았는지. 못 찾거나 잘못 잡으면 RuntimeError."""
+        self.picks, self.stage, spot = self.picks + 1, "찾기", self.pick_pose
+        if not again:
+            far = self.search(f"pick_{self.picks}_far", last=False)
+            if not far["found"]:
+                raise RuntimeError(f"스크래퍼를 찾지 못해 움직이지 않음. {far['reason']}")
+            spot = far["pose"]
+        near = self.above(spot, f"pick_{self.picks}_near")
+        text = f"스크래퍼를 찾음. 원래 자리에서 {np.round(near['moved_mm'], 1).tolist()} mm, {near['turned_deg']:+.1f}도. 잡을 자세 {np.round(near['pose'], 2).tolist()}"
+        self.log(text)
+        if self.each and not self.approved(f"{text}\nfile://{near['picture']} 에서 초록 네모가 손잡이 윗면의 네 변에 맞으면 내려가 잡습니다.", high=False):
+            self.log("작업자가 끝냄. 잡지 않고 스크래퍼 위에 멈춰 있음")
+            return False
+        width, lifted = self.grab(near["pose"])
+        self.log(f"카메라로 잡음. 폭 {width:.1f} mm, 들어 올린 뒤 {lifted:.1f} mm")
+        self.move(self.dock(70), 50)
+        return True
 
     def put(self):
         super().put()
@@ -263,14 +289,14 @@ class Flatten(stroke_node.OneStroke):
             raise Refused(f"정책 실행 실패: {r.stderr.strip()[-500:]}")
         return np.array(json.loads(r.stdout.strip().splitlines()[-1]))
 
-    def approved(self, text):
-        """터미널에서 y 를 눌러야 True. 답을 받을 수 없으면 False. 기다리는 동안 사람이 로봇을 옮겼으면 RuntimeError."""
+    def approved(self, text, high=True):
+        """터미널에서 y 를 눌러야 True. 답을 받을 수 없으면 False. 기다리는 동안 사람이 로봇을 옮겼으면 RuntimeError. high: check 와 같다."""
         spot = self.state()[0]
         print(f"\n{text}\n비상정지에 손을 두고, 움직이려면 y, 끝내려면 다른 키를 누르고 Enter{' (스크래퍼를 받침에 꽂고 끝남)' if self.holding else ''}: ", end="", flush=True)
         answer = sys.stdin.readline().strip().lower()
         self.log(f"승인 답 {answer!r}")
         self.fault = True
-        if max(stroke_node.gap(self.check(self.holding), spot)) > 1:
+        if max(stroke_node.gap(self.check(self.holding, high), spot)) > 1:
             raise RuntimeError("승인을 기다리는 동안 로봇이 옮겨짐")
         self.fault = False
         return answer == "y"
@@ -349,6 +375,8 @@ class Flatten(stroke_node.OneStroke):
                     return self.log(f"작업자가 끝냄. 쓸기 {n}번")
                 if not self.holding:
                     self.pick()
+                    if not self.holding:
+                        return None
                 if abs(self.width - stroke_node.HELD) > 2:
                     self.fault = True
                     raise RuntimeError(f"스크래퍼를 놓침: 그리퍼 폭 {self.width:.1f} mm")
@@ -357,8 +385,8 @@ class Flatten(stroke_node.OneStroke):
                 except Turned as e:
                     self.log(f"{e}. 받침에 꽂았다가 다시 쥠")
                 self.put()
-                self.pick()
-                return self.sweep(act, area)
+                self.pick(again=True)
+                return self.sweep(act, area) if self.holding else None
             except Refused as e:
                 self.log(f"이 쓸기는 하지 않음: {e}. {'다른 쓸기를 고름' if flip < 3 else ''}")
         raise RuntimeError("고른 쓸기 네 개를 모두 할 수 없음")
