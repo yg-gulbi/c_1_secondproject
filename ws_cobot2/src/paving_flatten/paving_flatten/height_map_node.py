@@ -89,7 +89,7 @@ class HeightMapNode(Node):
         self.site = p("site", "") or os.path.join(get_package_share_directory("paving_flatten"), "config", "site.json")
         self.area_name = p("area", "upper")
         self.bed = p("bed", "")
-        self.out = out or os.path.join(os.path.expanduser(p("out", "~/c1_logs/height_map")),
+        self.out = out or os.path.join(os.path.expanduser(p("out", "~/workspace/00_프로젝트/03_도구와_자료/로봇_실습/c1_logs/height_map")),
                                        datetime.now().strftime("%Y%m%d_%H%M%S_%f"))
         os.makedirs(self.out)
         self.log_file = open(os.path.join(self.out, "run.log"), "a", buffering=1)

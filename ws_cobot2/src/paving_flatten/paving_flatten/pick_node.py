@@ -35,7 +35,7 @@ class FindScraper(Node):
         p = lambda name, default: self.declare_parameter(name, default).value
         self.frames, self.timeout = p("frames", 10), p("timeout", 15.0)
         self.robot, self.handeye, self.pick = p("robot", "/dsr01/dsr_controller2"), p("handeye", ""), [float(v) for v in p("pick", PICK)]
-        self.out = out or os.path.join(os.path.expanduser(p("out", "~/c1_logs/find_scraper")), datetime.now().strftime("%Y%m%d_%H%M%S_%f"))
+        self.out = out or os.path.join(os.path.expanduser(p("out", "~/workspace/00_프로젝트/03_도구와_자료/로봇_실습/c1_logs/find_scraper")), datetime.now().strftime("%Y%m%d_%H%M%S_%f"))
         os.makedirs(self.out)
         self.log_file = open(os.path.join(self.out, "run.log"), "a", buffering=1)
         self.images, self.depths, self.stamps, self.K = [], [], [], None

@@ -46,7 +46,7 @@
 | [design.md](../parts/flatten/design.md) | 없음 | 평탄화 시스템 설계 초안. 스크래퍼 인식과 잡기, 인도 인식, 승인 반복, 전체 계획, 안전기능, 예외처리, 시험 F7~F11. 코드는 바꾸지 않음. 첫 촬영은 스크래퍼 없이, 그 뒤는 쥔 채 촬영. 벽 간격은 날을 내리기 직전에 카메라로 재고 옮겨 1 mm | 2026-12-24 사용자 결정을 한 문서로 정리. 팀 노션 03-5~03-11과 대응 |
 | `walkway.py`, `blade.py`, `gap_node.py`(실행 이름 `measure_gap`), `setup.py`, `package.xml`의 `python3-opencv` | 없음. 벽 자리는 깊이 지도(`bed_shift`), 날끝은 사람이 잰 `blade_side` | 색 영상 한 장에서 벽 돌기와 쥔 날끝을 찾아 간격과 옮길 양을 계산. `measure_gap`은 로봇을 움직이지 않음. `one_stroke`와 `CLEAR` 5 mm는 그대로 | 날과 벽의 간격이 1~2 mm여야 합격(3 mm 12/24, 5 mm 1/24). [크리티컬 포인트](../parts/flatten/design.md#크리티컬-포인트) |
 | `test/scene.py`, `test/test_gap.py`, `test/test_gap_node.py` | 없음 | 간격을 정확히 아는 가상 영상과 F7-5, F8-4, F8-6의 가상 시험 46개 | 실제 로봇 시험 전에 확인 |
-| [design.md](../parts/flatten/design.md)의 크리티컬 포인트, 모듈 4와 5, 시험, 구현 순서 | 크리티컬 포인트 없음. 벽은 깊이 영상의 가장자리. 날끝 앞뒤 -3.9 mm | 간격별 합격 수와 측정 결과 추가. 벽은 색 영상의 돌기. 날끝 앞뒤 -2.5 mm, 높이는 가정보다 약 2.2 mm 낮음 | 2026-12-24 실제 사진과 가상 영상으로 확인 |
+| [design.md](../parts/flatten/design.md)의 크리티컬 포인트, 모듈 4와 5, 시험, 구현 순서 | 크리티컬 포인트 없음. 벽은 깊이 영상의 가장자리. 날끝 앞뒤 -3.9 mm | 간격별 합격 수와 측정 결과 추가. 벽은 색 영상의 돌기. 날끝 앞뒤 -2.5 mm. 높이는 가까이서 찍은 사진에서 가정보다 약 2.2 mm 낮게 보임(날 길이 오차는 아님, 2026-12-25 정정) | 2026-12-24 실제 사진과 가상 영상으로 확인 |
 | [design.md](../parts/flatten/design.md)의 결정한 것, 아직 정하지 않은 것 | 첫 시연 구역을 정하지 않음 | 아래쪽 인도 | 2026-12-24 사용자 결정. 코드는 바꾸지 않음. `height_map_node.py`와 `gap_node.py`의 `area` 기본값은 아직 `upper`이므로 실행할 때 `area:=lower`와 `bed:=config/bed_lower.json`을 함께 넣음. 팀 노션은 위쪽 보도로 적혀 있어 팀에서 고쳐야 함 |
 | `lower_node.py`(실행 이름 `lower_test`), `setup.py`, `test/test_lower_node.py`, [lower-test.md](../parts/flatten/lower-test.md), `evidence/20261224-lower-test-view.jpg` | 없음 | 쥔 날을 여섯 자리에서 벽 안으로 5 mm만 내리고, 카메라로 계산한 간격과 깊이를 사람이 잰 값과 비교. 자리마다 사진 → 옆으로 옮김 → 승인 → 내림 → 잰 값 입력 → 승인 → 올림. 시험 F8-8, F8-10 | F8-4를 카메라로 20번 재는 대신 직접 내려 보자는 2026-12-24 사용자 의견 |
 | `grasp.py`, `pick_node.py`(실행 이름 `pick_test`, `find_scraper`), `setup.py`, `test/dock_scene.py`, `test/test_grasp.py`, `test/test_pick_node.py`, [pick-test.md](../parts/flatten/pick-test.md), `evidence/20261224-pick-near.jpg` | 정해진 자리에서만 잡음(`stroke_node.pick`) | 카메라로 손잡이 윗면을 찾아 자리와 각도를 맞춰 잡고, 3 cm 들어 폭을 확인한 뒤 돌려놓음. 시험 F7-1, F7-2, F7-4, F7-6~F7-8 | 스크래퍼가 조금 틀어져도 잡기 위함(2026-12-24 사용자 결정, 팀 노션 03-6). `stroke_node.py`, `lower_node.py`는 바꾸지 않아 `one_stroke`와 `lower_test`는 전처럼 정해진 자리에서 잡음 |
@@ -142,6 +142,25 @@
 | `flatten-records` | `102c596` | 기록 700개는 `flatten-log`의 `flatten_log/rl_first_20261224_1410/play0`. 나머지 한 파일은 받는 방법을 적은 `README.md` |
 | `gulbi` | `34f1b30` | 원격에는 없음. 브랜치를 지운 PC의 로컬 브랜치 `gulbi`에만 있음 |
 
+## 날끝 2.2 mm 설명 정정 (2026-12-25)
+
+"날끝이 코드의 가정보다 약 2.2 mm 낮다"는 설명을 고쳤습니다. 코드 동작은 바뀌지 않았습니다(`NEAR` 3.0 그대로, 주석만 바꿈).
+
+- 이유: [카메라 높이 - 로봇 높이 9.7 mm](../parts/flatten/one-stroke.md#카메라와-로봇의-높이-차이)를 만든 세 값 중 8.7(받침의 스크래퍼 윗면)과 9.8(바닥 돌기 윗면)은 1차 날 길이(플랜지에서 275.3 mm)를 가정한 로봇 높이로 구했습니다. 날 길이가 틀리면 그 오차가 9.7에도 같이 들어가, `gripper.from_stroke`의 높이 변환(로봇 z = 카메라 높이 - 9.7 + 47.3)에서 상쇄됩니다. 그래서 가까이서 찍은 사진의 2.2 mm 차이와 쓸기 뒤 2.5~3.4 mm 더 낮아진 자갈은 날 길이 오차로 설명되지 않습니다.
+- 사진의 2.2 mm는 카메라가 가까운 날(약 10~20 cm)과 먼 인도를 잴 때 오차가 다른 것일 가능성이 큽니다(확정 아님).
+
+| 파일·위치 | 이전 | 현재 |
+| --- | --- | --- |
+| `docs/parts/flatten/design.md` 날끝 높이 문단 (모듈 4 사진 결과) | 날끝이 가정보다 약 2.2 mm 낮게 나옴. 쓸기에서 자갈이 2.5~3.4 mm 낮아진 것과 방향이 같음 | 2.2 mm 낮게 보였지만 날 길이 오차로 보지 않음. 이유와 카메라 거리별 오차 가능성 |
+| `docs/parts/flatten/design.md` 남은 일의 날끝 높이 | F8-7로 확인하고 맞으면 `gripper.BLADE`를 고침 | F8-7은 카메라 높이로 명령한 날끝이 인도 높이에서 그 자리에 가는지 보는 시험. `BLADE`를 고치면 `CAMERA_HIGH`도 같은 날 길이로 다시 구함 |
+| `docs/parts/flatten/lower-test.md` 깊이 읽는 법 | 사진처럼 날끝이 2.2 mm 낮으면 5.8 mm | 날끝이 계획보다 2.2 mm 낮으면(가까이서 찍은 사진에서 보인 차이) 5.8 mm |
+| `docs/parts/flatten/one-stroke.md` 값 표의 내리기 | 3 mm는 날끝이 2.2 mm 낮을 수 있고 지도 오차가 약 1 mm인 것에 맞춤 | 3 mm는 카메라 높이 보정의 흔들림(8.7~10.7 mm)과 지도 오차 약 1 mm에 여유를 둔 값 |
+| `paving_flatten/stroke_node.py` `NEAR` 주석 | 날끝이 2.2 mm 낮을 수 있고 지도 오차가 약 1 mm | 카메라 높이 보정의 흔들림 약 1 mm와 지도 오차 약 1 mm에 여유 |
+| 이 문서의 바뀐 파일 표(design.md 줄), 주요 값 표(`NEAR` 줄), 남은 일(F8-4, F8-6, F8-7 줄) | 날끝이 가정보다 약 2.2 mm 낮음 | 위와 같은 뜻으로 고침 |
+
+- 그대로 둔 것: 날끝을 일부러 2.2 mm 낮게 숨겨 두고 알아내는지 보는 시험 조건입니다(F5-14, F8-9, `test_stroke_node.py`, `test_lower_node.py`, `lower-test.md`의 F8-9 결과, 이 문서의 F8-9 줄). 실제 값을 주장하는 것이 아니라 숨긴 오차를 찾는지 보는 조건이라 바꾸지 않았습니다.
+- 함께 옮길 항목: `gripper.BLADE`를 바꾸는 사람은 `CAMERA_HIGH`도 같은 날 길이로 다시 구해야 합니다. 하나만 바꾸면 모든 쓸기 높이가 바꾼 만큼 어긋납니다.
+
 ## 합격 기준 1.0 → 1.5 mm (2026-12-25)
 
 사용자 결정(2026-12-25)으로 블록 폭(24 mm) 평균 높이의 최대 차이를 1.0 mm에서 1.5 mm로 바꿨습니다. 이유는 6 mm 자갈로 만들 수 있는 평평함, 깊이 카메라의 오차, 품질 검사의 단차 허용입니다([이유](../parts/flatten/sand-sim.md#합격-기준)). 기준 커밋은 `8cecc41`입니다. 로그 `log/limit_1_5_20261225_1335`는 아직 이 PC에만 있고 `flatten-log`에는 올리지 않았습니다.
@@ -223,7 +242,7 @@
 | `stroke_node.HELD` | 19.6 mm ± 2 | 스크래퍼를 쥐었을 때의 폭. 다르면 들어 올리지 않음 |
 | `stroke_node.TRAVEL` | 182 mm | 이보다 낮으면 옆으로 움직이지 않음. 1차 130 + 52 mm. 먼 쪽 끝은 `top`이 낮춤 |
 | `stroke_node.REACH`, `AIR` | 757, 5 mm | 어깨에서 손목까지의 상한(다 편 팔 779)과, 공중에서 지나가기만 하는 자리의 도착 허용 거리. 먼 쪽에서 옆으로 움직이는 높이는 `top`이 `REACH`로 계산 |
-| `stroke_node.UP`, `NEAR` | 45 mm(코드에 숫자로 있던 값과 같음), 없음 → 3 mm | 내리기 전에 멈추는 날끝 높이(카메라 높이), 빠르게 내리기를 멈추는 자갈 위 거리. 날끝이 2.2 mm 낮고 지도 오차가 약 1 mm인 것에 맞춤 |
+| `stroke_node.UP`, `NEAR` | 45 mm(코드에 숫자로 있던 값과 같음), 없음 → 3 mm | 내리기 전에 멈추는 날끝 높이(카메라 높이), 빠르게 내리기를 멈추는 자갈 위 거리. 카메라 높이 보정의 흔들림(세 값 8.7~10.7 mm)과 지도 오차 약 1 mm에 여유를 둔 값 |
 | `lower_node`의 `WALL`, `STUD`, `DEEP` | 30.3, 35.0, 5.0 mm | 벽 블록 윗면, 돌기 윗면(카메라 높이), 내리는 깊이. 벽 높이는 1~2 mm 틀릴 수 있음 |
 | `lower_node`의 `TOUCH`, `BESIDE` | 5 N, 5 mm/s | 닿은 것으로 보는 힘, 벽 옆을 지나며 내리는 속도. 공중에서 내릴 때 힘 변화는 실제 쓸기 4번에서 최대 1.8 N |
 | `lower_node`의 `OFF`, `FAR`, `LIMIT` | (1.4, 1.4) mm와 0.5°, 5 mm, 1 mm | 일부러 틀리게 시작하는 양, 이보다 많이 옮겨야 하면 다시 물음, 합격 기준 |
@@ -275,7 +294,7 @@
 
 ## 남은 일
 
-- **실제 로봇에서 F8-4, F8-6, F8-7.** 로봇 PC에서 `lower_test`를 [순서](../parts/flatten/lower-test.md#실제-로봇에서-실행하기)대로 실행. 여섯 자리의 간격과 날끝 높이를 함께 확인(사진에서는 가정보다 약 2.2 mm 낮음)
+- **실제 로봇에서 F8-4, F8-6, F8-7.** 로봇 PC에서 `lower_test`를 [순서](../parts/flatten/lower-test.md#실제-로봇에서-실행하기)대로 실행. 여섯 자리의 간격과 날끝 높이를 함께 확인. 가까이서 찍은 사진에서 날끝이 2.2 mm 낮게 보인 것이 인도 높이에서도 나는지 이 시험에서 가려짐
 - **실제 로봇에서 F7-1, F7-3.** [순서](../parts/flatten/pick-test.md#실제-로봇에서-실행하기)대로 바로 위에서 10번 찍어 `grasp.SEEN`을 확인한 뒤 잡음. 통과하면 `one_stroke`와 `lower_test`의 `pick`을 `pick_node.py`의 찾기로 바꿈
 - **통과한 뒤 쓸기에 연결.** `sweep`에 네 가지를 함께 넣음: 내리기 직전에 재고 옮기기, 날의 기울기 보정(2° 기울면 1 mm 간격이 0.3~0.6 mm로 줄어듦), 카메라가 가까운 벽을 보게 쥐기, 벽 옆에서는 20 → 5 mm/s로 내리기
 - **`stroke_node.CLEAR` 5 → 1 mm (사용자 결정, 아직 바꾸지 않음).** 날을 내리기 직전에 카메라로 간격을 재고 옮기는 기능을 넣고 [F8-4, F8-6](../parts/flatten/design.md#시험)을 통과한 뒤 바꿈. 지금 바꾸면 옆 방향 오차 2~3 mm 때문에 날이 벽에 닿을 수 있음
@@ -297,3 +316,19 @@
 03-3 재측정, 03-4 보충·제거량, 03-2 쓸기 선택.
 
 `ws_cobot2/build`, `install`, `log`는 이 노트북에서 만든 빌드 결과이며 Git에 올리지 않습니다. 다른 PC에서는 다시 빌드합니다.
+
+
+## 2026-12-25 · 로컬 작업 경로 이전
+
+브랜치 `flatten` · 기준 커밋 `8cecc419d565`
+
+공용 측정 폴더 이전. 출력 기본 경로만 변경했다. 설치한 노드와 함께 맞춰야 한다. 기존 작업을 유지했다. 로컬 경로이며 팀원 PC에서는 각자의 루트에 맞춘다.
+
+| 파일 | 줄 | 변경 전 | 변경 후 |
+| --- | ---: | --- | --- |
+| `ws_cobot2/src/paving_flatten/paving_flatten/gap_node.py` | 48 | <code>self.out = out or os.path.join(os.path.expanduser(p("out", "~/c1_logs/measure_gap")), datetime.now().strftime("%Y%m%d_%H%M%S_%f"))</code> | <code>self.out = out or os.path.join(os.path.expanduser(p("out", "~/workspace/00_프로젝트/03_도구와_자료/로봇_실습/c1_logs/measure_gap")), datetime.now().strftime("%Y%m%d_%H%M%S_%f"))</code> |
+| `ws_cobot2/src/paving_flatten/paving_flatten/height_map_node.py` | 92 | <code>self.out = out or os.path.join(os.path.expanduser(p("out", "~/c1_logs/height_map")),</code> | <code>self.out = out or os.path.join(os.path.expanduser(p("out", "~/workspace/00_프로젝트/03_도구와_자료/로봇_실습/c1_logs/height_map")),</code> |
+| `ws_cobot2/src/paving_flatten/paving_flatten/pick_node.py` | 38 | <code>self.out = out or os.path.join(os.path.expanduser(p("out", "~/c1_logs/find_scraper")), datetime.now().strftime("%Y%m%d_%H%M%S_%f"))</code> | <code>self.out = out or os.path.join(os.path.expanduser(p("out", "~/workspace/00_프로젝트/03_도구와_자료/로봇_실습/c1_logs/find_scraper")), datetime.now().strftime("%Y%m%d_%H%M%S_%f"))</code> |
+| `ws_cobot2/src/paving_flatten/paving_flatten/stroke_node.py` | 85 | <code>self.out = os.path.join(os.path.expanduser(self.declare_parameter("out", f"~/c1_logs/{name}").value),</code> | <code>self.out = os.path.join(os.path.expanduser(self.declare_parameter("out", f"~/workspace/00_프로젝트/03_도구와_자료/로봇_실습/c1_logs/{name}").value),</code> |
+
+셸 환경과 ROS 패키지 위치, Git 작업 트리 연결을 확인했다. 실제 로봇 동작은 검증하지 않았다. 검증 기록은 `~/workspace/00_프로젝트/.정리기록/20261225_원본이전/ros-final.log`와 `robot.log`에 있다.
