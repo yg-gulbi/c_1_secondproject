@@ -24,9 +24,9 @@ class Dock(World):
     """손잡이가 move 만큼 틀어진 받침. 홈의 여유 안에 들어가야 제대로 잡힌다."""
     name, images, depths, info = "f7_world", P + "/pick_image", P + "/pick_depth", P + "/pick_info"
 
-    def __init__(self, move=(3.0, -4.0, 4.0), what={}, block=0.0, slip=False):
+    def __init__(self, move=(3.0, -4.0, 4.0), what={}, block=0.0, slip=False, z=sim.terrain(np.random.default_rng(3), 18.0), **world):
         self.truth, self.what, self.block, self.slip, self.drawn, self.painter, self.got = move, what, block, slip, None, None, False
-        super().__init__(sim.terrain(np.random.default_rng(3), 18.0))
+        super().__init__(z, **world)
         self.color, self.deep, self.lens = self.create_publisher(Image, self.images, 5), self.create_publisher(Image, self.depths, 5), self.create_publisher(CameraInfo, self.info, 5)
         self.create_timer(0.2, self.on_color)
 
@@ -45,7 +45,7 @@ class Dock(World):
         x, y, z, turn = self.off()
         if q.command == "c":
             self.at = x, y, z, turn
-            self.got = max(abs(x) / 5, abs(y) / 1.0, abs(z) / 0.6, abs(turn) / 3) < 1       # 여유는 1차 V5 도면과 검사 기록
+            self.got = max(abs(x) / 5, abs(y) / 0.5, abs(z) / 0.6, abs(turn) / 3) < 1       # 여유는 1차 V5 도면과 검사 기록. 앞뒤는 0.50 까지 들어가고 0.65 부터 걸렸다
             self.width = 19.6 if self.got else 23.6 if abs(x) < 15 and abs(y) < 20 else 0.0
         return r
 
@@ -83,7 +83,7 @@ def run(tmp_path, monkeypatch, refuse="(거절하지 않음)", look=None, **worl
     monkeypatch.setattr(stroke_node.rclpy, "init", lambda **_: None)
     monkeypatch.setattr(stroke_node.rclpy, "try_shutdown", lambda: None)
     if look:
-        monkeypatch.setattr(pick_node.PickTest, "look", look)
+        monkeypatch.setattr(pick_node.PickTest, "search", look)
     w, ex, asked = Dock(**world), SingleThreadedExecutor(), []
 
     def human(text):
@@ -114,7 +114,7 @@ def sideways_low(w):
 def test_f7_7_whole_run(tmp_path, monkeypatch, move):
     code, w, log, asked = run(tmp_path, monkeypatch, move=move)
     assert code == 0 and "잡기 통과" in log, log
-    assert abs(w.at[1]) < 1 and abs(w.at[3]) < 1 and len(asked) == 3
+    assert w.got and abs(w.at[3]) < 1 and len(asked) == 3
     assert not sideways_low(w) and [c[1] for c in w.calls if c[0] == "grip"] == ["450", "c", "450"] and np.allclose(w.pose, VIEW, atol=0.01)
 
 

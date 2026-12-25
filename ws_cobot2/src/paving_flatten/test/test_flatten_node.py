@@ -47,19 +47,19 @@ class Robot(World):
         self.infos.publish(CameraInfo(k=scene.K.ravel().tolist()))
 
 
-def run(tmp_path, monkeypatch, acts=EDGE, last=2, each=False, view=None, **world):
-    """노드를 처음부터 끝까지 실행한다. acts: n 번째 쓸기. 반환 (종료 코드, 시험용 세계, 기록)."""
+def run(tmp_path, monkeypatch, acts=EDGE, last=2, each=False, view=None, kind=Robot, more={}, **world):
+    """노드를 처음부터 끝까지 실행한다. acts: n 번째 쓸기, more: 더 줄 파라미터. 반환 (종료 코드, 시험용 세계, 기록)."""
     np.save(tmp_path / "he.npy", HANDEYE)
     (tmp_path / "bed.json").write_text(json.dumps(BED))
     args = dict(robot=World.robot, gripper=World.hand, topic=World.points, color_frame="f5_color", extrinsics="/f5/extrinsics", handeye=tmp_path / "he.npy", area="lower",
                 site=PKG / "config/site.json", out=tmp_path / "out", bed=tmp_path / "bed.json", image=Robot.image, info=Robot.info, frames=2, go="true", each=str(each).lower())
-    args |= {"view": str([float(v) for v in view])} if view else {}
+    args |= ({"view": str([float(v) for v in view])} if view else {}) | more
     rclpy.init(args=["--ros-args", *(x for k, v in args.items() for x in ("-p", f"{k}:={v}"))])
     monkeypatch.setattr(stroke_node.rclpy, "init", lambda **_: None)
     monkeypatch.setattr(stroke_node.rclpy, "try_shutdown", lambda: None)
     monkeypatch.setattr(flatten_node, "LAST", last)
     monkeypatch.setattr(flatten_node.Flatten, "choose", lambda self, z, n, p, flip=0: choose.flipped(acts[n], flip))
-    w, ex = Robot(Z, **world), SingleThreadedExecutor()
+    w, ex = kind(Z, **world), SingleThreadedExecutor()
     ex.add_node(w)
     spin = threading.Thread(target=ex.spin)
     spin.start()

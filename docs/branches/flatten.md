@@ -244,13 +244,14 @@
 | `stroke_node.REACH`, `AIR` | 757, 5 mm | 어깨에서 손목까지의 상한(다 편 팔 779)과, 공중에서 지나가기만 하는 자리의 도착 허용 거리. 먼 쪽에서 옆으로 움직이는 높이는 `top`이 `REACH`로 계산 |
 | `stroke_node.UP`, `NEAR` | 45 mm(코드에 숫자로 있던 값과 같음), 없음 → 3 mm | 내리기 전에 멈추는 날끝 높이(카메라 높이), 빠르게 내리기를 멈추는 자갈 위 거리. 카메라 높이 보정의 흔들림(세 값 8.7~10.7 mm)과 지도 오차 약 1 mm에 여유를 둔 값 |
 | `lower_node`의 `WALL`, `STUD`, `DEEP` | 30.3, 35.0, 5.0 mm | 벽 블록 윗면, 돌기 윗면(카메라 높이), 내리는 깊이. 벽 높이는 1~2 mm 틀릴 수 있음 |
-| `lower_node`의 `TOUCH`, `BESIDE` | 5 N, 5 mm/s | 닿은 것으로 보는 힘, 벽 옆을 지나며 내리는 속도. 공중에서 내릴 때 힘 변화는 실제 쓸기 4번에서 최대 1.8 N |
+| `lower_node`의 `TOUCH`, `BESIDE` | 5 N, 5 mm/s | 닿은 것으로 보는 힘, 벽 옆을 지나며 내리는 속도. 공중에서 내릴 때 힘 변화는 실제 쓸기 4번에서 최대 1.8 N. `TOUCH`는 2026-12-25부터 `camera_pick.py`에 있음(값 같음) |
 | `lower_node`의 `OFF`, `FAR`, `LIMIT` | (1.4, 1.4) mm와 0.5°, 5 mm, 1 mm | 일부러 틀리게 시작하는 양, 이보다 많이 옮겨야 하면 다시 물음, 합격 기준 |
 | `lower_node.SPOTS` | 여섯 자리의 날 각도, 다가갈 벽, 간격 | 각도 180은 카메라가 먼 쪽을, 90은 +Y 쪽을, 0은 로봇 쪽을 봄 |
 | `lower_test`의 `spots`, `out` | 1~6번 모두, `~/c1_logs/lower_test` | 나머지는 `one_stroke`(`pick`, `robot`, `gripper`), `measure_gap`(`image`, `info`, `area`, `bed`, `handeye`)과 같음 |
 | `grasp.SEEN` | 없음 → (-0.1, 0.8 mm, 1.5°) | 잘 잡힌 자리를 바로 위에서 찍었을 때 나오는 어긋남(공구 x, y, 각도). 사진 한 장으로 구한 임시값. 카메라 보정(`handeye`), `CAMERA_HIGH`, `pick`의 기울기가 바뀌면 다시 구함 |
 | `grasp.REACH`, `BAND`, `LOOSE`, `TURN`, `APART` | 20 mm, ±4 mm, 4.5 mm, 10°, 6 mm | 찾는 거리, 윗면 높이 폭, 크기 허용차, 각도 한도, 두 번 찾은 자리와 깊이·색 자리의 허용차 |
 | `grasp.FEW`, `ROUGH`, `EDGE`, `ENOUGH`, `SPREAD` | 한 변 40개 중 12개, 1.0 화소, 3%, 60%, 1.0 | 모서리를 믿을 수 있는지 판단하는 값 |
+| `flatten`의 `find`, `camera_pick.TRIES` | `false`, 3번 | `true`면 카메라로 찾아 잡음(2026-12-25). 실제 로봇에서 F7-1, F7-3을 통과하면 `true`로 바꿈. 찾지 못하면 `TRIES`번까지 다시 찍음(팀 노션 03-11, `pick_test`도 같음) |
 | `pick_test`, `find_scraper`의 `depth`, `frames`, `out` | `/camera/aligned_depth_to_color/image_raw`, 10장, `~/c1_logs/pick_test`(`find_scraper`) | 나머지는 `one_stroke`(`pick`, `robot`, `gripper`), `measure_gap`(`image`, `info`, `handeye`)과 같음 |
 | `stroke_node.FORCE` | 20 → 30 N | 힘이 이만큼 넘게 변하면 정지. 1차 한계와 같은 값(2026-12-24 사용자 결정). 1차 쓸기 74번의 최대 18.6 N. `test_stroke_node.py`의 F5-3도 21 → 31 N으로 함께 옮김 |
 | `stroke_node.CLEAR`, `LOWEST`, `PUSH` | 벽과 5 mm, 날끝 17 mm 이상(카메라 높이), 15 mL 이하 | 어긋나면 움직이기 전에 중단 |
@@ -286,7 +287,7 @@
 - `stroke_node.py`는 이 패키지의 모든 파일과 `dsr_msgs2`, `onrobot_rg_msgs`를 씁니다. 그리퍼는 `/onrobot/sendCommand` 서비스와 `/onrobot_joint_states` 토픽으로 움직이고 읽습니다. 쥐는 힘 설정은 바꾸지 않습니다.
 - `gap_node.py`는 `blade.py`, `walkway.py`, `gripper.py`, `site.py`와 `height_map_node.py`의 `log`, `read_pose`를 씁니다. `blade.py`는 `walkway.py`와 `gripper.py`를 씁니다. OpenCV가 필요합니다.
 - `lower_node.py`는 `stroke_node.py`, `gap_node.py`, `blade.py`, `walkway.py`, `gripper.py`를 씁니다. `gap_node.py`의 반환값과 `stroke_node.py`의 `move`, `sweep` 인자가 바뀌었으므로 다섯 파일을 함께 옮깁니다. `test_lower_node.py`는 `test/world.py`와 `test/scene.py`를 씁니다.
-- `pick_node.py`는 `grasp.py`, `stroke_node.py`, `lower_node.py`(`answer`, `agree`, `TOUCH`), `gap_node.py`(`picture`, `STILL`), `height_map_node.py`(`log`, `read_pose`)를 씁니다. 함께 옮깁니다. 시험은 `test/dock_scene.py`, `test/world.py`를 씁니다.
+- `camera_pick.py`(2026-12-25)는 `grasp.py`, `stroke_node.py`, `gap_node.py`(`picture`, `STILL`), `height_map.py`(`posx_to_matrix`), `height_map_node.py`(`log`, `read_pose`)를 씁니다. `pick_node.py`는 `camera_pick.py`와 `lower_node.py`(`answer`, `agree`)를, `lower_node.py`는 `camera_pick.py`의 `TOUCH`를, `flatten_node.py`는 `camera_pick.py`의 `CameraPick`을 씁니다. 함께 옮깁니다. 시험은 `test/dock_scene.py`, `test/world.py`를 쓰고, `test_camera_pick.py`는 `test_flatten_node.py`, `test_pick_node.py`, `test_grasp.py`도 씁니다.
 - `test_gap.py`와 `test_gap_node.py`는 `test/scene.py`를 씁니다.
 - `test_stroke_node.py`는 `test/world.py`와 `test_height_map.py`의 `PKG`를 씁니다.
 - `config/bed_lower.json`은 이 자리에만 맞습니다. 다른 PC로 옮길 때는 함께 옮기고, 인도를 옮겼으면 새로 잰 값으로 바꿉니다.
@@ -295,7 +296,7 @@
 ## 남은 일
 
 - **실제 로봇에서 F8-4, F8-6, F8-7.** 로봇 PC에서 `lower_test`를 [순서](../parts/flatten/lower-test.md#실제-로봇에서-실행하기)대로 실행. 여섯 자리의 간격과 날끝 높이를 함께 확인. 가까이서 찍은 사진에서 날끝이 2.2 mm 낮게 보인 것이 인도 높이에서도 나는지 이 시험에서 가려짐
-- **실제 로봇에서 F7-1, F7-3.** [순서](../parts/flatten/pick-test.md#실제-로봇에서-실행하기)대로 바로 위에서 10번 찍어 `grasp.SEEN`을 확인한 뒤 잡음. 통과하면 `one_stroke`와 `lower_test`의 `pick`을 `pick_node.py`의 찾기로 바꿈
+- **실제 로봇에서 F7-1, F7-3.** [순서](../parts/flatten/pick-test.md#실제-로봇에서-실행하기)대로 바로 위에서 10번 찍어 `grasp.SEEN`을 확인한 뒤 잡음. 통과하면 `flatten`의 `find` 기본값을 `true`로 바꿈(2026-12-25에 `find:=true`로 연결, [아래 절](#2026-12-25--쓸기에서-카메라로-스크래퍼-잡기-find)). `one_stroke`와 `lower_test`는 아직 정해진 자리에서 잡음
 - **통과한 뒤 쓸기에 연결.** `sweep`에 네 가지를 함께 넣음: 내리기 직전에 재고 옮기기, 날의 기울기 보정(2° 기울면 1 mm 간격이 0.3~0.6 mm로 줄어듦), 카메라가 가까운 벽을 보게 쥐기, 벽 옆에서는 20 → 5 mm/s로 내리기
 - **`stroke_node.CLEAR` 5 → 1 mm (사용자 결정, 아직 바꾸지 않음).** 날을 내리기 직전에 카메라로 간격을 재고 옮기는 기능을 넣고 [F8-4, F8-6](../parts/flatten/design.md#시험)을 통과한 뒤 바꿈. 지금 바꾸면 옆 방향 오차 2~3 mm 때문에 날이 벽에 닿을 수 있음
 - **자갈 높이는 나중에 정함(사용자 결정, 지금은 평탄화만).** 정할 때 참고: 지금 양을 그대로 펴면 22.5 mm이고 블록이 벽보다 약 8 mm 높아짐. 벽과 같은 높이는 자갈이 돌기보다 낮아야 해서 불가능. 돌기 위 3 mm(19 mm)로 낮추면 약 5 mm 높고 자갈 약 85 mL를 덜어내야 함. 알갱이가 3~7 mm라 얇게 고르기 어려울 수 있음
@@ -332,3 +333,58 @@
 | `ws_cobot2/src/paving_flatten/paving_flatten/stroke_node.py` | 85 | <code>self.out = os.path.join(os.path.expanduser(self.declare_parameter("out", f"~/c1_logs/{name}").value),</code> | <code>self.out = os.path.join(os.path.expanduser(self.declare_parameter("out", f"~/workspace/00_프로젝트/03_도구와_자료/로봇_실습/c1_logs/{name}").value),</code> |
 
 셸 환경과 ROS 패키지 위치, Git 작업 트리 연결을 확인했다. 실제 로봇 동작은 검증하지 않았다. 검증 기록은 `~/workspace/00_프로젝트/.정리기록/20261225_원본이전/ros-final.log`와 `robot.log`에 있다.
+
+## 2026-12-25 · 쓸기에서 카메라로 스크래퍼 잡기 (`find`)
+
+브랜치 `flatten` · 기준 커밋 `8cecc41`. 작업하는 동안 다른 세션이 `12719fa`(합격 기준 1.5 mm)를 커밋함 · **이 절의 변경은 아직 커밋하지 않음**
+
+`flatten`이 받침의 스크래퍼를 카메라로 찾아 잡게 했습니다(2026-12-25 사용자 요청 "카메라로 잡도록 바꾸랠"). **켜려면 `-p find:=true`를 줍니다. 주지 않으면 전처럼 정해진 자리 `pick`에서 잡습니다.** 실제 로봇에서 F7-1과 F7-3을 통과하면 기본값을 `true`로 바꿉니다. 실제 로봇은 움직이지 않았습니다.
+
+| 파일·위치 | 이전 | 현재 | 이유 |
+| --- | --- | --- | --- |
+| 새 파일 `paving_flatten/camera_pick.py` | 없음 | `FindScraper`(찍고 찾기), `CameraPick(OneStroke)`의 `search`(못 찾으면 `TRIES` 3번까지 찍음), `above`(바로 위 182 mm로 가서 다시 찾음. 못 찾거나 처음과 `grasp.APART` 6 mm 넘게 다르면 RuntimeError), `grab`(곧게 내려가 잡고 3 cm 들어 폭 확인). `FindScraper`, `grab`, `NOT_YET` 45, `LOOSE` 2.0은 `pick_node.py`에서, `TOUCH` 5.0은 `lower_node.py`에서 글자 그대로 옮김. `TRIES`만 새 값 | `flatten_node.py`가 `pick_node.py`를 바로 가져오면 `pick_node → lower_node → flatten_node`로 순환 import가 됨. `TRIES`는 팀 노션 03-11 "3번까지 다시 촬영" |
+| `pick_node.py` | `FindScraper`, `look`, `grab`과 바로 위로 가는 코드가 이 파일에 있음. `PickTest(OneStroke)`. 찾지 못하면 한 번 찍고 멈춤 | `camera_pick.py`에서 가져옴. `PickTest(CameraPick)`. **찾지 못하면 3번까지 찍음.** 물음, 순서, 실행 이름 `pick_test`, `find_scraper`는 같음 | 같은 코드를 두 번 두지 않으려고. 다시 찍는 것은 `flatten`과 같은 모듈이라 함께 바뀜 |
+| `lower_node.py` 24줄(지움), 16줄(더함) | 24줄에 `TOUCH = 5.0` 정의 | 16줄 `from .camera_pick import TOUCH`. 값은 같음 | 위의 순환 import를 피하려고 |
+| `flatten_node.py`의 `Flatten`, `pick`, 새 함수 `hunt`, `approved`, `one`, 파라미터 `find` | `Flatten(OneStroke)`. `pick`은 늘 정해진 자리 | `Flatten(CameraPick)`. `find:=true`면 처음: 찍는 자리에서 깊이로 대략 찾기 → 바로 위 182 mm → 색으로 다시 찾기 → (`each:=true`면 그림을 보여 주고 승인) → 잡기. 다시 쥘 때: 꽂은 자리 바로 위에서만 다시 찾기 → 잡기. 승인하지 않으면 스크래퍼 위 182 mm에 멈춘 채 끝냄. 못 찾으면 정해진 자리에서 대신 잡지 않고 멈춤 | 사용자 요청. 기본값 `false`는 2026-12-25 사용자에게 제안한 설계(실제 로봇 시험을 통과할 때까지 꺼 둠) |
+| `flatten_node.py`의 `approved(text, high=True)` | 늘 `check(holding)`. 182 mm 미만이면 멈춤 | 스크래퍼 바로 위의 물음에서만 `high=False`. 승인을 기다리는 동안 1 mm 넘게 옮겨졌는지는 그대로 봄 | 2026-12-24 실기에서 182 mm로 보낸 로봇이 181.15~182.34 mm로 읽혔음(표본 5,489개 중 53%가 182 미만). 그대로 두면 잡기 전에 거짓으로 멈춤 |
+| `test/test_grasp.py` F7-1 | 10번 찾은 자리 차이 1 mm 미만 | 0.3 mm 미만 | 홈의 앞뒤 여유가 약 0.6 mm(도면 검사 0.50 통과, 0.65 걸림). 1 mm로는 통과해도 홈에 안 맞을 수 있음 |
+| `test/test_pick_node.py`의 `Dock` | 홈 앞뒤 여유 1.0 mm. 세계를 바꿀 수 없음. `look`을 바꿔 끼움 | 0.5 mm. 지형과 로봇 값을 받음. `search`를 바꿔 끼움. F7-7 전체 실행은 앞뒤 1 mm 대신 홈 판정(`got`)을 봄 | 도면 검사와 같은 여유. `test_camera_pick.py`가 같은 세계를 씀 |
+| `test/test_flatten_node.py`의 `run` | 시험용 세계는 `Robot`만 | `kind`(세계), `more`(더 줄 파라미터)를 받음. 주지 않으면 같음 | F7-9 |
+| 새 파일 `test/test_camera_pick.py` | 없음 | F7-9 7개. `Bench`: 받침과 인도가 다 있는 세계(받침 쪽에서는 손잡이 영상, 인도 쪽에서는 인도 영상). 꽂으면 스크래퍼가 다른 자리에 앉게 할 수 있음 | 아래 결과 |
+| [pick-test.md](../parts/flatten/pick-test.md), [design.md](../parts/flatten/design.md) | F7-1 1 mm. F7-8까지. 모듈 1~3은 "쓸기에는 아직 연결하지 않음". 예외처리 "모두 구현 예정". 파일 문단에 "`flatten_node.py`는 아직 없음" | F7-1 0.3 mm, F7-8 앞뒤 0.5 mm, F7-9와 F7-10 추가. 쓸기에서 카메라로 잡기, 실제 로봇에서 켜는 명령. 모듈 1~3과 예외처리(못 찾음, 크게 벗어남)는 구현됨으로. 파일 문단 정정 | 위 변경. 팀 노션 03-6에는 아직 F7-1 1 mm로 적혀 있음 |
+
+### 확인한 것
+
+로그 `cobot2_ws/log/camera_pick_20261225`(이 PC. 아직 `flatten-log`에 올리지 않음). 실제 로봇은 움직이지 않았습니다.
+
+| 확인 | 결과 | 로그 |
+| --- | --- | --- |
+| 코드 전에 실제 자료로: 12-24 실기의 찍는 자리에서 받침이 보이는지 | 기록 8개 중 찍는 자리에서 시작한 5개 모두 손잡이 가운데가 (813, 590) 화소, 찾는 범위가 x 731~895, y 509~672 화소(화면 1280×720) | `before.log` |
+| 같은 실제 사진(바로 위, 12-24 10:34)에 `pick`을 두 가지로 주고 찾기 | 시험에 쓴 `pick`과 코드 기본 `PICK`(0.7 mm, 1.2° 다름)의 잡을 자세 차이 0.03 mm, 0.06°. 높이와 기울기(z, B, C)가 같으면 `pick`의 x, y, A는 잡을 자세를 거의 바꾸지 않음. 찾는 범위의 가운데, 20 mm와 10° 한도, 기록의 "원래 자리에서"는 `pick` 기준 | `near_real.log` |
+| F7-1(0.3 mm), F7-2, F7-6 | 20개 통과 | `grasp1.log` |
+| F7-9 | 7개 통과 | `camera4.log` (앞의 `camera1~3.log`는 아래 고친 시험의 실패 기록) |
+| 시험 전체 | 194개 통과, 8개 건너뜀(이 환경에 PyTorch 없음: `test_ppo.py` 5, `test_sand_torch.py` 3). 시작과 끝의 코드 지문 `fdac091e1799` | `all.log` |
+| F7-8(`pick_test`, 두산 가상 로봇) | 다시 하지 않음. `pick_test`는 `camera_pick.py`로 옮긴 같은 코드를 쓰고, 같은 찾기·잡기를 F7-10이 두산 가상 로봇에서 씀 | |
+| F7-10, 두산 가상 로봇 | **합격(4차, 14:39~14:52).** 3번 실행에서 잡기 6/6번 홈 안(처음 3번, 다시 쥐기 3번). 홈 가운데에서 가장 크게 벗어난 값은 앞뒤 0.14 mm(한계 0.5), 좌우 0.06 mm, 0.42°(한계 3). 3번 모두 다시 쥘 때 꽂은 자리 바로 위에서만 찍음. 받침 둘레 안에서 182 mm 아래로 옆으로 간 이동 0개. 스크래퍼가 없으면 3번 찍고 이동 명령 0개, 종료 코드 1. 시작과 끝의 코드 지문 `fdac091e1799` | `virtual/run_sh.log`, `virtual/run.log`, `virtual/report.md`, [그림](../parts/flatten/evidence/20261225-camera-pick-virtual.png) |
+
+- F7-10은 네 번째 실행으로 판정했습니다(원본 `virtual/try1~3`). 1차: 시작 자세를 실제 로봇 값과 0.5 mm로 비교해 시작 전에 멈춤(가상 로봇은 같은 관절 각도의 찍는 자리가 3.6 mm 다름) → 시작할 때 읽은 자세와 비교하게 고침. 2차: 다른 세션의 시험과 CPU가 겹쳐 가상 로봇이 준비 이동에 60초 동안 답하지 않음 → 다른 pytest가 끝나기를 기다리고 준비가 실패하면 실행하지 않게 고침. 3차: 잡기 6/6번, 다시 쥐기 3/3번이었으나 판정 스크립트가 같은 폴더에 간격 측정 노드가 남긴 `run.log`를 읽어 다시 쥠을 보지 못하고 불합격으로 판정 → `robot.csv`가 있는 flatten 폴더를 읽게 고침. 세 번 모두 고친 것은 시험 도구이며 패키지 코드는 같음(지문 `fdac091e1799`).
+- F7-9를 만들며 고친 시험 두 가지(코드는 바꾸지 않음): 반납 자리를 기울어진 공구 좌표에서 비교해 0.085 mm(5 mm × sin 0.98°) 어긋나 보였음 → BASE 좌표로 비교. "받침 둘레에서 182 mm 아래로 옆으로 가지 않음"을 지나간 모든 점으로 봤더니 아래 기존 동작에 걸림 → 받침 둘레 안에서 오간 이동만 봄.
+- **기존 동작(이번에 바꾸지 않음):** 쓸기 시작점이 먼 쪽 끝이면 `stroke_node.go`가 받침 위 182 mm에서 먼 쪽 끝의 낮은 높이(`top`, 예 148.5 mm)까지 곧게 내려가며 옆으로 움직입니다. 시험에서 받침 위(Y -190 아래)를 지나는 동안 179.67 mm까지 낮아졌습니다. 정해진 자리에서 잡던 이전 코드도 `dock(70)` → `sweep`의 `go`로 똑같이 움직입니다. 반납하러 받침으로 올 때도 같습니다.
+
+### 함께 옮길 항목
+
+- `camera_pick.py`는 `grasp.py`, `gap_node.py`(`STILL`, `picture`), `height_map.py`, `height_map_node.py`(`log`, `read_pose`), `stroke_node.py`를 씁니다. `pick_node.py`, `lower_node.py`(`TOUCH`), `flatten_node.py`가 `camera_pick.py`를 씁니다. 네 파일을 함께 옮깁니다.
+- `test_camera_pick.py`는 `test_flatten_node.py`, `test_pick_node.py`, `test_grasp.py`, `world.py`, `dock_scene.py`, `scene.py`를 씁니다.
+- 위 "로컬 작업 경로 이전" 표의 `pick_node.py` 38줄은 `camera_pick.py` 38줄로 옮겨졌습니다(내용 같음).
+- `flatten`의 `held:=true`로 이어서 할 때, 카메라로 잡았으면 `pick`에 그 실행 `run.log`의 "잡을 자세"를 줍니다. 주지 않으면 정해진 자리에 꽂으려 합니다.
+- `find:=true`는 압축 영상을 받지 않습니다. `/camera/aligned_depth_to_color/image_raw`가 나와야 합니다.
+- F7-10 시험 도구(`run.sh`, `virtual_flatten.py`, `setup_virtual.py`, `virtual.launch.py`, `report.py`)는 저장소 밖 로그 폴더 `virtual/`에 있습니다. `virtual_flatten.py`는 이 패키지의 `test/`를 가져다 씁니다.
+
+### 남은 일
+
+- 실제 로봇에서 F7-1(0.3 mm), F7-3, 그다음 `flatten`을 `find:=true each:=true`로 실행. 통과하면 `find` 기본값을 `true`로 바꿈
+- `stroke_node.go`가 받침 위에서 182 mm 아래로 내려가며 옆으로 움직이는 것을 그대로 둘지 결정(위 기존 동작)
+- 롤러 충돌 방지(팀 노션 03-10, design.md 안전기능)는 아직 없음
+- 잡은 폭 기준 19.6 ± 2 mm와 실제 폭 18.1~18.6 mm(12-24 실기 12번): 하한까지 0.5 mm
+- `grasp.SEEN`은 사진 한 장으로 구한 임시값
+- 팀 노션 03-6의 F7-1 기준(1 mm)은 팀 문서라 고치지 않음
