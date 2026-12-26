@@ -338,6 +338,7 @@ class Flatten(CameraPick):
             raise Refused(f"{ALIGN}번 옮겨도 쓸 자리에 맞지 않음")
         if rooms.min() < NEAR:
             raise Refused(f"날과 벽 사이가 {rooms.min():.2f} mm 로 {NEAR} mm 보다 좁음")
+        self.last_check(np.array([*spots[0], *spots[1], *act[4:]]), real)
         self.move(over(ends[0]), 30)
         self.stage, self.fresh = "쓸기", False
         time.sleep(0.3)
@@ -349,6 +350,9 @@ class Flatten(CameraPick):
         self.move(ends[1], 10, rest)
         self.move([*ends[1][:2], stroke_node.top(ends[1]), *ends[1][3:]], 50, rest)
         return np.array([*spots[0], *spots[1], *act[4:]])
+
+    def last_check(self, act, area):
+        """내리기 직전에 더 볼 것 (region_node 의 블록 간격). 할 수 없으면 Refused. area: 방금 잰 인도의 자리."""
 
     def one(self, n, z, area, p):
         """쓸기 하나를 골라 쓴다. 할 수 없는 쓸기면 지도를 뒤집어 다른 쓸기를 고른다. 반환: 실제로 쓴 쓸기. 계획만 하거나 작업자가 끝내면 None."""
@@ -368,28 +372,32 @@ class Flatten(CameraPick):
                                             "push_mL": push, "lowest_blade": low, "flip": flip}, area, act, before=z, expect=new.z)
                 text = (f"{n + 1}번째 쓸기: 길이 {act[0]:.0f} → {act[2]:.0f} mm, 폭 {act[1]:.0f} → {act[3]:.0f} mm, 날 {act[4]:.0f}도, 날끝 높이 {act[5]:.1f} → {act[6]:.1f} mm, 미는 양 {push:.1f} mL. "
                         f"예상 최대 차이 {planner.score(z)[1]:.2f} → {planner.score(new.z)[1]:.2f} mm. 그림 {self.out}/plan_{n + 1}.png")
-                self.log(text)
-                if not self.start:
-                    return self.log("로봇은 움직이지 않음. 그림을 확인한 뒤 움직이려면 -p go:=true")
-                if self.each and not self.approved(text + f"\n{'' if self.holding else '스크래퍼를 집어 '}벽 간격을 재고, 한 번 쓸고, 쥔 채로 찍는 자리에서 다시 찍습니다."):
-                    return self.log(f"작업자가 끝냄. 쓸기 {n}번")
-                if not self.holding:
-                    self.pick()
-                    if not self.holding:
-                        return None
-                if abs(self.width - stroke_node.HELD) > 2:
-                    self.fault = True
-                    raise RuntimeError(f"스크래퍼를 놓침: 그리퍼 폭 {self.width:.1f} mm")
-                try:
-                    return self.sweep(act, area)
-                except Turned as e:
-                    self.log(f"{e}. 받침에 꽂았다가 다시 쥠")
-                self.put()
-                self.pick(again=True)
-                return self.sweep(act, area) if self.holding else None
+                return self.do(n, act, area, text)
             except Refused as e:
                 self.log(f"이 쓸기는 하지 않음: {e}. {'다른 쓸기를 고름' if flip < 3 else ''}")
         raise RuntimeError("고른 쓸기 네 개를 모두 할 수 없음")
+
+    def do(self, n, act, area, text):
+        """고른 쓸기 하나를 로봇으로 쓴다. 스크래퍼가 손 안에서 돌아갔으면 다시 쥐고 한 번 더 한다. 반환: 실제로 쓴 쓸기. 계획만 하거나 작업자가 끝내면 None."""
+        self.log(text)
+        if not self.start:
+            return self.log("로봇은 움직이지 않음. 그림을 확인한 뒤 움직이려면 -p go:=true")
+        if self.each and not self.approved(text + f"\n{'' if self.holding else '스크래퍼를 집어 '}벽 간격을 재고, 한 번 쓸고, 쥔 채로 찍는 자리에서 다시 찍습니다."):
+            return self.log(f"작업자가 끝냄. 쓸기 {n}번")
+        if not self.holding:
+            self.pick()
+            if not self.holding:
+                return None
+        if abs(self.width - stroke_node.HELD) > 2:
+            self.fault = True
+            raise RuntimeError(f"스크래퍼를 놓침: 그리퍼 폭 {self.width:.1f} mm")
+        try:
+            return self.sweep(act, area)
+        except Turned as e:
+            self.log(f"{e}. 받침에 꽂았다가 다시 쥠")
+        self.put()
+        self.pick(again=True)
+        return self.sweep(act, area) if self.holding else None
 
     # ---- 순서
     def loop(self):
