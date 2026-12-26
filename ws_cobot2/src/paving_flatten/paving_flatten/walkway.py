@@ -76,20 +76,32 @@ def find(image, K, T, area, reach=REACH, top=TOP, hide=None):
     """
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
     grid, half, first = studs(area), np.array([area.length, area.width]) / 2, area
+    scale = 1.0
+    nominal = np.rint((grid + half + PAD) * RES).astype(int)
     for reach in (reach, 3.0, 2.0):
+        # 도면 좌표는 유지하고 직전 배율로 영상에서 찾을 중심만 옮긴다.
+        centers = np.rint((grid * scale + half + PAD) * RES).astype(int)
+        if np.any(centers != nominal) and np.max(abs(centers - nominal)) / RES + reach >= PITCH / 2:
+            raise ValueError("배율 보정 후 탐색 범위가 옆 돌기와 겹침")
         flat, seen = above(gray, K, T, area, top, hide)
         near = np.zeros(seen.shape, np.uint8)                          # 돌기가 있을 수 있는 곳만 본다. 자갈의 잔무늬는 뺀다
-        for x, y in np.round((grid + half + PAD) * RES).astype(int).tolist():
+        for x, y in centers.tolist():
             cv2.circle(near, (x, y), int((reach + STUD + 1.5) * RES), 1, -1)
         if (seen & (near > 0)).sum() < 1000:
             raise ValueError("벽이 영상에 보이지 않음")
         score, r, at, ref, view = votes(flat, seen & (near > 0)), int(reach * RES), [], [], []
-        for p in grid:
-            x, y = np.round((p + half + PAD) * RES).astype(int)
-            box = np.s_[max(y - r, 0):y + r + 1, max(x - r, 0):x + r + 1]
-            if min(x, y) < r or not seen[box].all() or seen[box].size < (2 * r + 1) ** 2:
+
+        def visible(x, y):
+            return (r <= x < seen.shape[1] - r and r <= y < seen.shape[0] - r
+                    and seen[y-r:y+r+1, x-r:x+r+1].all())
+
+        for p, base, (x, y) in zip(grid, nominal, centers):
+            if not visible(*base):
                 continue
-            view.append(p)
+            view.append(p)  # 보정 뒤 가려져도 원래 보여야 할 돌기 수는 줄이지 않는다.
+            if not visible(x, y):
+                continue
+            box = np.s_[y-r:y+r+1, x-r:x+r+1]
             q = peak(score[box])
             if q and score[box].max() > 2 * np.median(score[box]):
                 at.append((np.array([x, y]) - r + q[::-1]) / RES - PAD - half)
@@ -104,6 +116,7 @@ def find(image, K, T, area, reach=REACH, top=TOP, hide=None):
         known = lambda q: ((area.yaw + q[2] - first.yaw) / TURN, q[3] / SCALE)       # 돌기가 몇 개만 보일 때 각도가 크게 틀리지 않게 한다
         q = least_squares(lambda q: np.append(miss(q).ravel() / 0.4, known(q)), np.zeros(4), loss="cauchy").x
         off = np.hypot(*miss(q).T)
+        scale = 1.0 + q[3]
         area = replace(area, center=tuple(area.to_base(half + q[:2]).tolist()), yaw=area.yaw + q[2])
     good, (a, b) = off < 1.0, grid.max(0)
     side = lambda s: np.array([(s[:, 1] <= -b).sum(), (s[:, 1] >= b).sum(), *(((np.abs(s[:, 1]) < b) & (s[:, 0] * k > 0)).sum() for k in (-1, 1))])

@@ -121,14 +121,32 @@ class OneStroke(Node):
             *self.ask(srv.GetExternalTorque, "aux_control/get_external_torque").ext_torque))])
         return list(x), np.array(f[:3])
 
-    def move(self, pose, speed, rest=None, *, near=1.0, stop=None):
+    def move(self, pose, speed, rest=None, *, near=1.0, stop=None, accel=None, vertical_from=None, return_from=None):
         """직선 이동. 힘이 rest(없으면 출발할 때)보다 stop N(없으면 self.force) 넘게 변하거나 near mm 안에 도착하지 못하면 중단한다. 반환: 가장 많이 변한 힘 (N)."""
         (now, force), pose = self.state(), [float(v) for v in pose]
+        if vertical_from is not None or return_from is not None:
+            start = vertical_from if vertical_from is not None else return_from
+            if max(gap(now, start)) > 1.0:
+                raise RuntimeError("이동 직전에 출발 자세가 달라짐")
+            if not np.isfinite(rest).all() or np.linalg.norm(force - rest) > stop:
+                raise Touch("이동 직전에 기준 힘 오류 또는 힘 변화 한도 초과")
+        if vertical_from is not None:
+            if pose[2] >= now[2]:
+                raise RuntimeError("수직 하강 방향 오류")
+            pose = [*now[:2], pose[2], *now[3:]]
+        elif return_from is not None:
+            if now[2] < TRAVEL or return_from[2] < TRAVEL:
+                if pose[2] <= now[2] or pose[:2] + pose[3:] != return_from[:2] + return_from[3:]:
+                    raise RuntimeError("낮은 위치의 복귀는 수직 상승만 가능")
+                pose = [*now[:2], pose[2], *now[3:]]
+            elif pose[2] < TRAVEL:
+                raise RuntimeError("복귀 중 수평 이동 높이 미달")
         far, turn = gap(now, pose)
         if far < 0.05 and turn < 0.05:
             return 0.0
         self.moved = True
-        self.ask(srv.MoveLine, "motion/move_line", pos=pose, vel=[float(speed), 30.0], acc=[2.0 * speed, 60.0], sync_type=1)
+        self.ask(srv.MoveLine, "motion/move_line", pos=pose, vel=[float(speed), 30.0],
+                 acc=[2.0 * speed if accel is None else float(accel), 60.0], sync_type=1)
         return self.arrive(pose, force if rest is None else rest, 5 + 2 * max(far / speed, turn / 30), near=near, stop=stop)
 
     def arrive(self, pose, rest, limit, *, near=1.0, stop=None):
@@ -357,13 +375,22 @@ def main(kind=OneStroke):
         node.run()
     except (Exception, KeyboardInterrupt) as e:
         code = 1
-        node.log(f"중단 {type(e).__name__}: {e}")
+        stopped = None
         if node.moved:
             try:
                 node.ask(srv.MoveStop, "motion/move_stop", stop_mode=1)
-                node.log("정지 명령을 보냄. 로봇은 그 자리에 있음")
+                stopped = "정지 명령을 보냄. 정지 명령 응답 성공"
             except Exception as again:
-                node.log(f"정지 명령 실패: {again}. 비상정지를 누를 것")
+                stopped = f"정지 명령 실패: {again}. 비상정지를 누를 것"
+            else:
+                if isinstance(e, Touch) and hasattr(node, "record_stop"):
+                    try:
+                        node.record_stop()
+                    except Exception as problem:
+                        stopped += f" / 복귀 기록 불가: {problem}"
+        node.log(f"중단 {type(e).__name__}: {e}")
+        if stopped:
+            node.log(stopped)
     finally:
         node.log(f"종료 code={code} 저장={node.out}")
         node.destroy_node()

@@ -15,7 +15,8 @@ from scipy.spatial.transform import Rotation
 from .gripper import BLADE, CAMERA_HIGH
 from .height_map import posx_to_matrix
 
-FACE = 23.6, 30.0                # 손잡이 윗면. 공구 x (날을 따라, 손가락이 닫히는 방향), 공구 y (앞뒤). 1차 V5 도면
+FACE = 23.6, 30.0                # 깊이로 검사하는 손잡이 외곽. 공구 x (날을 따라), 공구 y (앞뒤). 1차 V5 도면
+COLOR_FACE = 22.9, 29.0          # 색 영상에서 보이는 둥근 모서리 안쪽의 경계. 2026-12-26 근접 촬영 실측 (mm)
 TALL = 69.0 - BLADE              # 그리퍼 기준점에서 윗면까지
 REACH = 20.0                     # pick 에서 이만큼 옮겨진 것까지 찾는다. 롤러는 약 69 mm 떨어져 있다
 BAND = 4.0                       # 윗면 높이가 예상과 이만큼까지 달라도 된다. 실제로 잰 값은 예상보다 1.6 낮은 것부터 0.2 낮은 것까지
@@ -27,12 +28,25 @@ EDGE = 0.03                      # 1 화소에 밝기가 3% 넘게 변해야 경
 APART = 6.0                      # 깊이와 색으로 찾은 자리는 실제로 약 4 mm 다르다. 이보다 다르면 서로 다른 것을 찾은 것이다
 ENOUGH = 0.6                     # 이 비율보다 많은 사진에서 찾아야 한다
 SPREAD = 1.0                     # 여러 장에서 구한 자리(mm)와 각도(도)의 차이가 이보다 크면 쓰지 않는다
-SEEN = -0.1, 0.8, 1.5            # 잘 잡힌 자리의 스크래퍼를 바로 위에서 찍었을 때 이 코드가 내놓는 어긋남 (공구 x, y mm, 도). 2026-12-24 사진 한 장으로 구한 임시값
+# 2026-12-26 F7-1 정위치 근접 촬영 10회의 중앙값에서 구한 어긋남 (공구 x, y mm, 도). pick 높이 55.92 mm 기준.
+SEEN = -0.303, 0.972, 3.193
 
 
 def expected(pick):
     """pick 자세로 잡을 때 손잡이 윗면의 가운데 (BASE, 로봇 높이)."""
     return (posx_to_matrix(pick) @ [0, 0, -TALL, 1])[:3]
+
+
+def height_estimate(tops, pick):
+    """정지 촬영 3회의 윗면 높이로 계산한 진단값(mm). 실제 잡기 자세에는 적용하지 않는다."""
+    tops = np.asarray(tops, dtype=float)
+    if tops.shape != (3,) or not np.isfinite(tops).all() or not np.isfinite(pick).all():
+        raise ValueError("유효한 윗면 높이 3개와 기준 자세가 필요함")
+    measured = float(np.median(tops))
+    reference = float(expected(pick)[2] + CAMERA_HIGH)
+    delta = measured - reference
+    return {"median_top_mm": measured, "spread_mm": float(np.ptp(tops)), "expected_top_mm": reference,
+            "delta_mm": delta, "pick_z_mm": float(pick[2]), "estimated_pick_z_mm": float(pick[2]) + delta}
 
 
 def cloud(depth, K, T):
@@ -61,8 +75,8 @@ def rough(depth, K, T, pick):
     return np.array([x, y, info["top"]]), info
 
 
-SIDES = [np.array([(s * FACE[0] / 2, -FACE[1] / 2), (s * FACE[0] / 2, FACE[1] / 2)]) for s in (-1, 1)] + \
-        [np.array([(-FACE[0] / 2, s * FACE[1] / 2), (FACE[0] / 2, s * FACE[1] / 2)]) for s in (-1, 1)]
+SIDES = [np.array([(s, -1), (s, 1)]) * COLOR_FACE / 2 for s in (-1, 1)] + \
+        [np.array([(-1, s), (1, s)]) * COLOR_FACE / 2 for s in (-1, 1)]
 
 
 def seen(q, top, points, pick, K, T):
@@ -90,10 +104,17 @@ def edges(gray, q, top, pick, K, T, reach):
         w = (p[:, None] + s[None, :, None] * normal(a, b, middle)).astype(np.float32)
         e = np.abs(np.gradient(cv2.remap(gray, w[..., 0], w[..., 1], cv2.INTER_LINEAR), 0.25, axis=1))
         e = cv2.blur(e, (1, 7))
+        # 선형 보간으로 계단처럼 바뀌는 기울기를 변에 수직인 방향으로 0.5화소만큼 평활화한다.
+        e = cv2.GaussianBlur(e, (9, 1), 2.0)
         m = e[:, 1:-1]
         peak = (m >= e[:, :-2]) & (m > e[:, 2:]) & (m > np.maximum(EDGE, 0.4 * e.max(1, keepdims=True)))
         i = np.flatnonzero(peak.any(1))
-        found.append(np.column_stack([np.full(len(i), k), w[i, peak[i].argmax(1) + 1]]))
+        j = peak[i].argmax(1) + 1
+        # 첫 봉우리와 양옆 세 점을 지나는 포물선의 꼭짓점. mid >= left, mid > right 이므로 분모는 양수다.
+        left, mid, right = e[i, j - 1], e[i, j], e[i, j + 1]
+        offset = (right - left) / (2 * ((mid - left) + (mid - right)))
+        position = w[i, j] + offset[:, None] * (w[i, j + 1] - w[i, j])
+        found.append(np.column_stack([np.full(len(i), k), position]))
     return np.concatenate(found)
 
 
@@ -117,7 +138,7 @@ def fit(gray, start, top, pick, K, T):
         def miss(v):
             s, c = np.sin(np.radians(v[2])), np.cos(np.radians(v[2]))
             r = (p - v[:2]) @ (np.array([[c, -s], [s, c]]) @ R)
-            return scale * (r[np.arange(len(r)), side // 2] * (2 * (side % 2) - 1) - np.take(FACE, side // 2) / 2)
+            return scale * (r[np.arange(len(r)), side // 2] * (2 * (side % 2) - 1) - np.take(COLOR_FACE, side // 2) / 2)
         q = least_squares(miss, q, loss="soft_l1", f_scale=0.5, x_scale=[1, 1, 2]).x
     return q, np.abs(miss(q)), e
 
@@ -198,7 +219,7 @@ def show(image, K, T, pick, q, top, at=()):
     x, y = np.clip(c - size, 0, np.array(image.shape[1::-1]) - 2 * size)
     out = np.clip((image[y:y + 2 * size, x:x + 2 * size] / 150.0) ** 0.7 * 255, 0, 255).astype(np.uint8)
     out = cv2.resize(out, None, fx=k, fy=k, interpolation=cv2.INTER_CUBIC)
-    a, b = np.divide(FACE, 2)
+    a, b = np.divide(COLOR_FACE, 2)
     line = lambda p: [np.round((seen(q, top, np.array(p), pick, K, T) - (x, y) + 0.5) * k).astype(np.int32)]
     cv2.polylines(out, line([(-a, -b), (a, -b), (a, b), (-a, b)]), True, (0, 255, 0), 1, cv2.LINE_AA)
     for s in (-1, 1):

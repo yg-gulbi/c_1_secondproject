@@ -44,10 +44,11 @@ class Bench(Dock):
         super().see([*pose[:2], pose[2] - self.sag * (pose[2] == TRAVEL), *pose[3:]])
 
 
-def fly(tmp_path, monkeypatch, **k):
+def fly(tmp_path, monkeypatch, more=None, **k):
     monkeypatch.setattr(grasp.find, "__defaults__", ((0.0, 0.0, 0.0), True))       # 가상 카메라에는 기준 사진의 어긋남이 없다
     k = dict(last=1) | k
-    return run(tmp_path, monkeypatch, kind=Bench, more=dict(find="true", image=Dock.images, info=Dock.info, depth=Dock.depths, pick=PICK, timeout=60.0), **k)
+    params = dict(find="true", image=Dock.images, info=Dock.info, depth=Dock.depths, pick=PICK, timeout=60.0)
+    return run(tmp_path, monkeypatch, kind=Bench, more=params | (more or {}), **k)
 
 
 pictures = lambda tmp_path: sorted(p.name for p in (tmp_path / "out").glob("*/pick_*"))
@@ -59,21 +60,46 @@ def test_f7_9_whole_run_and_again(tmp_path, monkeypatch):
     measure, look, shots = flatten_node.Flatten.measure, camera_pick.FindScraper.run, []
 
     def turned(self):
-        tip, center, yaw = measure(self)
-        return tip + np.array([0, 0, 0, 9.0 if self.picks == 1 and not self.fresh else 0, 0, 0]), center, yaw
+        got, angles = measure(self)
+        offset = 9.0 if self.picks == 1 and not self.fresh else 0
+        got["tip"][3] += offset
+        return got, angles + offset
 
     def hidden(self, last=True):
         shots.append(1)
         return look(self, last) if len(shots) > 1 else {"found": False, "reason": "시험"}
     monkeypatch.setattr(flatten_node.Flatten, "measure", turned)
     monkeypatch.setattr(camera_pick.FindScraper, "run", hidden)
-    code, w, log = fly(tmp_path, monkeypatch, last=2, move=(3.0, -4.0, 4.0), after=(1.0, -2.0, 1.5))
+    code, w, log = fly(tmp_path, monkeypatch, last=2, more=dict(descent_speed=5.0),
+                       move=(3.0, -4.0, 4.0), after=(1.0, -2.0, 1.5))
     assert code == 0 and "손 안에서 +9도 돌아감" in log and "이 쓸기는" not in log, log
     assert [got for got, _ in w.closed] == [True, True] and grips(w) == ["450", "c", "450", "450", "c", "450"], w.closed
     assert pictures(tmp_path) == ["pick_1_far", "pick_1_far_2", "pick_1_near", "pick_2_near"]
     grab, put = [p for c, p in w.hands if c == "c"][1], w.hands[-1][1]
     assert np.allclose(np.subtract(put, grab), [0, 0, 5, 0, 0, 0], atol=0.01) and np.allclose(w.pose, VIEW, atol=0.01)        # 잡은 자세보다 5 mm 위에 돌려놓는다
     assert not docked_low(w)
+    lines = [c for c in w.calls if c[0] == "line"]
+    assert [(c[2], acc) for c, acc in zip(lines, w.accels) if c[1][1] < -190 and c[1][2] == PICK[2]] == [(5., 20.)] * 2
+
+
+def test_f7_9_stroke_limit(tmp_path, monkeypatch):
+    """기본 잡기 속도를 유지하고 한 번 쓴 뒤 다시 찍고 비교한 다음 반납한다."""
+    code, w, log = fly(tmp_path, monkeypatch, last=2, more=dict(max_strokes=1))
+    assert code == 0 and "1번 쓸어도" in log and log.count("번째 쓸기") == 1, log
+    assert grips(w) == ["450", "c", "450"] and np.allclose(w.pose, VIEW, atol=.01)
+    assert [c[2] for c in w.calls if c[0] == "line" and c[1][1] < -190 and c[1][2] == PICK[2]] == [10.]
+    folder = next((tmp_path / "out").glob("*/robot.csv")).parent
+    assert all((folder / name).is_file() for name in ("map_1/map.npz", "result_1.json", "result_1.npz", "result_1.png"))
+    assert not (folder / "plan_2.json").exists()
+
+
+@pytest.mark.parametrize("params", [
+    dict(max_strokes=0), dict(max_strokes=16), dict(max_strokes=1.5),
+    dict(descent_speed=4.9), dict(descent_speed=10.1), dict(descent_speed=5.0, find="false"),
+])
+def test_f7_9_settings_guard(tmp_path, monkeypatch, params):
+    code, w, log = fly(tmp_path, monkeypatch, last=15, more=params, view=VIEW, start=[*VIEW[:2], 80., *VIEW[3:]])
+    assert code == 1 and not w.calls and next(iter(params)) in log, log
 
 
 def docked_low(w):
@@ -109,5 +135,5 @@ def test_f7_9_asks_before_going_down(tmp_path, monkeypatch, say, closed):
 
 def test_f7_9_touch(tmp_path, monkeypatch):
     """손가락이 손잡이 윗면에 닿으면 그 자리에 멈추고 그리퍼를 닫지 않는다."""
-    code, w, log = fly(tmp_path, monkeypatch, block=PICK[2] + 34)
+    code, w, log = fly(tmp_path, monkeypatch, block=PICK[2] + 34, more=dict(descent_speed=5.0, max_strokes=15), last=15)
     assert code == 1 and "Touch" in log and w.calls[-1] == ("stop", 1) and grips(w) == ["450"] and w.pose[2] > PICK[2] + 28, log

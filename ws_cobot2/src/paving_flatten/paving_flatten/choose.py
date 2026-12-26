@@ -14,23 +14,47 @@ import numpy as np
 from . import sand_sim as sim
 from .evaluate import WALLS
 
-DEPTH = 3.2                                                            # 자갈이 날끝보다 더 파이는 깊이 (mm). 2026-12-24 실제 쓸기 11번의 가운데 값. 쓸기마다 0.4 mm 쯤 다르다
 LEAST, GENTLE = 5.0, 10.0                                              # 한 번에 미는 양 (mL). 많이 밀면 날 앞의 더미가 벽보다 높아져 넘치고 스크래퍼가 손 안에서 돌아간다
 
 RISK, SPILT = 0.4, 0.1                                                 # 믿은 것보다 RISK mm 더 깊이 파여도, 벽 위나 밖으로 새로 넘치는 양이 SPILT mL 를 넘지 않게 한다
 
 
 def cut_depth(before, after, act):
-    """쓸기 한 번의 전후 지도에서, 날이 깎고 지나간 가운데 칸의 면이 날끝보다 얼마나 낮은지 (mm). 깎은 칸이 적으면 None."""
+    """쓸기 전보다 낮아진 칸에서 날끝 아래로 새로 파인 깊이(mm)를 잰다. 근거가 부족하면 None."""
     u, v = np.meshgrid(*((np.arange(n) + 0.5) * sim.CELL for n in sim.SHAPE), indexing="ij")
     (a, b), d = act[:2], np.subtract(act[2:4], act[:2])
     long = np.hypot(*d)
     if long < 50:
         return None
-    t, side = ((u - a) * d[0] + (v - b) * d[1]) / long ** 2, np.abs((u - a) * d[1] - (v - b) * d[0]) / long
-    tip = act[5] + (act[6] - act[5]) * t
-    cut = (t > 0.12) & (t < 0.88) & (side < 25) & (before > tip - 2.5)                  # 실제로는 깎은 두께와 상관없이 날끝보다 3.0~3.3 mm 아래에 면이 남는다
-    return float(np.median((tip - after)[cut])) if cut.sum() > 150 else None
+    # 각 칸을 날이 지난 시점 t와 날 중심에서의 거리 s로 바꿔 기울어진 날의 높이를 구한다.
+    x, y = u - a, v - b
+    yaw, tilt = np.radians([act[4], act[7]])
+    du, dv = np.sin(yaw), np.cos(yaw)
+    det = d[0] * dv - d[1] * du
+    if abs(det) < 1e-6:
+        return None
+    t, s = (x * dv - y * du) / det, (d[0] * y - d[1] * x) / det
+    tip = act[5] + (act[6] - act[5]) * t + s * np.tan(tilt)
+    valid = np.isfinite(before) & np.isfinite(after)
+    drop = np.subtract(before, after, out=np.zeros_like(tip), where=valid)
+    # 날 경로에서 멀고 벽과 떨어진 칸의 촬영 간 차이로 잡음을 잰다.
+    # 긴 쓸기로 비교할 곳이 없으면 12월 26일 경로 밖의 99백분위(약 1 mm)에 여유를 둔다.
+    nearest = np.clip((x * d[0] + y * d[1]) / long ** 2, 0, 1)
+    distance = np.hypot(x - nearest * d[0], y - nearest * d[1])
+    length, width = np.array(sim.SHAPE) * sim.CELL
+    far = valid & (distance > 55) & (u > 5) & (u < length - 5) & (v > 5) & (v < width - 5)
+    noise = np.quantile(np.abs(drop[far]), 0.99) if far.sum() > 150 else 1.2
+    cut = valid & (t > 0.12) & (t < 0.88) & (np.abs(s) < 25) & (drop > noise)
+    if cut.sum() <= 150:
+        return None
+
+    # 원래 표면이 날끝까지 올라온 칸이 중앙 폭 한 줄 분량이면 그 칸에서 직접 잰다.
+    # 부족하면 기존 틈은 빼고 각 칸의 실제 하강량까지만 인정한다.
+    contact = cut & (before >= tip)
+    if contact.sum() >= 50 / sim.CELL:
+        cut = contact
+    extra = np.minimum(tip[cut], before[cut]) - after[cut]
+    return float(np.median(np.maximum(extra, 0.0)))
 
 
 def gentle(z, act, p):

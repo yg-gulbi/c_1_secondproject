@@ -1,4 +1,4 @@
-"""시험용 색·깊이 영상: 받침, 스크래퍼 손잡이, 롤러. 화소마다 광선을 쏘아 두 영상을 같은 형상에서 만든다. 손잡이의 실제 자리를 정확히 안다."""
+"""시험용 색·깊이 영상. 깊이에는 손잡이 외곽, 색에는 둥근 모서리 안쪽에 보이는 윗면의 경계를 그린다."""
 import cv2
 import numpy as np
 from scipy.spatial.transform import Rotation
@@ -11,7 +11,7 @@ SLIP = 9                                                                        
 WOOD = 8.0                                                                      # 나무판 높이 (로봇 높이)
 
 
-def boxes(pick, move, scraper=True, roller=True):
+def boxes(pick, move, scraper=True, roller=True, *, color=False):
     """(가운데 BASE xyz, 회전, 크기의 절반, 윗면 밝기). move: 실제로 옮겨지고 돌아간 양 (BASE mm, mm, 도)."""
     R = Rotation.from_euler("z", move[2], degrees=True).as_matrix() @ posx_to_matrix(pick)[:3, :3]
     at = np.array([*(np.array(pick[:2]) + move[:2]), pick[2]])
@@ -21,7 +21,9 @@ def boxes(pick, move, scraper=True, roller=True):
         out.append((at + R @ [x, y, 47.3 - (low + high) / 2], R, np.array([*half, (high - low) / 2]), shade))
     add(0, 0, -8, 27.5, (47, 28), 50)
     if scraper:
-        add(0, 0, 27.5, 69, (11.8, 15), 58)
+        # 치수는 검출기와 독립적으로 둔다. 깊이는 V5 도면, 색은 12월 26일 근접 사진 20장의 실측값이다.
+        half = (22.93 / 2, 29.02 / 2) if color else (11.8, 15)
+        add(0, 0, 27.5, 69, half, 58)
     if roller:
         R0 = posx_to_matrix(pick)[:3, :3]
         place = np.array([508.2, -201.0, pick[2]])
@@ -63,7 +65,8 @@ def draw(pick, move, T, high=0.0, seed=0, frames=1, what={}):
     x1, y1 = np.clip(np.round(c).astype(int) + 90, 0, (1280, 720))
     if x1 - x0 > 2 and y1 - y0 > 2:                                              # 손잡이 둘레는 한 화소를 25개로 나눠 경계를 정확하게 둔다
         s = (np.arange(5) + 0.5) / 5 - 0.5
-        fine = trace(ray(np.add.outer(np.arange(y0, y1), s).ravel()[:, None], np.add.outer(np.arange(x0, x1), s).ravel()[None], T), T[:3, 3], things)[1]
+        color_boxes = boxes(pick, move, color=True, **what)
+        fine = trace(ray(np.add.outer(np.arange(y0, y1), s).ravel()[:, None], np.add.outer(np.arange(x0, x1), s).ravel()[None], T), T[:3, 3], color_boxes)[1]
         shade[y0:y1, x0:x1] = fine.reshape(y1 - y0, 5, x1 - x0, 5).mean((1, 3))
     shade = cv2.GaussianBlur(shade.astype(np.float32), (0, 0), 0.9)
     flat = cv2.GaussianBlur(z.astype(np.float32), (0, 0), 3.0)                   # 깊이는 가장자리가 둥글게 뭉개진다

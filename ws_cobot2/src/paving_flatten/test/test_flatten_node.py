@@ -43,6 +43,7 @@ class Robot(World):
             tip = np.array([0, 0, 49.6, 0, 0, 0]) if self.width < 25 else None
             self.picture = Image(height=720, width=1280, encoding="rgb8", step=3840,
                                  data=scene.draw(AREA, posx_to_matrix(self.pose), HANDEYE @ E, tip, high=HIGH)[..., ::-1].tobytes())
+        self.picture.header.stamp = self.get_clock().now().to_msg()
         self.pictures.publish(self.picture)
         self.infos.publish(CameraInfo(k=scene.K.ravel().tolist()))
 
@@ -94,18 +95,18 @@ def test_f15_2_takes_another_stroke(tmp_path, monkeypatch):
 
     def measure(self):
         seen.append(1)
-        if len(seen) == 1:
-            raise flatten_node.Refused("시험")
+        if len(seen) <= 2:
+            raise flatten_node.WallNotFound("시험")
         return real(self)
     monkeypatch.setattr(flatten_node.Flatten, "measure", measure)
     code, w, log = run(tmp_path, monkeypatch, last=1)
-    assert code == 0 and "이 쓸기는 하지 않음: 시험" in log and grips(w) == ["450", "c", "450"] and abs(w.act[2] - 244) < 1.0      # 길이 방향으로 뒤집은 쓸기
+    assert code == 0 and "이 쓸기는 하지 않음: 간격을 재지 못함: 시험" in log and grips(w) == ["450", "c", "450"] and abs(w.act[2] - 244) < 1.0      # 길이 방향으로 뒤집은 쓸기
 
 
 def test_f15_3_gives_up_safely(tmp_path, monkeypatch):
     """네 쓸기를 모두 할 수 없으면 한 번도 내리지 않고 스크래퍼를 반납하고 끝낸다."""
     def measure(self):
-        raise flatten_node.Refused("시험")
+        raise flatten_node.WallNotFound("시험")
     monkeypatch.setattr(flatten_node.Flatten, "measure", measure)
     code, w, log = run(tmp_path, monkeypatch)
     assert code == 1 and log.count("이 쓸기는 하지 않음") == 4 and grips(w) == ["450", "c", "450"] and low(w) > 80 and np.allclose(w.pose, VIEW, atol=0.01)
@@ -202,14 +203,169 @@ def test_f15_11_real_depth_and_gentle():
     assert np.allclose(np.delete(new - act, [5, 6]), 0) and new[5] - act[5] == pytest.approx(new[6] - act[6]) and np.allclose(choose.gentle(z, new, p), new)
 
 
+def test_f15_11_only_new_depth():
+    act = np.array([20., 40., 140., 40., 0., 25., 25., 0.])
+    before = np.full(sim.SHAPE, 23.)                       # 날끝 아래로 이미 2 mm 비었다
+    assert choose.cut_depth(before, before, act) is None
+    assert choose.cut_depth(before, before + 1, act) is None
+    assert choose.cut_depth(before, before + np.random.default_rng(1).normal(0, .4, before.shape), act) is None
+    after = before.copy()
+    after[25:31, 8:32] -= 3                               # 144칸으로는 부족하다
+    after[31:41, 8:32] = np.nan
+    assert choose.cut_depth(before, after, act) is None
+    after[31:51, 8:32] = 22.25
+    assert choose.cut_depth(before, after, act) == pytest.approx(.75)
+    before[25:51, 8:32] = 28.
+    after[25:51, 8:32] = 24.5                             # 3.5 mm 내려가도 날끝 아래는 0.5 mm
+    assert choose.cut_depth(before, after, act) == pytest.approx(.5)
+    after[25:51, 8:32] = 26.
+    assert choose.cut_depth(before, after, act) == 0.
+
+
+def test_f15_11_tilted_blade_and_background_noise():
+    act = np.array([20., 40., 140., 40., 30., 25., 25., 4.])
+    before = np.full(sim.SHAPE, 29.)
+    after = before + np.random.default_rng(7).normal(0, .4, before.shape)
+    # 날의 +v 쪽만 깎였을 때 중심 높이를 쓰면 파임을 작게 추정한다.
+    offset = ((np.arange(24, 30) + .5) * sim.CELL - 40) / np.cos(np.radians(30))
+    after[32:60, 24:30] = 25 + offset * np.tan(np.radians(4)) - .8
+    assert choose.cut_depth(before, after, act) == pytest.approx(.8)
+    act[4] = 90.                                          # 날과 이동 방향이 나란하다
+    assert choose.cut_depth(before, after, act) is None
+
+
+def test_f15_11_no_initial_samples_or_lower_bound(monkeypatch):
+    from types import SimpleNamespace
+
+    cuts = iter([None, .6, None, 1., 12., None])
+    monkeypatch.setattr(flatten_node, "cut_depth", lambda *args: next(cuts))
+    planned, compared = [], []
+    z = planner.rough(Z, 6.)
+    node = SimpleNamespace(clear=flatten_node.CLEAR, max_strokes=6, view=None,
+                           look=lambda name, *args: (None, z, None, None, name),
+                           one=lambda n, z, area, p: planned.append(p.dig) or EDGE[0],
+                           compare=lambda *args: compared.append(args[-1].dig),
+                           note=lambda fun, *args: fun(*args), log=lambda text: None,
+                           spilled=lambda *args: None, go=lambda view: None)
+    flatten_node.Flatten.loop(node)
+    assert planned == pytest.approx([0., 0., .6, .6, .8, 3.8])
+    assert compared == planned                             # 예측 검증에는 쓸기 전 값을 쓴다
+
+
+SPLIT = [11.69, -1.84, 9.04, 13.99, -2.39]   # 12월 26일 16시 02분, 반납 직전 5장
+
+
+def test_f15_12_tilt_consensus():
+    stable = flatten_node.stable_tilt
+    assert stable(SPLIT, 13.99, -1.) is None
+    assert stable([.73, .27, .39, -.03, 19.73], .39, -1.) == pytest.approx(.33)
+    assert stable([.73, .27, .39, -.03, 19.73], 19.73, -1.) is None
+    assert stable([4.9, 5., 5.1, 5.2, 5.3], 5., 0.) is None
+    assert stable([5.] * 5, 5., 0.) == 5.
+    assert stable([0.] * 4, 0., None) is None
+    assert stable([0.] * 4 + [np.nan], 0., None) is None
+    assert stable([0.] * 5, np.nan, 0.) is None
+
+
+def tilt_trial(*batches, reference=-1., fresh=False):
+    from types import SimpleNamespace
+
+    shots = iter(batches)
+    def measure():
+        shot = next(shots)
+        if isinstance(shot, Exception):
+            raise shot
+        angles, x = shot
+        return dict(tip=[0, 0, 40, angles[3], 0, 0], center=[1, 2], yaw=0,
+                    tcp=[x, 0, 80, 0, 0, 0], picture="시험"), angles
+    return SimpleNamespace(tilt=reference, fresh=fresh, fault=False, log=lambda s: None, measure=measure,
+                           state=lambda: ([0, 0, 80, 0, 0, 0], None))
+
+
+def test_f15_12_tilt_frames_must_be_new(monkeypatch):
+    from types import SimpleNamespace
+
+    camera = SimpleNamespace(frames=2, run=lambda: {}, destroy_node=lambda: None, tilts=np.zeros(5), stamps=[1, 2, 3, 4, 5])
+    monkeypatch.setattr(flatten_node, "GapNode", lambda: camera)
+    node = SimpleNamespace(last_angle_stamp=0)
+    flatten_node.Flatten.measure(node)
+    assert camera.frames == 5 and node.last_angle_stamp == 5
+    for stamps in ([5, 6, 7, 8, 9], [6, 7, 7, 8, 9], [7, 6, 8, 9, 10], [6, 7, 8]):
+        camera.stamps = stamps
+        with pytest.raises(ValueError, match="시각"):
+            flatten_node.Flatten.measure(node)
+
+
+def test_f15_12_tilt_moved_after_failed_shot():
+    node = tilt_trial(ValueError("날 인식 실패"))
+    states = iter([[0, 0, 80, 0, 0, 0], [0, 0, 80, 0, .4, 0]])
+    node.state = lambda: (next(states), None)
+    with pytest.raises(RuntimeError, match="재촬영 전에 그리퍼 자세"):
+        flatten_node.Flatten.grasp(node)
+    assert node.fault
+
+
+def test_f15_12_tilt_retry_recovers():
+    node = tilt_trial((SPLIT, 0.), ([-1.]*5, 0.))
+    tip, center, yaw = flatten_node.Flatten.grasp(node)
+    assert not node.fault and tip[3] == node.tilt == -1. and center == (1, 2) and yaw == 0
+    node = tilt_trial((SPLIT, 0.), ([.3, .2, .1, .4, 14.], 0.), reference=None, fresh=True)
+    flatten_node.Flatten.grasp(node)
+    assert not node.fault and node.tilt == pytest.approx(.25)
+
+
+@pytest.mark.parametrize("first,second", [
+    ((SPLIT, 0.), (SPLIT, 0.)),
+    ((SPLIT, 0.), ([-1.]*5, .3)),
+    (([8.]*5, 0.), ([-1.]*5, 0.)),
+    (([8.]*5, 0.), ([-8.]*5, 0.)),
+    (([8.]*5, 0.), ([12.]*5, 0.)),
+    (([8.]*5, 0.), ValueError("날 인식 실패")),
+    (flatten_node.WallNotFound("벽"), flatten_node.WallNotFound("벽")),
+    (RuntimeError("카메라"), ([8.]*5, 0.)),
+])
+def test_f15_12_tilt_unknown_stops(first, second):
+    node = tilt_trial(first, second)
+    with pytest.raises(RuntimeError, match="쥔 채 정지"):
+        flatten_node.Flatten.grasp(node)
+    assert node.fault and node.tilt == -1.
+
+
+def test_f15_12_tilt_confirm():
+    node = tilt_trial(([-9.]*5, 0.), ([-9.4]*5, 0.))
+    with pytest.raises(flatten_node.Turned, match="두 번 확인"):
+        flatten_node.Flatten.grasp(node)
+    assert not node.fault
+
+
+def test_f15_12_stops_holding_on_split(tmp_path, monkeypatch):
+    """첫 쓸기 후 각도가 두 번 갈리면 쥔 채 정지한다. 두 촬영 사이에도 이동하지 않는다."""
+    real, poses = flatten_node.Flatten.measure, []
+
+    def measure(self):
+        got, angles = real(self)
+        if not self.fresh:
+            poses.append(got["tcp"])
+            got["tip"][3] = SPLIT[3]
+            angles = np.array(SPLIT)
+        return got, angles
+    monkeypatch.setattr(flatten_node.Flatten, "measure", measure)
+    code, w, log = run(tmp_path, monkeypatch)
+    assert code == 1 and "쥔 채 정지" in log and "받침에 꽂았다가" not in log, log
+    assert len(poses) == 2 and np.allclose(poses[0], poses[1]) and np.allclose(w.pose, poses[1], atol=.01)
+    assert grips(w) == ["450", "c"] and w.calls[-1] == ("stop", 1)
+
+
 def test_f15_12_turned_in_the_hand(tmp_path, monkeypatch):
     """쓸다가 스크래퍼가 손 안에서 돌아가면 받침에 꽂았다가 다시 쥐고 같은 쓸기를 이어서 한다. 갓 쥔 것이 기울었으면 그대로 쓴다."""
     real, seen = flatten_node.Flatten.measure, []
 
     def measure(self):
-        tip, center, yaw = real(self)
+        got, angles = real(self)
         seen.append(grips(w_calls[0]).count("c"))
-        return tip + np.array([0, 0, 0, 9.0 if seen[-1] == 1 and not self.fresh else -4.0 if seen[-1] == 2 else 0, 0, 0]), center, yaw
+        offset = 9.0 if seen[-1] == 1 and not self.fresh else -4.0 if seen[-1] == 2 else 0
+        got["tip"][3] += offset
+        return got, angles + offset
     w_calls = []
     make = Robot.__init__
     monkeypatch.setattr(Robot, "__init__", lambda self, *a, **k: (w_calls.append(self), make(self, *a, **k))[1])

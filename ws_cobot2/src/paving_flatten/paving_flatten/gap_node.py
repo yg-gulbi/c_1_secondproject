@@ -25,6 +25,10 @@ STILL = 0.1                                                              # 찍�
 WALLS = ("로봇 쪽", "먼 쪽", "-Y 쪽", "+Y 쪽")
 
 
+class WallNotFound(ValueError):
+    """날 각도나 카메라 오류와 구별해야 하는 벽 인식 실패."""
+
+
 def picture(msg):
     """색 영상 메시지 -> BGR 배열."""
     if isinstance(msg, CompressedImage):
@@ -48,13 +52,14 @@ class GapNode(Node):
         self.out = out or os.path.join(os.path.expanduser(p("out", "~/workspace/00_프로젝트/03_도구와_자료/로봇_실습/c1_logs/measure_gap")), datetime.now().strftime("%Y%m%d_%H%M%S_%f"))
         os.makedirs(self.out)
         self.log_file = open(os.path.join(self.out, "run.log"), "a", buffering=1)
-        self.images, self.K = [], None
+        self.images, self.stamps, self.K = [], [], None
         self.topic = p("image", "/camera/color/image_raw")
         self.create_subscription(CameraInfo, p("info", "/camera/color/camera_info"), lambda m: setattr(self, "K", np.array(m.k).reshape(3, 3)), qos_profile_sensor_data)
 
     def on_image(self, msg):
         if len(self.images) < self.frames:
             self.images.append(picture(msg))
+            self.stamps.append(msg.header.stamp.sec * 10**9 + msg.header.stamp.nanosec)
 
     def run(self, area=None, plan=None, held=True):
         """반환: 기록 (gap.json 과 같음). 찾은 인도와 날끝은 found, tip 에 남긴다. area: 인도의 대략적인 자리(없으면 site 와 bed 에서 읽음). held 가 False 면 날은 찾지 않는다."""
@@ -79,7 +84,11 @@ class GapNode(Node):
         pose, each = posx_to_matrix(tcp), []
         for i, image in enumerate(self.images):
             cv2.imwrite(os.path.join(self.out, f"color_{i}.png"), image)
-            found, wall = walkway.find(image, self.K, pose @ H, area, hide=blade.cover(self.K, H) if held else None)
+            hide = blade.cover(self.K, H) if held else None
+            try:
+                found, wall = walkway.find(image, self.K, pose @ H, area, hide=hide)
+            except ValueError as e:
+                raise WallNotFound(str(e)) from e
             self.log(f"{i + 1}장: 인도 가운데 {np.round(found.center, 2).tolist()} 각도 {found.yaw:.2f}도, 돌기 {wall['studs']}/{wall['seen']} 어긋남 {wall['miss']:.2f} mm")
             if not held:
                 each.append((np.array([*found.center, found.yaw]), found, None, wall, None))
@@ -88,6 +97,8 @@ class GapNode(Node):
             each.append((blade.gaps(tip, pose, found), found, tip, wall, edge))
             self.log(f"{i + 1}장: 간격 {np.round(each[-1][0], 2).tolist()} 날끝 {np.round(tip, 2).tolist()} 어긋남 {edge['miss_px']:.2f} 화소")
         gap, spread = np.median([e[0] for e in each], 0), np.ptp([e[0] for e in each], 0)
+        # 벽 간격을 대표하는 사진과 별도로 쥔 날의 회전은 모든 사진에서 확인한다.
+        self.tilts = np.array([e[2][3] for e in each]) if held else None
         _, found, tip, wall, edge = each[int(np.argmin([np.abs(e[0] - gap).max() for e in each]))]
         self.found, self.tip = found, tip
         result = {"picture": os.path.join(self.out, "gap.png"), "spread_mm": spread.tolist(), "tcp": tcp, "K": self.K.tolist(), "handeye": self.handeye, "center": found.center, "yaw": found.yaw,

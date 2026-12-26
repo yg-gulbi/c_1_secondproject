@@ -1,7 +1,8 @@
 """학습한 정책이 고른 쓸기를 평평해질 때까지 이어서 쓴다. 이동과 반납은 one_stroke 와 같다.
 
 찍기 → 평평하면 끝 → 정책이 쓸기 하나를 고름 → 많이 밀면 날끝을 올림 → 벽 간격을 재고 맞추기 → 쓸기 → 찍는 자리로 가서 다시 찍기 → 되풀이
-한 번 쓸 때마다 자갈이 날끝보다 얼마나 더 파였는지 재서 다음 쓸기의 높이에 쓴다. 스크래퍼가 손 안에서 돌아갔으면 받침에 꽂았다가 다시 쥔다.
+한 번 쓸 때마다 자갈이 날끝보다 얼마나 더 파였는지 재서 다음 쓸기의 높이에 쓴다. 두 촬영에서 회전이 확인되면 받침에 꽂았다가 다시 쥔다.
+쥔 날의 각도가 불확실하면 같은 자세에서 한 번 더 찍는다. 그래도 판단할 수 없으면 쥔 채 멈춘다.
 스크래퍼는 첫 쓸기 전에 한 번 집고, 쥔 채로 찍고 판정하다가 다 끝나면 반납한다. 찍는 자리에서 쥔 스크래퍼는 화면 아래쪽에만 보여 인도를 가리지 않는다.
 날을 내리기 전에 카메라로 벽과의 간격을 잰다. 벽에 바짝 붙은 쓸기는 안쪽으로 옮기고, 그래도 할 수 없으면 날을 내리지 않고 다른 쓸기를 고른다.
 ros2 run paving_flatten flatten --ros-args -p area:=lower -p bed:=bed.json -p handeye:=T_gripper2camera.npy -p policy:=ppo.pt -p python:=PyTorch가_있는_python3 [-p go:=true]
@@ -11,6 +12,8 @@ go:=true 여도 쓸 때마다 이 터미널에서 y 를 눌러야 움직인다. 
 go:=true each:=false 면 묻지 않고 평평해질 때까지 이어서 쓴다 (2026-12-24 사용자 결정). 비상정지에 손을 두고 실행할 것.
 find:=true 면 스크래퍼를 카메라로 찾아 잡는다 (camera_pick.py). 주지 않으면 one_stroke 처럼 정해진 자리 pick 에서 잡는다. each:=true 면 내려가기 전에 한 번 더 묻는다.
 스크래퍼를 쥔 채 멈췄으면 held:=true 를 더해 이어서 한다. 집지 않고 시작하고, 끝나면 반납한다. 카메라로 잡았으면 run.log 의 잡을 자세를 pick 에 준다.
+find:=true일 때 descent_speed는 잡기와 재파지의 마지막 45 mm 하강 속도다 (실수 5.0~10.0 mm/s, 기본 10.0).
+max_strokes는 쓸기 횟수의 상한이다 (정수 1~15, 기본 15). 마지막 쓸기 뒤에도 다시 촬영하고 반납한다.
 view:="[관절 각도 6개]" 를 주면 go:=true 일 때 먼저 곧게 위로 올라간 뒤 그 자리(찍는 자리)로 간다. 주지 않으면 찍는 자리에서 시작해야 한다.
 
 그 자리에 멈추는 때 (스크래퍼를 쥔 채): 힘이 한도를 넘음, 로봇이 도착하지 못함, 스크래퍼를 찾거나 잡지 못함, 로봇이나 그리퍼가 대답하지 않음.
@@ -32,10 +35,10 @@ from scipy.stats import binned_statistic_2d
 from dsr_msgs2 import srv
 
 from . import blade, gripper, height_map as hmap, planner, sand_sim as sim, stroke_node
-from .camera_pick import CameraPick
-from .choose import DEPTH, cut_depth, gentle
+from .camera_pick import CameraPick, check_speed
+from .choose import cut_depth, gentle
 from .evaluate import WALLS
-from .gap_node import GapNode
+from .gap_node import GapNode, WallNotFound
 from .height_map import posx_to_matrix, transform
 
 LAST = 15                        # 쓸기 횟수의 한도. 학습과 같음
@@ -46,7 +49,8 @@ ALIGN = 5                        # 날을 맞추려고 옮기는 횟수
 WAIT, CALM = 60.0, 5.0           # 지도를 쓸 수 없으면 (사람 손 등) 이만큼 기다리며 다시 찍는다. 쓸 수 있게 된 뒤 이만큼 그대로여야 움직인다 (초)
 SPIN = 10.0                      # 처음에 찍는 자리로 도는 속도 (도/초)
 TURN = 5.0                       # 쥔 스크래퍼가 처음 쥐었을 때보다 이만큼 넘게 돌아갔으면 다시 쥔다 (도)
-SURE, DEEP = 3, (2.5, 3.8)       # 파이는 깊이: DEPTH 를 이만큼 잰 것으로 치고 실제로 잰 값과 평균 낸다. 믿을 범위 (mm)
+MAX_DIG = 3.8                    # 날끝 아래로 더 파이는 깊이의 추정 상한 (mm)
+TILT_FRAMES, TILT_SPAN = 5, 1.5  # 최소 장수와 사진 80% 이상의 각도 범위 (도). 12월 26일 촬영 기준
 LOOK = 50.0                      # 카메라가 보는 쪽 끝 벽이 시작 자리에서 이보다 가까우면 그만큼 물러나서 간격을 잰다 (mm)
 
 FACE = 1.3                       # 벽이 제자리에 있을 때 마주 보는 두 벽이 안쪽으로 들어와 보이는 양의 합 (mm). 2026-12-24 실제 지도 39장의 가운데 값, 가장 큰 것 2.8
@@ -110,6 +114,25 @@ class Turned(RuntimeError):
     """스크래퍼가 손 안에서 돌아갔다. 날을 내리지 않았으므로 받침에 꽂았다가 다시 쥐면 된다."""
 
 
+def stable_tilt(angles, selected, reference):
+    """벽 간격 대표 사진을 포함해 각도와 회전 판정이 일치하는 묶음의 중앙값. 불확실하면 None."""
+    angles = np.asarray(angles, dtype=float)
+    if angles.ndim != 1 or len(angles) < TILT_FRAMES or not np.isfinite(angles).all() or not np.isfinite(selected):
+        return None
+    near = np.sort(angles)
+    if np.ptp(near) > TILT_SPAN:
+        # 양 끝에 치우친 값이 있을 때만 가장 촘촘한 80%를 쓴다.
+        groups = np.lib.stride_tricks.sliding_window_view(near, len(near) - len(near) // 5)
+        near = groups[np.argmin(np.ptp(groups, axis=1))]
+    if np.ptp(near) > TILT_SPAN or not near[0] <= selected <= near[-1]:
+        return None
+    if reference is not None:
+        delta = near - reference
+        if not (np.all(np.abs(delta) <= TURN) or np.all(delta > TURN) or np.all(delta < -TURN)):
+            return None
+    return float(np.median(near))
+
+
 class Flatten(CameraPick):
     force = 20.0                 # 힘이 이만큼 넘게 변하면 멈춘다 (N)
 
@@ -122,6 +145,7 @@ class Flatten(CameraPick):
         self.holding, self.fault, self.shift = p("held", False), False, np.zeros(2)
         self.joints = np.array(p("view", [0.0] * 6), float)
         self.fresh, self.tilt = False, None                              # 쥔 뒤 아직 쓸지 않았는지, 처음 쥐었을 때의 기울기
+        self.last_angle_stamp = 0
 
     # ---- 로봇: 움직이다 잘못되면 fault 가 남는다. 그때는 스크래퍼를 반납하러 움직이지 않는다
     def move(self, *a, **k):
@@ -177,7 +201,7 @@ class Flatten(CameraPick):
         if self.each and not self.approved(f"{text}\nfile://{near['picture']} 에서 초록 네모가 손잡이 윗면의 네 변에 맞으면 내려가 잡습니다.", high=False):
             self.log("작업자가 끝냄. 잡지 않고 스크래퍼 위에 멈춰 있음")
             return False
-        width, lifted = self.grab(near["pose"])
+        width, lifted = self.grab(near["pose"], descent_speed=self.descent_speed)
         self.log(f"카메라로 잡음. 폭 {width:.1f} mm, 들어 올린 뒤 {lifted:.1f} mm")
         self.move(self.dock(70), 50)
         return True
@@ -245,32 +269,64 @@ class Flatten(CameraPick):
             self.log(f"기록하지 못함 ({what.__name__}): {type(e).__name__}: {e}")
 
     def measure(self):
-        """지금 자세에서 찍어 (쥔 날끝, 인도의 자리) 를 잰다. 재지 못하면 한 번 더 잰다."""
-        why = None
-        for _ in range(2):
-            node = GapNode()
-            try:
-                got = node.run()
-                return np.array(got["tip"]), tuple(got["center"]), got["yaw"]
-            except (RuntimeError, ValueError) as e:
-                why = e
-                self.log(f"간격을 다시 잼: {e}")
-            finally:
-                node.destroy_node()
-        raise Refused(f"간격을 재지 못함: {why}")
+        """한 번 촬영한 간격 측정 결과와 사진별 날 기울기."""
+        node = GapNode()
+        try:
+            node.frames = max(node.frames, TILT_FRAMES)
+            got = node.run()
+            if len(node.stamps) != len(node.tilts) or not np.all(np.diff([self.last_angle_stamp, *node.stamps]) > 0):
+                raise ValueError("날 각도 사진의 시각이 누락되거나 중복·역전됨")
+            self.last_angle_stamp = node.stamps[-1]
+            return got, node.tilts
+        finally:
+            node.destroy_node()
 
     def grasp(self):
-        """measure 와 같다. 쓸고 난 뒤 스크래퍼가 손 안에서 돌아갔으면 Turned."""
-        try:
-            tip, center, yaw = self.measure()
-        except Refused as e:
-            if self.fresh:
-                raise
-            raise Turned(str(e)) from None
-        self.tilt = tip[3] if self.tilt is None else self.tilt
-        if abs(tip[3] - self.tilt) > TURN and not self.fresh:
-            raise Turned(f"스크래퍼가 손 안에서 {tip[3] - self.tilt:+.0f}도 돌아감")
-        return tip, center, yaw
+        """같은 자세에서 최대 두 번 촬영한다. 확인되지 않은 회전으로 반납하거나 내려가지 않는다."""
+        suspect, wall_misses = None, 0
+        self.fault = True                  # 판정 도중 예외가 나도 run()이 자동 반납하지 않게 한다.
+        pose = self.state()[0]
+        for attempt in range(2):
+            if attempt:
+                if not all(v <= 0.1 for v in stroke_node.gap(pose, self.state()[0])):
+                    why = "재촬영 전에 그리퍼 자세가 달라짐"
+                    break
+                self.log("같은 자세에서 간격과 날 각도를 다시 촬영")
+            try:
+                got, angles = self.measure()
+            except (RuntimeError, ValueError) as e:
+                why = f"간격을 재지 못함: {e}"
+                if isinstance(e, WallNotFound):
+                    wall_misses += 1
+                self.log(why)
+                continue
+            if not all(v <= 0.1 for q in (got["tcp"], self.state()[0]) for v in stroke_node.gap(pose, q)):
+                why = "촬영 중 그리퍼 자세가 달라짐"
+                break
+            tip = np.array(got["tip"])
+            angle = stable_tilt(angles, tip[3], self.tilt)
+            self.log(f"날 기울기 {np.round(angles, 2).tolist()}도, 기준 {self.tilt}, 판정값 {angle} / {got['picture']}")
+            if angle is None:
+                why = "사진별 날 각도 또는 회전 판정 불일치"
+                continue
+            if self.tilt is None:
+                self.tilt = angle
+            change = angle - self.tilt
+            if suspect is not None:
+                if abs(change) > TURN and abs(angle - suspect) <= TILT_SPAN:
+                    self.fault = False
+                    raise Turned(f"스크래퍼가 손 안에서 {change:+.0f}도 돌아감 (두 번 확인)")
+                why = "두 촬영의 회전 판정 불일치"
+                break
+            if abs(change) > TURN:
+                suspect, why = angle, "회전 의심, 두 번 확인되지 않음"
+                continue
+            self.fault = False
+            return tip, tuple(got["center"]), got["yaw"]
+        if self.fresh and wall_misses == 2:  # 갓 잡은 뒤 벽만 못 읽으면 기존처럼 다른 쓸기를 고른다.
+            self.fault = False
+            raise Refused(why)
+        raise RuntimeError(f"{why}. 날 각도를 확인할 수 없어 스크래퍼를 쥔 채 정지")
 
     # ---- 쓸기
     def choose(self, z, n, p, flip=0):
@@ -394,13 +450,13 @@ class Flatten(CameraPick):
     # ---- 순서
     def loop(self):
         area, z, info, got, self.first = self.look("map_0")
-        p, depth, worst = sim.Params(clear=self.clear, dig=DEPTH), [DEPTH] * SURE, [planner.score(z)[1]]
-        for n in range(LAST + 1):
+        p, depth, worst = sim.Params(clear=self.clear, dig=0.0), [], [planner.score(z)[1]]
+        for n in range(self.max_strokes + 1):
             self.log(f"{n}번 쓴 뒤 블록 폭으로 평균 낸 높이의 최대 차이 {worst[-1]:.2f} mm (합격 {planner.LIMIT} 이하)")
             if planner.flat(z, planner.STOP):
                 return self.log(f"평평함. 쓸기 {n}번, 최대 차이 {' -> '.join(f'{w:.1f}' for w in worst)} mm")
-            if n == LAST:
-                return self.log(f"{LAST}번 쓸어도 평평하지 않음. 최대 차이 {' -> '.join(f'{w:.1f}' for w in worst)} mm")
+            if n == self.max_strokes:
+                return self.log(f"{n}번 쓸어도 평평하지 않음. 최대 차이 {' -> '.join(f'{w:.1f}' for w in worst)} mm")
             if len(worst) > 2 and min(worst[-2:]) >= min(worst[:-2]):
                 self.log("주의: 두 번 이어서 나아지지 않음")
             act = self.one(n, z, area, p)
@@ -410,15 +466,25 @@ class Flatten(CameraPick):
             self.go(self.view)
             before, act_p = z, p
             area, z, info, got, name = self.look(f"map_{n + 1}", (info, got))
-            cut = cut_depth(before, z, act)                                          # planner.dig_error 는 실제 자갈에서 0.6~1.0 mm 낮게 나왔다 (2026-12-24)
-            depth += [cut] if cut is not None else []
-            p = replace(p, dig=float(np.clip(np.mean(depth), *DEEP)))
-            self.log(f"자갈이 날끝보다 {'잴 수 없음' if cut is None else f'{cut:.1f} mm'} 더 파임 (믿은 깊이 {act_p.dig:.1f}). 다음에는 {p.dig:.1f} mm 로 봄")
+            cut = cut_depth(before, z, act)
+            if cut is not None:
+                depth.append(cut)
+                p = replace(p, dig=min(float(np.mean(depth)), MAX_DIG))
+            measured = "근거 부족으로 갱신 안 함" if cut is None else f"{cut:.2f} mm"
+            self.log(f"추가 파임 {measured} (유효 {len(depth)}회). 추정값 {act_p.dig:.2f} → {p.dig:.2f} mm")
             self.note(self.compare, f"result_{n + 1}", before, z, sim.Bed(before, WALLS, act_p).push(act).z, act, area, act_p)
             worst.append(planner.score(z)[1])
             self.note(self.spilled, name, area)
 
     def run(self):
+        self.max_strokes = self.declare_parameter("max_strokes", LAST).value
+        self.descent_speed = check_speed(self.declare_parameter("descent_speed", 10.0).value)
+        if not 1 <= self.max_strokes <= LAST:
+            raise ValueError(f"max_strokes는 1~{LAST} 범위의 정수여야 함")
+        if not self.find and self.descent_speed != 10.0:
+            raise ValueError("descent_speed 변경은 카메라 잡기 find=true에서만 가능")
+        self.log(f"go={self.start} find={self.find} each={self.each} max_strokes={self.max_strokes} "
+                 f"descent_speed={self.descent_speed} mm/s")
         ready = self.start and self.joints.any()
         self.view = self.check(self.holding, high=not ready)
         if ready:
