@@ -29,12 +29,16 @@ class WallNotFound(ValueError):
     """날 각도나 카메라 오류와 구별해야 하는 벽 인식 실패."""
 
 
+class ImageUnavailable(RuntimeError):
+    """간격을 잴 색 영상을 받지 못함. 로봇 자세 조회 실패와 구분한다."""
+
+
 def picture(msg):
     """색 영상 메시지 -> BGR 배열."""
     if isinstance(msg, CompressedImage):
         return cv2.imdecode(np.frombuffer(msg.data, np.uint8), cv2.IMREAD_COLOR)
     if msg.encoding not in ("rgb8", "bgr8"):
-        raise RuntimeError(f"색 영상 형식 {msg.encoding} 은 쓸 수 없음")
+        raise ImageUnavailable(f"색 영상 형식 {msg.encoding} 은 쓸 수 없음")
     a = np.frombuffer(msg.data, np.uint8).reshape(msg.height, msg.step)[:, :msg.width * 3].reshape(msg.height, msg.width, 3)
     return a[..., ::-1].copy() if msg.encoding == "rgb8" else a.copy()
 
@@ -76,11 +80,11 @@ class GapNode(Node):
         while time.monotonic() < end and (len(self.images) < self.frames or self.K is None):
             rclpy.spin_once(self, timeout_sec=0.1)
         self.destroy_subscription(camera)                                # 계산하는 동안에는 영상을 받지 않는다
-        if len(self.images) < self.frames or self.K is None:
-            raise RuntimeError(f"색 영상 {len(self.images)}/{self.frames}장, 카메라 정보 {'있음' if self.K is not None else '없음'}")
         moved = np.linalg.norm(np.subtract(self.read_pose()[:3], tcp[:3]))
-        if moved > STILL:
+        if not np.isfinite(moved) or moved > STILL:
             raise RuntimeError(f"찍는 동안 그리퍼가 {moved:.2f} mm 움직임")
+        if len(self.images) < self.frames or self.K is None:
+            raise ImageUnavailable(f"색 영상 {len(self.images)}/{self.frames}장, 카메라 정보 {'있음' if self.K is not None else '없음'}")
         pose, each = posx_to_matrix(tcp), []
         for i, image in enumerate(self.images):
             cv2.imwrite(os.path.join(self.out, f"color_{i}.png"), image)
@@ -98,7 +102,9 @@ class GapNode(Node):
             self.log(f"{i + 1}장: 간격 {np.round(each[-1][0], 2).tolist()} 날끝 {np.round(tip, 2).tolist()} 어긋남 {edge['miss_px']:.2f} 화소")
         gap, spread = np.median([e[0] for e in each], 0), np.ptp([e[0] for e in each], 0)
         self.tips = np.array([e[2] for e in each]) if held else None
-        _, found, tip, wall, edge = each[int(np.argmin([np.abs(e[0] - gap).max() for e in each]))]
+        self.areas = [e[1] for e in each]
+        selected = int(np.argmin([np.abs(e[0] - gap).max() for e in each]))
+        _, found, tip, wall, edge = each[selected]
         self.found, self.tip = found, tip
         result = {"picture": os.path.join(self.out, "gap.png"), "spread_mm": spread.tolist(), "tcp": tcp, "K": self.K.tolist(), "handeye": self.handeye, "center": found.center, "yaw": found.yaw,
                   "studs": [wall["studs"], wall["seen"]], "walls": wall["walls"], "stud_miss_mm": wall["miss"]}
@@ -111,7 +117,7 @@ class GapNode(Node):
             self.log(f"계획한 자리까지 BASE X {result['move_mm'][0]:+.2f}, Y {result['move_mm'][1]:+.2f} mm, 회전 {turn:+.2f}도")
         with open(os.path.join(self.out, "gap.json"), "w") as f:
             json.dump(result, f, ensure_ascii=False, indent=1)
-        cv2.imwrite(result["picture"], blade.show(self.images[0], self.K, H, pose, found, tip, edge))
+        cv2.imwrite(result["picture"], blade.show(self.images[selected], self.K, H, pose, found, tip, edge))
         if held:
             self.log("그대로 내렸을 때 벽과의 간격 " + ", ".join(f"{n} {g:.2f}" for n, g in zip(WALLS, gap)) + f" mm ({self.frames}장 사이 차이 최대 {spread.max():.2f}) 저장={self.out}")
         return result

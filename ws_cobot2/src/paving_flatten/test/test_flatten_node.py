@@ -1,7 +1,9 @@
-"""F15-1 ~ F15-12: docs/branches/flatten.md 의 flatten_node.py 줄. 정책 대신 정해 둔 쓸기를 준다."""
+"""F15-1 ~ F15-14: docs/branches/flatten.md 의 flatten_node.py 줄. 정책 대신 정해 둔 쓸기를 준다."""
 import json
 import threading
 import time
+from dataclasses import replace
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -235,8 +237,6 @@ def test_f15_11_tilted_blade_and_background_noise():
 
 
 def test_f15_11_starts_like_training_and_no_lower_bound(monkeypatch):
-    from types import SimpleNamespace
-
     cuts = iter([None, .6, None, 1., 12., None])
     monkeypatch.setattr(flatten_node, "cut_depth", lambda *args: next(cuts))
     planned, compared = [], []
@@ -253,18 +253,17 @@ def test_f15_11_starts_like_training_and_no_lower_bound(monkeypatch):
 
 
 def shot(tilts, x=0.):
-    return dict(tip=[0, 0, 40, float(np.median(tilts)), 0, 0], tips=[[0, 0, 40, a, 0, 0] for a in tilts], center=[1, 2], yaw=0, tcp=[x, 0, 80, 0, 0, 0], picture="시험")
+    return dict(tip=[0, 0, 40, float(np.median(tilts)), 0, 0], tips=[[0, 0, 40, a, 0, 0] for a in tilts],
+                areas=[AREA] * len(tilts), center=[1, 2], yaw=0, tcp=[x, 0, 80, 0, 0, 0], picture="시험")
 
 
 def trial(got, now=(0, 0, 80, 0, 0, 0), width=18.3):
-    from types import SimpleNamespace
-
     states = iter([[0, 0, 80, 0, 0, 0], list(now)])
     def measure():
         if isinstance(got, Exception):
             raise got
         return got
-    return SimpleNamespace(fault=False, width=width, tips=[], log=lambda s: None, measure=measure, state=lambda: (next(states), None))
+    return SimpleNamespace(fault=False, width=width, samples=[], log=lambda s: None, measure=measure, state=lambda: (next(states), None))
 
 
 SHAKY = ([8.06, -7.79, 7.71, -8.02, 3.72], [-5.97, -12.56, -15.58, -3.3, -12.3])   # 12월 27일 14시 12분, 14시 41분에 멈춘 촬영
@@ -275,11 +274,11 @@ def test_f15_12_shaky_tilt_goes_on(tilts):
     """기울기가 사진마다 달라도 멈추지 않고, 모든 사진의 날끝을 간격 검사에 남긴다. 0.46 mm 자리 잡는 것도 움직인 것이 아니다."""
     node = trial(shot(tilts), now=[.46, 0, 80, 0, 0, 0])
     tip, center, yaw = flatten_node.Flatten.grasp(node)
-    assert not node.fault and tip[3] == np.median(tilts) and len(node.tips) == 5 and center == (1, 2) and yaw == 0
+    assert not node.fault and tip[3] == np.median(tilts) and len(node.samples) == 5 and center == (1, 2) and yaw == 0
 
 
 def test_f15_12_unseen_takes_another_stroke():
-    for e in (flatten_node.WallNotFound("벽"), ValueError("날"), RuntimeError("카메라")):
+    for e in (flatten_node.WallNotFound("벽"), ValueError("날"), flatten_node.ImageUnavailable("카메라")):
         node = trial(e)
         with pytest.raises(flatten_node.Refused, match="간격을 재지 못함"):
             flatten_node.Flatten.grasp(node)
@@ -298,9 +297,7 @@ def test_f15_12_moved_or_dropped_stops(got, now, width):
 
 
 def test_f15_12_frames_must_be_new(monkeypatch):
-    from types import SimpleNamespace
-
-    camera = SimpleNamespace(frames=2, run=lambda: {}, destroy_node=lambda: None, tips=np.zeros((5, 6)), stamps=[1, 2, 3, 4, 5])
+    camera = SimpleNamespace(frames=2, run=lambda: {}, destroy_node=lambda: None, tips=np.zeros((5, 6)), areas=[AREA] * 5, stamps=[1, 2, 3, 4, 5])
     monkeypatch.setattr(flatten_node, "GapNode", lambda: camera)
     node = SimpleNamespace(last_stamp=0)
     flatten_node.Flatten.measure(node)
@@ -330,9 +327,54 @@ def test_f15_13_shaky_shots_still_finish(tmp_path, monkeypatch):
 
 def test_f15_13_narrowest_shot_guards_walls(tmp_path, monkeypatch):
     """한 장이라도 벽에 닿는다고 읽히고 옮겨도 안 되면 날을 내리지 않고, 다른 쓸기도 안 되면 반납한다."""
-    shaken(monkeypatch, [(0., 0.), (200., 0.), (-200., 0.)])
+    shaken(monkeypatch, [(0., 0.), (200., 0.), (-200., 0.), (0., 0.), (0., 0.)])
     code, w, log = run(tmp_path, monkeypatch)
     assert code == 1 and log.count("이 쓸기는 하지 않음") == 4 and grips(w) == ["450", "c", "450"] and low(w) > 80, log
+
+
+@pytest.mark.parametrize("reason", ["찍는 동안 그리퍼가 0.20 mm 움직임", "로봇 자세를 읽지 못함"])
+def test_f15_14_pose_fault_is_not_a_missing_image(reason):
+    node = trial(RuntimeError(reason))
+    with pytest.raises(RuntimeError, match=reason) as error:
+        flatten_node.Flatten.grasp(node)
+    assert node.fault and not isinstance(error.value, flatten_node.Refused)
+
+
+def test_f15_14_no_motion_when_planning_held(tmp_path, monkeypatch):
+    code, w, log = run(tmp_path, monkeypatch, width=18.3, more=dict(go="false", held="true"))
+    assert code == 1 and "held" in log and not w.calls, log
+
+
+def test_f15_14_use_wall_from_same_frame():
+    """대표 사진은 충분히 넓다. 다른 사진에 날과 벽이 함께 옮겨져 있으면 두 변화를 같이 본다."""
+    pose = [*AREA.center, 80., 0., 180., 90.]
+    tip = np.array([0., 0., 40., 0., 0., 0.])
+    origin = flatten_node.minimum_gaps(pose, [(tip, AREA)])
+    assert origin.min() > 2.
+    # 두 번째 사진에서 폭 방향으로 벽만 2 mm 옮겨져 있으면 1 mm 미만이다.
+    shifted = replace(AREA, center=AREA.to_base([AREA.length / 2, AREA.width / 2 + 2]))
+    assert flatten_node.minimum_gaps(pose, [(tip, AREA), (tip, shifted)]).min() < 1.
+    with pytest.raises(flatten_node.Refused):
+        flatten_node.minimum_gaps(pose, [(tip, AREA), (tip, replace(AREA, yaw=np.nan))])
+
+
+def test_f15_14_cut_path_uses_commanded_ends(monkeypatch):
+    """두 번째 사진에서 1.2 mm 달리 읽혀 추가 이동을 생략했다. 파임 계산에는 실제 보낸 경로를 넘긴다."""
+    act = np.array([100., 40., 200., 40., 0., 25., 25., 0.])
+    tips = iter([np.array([0., y, 40., 0., 0., 0.]) for y in (1.6, 2.8)])
+    commands = []
+    def grasp():
+        node.tip = next(tips)
+        node.samples = [(node.tip, AREA)] * 5
+        return node.tip, AREA.center, AREA.yaw
+    node = SimpleNamespace(side=[0., 0.], go=lambda pose: None, grasp=grasp, log=lambda s: None,
+                           move=lambda pose, *args: commands.append(pose), state=lambda: (None, np.zeros(3)))
+    monkeypatch.setattr(flatten_node.time, "sleep", lambda _: None)
+    got = flatten_node.Flatten.sweep(node, act, AREA)
+    assert len(commands) == 5
+    path = np.array([(posx_to_matrix(q) @ [*node.tip[:3], 1])[:3] for q in commands[-3:-1]])
+    assert np.allclose(got[:4], AREA.to_local(path)[:, :2].ravel())
+    assert np.allclose(got[4:], act[4:])
 
 
 def test_f15_6_inward_and_flipped():

@@ -38,7 +38,7 @@ from . import blade, gripper, height_map as hmap, planner, sand_sim as sim, stro
 from .camera_pick import CameraPick, check_speed
 from .choose import cut_depth, gentle
 from .evaluate import WALLS
-from .gap_node import GapNode, WallNotFound
+from .gap_node import GapNode, ImageUnavailable, WallNotFound
 from .height_map import posx_to_matrix, transform
 
 LAST = 15                        # 쓸기 횟수의 한도. 학습과 같음
@@ -111,6 +111,15 @@ class Refused(RuntimeError):
     """이 쓸기만 할 수 없다. 날을 내리지 않았으므로 다른 쓸기를 고르면 된다."""
 
 
+def minimum_gaps(q, samples):
+    """각 사진의 날끝과 그 사진에서 찾은 벽으로 계산한 네 방향 최소 간격(mm)."""
+    pose = posx_to_matrix(q)
+    gaps = np.array([blade.gaps(tip, pose, area) for tip, area in samples])
+    if not gaps.size or not np.isfinite(gaps).all():
+        raise Refused("날과 벽 사이의 간격을 계산할 수 없음")
+    return gaps.min(axis=0)
+
+
 class Flatten(CameraPick):
     force = 20.0                 # 힘이 이만큼 넘게 변하면 멈춘다 (N)
 
@@ -122,7 +131,7 @@ class Flatten(CameraPick):
         self.find, self.picks = p("find", False), 0                     # 카메라로 찾아 잡을지, 그렇게 잡은 횟수
         self.holding, self.fault, self.shift = p("held", False), False, np.zeros(2)
         self.joints = np.array(p("view", [0.0] * 6), float)
-        self.last_stamp, self.tips = 0, []                               # 마지막으로 쓴 사진의 시각, 그 자리에서 사진마다 읽은 날끝
+        self.last_stamp, self.samples = 0, []                            # 마지막 사진의 시각, 사진별 (날끝, 벽)
 
     # ---- 로봇: 움직이다 잘못되면 fault 가 남는다. 그때는 스크래퍼를 반납하러 움직이지 않는다
     def move(self, *a, **k):
@@ -244,15 +253,15 @@ class Flatten(CameraPick):
             self.log(f"기록하지 못함 ({what.__name__}): {type(e).__name__}: {e}")
 
     def measure(self):
-        """한 번 촬영한 간격 측정 결과. tips: 사진마다 읽은 날끝."""
+        """한 번 촬영한 간격 측정 결과. 날끝과 벽을 같은 사진 순서로 보존한다."""
         node = GapNode()
         try:
             node.frames = max(node.frames, FRAMES)
             got = node.run()
-            if len(node.stamps) != len(node.tips) or not np.all(np.diff([self.last_stamp, *node.stamps]) > 0):
+            if not (len(node.stamps) == len(node.tips) == len(node.areas) == node.frames) or not np.all(np.diff([self.last_stamp, *node.stamps]) > 0):
                 raise ValueError("사진의 시각이 누락되거나 중복·역전됨")
             self.last_stamp = node.stamps[-1]
-            return got | {"tips": node.tips}
+            return got | {"tips": node.tips, "areas": node.areas}
         finally:
             node.destroy_node()
 
@@ -262,18 +271,18 @@ class Flatten(CameraPick):
         pose = self.state()[0]
         try:
             got = self.measure()
-        except (RuntimeError, ValueError) as e:
+        except (ImageUnavailable, ValueError) as e:
             got, why = None, f"간격을 재지 못함: {e}"
         now = self.state()[0]
         if not all(v <= d for q in ([got["tcp"], now] if got else [now]) for v, d in zip(stroke_node.gap(pose, q), DRIFT)):
             raise RuntimeError("촬영 중 그리퍼 자세가 달라짐. 스크래퍼를 쥔 채 정지")
-        if self.width is None or abs(self.width - stroke_node.HELD) > 2:
+        if self.width is None or not np.isfinite(self.width) or abs(self.width - stroke_node.HELD) > 2:
             raise RuntimeError(f"스크래퍼를 놓침: 그리퍼 폭 {self.width}")
         self.fault = False
         if got is None:
             raise Refused(why)
-        self.tips = got["tips"]
-        self.log(f"날 기울기 {np.round(np.array(self.tips)[:, 3], 1).tolist()}도, 쓴 값 {got['tip'][3]:.1f}도 / {got['picture']}")
+        self.samples = list(zip(got["tips"], got["areas"], strict=True))
+        self.log(f"날 기울기 {np.round(np.array(got['tips'])[:, 3], 1).tolist()}도, 쓴 값 {got['tip'][3]:.1f}도 / {got['picture']}")
         return np.array(got["tip"]), tuple(got["center"]), got["yaw"]
 
     # ---- 쓸기
@@ -323,7 +332,7 @@ class Flatten(CameraPick):
             tip, center, yaw = self.grasp()
             real = replace(area, center=center, yaw=yaw)
             aim = lambda uv, q: [*(real.to_base(uv) - (R @ tip[:3])[:2]).tolist(), *q[2:]]             # 날끝이 uv 에 오는 그리퍼 자세
-            room = lambda q: np.min([blade.gaps(t, posx_to_matrix(q), real) for t in self.tips], 0)       # 사진들 중 가장 좁은 간격
+            room = lambda q: minimum_gaps(q, self.samples)
             spots, want = [], []
             for uv, q in ((act[:2], plan[0]), (act[2:4], plan[1])):
                 moved = np.hypot(*np.subtract(aim(uv, q)[:2], q[:2]))
@@ -331,6 +340,8 @@ class Flatten(CameraPick):
                     raise Refused(f"계획한 자리에서 {moved:.1f} mm 옮겨야 함 ({FAR} mm 까지)")
                 spots.append(uv + inward(room(aim(uv, q))))
                 want.append(aim(spots[-1], q))
+                if np.linalg.norm(np.subtract(want[-1][:2], q[:2])) > FAR:
+                    raise Refused(f"벽을 피하면 계획한 자리에서 {FAR} mm 넘게 벗어남")
             left, rooms = max(np.hypot(*np.subtract(w[:2], q[:2])) for w, q in zip(want, ends)), np.array([room(q) for q in ends])
             self.log(f"벽 간격 (로봇 쪽, 먼 쪽, -Y, +Y): 시작 {np.round(rooms[0], 1).tolist()}, 끝 {np.round(rooms[1], 1).tolist()} mm. 쓸 자리까지 {left:.2f} mm, "
                      f"벽을 피해 옮긴 양 {np.round(np.subtract(spots, [act[:2], act[2:4]]), 1).tolist()}")
@@ -352,7 +363,9 @@ class Flatten(CameraPick):
         self.move(ends[0], 2, rest)
         self.move(ends[1], 10, rest)
         self.move([*ends[1][:2], stroke_node.top(ends[1]), *ends[1][3:]], 50, rest)
-        return np.array([*spots[0], *spots[1], *act[4:]])
+        # 허용 오차 안에서 다음 보정을 생략했다면 want가 아니라 명령한 ends로 날끝 경로를 추정한다.
+        path = real.to_local(np.array(ends)[:, :3] + R @ tip[:3])[:, :2]
+        return np.array([*path.ravel(), *act[4:]])
 
     def one(self, n, z, area, p):
         """쓸기 하나를 골라 쓴다. 할 수 없는 쓸기면 지도를 뒤집어 다른 쓸기를 고른다. 반환: 실제로 쓴 쓸기. 계획만 하거나 작업자가 끝내면 None."""
@@ -419,6 +432,8 @@ class Flatten(CameraPick):
             self.note(self.spilled, name, area)
 
     def run(self):
+        if self.holding and not self.start:
+            raise ValueError("계획 전용 모드에서 held:=true를 사용할 수 없음")
         self.max_strokes = self.declare_parameter("max_strokes", LAST).value
         self.descent_speed = check_speed(self.declare_parameter("descent_speed", 10.0).value)
         if not 1 <= self.max_strokes <= LAST:
