@@ -56,30 +56,36 @@ lowest = lambda w: min(p[2] for p in w.path)
 
 
 def test_f7_9_whole_run_and_again(tmp_path, monkeypatch):
-    """틀어진 스크래퍼를 찾아 잡고 쓴다. 손 안에서 돌아가면 꽂은 뒤 그 자리 위에서만 다시 찾아, 달라진 자리에서 잡는다. 첫 사진에서 못 찾으면 다시 찍는다."""
-    measure, look, shots = flatten_node.Flatten.measure, camera_pick.FindScraper.run, []
+    """틀어진 스크래퍼를 찾아 잡고 쓴다. 손 안에서 9도 돌아가도 쥔 채로 이어서 쓴다. 첫 사진에서 못 찾으면 다시 찍는다."""
+    measure, look, shots, offsets = flatten_node.Flatten.measure, camera_pick.FindScraper.run, [], []
+    stroke, swept = flatten_node.Flatten.sweep, []
 
     def turned(self):
-        got, angles = measure(self)
-        offset = 9.0 if self.picks == 1 and not self.fresh else 0
-        got["tip"][3] += offset
-        return got, angles + offset
+        got, turn = measure(self), np.array([0, 0, 0, 9.0 if swept else 0.0, 0, 0])
+        offsets.append(turn[3])
+        return got | {"tip": got["tip"] + turn, "tips": got["tips"] + turn}
+
+    def sweep(self, *a):
+        done = stroke(self, *a)
+        swept.append(1)
+        return done
 
     def hidden(self, last=True):
         shots.append(1)
         return look(self, last) if len(shots) > 1 else {"found": False, "reason": "시험"}
     monkeypatch.setattr(flatten_node.Flatten, "measure", turned)
+    monkeypatch.setattr(flatten_node.Flatten, "sweep", sweep)
     monkeypatch.setattr(camera_pick.FindScraper, "run", hidden)
     code, w, log = fly(tmp_path, monkeypatch, last=2, more=dict(descent_speed=5.0),
-                       move=(3.0, -4.0, 4.0), after=(1.0, -2.0, 1.5))
-    assert code == 0 and "손 안에서 +9도 돌아감" in log and "이 쓸기는" not in log, log
-    assert [got for got, _ in w.closed] == [True, True] and grips(w) == ["450", "c", "450", "450", "c", "450"], w.closed
-    assert pictures(tmp_path) == ["pick_1_far", "pick_1_far_2", "pick_1_near", "pick_2_near"]
-    grab, put = [p for c, p in w.hands if c == "c"][1], w.hands[-1][1]
+                       move=(3.0, -4.0, 4.0))
+    assert code == 0 and 9.0 in offsets and "이 쓸기는" not in log, log
+    assert [got for got, _ in w.closed] == [True] and grips(w) == ["450", "c", "450"], w.closed
+    assert pictures(tmp_path) == ["pick_1_far", "pick_1_far_2", "pick_1_near"]
+    grab, put = [p for c, p in w.hands if c == "c"][0], w.hands[-1][1]
     assert np.allclose(np.subtract(put, grab), [0, 0, 5, 0, 0, 0], atol=0.01) and np.allclose(w.pose, VIEW, atol=0.01)        # 잡은 자세보다 5 mm 위에 돌려놓는다
     assert not docked_low(w)
     lines = [c for c in w.calls if c[0] == "line"]
-    assert [(c[2], acc) for c, acc in zip(lines, w.accels) if c[1][1] < -190 and c[1][2] == PICK[2]] == [(5., 20.)] * 2
+    assert [(c[2], acc) for c, acc in zip(lines, w.accels) if c[1][1] < -190 and c[1][2] == PICK[2]] == [(5., 20.)]
 
 
 def test_f7_9_stroke_limit(tmp_path, monkeypatch):

@@ -63,7 +63,7 @@ class Dock(World):
             self.width = 0.0
 
     def force(self):
-        return 8.0 * bool(self.block and self.pose[2] < self.block)
+        return 18.0 * bool(self.block and self.pose[2] < self.block)
 
     def paint(self, pose):
         images, depths = dock_scene.draw(PICK, self.truth, posx_to_matrix(pose) @ high(), what=self.what)
@@ -254,7 +254,7 @@ def test_f7_7_diagnostic(tmp_path, monkeypatch, speed):
     assert report["returned"] == w.pose == start and report["end"][2] == pytest.approx(PICK[2])
     assert not (folder / "recover.json").exists()
     assert report["complete"] and report["descent_speed_mm_s"] == (speed or 5.)
-    assert report["descent_peak_N"] == 0.0 and report["stop_N"] == 5.0
+    assert report["descent_peak_N"] == 0.0 and report["stop_N"] == 15.0
     assert not (folder / "result.json").exists()
     with (folder / "robot.csv").open() as f:
         rows = list(csv.DictReader(f))
@@ -335,7 +335,7 @@ def test_f7_7_recover_guard(tmp_path, monkeypatch, fault, why):
     elif fault == "joints":
         monkeypatch.setattr(pick_node.PickTest, "joints", lambda node: [0.] * 6)
     elif fault in ("force", "nan"):
-        monkeypatch.setattr(Dock, "force", lambda self: 5.1 if fault == "force" else np.nan)
+        monkeypatch.setattr(Dock, "force", lambda self: 15.1 if fault == "force" else np.nan)
     elif fault == "tcp":
         kw["length"] = 210.
     elif fault == "mode":
@@ -376,7 +376,7 @@ def test_f7_7_recover_touch_on_rise(tmp_path, monkeypatch, separate):
         kw = dict(pick_mode="recover", checked=checked, start=pose)
     else:
         kw = dict(pick_mode="diagnostic", clear=True, start=AIR_START)
-    monkeypatch.setattr(Dock, "force", lambda self: 5.2 if len(self.calls) == (1 if separate else 3)
+    monkeypatch.setattr(Dock, "force", lambda self: 15.2 if len(self.calls) == (1 if separate else 3)
                         and self.pose[2] > 90. else 0.)
     code, w, log, asked = run(tmp_path, monkeypatch, width=49.9, **kw)
     assert code == 1 and not asked and "중단 Touch" in log and "checked_run=" not in log, log
@@ -446,7 +446,7 @@ def test_f7_7_diagnostic_change_before_move(tmp_path, monkeypatch, fault, why):
             if fault == "pose":
                 pos[0] += 2.
             else:
-                force[0] = np.nan if fault == "nan" else 5.01
+                force[0] = np.nan if fault == "nan" else 15.01
             return pos, force
         monkeypatch.setattr(stroke_node.OneStroke, "state", state)
         return np.zeros(3)

@@ -52,7 +52,7 @@ class Scene(World):
 
     def force(self):
         held = self.width < 25 and self.inside(self.tip())
-        return 6.0 * bool(held and (self.tip()[2] < self.rock or self.deep() > 0 and self.gaps().min() < 0))
+        return 18.0 * bool(held and (self.tip()[2] < self.rock or self.deep() > 0 and self.gaps().min() < 0))
 
     def on_color(self):
         with self.lock:

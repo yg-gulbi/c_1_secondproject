@@ -97,8 +97,7 @@ class GapNode(Node):
             each.append((blade.gaps(tip, pose, found), found, tip, wall, edge))
             self.log(f"{i + 1}장: 간격 {np.round(each[-1][0], 2).tolist()} 날끝 {np.round(tip, 2).tolist()} 어긋남 {edge['miss_px']:.2f} 화소")
         gap, spread = np.median([e[0] for e in each], 0), np.ptp([e[0] for e in each], 0)
-        # 벽 간격을 대표하는 사진과 별도로 쥔 날의 회전은 모든 사진에서 확인한다.
-        self.tilts = np.array([e[2][3] for e in each]) if held else None
+        self.tips = np.array([e[2] for e in each]) if held else None
         _, found, tip, wall, edge = each[int(np.argmin([np.abs(e[0] - gap).max() for e in each]))]
         self.found, self.tip = found, tip
         result = {"picture": os.path.join(self.out, "gap.png"), "spread_mm": spread.tolist(), "tcp": tcp, "K": self.K.tolist(), "handeye": self.handeye, "center": found.center, "yaw": found.yaw,
