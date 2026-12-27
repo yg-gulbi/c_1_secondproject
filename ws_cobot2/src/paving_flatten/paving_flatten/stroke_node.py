@@ -257,7 +257,17 @@ class OneStroke(Node):
         """지금 자세에서 높이 지도를 새로 찍는다."""
         node = HeightMapNode(os.path.join(self.out, name))
         try:
+            view = None
+            if getattr(self, "wall_edges", False):
+                from .wall_view import WallView
+                if any(node.tcp):
+                    raise ValueError("경계선 측정은 고정 tcp 입력 대신 촬영 전후의 실제 자세 조회가 필요함")
+                view = WallView(node)
             area, z, info = node.run()
+            if view is not None and z is not None:
+                self.wall_photo = view.get(info)
+                image, K, stamp = self.wall_photo
+                np.savez_compressed(os.path.join(node.out, "wall_view.npz"), image=image, K=K, stamp_ns=stamp)
         finally:
             node.destroy_node()
         if z is None:

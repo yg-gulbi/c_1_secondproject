@@ -17,7 +17,7 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import CameraInfo, CompressedImage, Image
 
-from . import blade, site as sites, walkway
+from . import blade, rim, site as sites, walkway
 from .height_map import posx_to_matrix
 from .height_map_node import HeightMapNode
 
@@ -65,9 +65,11 @@ class GapNode(Node):
             self.images.append(picture(msg))
             self.stamps.append(msg.header.stamp.sec * 10**9 + msg.header.stamp.nanosec)
 
-    def run(self, area=None, plan=None, held=True):
+    def run(self, area=None, plan=None, held=True, *, wall_edges=False):
         """반환: 기록 (gap.json 과 같음). 찾은 인도와 날끝은 found, tip 에 남긴다. area: 인도의 대략적인 자리(없으면 site 와 bed 에서 읽음). held 가 False 면 날은 찾지 않는다."""
         H, plan = np.load(self.handeye), self.plan if plan is None else plan
+        if wall_edges and area is None:
+            raise ValueError("경계선 측정에는 이번 정지 지도가 필요함")
         if area is None:
             area = sites.load(self.site, self.area_name)
             if self.bed:
@@ -80,20 +82,32 @@ class GapNode(Node):
         while time.monotonic() < end and (len(self.images) < self.frames or self.K is None):
             rclpy.spin_once(self, timeout_sec=0.1)
         self.destroy_subscription(camera)                                # 계산하는 동안에는 영상을 받지 않는다
-        moved = np.linalg.norm(np.subtract(self.read_pose()[:3], tcp[:3]))
+        after = self.read_pose()
+        moved = np.linalg.norm(np.subtract(after[:3], tcp[:3]))
+        # 첫 장의 인식이 실패해도 이번 묶음의 원본과 투영 조건을 모두 남긴다.
+        for i, image in enumerate(self.images):
+            if not cv2.imwrite(os.path.join(self.out, f"color_{i}.png"), image):
+                self.log(f"원본 color_{i}.png 저장 실패")
+        with open(os.path.join(self.out, "capture.json"), "w") as f:
+            json.dump(dict(tcp=tcp, after=after, stamp_ns=self.stamps, handeye=H.tolist(),
+                           K=None if self.K is None else self.K.tolist(), area=vars(area),
+                           wall_edges=wall_edges), f, ensure_ascii=False, indent=1)
         if not np.isfinite(moved) or moved > STILL:
             raise RuntimeError(f"찍는 동안 그리퍼가 {moved:.2f} mm 움직임")
         if len(self.images) < self.frames or self.K is None:
             raise ImageUnavailable(f"색 영상 {len(self.images)}/{self.frames}장, 카메라 정보 {'있음' if self.K is not None else '없음'}")
         pose, each = posx_to_matrix(tcp), []
+        hide = blade.cover(self.K, H) if held else None
+        detect = rim.find if wall_edges else walkway.find
         for i, image in enumerate(self.images):
-            cv2.imwrite(os.path.join(self.out, f"color_{i}.png"), image)
-            hide = blade.cover(self.K, H) if held else None
             try:
-                found, wall = walkway.find(image, self.K, pose @ H, area, hide=hide)
+                found, wall = detect(image, self.K, pose @ H, area, hide=hide)
             except ValueError as e:
+                self.log(f"{i + 1}장 벽 측정 실패 {e}")
                 raise WallNotFound(str(e)) from e
-            self.log(f"{i + 1}장: 인도 가운데 {np.round(found.center, 2).tolist()} 각도 {found.yaw:.2f}도, 돌기 {wall['studs']}/{wall['seen']} 어긋남 {wall['miss']:.2f} mm")
+            detail = (f"경계 구간 {wall['support']}/{wall['visible']} 잔차 {wall['residual_mm']:.2f} mm" if wall_edges else
+                      f"돌기 {wall['studs']}/{wall['seen']} 어긋남 {wall['miss']:.2f} mm")
+            self.log(f"{i + 1}장: 인도 가운데 {np.round(found.center, 2).tolist()} 각도 {found.yaw:.2f}도, {detail}")
             if not held:
                 each.append((np.array([*found.center, found.yaw]), found, None, wall, None))
                 continue
@@ -106,8 +120,13 @@ class GapNode(Node):
         selected = int(np.argmin([np.abs(e[0] - gap).max() for e in each]))
         _, found, tip, wall, edge = each[selected]
         self.found, self.tip = found, tip
-        result = {"picture": os.path.join(self.out, "gap.png"), "spread_mm": spread.tolist(), "tcp": tcp, "K": self.K.tolist(), "handeye": self.handeye, "center": found.center, "yaw": found.yaw,
-                  "studs": [wall["studs"], wall["seen"]], "walls": wall["walls"], "stud_miss_mm": wall["miss"]}
+        result = {"picture": os.path.join(self.out, "gap.png"), "spread_mm": spread.tolist(), "tcp": tcp, "K": self.K.tolist(), "handeye": self.handeye, "center": found.center, "yaw": found.yaw}
+        if wall_edges:
+            result.update(rim=wall, selected=selected, measurements=[
+                dict(rim=w, center=a.center, yaw=a.yaw, tip=None if t is None else t.tolist())
+                for _, a, t, w, _ in each])
+        else:
+            result.update(studs=[wall["studs"], wall["seen"]], walls=wall["walls"], stud_miss_mm=wall["miss"])
         if held:
             result |= {"gap_mm": dict(zip(WALLS, gap.tolist())), "tip": tip.tolist(), "blade_miss_px": edge["miss_px"]}
         if held and any(plan):

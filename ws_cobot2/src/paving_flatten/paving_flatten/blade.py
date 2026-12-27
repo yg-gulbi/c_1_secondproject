@@ -8,6 +8,7 @@ from scipy.optimize import least_squares
 from scipy.spatial.transform import Rotation
 
 from .gripper import BLADE, CAMERA_HIGH
+from .rim import Boundary, MOUNT_DEG, SURFACE
 from .walkway import TOP, inside, studs
 
 HALF = 37.5                                                             # 날 폭의 절반 (1차 V5 도면)
@@ -131,11 +132,21 @@ def find(image, K, handeye):
     return p, {"points": len(e), "miss_px": float(np.median(off)), "miss90_px": float(np.percentile(off, 90)), "at": e.tolist()}
 
 
-def gaps(p, pose, area, deep=EDGE[-1][0]):
+def limits(area):
+    """구역 가운데에서 각 벽까지의 거리. 직접 잰 벽의 위치는 돌기 간격으로 반올림하지 않는다."""
+    if isinstance(area, Boundary):
+        return np.repeat([area.length, area.width], 2) / 2 - area.inset
+    return np.repeat(inside(area), 2)
+
+
+def gaps(p, pose, area, deep=EDGE[-1][0], *, guard=False):
     """그대로 deep mm 까지 벽 안으로 내렸을 때 날과 벽의 간격 (로봇 쪽, 먼 쪽, -Y 쪽, +Y 쪽 벽). 음수면 벽에 닿는다. pose: 그리퍼 자세 4x4."""
     uv = area.to_local(place(p, wedge(deep)) @ pose[:3, :3].T + pose[:3, 3])[:, :2] - (area.length / 2, area.width / 2)
-    a, b = inside(area)
-    return np.array([uv[:, 0].min() + a, a - uv[:, 0].max(), uv[:, 1].min() + b, b - uv[:, 1].max()])
+    distances = np.column_stack([uv[:, 0], -uv[:, 0], uv[:, 1], -uv[:, 1]])
+    if guard and isinstance(area, Boundary):
+        # 한쪽 끝에서 잰 벽의 방향이 조금만 틀려도 먼 끝의 간격 오차는 커진다.
+        distances[:, 2:] -= np.abs(uv[:, :1] - area.anchors) * np.tan(np.deg2rad(MOUNT_DEG))
+    return limits(area) + distances.min(axis=0)
 
 
 def aim(p, pose, area, uv, yaw):
@@ -151,18 +162,19 @@ def aim(p, pose, area, uv, yaw):
 def show(image, K, handeye, pose, area, p=None, info=None):
     """찾은 돌기 줄과 안쪽 벽면(보라), 날 윤곽(초록), 경계점(빨강)을 그린 그림. p 가 없으면 벽만 그린다."""
     out, T = image.copy(), pose @ handeye
-    a, b = inside(area)
+    a, b, c, d = limits(area)
+    direct = isinstance(area, Boundary)
     half = np.array([area.length, area.width]) / 2
 
     def pixel(uv, z):
         q = (np.append(area.to_base(half + uv), z) - T[:3, 3]) @ T[:3, :3] @ K.T
         return tuple(np.round(q[:2] / q[2] * 16).astype(int).tolist()) if q[2] > 1 else None
-    corner = [pixel(c, TOP) for c in ((-a, -b), (a, -b), (a, b), (-a, b))]
+    corner = [pixel(uv, SURFACE if direct else TOP) for uv in ((-a, -c), (b, -c), (b, d), (-a, d))]
     for m, n in zip(corner, corner[1:] + corner[:1]):
         if m and n:
             cv2.line(out, m, n, (255, 0, 255), 1, cv2.LINE_AA, 4)
-    for c in studs(area):
-        q = pixel(c, TOP)
+    for point in (() if direct else studs(area)):
+        q = pixel(point, TOP)
         if q:
             cv2.circle(out, q, 3 * 16, (255, 0, 255), 1, cv2.LINE_AA, 4)
     if p is None:

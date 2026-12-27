@@ -46,8 +46,9 @@ class Robot(World):
             self.picture = Image(height=720, width=1280, encoding="rgb8", step=3840,
                                  data=scene.draw(AREA, posx_to_matrix(self.pose), HANDEYE @ E, tip, high=HIGH)[..., ::-1].tobytes())
         self.picture.header.stamp = self.get_clock().now().to_msg()
+        self.picture.header.frame_id = "f5_color"
         self.pictures.publish(self.picture)
-        self.infos.publish(CameraInfo(k=scene.K.ravel().tolist()))
+        self.infos.publish(CameraInfo(header=self.picture.header, width=1280, height=720, k=scene.K.ravel().tolist()))
 
 
 def run(tmp_path, monkeypatch, acts=EDGE, last=2, each=False, view=None, kind=Robot, more={}, **world):
@@ -113,6 +114,75 @@ def test_f15_3_gives_up_safely(tmp_path, monkeypatch):
     monkeypatch.setattr(flatten_node.Flatten, "measure", measure)
     code, w, log = run(tmp_path, monkeypatch)
     assert code == 1 and log.count("이 쓸기는 하지 않음") == 4 and grips(w) == ["450", "c", "450"] and low(w) > 80 and np.allclose(w.pose, VIEW, atol=0.01)
+
+
+@pytest.mark.parametrize("visible", [True, False])
+def test_f17_2_measures_without_studs_or_turning(tmp_path, monkeypatch, visible):
+    """한쪽 벽을 못 찾으면 같은 지도로 다시 돌리지 않는다. 모든 원본은 남긴다."""
+    from paving_flatten import rim, walkway
+
+    see = flatten_node.Flatten.see
+
+    def photo(self, name):
+        area, z, info, got = see(self, name)
+        # 가상 카메라의 깊이-색 변환은 항등. 실제 벽 위치는 AREA로 고정이다.
+        info.update(T_color_cloud_from="카메라 공장 보정값", bed_faces=[[.5, .5]] * 3, bed_shift=[0.] * 3)
+        return area, z, info, got
+
+    monkeypatch.setattr(flatten_node.Flatten, "see", photo)
+    monkeypatch.setattr(walkway, "find", lambda *a, **kw: pytest.fail("돌기 검출 호출"))
+    if not visible:
+        def missing(*a, **kw):
+            raise ValueError("한쪽 경계가 보이지 않음")
+        monkeypatch.setattr(rim, "find", missing)
+    code, w, log = run(tmp_path, monkeypatch, last=1, more=dict(wall_edges="true", frames=5))
+    shots = list((tmp_path / "out").glob("*/capture.json"))
+    assert shots and grips(w) == ["450", "c", "450"] and np.allclose(w.pose, VIEW, atol=.01), log
+    for record in shots:
+        capture = json.loads(record.read_text())
+        assert capture["wall_edges"] and len(capture["stamp_ns"]) == 5
+        assert len(list(record.parent.glob("color_*.png"))) == 5
+    if visible:
+        assert code == 0 and low(w) < 70 and "이 쓸기는" not in log, log
+        for record in shots:
+            result = json.loads(record.with_name("gap.json").read_text())
+            assert len(result["measurements"]) == 5 and "studs" not in result
+    else:
+        assert code == 1 and low(w) > 80 and len(shots) == 1
+        assert "하강과 방향 재시도 중단" in log and log.count("번째 쓸기") == 1, log
+
+
+def test_f17_2_images_must_follow_depth(monkeypatch):
+    camera = SimpleNamespace(frames=5, run=lambda **kw: {}, destroy_node=lambda: None,
+                             K=scene.K.copy(), images=[np.empty((4, 5, 3))] * 5,
+                             tips=np.zeros((5, 6)), areas=[AREA] * 5, stamps=list(range(10**9, 10**9 + 5)))
+    monkeypatch.setattr(flatten_node, "GapNode", lambda: camera)
+    node = SimpleNamespace(last_stamp=0, wall_edges=True, reference=AREA, camera=(scene.K, (4, 5)),
+                           observation=(1, Z, None, dict(stamp=[.9, 1.])))
+    with pytest.raises(ValueError, match="시각"):
+        flatten_node.Flatten.measure(node)
+    assert node.last_stamp == 0
+    camera.stamps = [t + 1 for t in camera.stamps]
+    flatten_node.Flatten.measure(node)
+    assert node.last_stamp == camera.stamps[-1]
+    camera.K[0, 0] += 1
+    with pytest.raises(ValueError, match="카메라 보정"):
+        flatten_node.Flatten.measure(node)
+
+
+def test_f17_2_view_only_does_not_pick(tmp_path, monkeypatch):
+    see = flatten_node.Flatten.see
+
+    def photo(self, name):
+        area, z, info, got = see(self, name)
+        info.update(T_color_cloud_from="카메라 공장 보정값", bed_faces=[[.5, .5]] * 3, bed_shift=[0.] * 3)
+        return area, z, info, got
+
+    monkeypatch.setattr(flatten_node.Flatten, "see", photo)
+    code, w, log = run(tmp_path, monkeypatch, more=dict(wall_edges="true", frames=5, go="false"))
+    assert code == 0 and not w.calls and "정지 지도 양옆 경계" in log, log
+    folder = next((tmp_path / "out").glob("*/map_0"))
+    assert (folder / "walls.json").is_file() and (folder / "wall_view.npz").is_file()
 
 
 def test_f15_4_force_stops_in_place(tmp_path, monkeypatch):

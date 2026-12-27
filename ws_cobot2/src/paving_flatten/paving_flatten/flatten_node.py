@@ -15,6 +15,7 @@ find:=true 면 스크래퍼를 카메라로 찾아 잡는다 (camera_pick.py). �
 find:=true일 때 descent_speed는 잡기의 마지막 45 mm 하강 속도다 (실수 5.0~10.0 mm/s, 기본 10.0).
 max_strokes는 쓸기 횟수의 상한이다 (정수 1~15, 기본 15). 마지막 쓸기 뒤에도 다시 촬영하고 반납한다.
 pipeline:=true 면 동작 전 상주 정책을 준비하고 쓸면서 다음 후보를 고른다. 들고 멈춘 곳에서 전 구역이 보이면 그 자리에서 다시 측정한다.
+wall_edges:=true 면 이번 정지 지도와 색 영상의 양옆 경계선으로 간격을 잰다. 측정 실패 때는 다른 각도로 돌지 않는다.
 view:="[관절 각도 6개]" 를 주면 go:=true 일 때 먼저 곧게 위로 올라간 뒤 그 자리(찍는 자리)로 간다. 주지 않으면 찍는 자리에서 시작해야 한다.
 
 그 자리에 멈추는 때 (스크래퍼를 쥔 채): 힘이 한도를 넘음, 로봇이 도착하지 못함, 스크래퍼를 찾거나 잡지 못함, 로봇이나 그리퍼가 대답하지 않음.
@@ -35,7 +36,7 @@ from scipy.stats import binned_statistic_2d
 
 from dsr_msgs2 import srv
 
-from . import blade, gripper, height_map as hmap, lookahead, planner, sand_sim as sim, stroke_node
+from . import bed_reference, blade, gripper, height_map as hmap, lookahead, planner, rim, sand_sim as sim, stroke_node
 from .accelerator import Accelerator
 from .camera_pick import CameraPick, check_speed
 from .choose import cut_depth, gentle
@@ -117,7 +118,7 @@ class Refused(RuntimeError):
 def minimum_gaps(q, samples):
     """각 사진의 날끝과 그 사진에서 찾은 벽으로 계산한 네 방향 최소 간격(mm)."""
     pose = posx_to_matrix(q)
-    gaps = np.array([blade.gaps(tip, pose, area) for tip, area in samples])
+    gaps = np.array([blade.gaps(tip, pose, area, guard=True) for tip, area in samples])
     if not gaps.size or not np.isfinite(gaps).all():
         raise Refused("날과 벽 사이의 간격을 계산할 수 없음")
     return gaps.min(axis=0)
@@ -136,6 +137,7 @@ class Flatten(CameraPick):
         self.joints = np.array(p("view", [0.0] * 6), float)
         self.last_stamp, self.samples = 0, []                            # 마지막 사진의 시각, 사진별 (날끝, 벽)
         self.pipeline = p("pipeline", False)
+        self.wall_edges = p("wall_edges", False)
         self.topic = p("topic", "/camera/depth/color/points")
         self.worker = self.live = self.records = self.pending = self.camera = None
         self.options = {}
@@ -335,17 +337,39 @@ class Flatten(CameraPick):
         node = GapNode()
         try:
             node.frames = max(node.frames, FRAMES)
-            got = node.run()
-            if not (len(node.stamps) == len(node.tips) == len(node.areas) == node.frames) or not np.all(np.diff([self.last_stamp, *node.stamps]) > 0):
+            last = self.last_stamp
+            if getattr(self, "wall_edges", False):
+                last = max(last, round(self.observation[3]["stamp"][1] * 1e9))
+                got = node.run(area=self.reference, wall_edges=True)
+                K, shape = self.camera
+                if not np.allclose(node.K, K) or any(image.shape[:2] != shape for image in node.images):
+                    raise ValueError("전체 사진과 근접 사진의 카메라 보정 또는 해상도가 다름")
+            else:
+                got = node.run()
+            if not (len(node.stamps) == len(node.tips) == len(node.areas) == node.frames) or not np.all(np.diff([last, *node.stamps]) > 0):
                 raise ValueError("사진의 시각이 누락되거나 중복·역전됨")
             self.last_stamp = node.stamps[-1]
-            self.camera = (node.K.copy(), node.images[-1].shape[:2]) if getattr(self, "pipeline", False) else None
+            if getattr(self, "pipeline", False) or getattr(self, "wall_edges", False):
+                self.camera = node.K.copy(), node.images[-1].shape[:2]
             return got | {"tips": node.tips, "areas": node.areas}
         finally:
             node.destroy_node()
 
+    def set_reference(self, info, folder):
+        """이번 정지 지도의 위치와 같은 시간대에 찍힌 양옆 경계의 방향을 결합한다."""
+        area = bed_reference.reference(info)
+        image, K, stamp = self.wall_photo
+        H = np.load(info["handeye"])
+        hide = blade.cover(K, H) if self.holding else None
+        self.reference, evidence = rim.heading(image, K, posx_to_matrix(info["tcp"]) @ H, area, hide)
+        self.camera = K.copy(), image.shape[:2]
+        with open(os.path.join(self.out, folder, "walls.json"), "w") as f:
+            json.dump(dict(stamp_ns=stamp, area=vars(self.reference), **evidence), f, ensure_ascii=False, indent=1)
+        self.log(f"정지 지도 양옆 경계 {evidence['support']}구간, 방향 {self.reference.yaw:.3f}도, "
+                 f"잔차 {evidence['residual_mm']:.2f} mm")
+
     def grasp(self):
-        """쥔 날끝과 벽을 한 번 잰다. 재지 못하면 Refused (다른 쓸기를 고른다). 팔이 움직였거나 스크래퍼를 놓쳤으면 그 자리에 멈춘다."""
+        """쥔 날끝과 벽을 잰다. 경계선 측정 실패는 방향을 바꿔 반복하지 않는다. 이동·파지 이상이면 그 자리에 멈춘다."""
         self.fault = True                  # 뜻밖의 예외가 나면 run()이 자동 반납하지 않게 한다.
         pose = self.state()[0]
         try:
@@ -359,6 +383,8 @@ class Flatten(CameraPick):
             raise RuntimeError(f"스크래퍼를 놓침: 그리퍼 폭 {self.width}")
         self.fault = False
         if got is None:
+            if getattr(self, "wall_edges", False):
+                raise RuntimeError(f"{why}. 하강과 방향 재시도 중단")
             raise Refused(why)
         self.samples = list(zip(got["tips"], got["areas"], strict=True))
         self.log(f"날 기울기 {np.round(np.array(got['tips'])[:, 3], 1).tolist()}도, 쓴 값 {got['tip'][3]:.1f}도 / {got['picture']}")
@@ -413,6 +439,12 @@ class Flatten(CameraPick):
         ends, high = [list(q) for q in plan], plan[0][2] + 45 - act[5]              # 날끝이 벽보다 약 13 mm 위
         R, away = posx_to_matrix(ends[0])[:3, :3], np.subtract(*area.to_base([[back(act, area.length), 0.0], [0.0, 0.0]]))
         over = lambda q, off=(0.0, 0.0): [q[0] + off[0], q[1] + off[1], high, *q[3:]]
+        if getattr(self, "wall_edges", False) and self.camera is not None:
+            K, shape = self.camera
+            H = np.load(self.observation[3]["handeye"])
+            T = posx_to_matrix(over(ends[0], away)) @ H
+            if not rim.both_visible(shape, K, T, self.reference, blade.cover(K, H)):
+                raise Refused("촬영 위치에서 양옆 벽을 함께 볼 수 없어 이동 전에 제외")
         try:
             self.go(over(ends[0], away))
         except stroke_node.Late as e:                                    # 공중에서 닿지 못했다. 로봇이 멀쩡하면 다른 쓸기를 고른다
@@ -439,6 +471,8 @@ class Flatten(CameraPick):
                      f"벽을 피해 옮긴 양 {np.round(np.subtract(spots, [act[:2], act[2:4]]), 1).tolist()}")
             if left <= SAME or k and left <= LOOSE and rooms.min() >= NEAR:
                 break
+            if getattr(self, "wall_edges", False) and min(room(q).min() for q in want) < NEAR:
+                raise Refused(f"보정해도 예상 간격이 {NEAR} mm 미만이라 추가 정렬 생략")
             ends = want
             self.move(over(ends[0], away), 10)
         else:
@@ -496,10 +530,10 @@ class Flatten(CameraPick):
 
     def one(self, n, z, area, p):
         """쓸기 하나를 골라 쓴다. 할 수 없는 쓸기면 지도를 뒤집어 다른 쓸기를 고른다. 반환: 실제로 쓴 쓸기. 계획만 하거나 작업자가 끝내면 None."""
-        started = time.monotonic()
         self.options = self.live.candidates(n, z, p, self.log) if self.live is not None and self.worker.enabled else {}
         order = list(self.options) + [i for i in range(4) if i not in self.options]
         for flip in order:
+            started = time.monotonic()
             try:
                 try:
                     act, low, push, new = self.checked(z, n, p, flip)
@@ -539,9 +573,12 @@ class Flatten(CameraPick):
     # ---- 순서
     def loop(self):
         area, z, info, got, self.first = self.look("map_0")
+        name = self.first
         p, depth, worst = sim.Params(clear=self.clear), [], [planner.score(z)[1]]          # dig 는 학습(ppo.Env)과 같은 시작값에서 시작하고 쓸 때마다 잰 값으로 바꾼다
         for n in range(self.max_strokes + 1):
             self.log(f"{n}번 쓴 뒤 블록 폭으로 평균 낸 높이의 최대 차이 {worst[-1]:.2f} mm (합격 {planner.LIMIT} 이하)")
+            if getattr(self, "wall_edges", False) and not self.start:
+                self.set_reference(info, name)
             if planner.flat(z, planner.STOP):
                 return self.log(f"평평함. 쓸기 {n}번, 최대 차이 {' -> '.join(f'{w:.1f}' for w in worst)} mm")
             if n == self.max_strokes:
@@ -549,6 +586,8 @@ class Flatten(CameraPick):
             if len(worst) > 2 and min(worst[-2:]) >= min(worst[:-2]):
                 self.log("주의: 두 번 이어서 나아지지 않음")
             self.observation = (n + 1, z, p, info)
+            if getattr(self, "wall_edges", False) and self.start:
+                self.set_reference(info, name)
             act = self.one(n, z, area, p)
             if act is None:
                 return
@@ -585,6 +624,8 @@ class Flatten(CameraPick):
             raise ValueError(f"max_strokes는 1~{LAST} 범위의 정수여야 함")
         if not self.find and self.descent_speed != 10.0:
             raise ValueError("descent_speed 변경은 카메라 잡기 find=true에서만 가능")
+        if getattr(self, "wall_edges", False):
+            self.log("벽 측정 방식은 정지 깊이 지도와 양옆 경계선")
         self.log(f"go={self.start} find={self.find} each={self.each} max_strokes={self.max_strokes} "
                  f"descent_speed={self.descent_speed} mm/s")
         ready = self.start and self.joints.any()

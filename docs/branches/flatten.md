@@ -1,5 +1,18 @@
 # flatten · 포인트클라우드 평탄화
 
+### 돌기 없이 양옆 경계를 재는 시험
+
+2026-12-27 · `codex/flatten-tolerance` · 기준 `016fbbf` · [설계](../parts/flatten/design.md#2026-12-27-양옆-경계와-날의-간격) · [F17 시험](../parts/flatten/verification.md#2026-12-27-돌기-없이-경계-측정)
+
+| 함께 옮길 파일 | 이전 | 변경 |
+| --- | --- | --- |
+| `bed_reference.py`, `wall_view.py`, `stroke_node.py` | 깊이 촬영 때 색영상 미사용 | 정지 지도의 실측 위치와 같은 촬영 구간의 색영상 결합 |
+| `rim.py`, `blade.py` | 돌기 간격 16 mm에서 벽 위치 환산 | 전체 사진의 양옆 선으로 방향 고정, 사진별 안쪽 폭과 날끝 측정, 먼 구간의 장착 오차 여유 차감 |
+| `gap_node.py`, `flatten_node.py` | 벽 인식 실패 시 최대 네 방향 재시도, 검사 시간 누적 | `wall_edges:=true`에서 가려질 후보를 이동 전 제외하고 측정 실패 시 방향 재시도 중단. 모든 모드에서 원본과 촬영 조건 저장, 후보별 시간 분리 |
+| `test_rim.py`, `test_bed_reference.py`, `test_wall_view.py`, `test_flatten_node.py` | 돌기가 있는 모형 중심 | 돌기 없는 영상, 시각·보정 불일치, 전체 사진과 근접 사진, 가상 로봇의 보정·중단 검증 |
+
+위 파일은 `ws_cobot2/src/paving_flatten/` 아래에 있다. 실측 간격과의 오차가 아직 확인되지 않아 `wall_edges` 기본값은 false다. 이 PC에서 `--wall-check`는 `go:=false`와 새 측정 방식을 함께 사용한다. 실기 `--run-15`는 기존 방식과 최대 15회, `each:=false`를 유지한다. 로컬 실행 도구와 기록은 커밋하지 않는다.
+
 ### 쓸기 중 선계획
 
 2026-12-27 · `codex/flatten-tolerance` · 기준 `652b3ba` · [설계](../parts/flatten/design.md#2026-12-27-쓸면서-다음-경로-계산) · [시험 F16](../parts/flatten/verification.md#2026-12-27-선계획과-재측정)
