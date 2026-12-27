@@ -75,6 +75,21 @@ def test_f17_1_local_view_cannot_determine_full_direction():
         rim.heading(photograph(DRAWN)[:, :960], K, T, DRAWN)
 
 
+@pytest.mark.parametrize("offset", [-2.2, 2.2])
+def test_f19_1_centerline_uses_both_edges(offset):
+    from paving_flatten import rim
+    real = replace(DRAWN, center=tuple(np.add(DRAWN.center, [0., offset])), yaw=.3, width=DRAWN.width - 1.)
+    camera = T.copy()
+    camera[:3, 3] = [*DRAWN.center, 480.]
+    image = photograph(real, camera=camera)
+    old, _ = rim.heading(image, K, camera, DRAWN)
+    area, evidence = rim.heading(image, K, camera, DRAWN, centerline=True)
+    assert old.center == DRAWN.center
+    assert area.center == pytest.approx(real.center, abs=.25)
+    assert area.yaw == pytest.approx(real.yaw, abs=.1)
+    assert evidence["side_inset_mm"] == pytest.approx(.5, abs=.35)
+
+
 def test_f17_1_far_end_needs_margin_for_mount_error():
     from paving_flatten import blade, rim
 

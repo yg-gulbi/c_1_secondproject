@@ -16,7 +16,7 @@ find:=true일 때 descent_speed는 잡기의 마지막 45 mm 하강 속도다 (�
 max_strokes는 쓸기 횟수의 상한이다 (정수 1~15, 기본 15). 마지막 쓸기 뒤에도 다시 촬영하고 반납한다.
 pipeline:=true 면 동작 전 상주 정책을 준비하고 쓸면서 다음 후보를 고른다. 들고 멈춘 곳에서 전 구역이 보이면 그 자리에서 다시 측정한다.
 wall_edges:=true 면 이번 정지 지도와 색 영상의 양옆 경계선으로 간격을 잰다. 측정 실패 때는 다른 각도로 돌지 않는다.
-absolute:=true 면 양옆 경계를 쓰고 매 회 계획한 BASE 두 자세를 고정한다. 끝과 시작 위에서 간격만 확인하고 쓴 뒤 VIEW로 돌아온다.
+absolute:=true 면 측정한 중심선에 맞춰 지도를 만들고 BASE 두 자세를 고정한다. 한 곳에서 양 끝 간격을 확인하고 쓴 뒤 VIEW로 돌아온다.
 view:="[관절 각도 6개]" 를 주면 go:=true 일 때 먼저 곧게 위로 올라간 뒤 그 자리(찍는 자리)로 간다. 주지 않으면 찍는 자리에서 시작해야 한다.
 
 그 자리에 멈추는 때 (스크래퍼를 쥔 채): 힘이 한도를 넘음, 로봇이 도착하지 못함, 스크래퍼를 찾거나 잡지 못함, 로봇이나 그리퍼가 대답하지 않음.
@@ -49,7 +49,6 @@ from .records import Records
 LAST = 15                        # 쓸기 횟수의 한도. 학습과 같음
 CLEAR = 2.4                      # 계획에서 날과 벽 사이 (mm). 폭 80 mm 인도에 날 75 mm 를 똑바로 두면 양쪽에 2.5 mm 남는다 (2026-12-24 사용자 결정)
 NEAR, ROOM = 1.0, 2.0            # 내리기 전에 잰 간격이 NEAR 보다 좁으면 내리지 않는다. 벽에서 ROOM 보다 가까운 쓸기는 그만큼 안쪽으로 옮겨 쓴다 (mm)
-BASE_NEAR = NEAR + rim.STEP      # BASE 근접 실측은 경계 탐색 한 칸을 더 남긴다. F18 모형에서 0.992 mm를 1.076 mm로 읽었다.
 FAR, SAME = 5.0, 0.5             # 계획한 자리에서 이보다 많이 옮겨야 하면 벽을 잘못 찾은 것이다 (옆 돌기까지 16). 이만큼 안으로 맞으면 더 옮기지 않는다 (mm)
 ALIGN = 5                        # 날을 맞추려고 옮기는 횟수
 WAIT, CALM = 60.0, 5.0           # 지도를 쓸 수 없으면 (사람 손 등) 이만큼 기다리며 다시 찍는다. 쓸 수 있게 된 뒤 이만큼 그대로여야 움직인다 (초)
@@ -103,15 +102,14 @@ def inward(room):
     return np.where(low + high < 2 * ROOM, (high - low) / 2, np.maximum(ROOM - low, 0) - np.maximum(ROOM - high, 0))
 
 
-def back(act, length, u=None):
-    """간격을 재려고 u(기본은 시작 자리)에서 물러날 양 (길이 방향 mm). 날 각도가 0 이상이면 카메라가 로봇 쪽을, 음수면 먼 쪽을 본다 (gripper.from_stroke).
+def back(act, length):
+    """간격을 재려고 시작 자리에서 물러날 양 (길이 방향 mm). 날 각도가 0 이상이면 카메라가 로봇 쪽을, 음수면 먼 쪽을 본다 (gripper.from_stroke).
 
     그쪽 끝 벽이 가까우면 벽이 쥔 스크래퍼에 가려 보이지 않는다. 같은 자세로 옆으로만 옮기므로 거기서 잰 벽의 자리를 그대로 쓸 수 있다.
     """
     if abs(act[4]) > 45:                                                 # 폭 방향을 볼 때는 긴 벽이 늘 보인다
         return 0.0
-    u = act[0] if u is None else u
-    return max(LOOK - u, 0.0) if act[4] >= 0 else -max(LOOK - (length - u), 0.0)
+    return max(LOOK - act[0], 0.0) if act[4] >= 0 else -max(LOOK - (length - act[0]), 0.0)
 
 
 class Refused(RuntimeError):
@@ -127,30 +125,34 @@ def minimum_gaps(q, samples, *, guard=True):
     return gaps.min(axis=0)
 
 
-def base_views(act, area, plan, side, reference, camera, handeye):
-    """확정 전 두 BASE 자세를 VIEW의 도면과 대조하고, 각 끝을 따로 확인할 공중 자세를 만든다."""
+def overview_walls(reference, inset):
+    """전체 영상에서 맞춘 두 벽의 폭과 방향. 방향 오차를 계산할 기준은 두 벽의 중앙이다."""
+    return rim.Boundary(reference.length, reference.width, reference.center, reference.yaw,
+                        (0., 0., inset, inset), (0., 0.))
+
+
+def base_views(act, area, plan, side, reference, camera, handeye, *, inset=0.):
+    """VIEW에서 양 끝과 도달 범위를 확인한다. 시작 쪽 공중 촬영 한 번으로 두 자세를 검사한다."""
     if np.shape(plan) != (2, 6) or not np.isfinite(plan).all() or camera is None:
         raise RuntimeError("BASE 계획 자세 또는 정지 카메라 정보 오류")
     K, shape = camera
     hide = blade.cover(K, handeye)
     nominal = np.array([*side, gripper.BLADE, 0., 0., 0.])
-    walls = rim.Boundary(reference.length, reference.width, reference.center, reference.yaw,
-                         (0., 0., 0., 0.), (0., 0.))
+    walls = overview_walls(reference, inset)
     high = plan[0][2] + stroke_node.UP - act[5]
-    views, gaps = [], []
-    for name, u, q in zip(("시작", "끝"), act[:4:2], plan):
+    gaps = []
+    for name, q in zip(("시작", "끝"), plan):
         gap = minimum_gaps(q, [(nominal, walls)], guard=False)
         if gap.min() < NEAR:
             raise Refused(f"BASE {name} VIEW 예상 간격 {gap.min():.3f} mm 미달")
-        offset = area.to_base([back(act, area.length, u), 0.]) - area.to_base([0., 0.])
-        view = (*np.add(q[:2], offset).tolist(), high, *q[3:])
-        if high > stroke_node.top(view) or high > stroke_node.top(q):
-            raise Refused(f"BASE {name} 촬영 또는 상승 위치가 도달 범위 밖")
-        if not rim.both_visible(shape, K, posx_to_matrix(view) @ handeye, reference, hide):
-            raise Refused(f"BASE {name} 위에서 양옆 벽을 함께 볼 수 없음")
-        views.append(view)
+        if high > stroke_node.top(q):
+            raise Refused(f"BASE {name} 상승 위치가 도달 범위 밖")
         gaps.append(gap.tolist())
-    return tuple(views), gaps
+    offset = area.to_base([back(act, area.length), 0.]) - area.to_base([0., 0.])
+    view = (*np.add(plan[0][:2], offset).tolist(), high, *plan[0][3:])
+    if high > stroke_node.top(view) or not rim.both_visible(shape, K, posx_to_matrix(view) @ handeye, reference, hide):
+        raise Refused("BASE 시작 쪽에서 양옆 벽 촬영 불가")
+    return (view,), gaps
 
 
 class Flatten(CameraPick):
@@ -310,6 +312,8 @@ class Flatten(CameraPick):
                 if bad is None or time.monotonic() - bad >= CALM:
                     if at_end and not lookahead.full_measurement(info, last, stopped):
                         return None
+                    if getattr(self, "absolute", False):
+                        break  # 유효한 촬영 후의 중심선 오류를 가림으로 오인해 60초간 재시도하지 않는다.
                     return *self.follow(folder, area, z, info), info, got, folder
             except (RuntimeError, ValueError) as e:
                 if at_end and bad is None and isinstance(e, stroke_node.PartialMap):
@@ -317,7 +321,9 @@ class Flatten(CameraPick):
                 bad, why = time.monotonic(), e
                 self.log(f"기다림: 인도 위에 손이나 물건이 있으면 치울 것. 치운 뒤 {CALM:.0f}초 동안 그대로면 이어서 움직임 ({e})")
             time.sleep(1)
-        raise RuntimeError(f"{WAIT:.0f}초 동안 지도를 쓸 수 없음: {why}")
+        else:
+            raise RuntimeError(f"{WAIT:.0f}초 동안 지도를 쓸 수 없음: {why}")
+        return *self.follow(folder, area, z, info), info, got, folder
 
     def after_sweep(self, name, area, last):
         """시야가 부족하면 바로 VIEW로 간다. 끝 위치의 촬영에도 기존 정지·가림 확인을 적용한다."""
@@ -339,16 +345,24 @@ class Flatten(CameraPick):
         return self.look(name, last)
 
     def follow(self, folder, area, z, info):
-        """벽이 bed 파일의 자리와 MOVED 넘게 다르게 찍혔으면 구역을 벽에 맞춰 옮기고 같은 사진으로 지도를 다시 만든다. 날은 내리기 전에 벽을 보고 따로 맞춘다."""
-        move = settle(info["bed_faces"], self.shift)
-        if not self.shift.any() and np.abs(move).max() <= stroke_node.MOVED:
-            return area, z
-        self.shift = move
-        area = replace(area, center=tuple(area.to_base(np.array([area.length, area.width]) / 2 + move).tolist()))
+        """정책 입력과 BASE 변환에 똑같은 작업 구역을 사용한다."""
+        if self.absolute:
+            self.set_reference(info, folder)
+            # 도면의 벽은 그대로 두고 304 × 80 mm 정책 격자의 중심만 같은 곳에 맞춘다.
+            area = replace(self.reference, length=sim.SHAPE[0] * sim.CELL, width=sim.SHAPE[1] * sim.CELL)
+        else:
+            move = settle(info["bed_faces"], self.shift)
+            if not self.shift.any() and np.abs(move).max() <= stroke_node.MOVED:
+                return area, z
+            self.shift = move
+            area = replace(area, center=tuple(area.to_base(np.array([area.length, area.width]) / 2 + move).tolist()))
+            self.log(f"벽이 {np.round(info['bed_shift'], 1).tolist()} mm 옮겨져 찍힘. 구역을 {np.round(move, 1).tolist()} mm 옮겨 맞춤")
         points = np.load(os.path.join(self.out, folder, "raw.npz"))["points"].astype(float)
         local = area.to_local(transform(points, np.array(info["T_base_cloud"])))
-        self.log(f"벽이 {np.round(info['bed_shift'], 1).tolist()} mm 옮겨져 찍힘. 구역을 {np.round(move, 1).tolist()} mm 옮겨 맞춤")
-        return area, hmap.plan_grid(hmap.build(local, area.length, area.width, z_max=info["z_max"]), sim.SHAPE, sim.CELL)
+        # 정책 칸 중심이 측정 칸 경계에 걸리지 않게 양쪽 두 칸씩 뺀다.
+        margin = 2 * sim.CELL if self.absolute else 3.0
+        grid = hmap.build(local, area.length, area.width, margin=margin, z_max=info["z_max"])
+        return area, hmap.plan_grid(grid, sim.SHAPE, sim.CELL)
 
     def spilled(self, name, area):
         """벽 위에 새로 쌓인 자갈을 기록한다. 실제 쓸기 한 번에 0.05~0.09 mL 였다."""
@@ -392,7 +406,11 @@ class Flatten(CameraPick):
         image, K, stamp = self.wall_photo
         H = np.load(info["handeye"])
         hide = blade.cover(K, H) if self.holding else None
-        self.reference, evidence = rim.heading(image, K, posx_to_matrix(info["tcp"]) @ H, area, hide)
+        self.reference, evidence = rim.heading(image, K, posx_to_matrix(info["tcp"]) @ H, area, hide,
+                                               centerline=self.absolute)
+        if self.absolute:
+            self.side_inset = evidence["side_inset_mm"]
+            self.log(f"BASE 지도 중심 {np.round(self.reference.center, 3).tolist()} mm, 양옆 폭 차감 각 {self.side_inset:.3f} mm")
         self.camera = K.copy(), image.shape[:2]
         with open(os.path.join(self.out, folder, "walls.json"), "w") as f:
             json.dump(dict(stamp_ns=stamp, area=vars(self.reference), **evidence), f, ensure_ascii=False, indent=1)
@@ -467,28 +485,29 @@ class Flatten(CameraPick):
         return answer == "y"
 
     def sweep_base(self, act, area, plan, views):
-        """끝, 시작 순서로 각 위치의 간격만 검사한다. 실측으로 BASE 명령을 다시 만들지 않는다."""
+        """시작 쪽에서 한 번 측정하고 같은 사진 묶음으로 확정된 두 자세를 검사한다."""
         self.stage = "간격 재기"
-        for i, name in ((1, "끝"), (0, "시작")):
-            self.fault = True
-            self.go(views[i])
-            time.sleep(0.5)
-            self.grasp()
-            if len(self.samples) < FRAMES or any(not isinstance(wall, rim.Boundary) for _, wall in self.samples):
-                raise RuntimeError(f"BASE {name} 양옆 경계 측정 부족")
-            # 반대편 사진에서 길게 연장하지 않고, 해당 위치에서 촬영한 날과 벽을 한 장씩 짝짓는다.
-            gap = minimum_gaps(plan[i], self.samples, guard=False)
-            self.log(f"BASE {name} 간격 (로봇 쪽, 먼 쪽, -Y, +Y) {np.round(gap, 3).tolist()} mm")
-            if gap.min() < BASE_NEAR:
-                raise RuntimeError(f"BASE {name} 최소 간격 {gap.min():.3f} mm, 기준 {BASE_NEAR} mm 미달. 하강·재정렬 없이 종료")
-            if i == 1:
-                end_walls = [wall for _, wall in self.samples]
-        # 공중 이동 중 쥔 날이 바뀌었을 수 있다. 마지막 날끝으로도 앞서 본 끝 위치를 통과해야 한다.
-        final = minimum_gaps(plan[1], [(tip, wall) for tip, _ in self.samples for wall in end_walls], guard=False)
-        self.log(f"마지막 날끝 기준 BASE 끝 최소 간격 {final.min():.3f} mm")
-        if final.min() < BASE_NEAR:
-            raise RuntimeError(f"마지막 날끝 기준 끝 간격 {BASE_NEAR} mm 미달. 하강·재정렬 없이 종료")
-        self.move([*plan[0][:2], views[0][2], *plan[0][3:]], 30)
+        view, = views
+        self.fault = True
+        self.go(view)
+        time.sleep(0.5)
+        self.grasp()
+        if len(self.samples) < FRAMES or any(not isinstance(wall, rim.Boundary) for _, wall in self.samples):
+            raise RuntimeError("BASE 양옆 경계 측정 부족")
+        # 근접 사진에 보이는 일부 구간으로 전체 사진에서 측정한 통로 폭을 넓히지 않는다.
+        samples = [(tip, replace(wall, inset=(*wall.inset[:2], *np.maximum(wall.inset[2:], self.side_inset))))
+                   for tip, wall in self.samples]
+        # 전체 사진에서 구한 방향은 벽 중심에서 멀수록 오차가 커진다.
+        # 같은 날끝을 전체 도면에도 대입해 거리별 여유를 반영하고 두 계산 중 작은 값을 쓴다.
+        walls = overview_walls(self.reference, self.side_inset)
+        overview = [(tip, walls) for tip, _ in samples]
+        gaps = np.minimum([minimum_gaps(q, samples, guard=False) for q in plan],
+                          [minimum_gaps(q, overview) for q in plan])
+        self.log(f"BASE 시작·끝 예상 간격 (로봇 쪽, 먼 쪽, -Y, +Y) {np.round(gaps, 3).tolist()} mm")
+        if gaps.min() < NEAR:
+            name = ("시작", "끝")[gaps.min(axis=1).argmin()]
+            raise RuntimeError(f"BASE {name} 최소 간격 {gaps.min():.3f} mm, 기준 {NEAR} mm 미달. 하강·재정렬 없이 종료")
+        self.move([*plan[0][:2], view[2], *plan[0][3:]], 30)
         return self.execute_stroke(plan, area, act)
 
     def sweep(self, act, area):
@@ -574,7 +593,15 @@ class Flatten(CameraPick):
 
     def checked(self, z, n, p, flip):
         """선계획도 실측에서 새로 고른 후보와 같은 검사를 거친다."""
-        act = lookahead.validated_action(gentle(z, self.choose(z, n, p, flip), p))
+        candidate = self.choose(z, n, p, flip)
+        if self.absolute:
+            # 학습 모형의 반두께는 2.5 mm, 간격 검사에 쓰는 실제 날 단면은 최대 3.4 mm다.
+            # 계획을 확정하기 전에 같은 단면으로 범위를 제한하고 이 경로로 밀림·넘침을 검사한다.
+            if np.abs(sim.limit(candidate, p=p)[0] - candidate).max() > .01:
+                raise Refused("정책 후보가 계획 범위를 벗어남")
+            section = replace(p, half_thick=max(p.half_thick, blade.EDGE[-1][1]))
+            candidate = sim.limit(candidate, p=section)[0]
+        act = lookahead.validated_action(gentle(z, candidate, p))
         try:
             low, push = self.allow(z, act, p)
         except RuntimeError as e:
@@ -611,9 +638,9 @@ class Flatten(CameraPick):
                 if self.absolute:
                     plan = tuple(tuple(q) for q in plan)
                     views, gaps = base_views(act, area, plan, self.side, self.reference, self.camera,
-                                             np.load(self.observation[3]["handeye"]))
+                                             np.load(self.observation[3]["handeye"]), inset=self.side_inset)
                     locked = True
-                    extra = dict(absolute=True, check_poses=views, view_gaps_mm=gaps)
+                    extra = dict(absolute=True, plan_area=vars(area), check_poses=views, view_gaps_mm=gaps)
                     self.log(f"BASE 절대좌표 확정 (mm, 도) 시작·끝 {np.round(plan, 3).tolist()}, "
                              f"VIEW 예상 최소 간격 {np.round(np.min(gaps, axis=1), 3).tolist()} mm")
                 if self.pipeline:
@@ -654,7 +681,7 @@ class Flatten(CameraPick):
         p, depth, worst = sim.Params(clear=self.clear), [], [planner.score(z)[1]]          # dig 는 학습(ppo.Env)과 같은 시작값에서 시작하고 쓸 때마다 잰 값으로 바꾼다
         for n in range(self.max_strokes + 1):
             self.log(f"{n}번 쓴 뒤 블록 폭으로 평균 낸 높이의 최대 차이 {worst[-1]:.2f} mm (합격 {planner.LIMIT} 이하)")
-            if getattr(self, "wall_edges", False) and not self.start:
+            if getattr(self, "wall_edges", False) and not self.absolute and not self.start:
                 self.set_reference(info, name)
             if planner.flat(z, planner.STOP):
                 return self.log(f"평평함. 쓸기 {n}번, 최대 차이 {' -> '.join(f'{w:.1f}' for w in worst)} mm")
@@ -663,7 +690,7 @@ class Flatten(CameraPick):
             if len(worst) > 2 and min(worst[-2:]) >= min(worst[:-2]):
                 self.log("주의: 두 번 이어서 나아지지 않음")
             self.observation = (n + 1, z, p, info)
-            if getattr(self, "wall_edges", False) and self.start:
+            if getattr(self, "wall_edges", False) and not self.absolute and self.start:
                 self.set_reference(info, name)
             act = self.one(n, z, area, p)
             if act is None:
@@ -690,7 +717,7 @@ class Flatten(CameraPick):
             else:
                 self.note(self.compare, f"result_{n + 1}", before, z, sim.Bed(before, WALLS, act_p).push(act).z, act, area, act_p)
             worst.append(planner.score(z)[1])
-            self.note(self.spilled, name, area)
+            self.note(self.spilled, name, self.reference if self.absolute else area)
 
     def run(self):
         if self.holding and not self.start:
@@ -704,7 +731,7 @@ class Flatten(CameraPick):
         if getattr(self, "wall_edges", False):
             self.log("벽 측정 방식은 정지 깊이 지도와 양옆 경계선")
         if getattr(self, "absolute", False):
-            self.log("BASE 절대좌표 모드. 끝·시작 위에서 간격만 확인, 위치·각도 재정렬 없음")
+            self.log("BASE 절대좌표 모드. 한 곳에서 시작·끝 간격 확인, 위치·각도 재정렬 없음")
         self.log(f"go={self.start} find={self.find} each={self.each} max_strokes={self.max_strokes} "
                  f"descent_speed={self.descent_speed} mm/s")
         ready = self.start and self.joints.any()

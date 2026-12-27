@@ -75,8 +75,8 @@ def _profiles(image, K, T, area, axis, side, hide, *, overview=False):
     return np.column_stack((arm[good], OFFSETS[k[good]])), len(sections)
 
 
-def heading(image, K, T, area, hide=None):
-    """정지 지도와 함께 찍은 전체 사진에서 긴 두 벽의 공통 방향만 정한다."""
+def heading(image, K, T, area, hide=None, *, centerline=False):
+    """전체 사진에서 긴 두 벽의 공통 방향을 구한다. BASE 계획에는 두 벽 사이 중심선도 쓴다."""
     groups = [_profiles(image, K, T, area, 1, side, hide, overview=True)[0] for side in (0, 1)]
     minimum = int(np.ceil(area.length / (2 * STRIP)))
     if any(len(g) < minimum for g in groups):
@@ -97,7 +97,14 @@ def heading(image, K, T, area, hide=None):
         if len(arms) < minimum or arms.min() > -area.length / 4 or arms.max() < area.length / 4:
             raise ValueError("양옆 벽의 앞뒤 구간이 함께 보여야 함")
         support.append(len(arms))
-    return replace(area, yaw=area.yaw + angle), dict(support=support, delta_deg=angle, residual_mm=float(np.median(residual)))
+    evidence = dict(support=support, delta_deg=angle, residual_mm=float(np.median(residual)))
+    if centerline:
+        # 양쪽 변에서 안쪽이 각각 +v, -v다. 길이 방향 위치는 깊이 지도의 측정값을 유지한다.
+        offset = float((fit[0] - fit[1]) / 2)
+        center = area.to_base([area.length / 2, area.width / 2 + offset])
+        area = replace(area, center=tuple(center.tolist()))
+        evidence.update(center_offset_mm=offset, side_inset_mm=max(0., float(fit[0] + fit[1]) / 2))
+    return replace(area, yaw=area.yaw + angle), evidence
 
 
 def find(image, K, T, area, hide=None):

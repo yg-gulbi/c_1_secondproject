@@ -1,5 +1,17 @@
 # flatten · 포인트클라우드 평탄화
 
+### BASE 계획 기준 통일과 촬영 한 번
+
+2026-12-27 · `codex/flatten-tolerance` · 기준 `ce4d4d7` · [설계](../parts/flatten/design.md#2026-12-27-base-계획용-중심선과-시작-쪽-촬영) · [F19 시험](../parts/flatten/verification.md#2026-12-27-base-한-곳에서-확인)
+
+| 함께 옮길 파일 (`ws_cobot2/src/paving_flatten/` 아래) | 이전 | 변경 |
+| --- | --- | --- |
+| `paving_flatten/rim.py` | 긴 벽의 방향만 사용 | BASE에서 양옆 중심선과 관측한 폭도 사용 |
+| `paving_flatten/flatten_node.py` | 계획 구역과 검사 구역이 달랐음. 계획 반두께 2.5 mm, 끝과 시작 두 번 확인, 근접 기준 1.125 mm | 원본 점군으로 정책 격자 중심을 도면 중심에 맞춤. `plan_area`에 304 × 80 mm 구역 기록. 계획 범위 반두께 3.4 mm. 시작 쪽 한 번으로 두 자세 검사, 간격 1 mm |
+| `test/test_flatten_node.py`, `test/test_rim.py` | 끝점 선방문과 두 묶음 검사 | 중심선 이동 양방향, 촬영 한 묶음, 끝 간격 미달 시 하강 0회, 고정 좌표와 명령 일치 |
+
+17시 15분 실기에서 끝 간격이 0.418 mm로 계산돼 반납했다. `absolute:=true`에만 적용한다. 이 PC의 `--absolute-check`, `--run-15 --absolute`, 최대 15회와 중간 승인 생략은 동일하다. 새 방식의 실물 간격과 작업 시간은 미확인이다.
+
 ### 확정한 BASE 시작과 끝을 그대로 쓰는 시험
 
 2026-12-27 · `codex/flatten-tolerance` · 기준 `4a2d2c2` · [설계](../parts/flatten/design.md#2026-12-27-base-절대좌표로-쓸기) · [F18 검증](../parts/flatten/verification.md#2026-12-27-base-절대좌표-검증)
