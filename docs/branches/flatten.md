@@ -1,5 +1,18 @@
 # flatten · 포인트클라우드 평탄화
 
+### 확정한 BASE 시작과 끝을 그대로 쓰는 시험
+
+2026-12-27 · `codex/flatten-tolerance` · 기준 `4a2d2c2` · [설계](../parts/flatten/design.md#2026-12-27-base-절대좌표로-쓸기) · [F18 검증](../parts/flatten/verification.md#2026-12-27-base-절대좌표-검증)
+
+| 함께 옮길 파일 (`ws_cobot2/src/paving_flatten/` 아래) | 이전 | 변경 |
+| --- | --- | --- |
+| `paving_flatten/flatten_node.py` | 한쪽 사진으로 양 끝 추정, 위치 재정렬 최대 5번, 방향 후보 최대 4개 | `absolute:=true`는 양옆 경계 측정을 켠다. 첫 통과 경로 확정 후 재정렬·후보 교체 0회. 두 위치에서 각 5장 이상 확인 후 원래 좌표로 쓸고 VIEW 복귀 |
+| `paving_flatten/rim.py` | 경계 탐색 간격 0.125 mm, 거리별 0.3° 여유 | 같은 탐색 간격을 `STEP`으로 공유. BASE에서 VIEW 예상 1 mm, 근접 측정은 거리와 무관하게 1.125 mm 기준 |
+| `paving_flatten/stroke_node.py` | MoveLine 서비스 기본값 사용 | 기존 BASE와 절대 이동 값 `ref=0, mode=0`을 명시 |
+| `test/test_flatten_node.py`, `test/test_pipeline.py` | 보정 후 실행과 복귀 생략 검증 | 계획 파일과 서비스 명령 대조, 간격 부족과 힘 정지, VIEW 재측정, 계획 전용 무동작 추가 |
+
+16시 30분 실기에서 가까운 네 후보를 연속으로 검사한 뒤 종료했다. 확정한 경로를 바꾸지 않도록 이 PC에서 `--absolute-check`는 계획 확인, `--run-15 --absolute`는 새 계획을 사용한 실기 선택으로 분리했다. 기존 기본값과 `each:=false`, 최대 15회, 목표 도달·이상 감지 시 종료를 유지한다. 로컬 도구와 실험 자료는 커밋에 넣지 않는다. 실물 간격과 추가 이동 시간은 미검증이다.
+
 ### 돌기 없이 양옆 경계를 재는 시험
 
 2026-12-27 · `codex/flatten-tolerance` · 기준 `016fbbf` · [설계](../parts/flatten/design.md#2026-12-27-양옆-경계와-날의-간격) · [F17 시험](../parts/flatten/verification.md#2026-12-27-돌기-없이-경계-측정)

@@ -9,7 +9,7 @@ import pytest
 rclpy = pytest.importorskip("rclpy")
 pytest.importorskip("dsr_msgs2.srv")
 pytest.importorskip("onrobot_rg_msgs.srv")
-from test_flatten_node import EDGE, VIEW, Z, Robot, grips, run
+from test_flatten_node import EDGE, STRAIGHT, VIEW, Z, Robot, grips, mock_overview, run
 from world import AREA, HANDEYE, World
 from paving_flatten import flatten_node as node, lookahead, sand_sim as sim
 
@@ -87,6 +87,20 @@ def test_f16_5_interrupted_during_sweep(tmp_path, monkeypatch):
     code, robot, log, calls = pipeline(tmp_path, monkeypatch, hit=21.)
     assert code == 1 and robot.calls[-1] == ("stop", 1) and grips(robot) == ["450", "c"], log
     assert "힘이 21.0 N" in log and "verify" not in calls
+
+
+def test_f18_2_absolute_pipeline(tmp_path, monkeypatch):
+    """선계획·비동기 저장을 켠 경우도 VIEW로 돌아가 실측하고, 계획과 같은 명령 경로를 기록한다."""
+    mock_overview(monkeypatch)
+    monkeypatch.setattr(lookahead, "covers", lambda *_: pytest.fail("VIEW 복귀 생략 시도"))
+    monkeypatch.setattr(Worker, "call", lambda self, op, *a, **kw: STRAIGHT.copy() if op == "pick" else Z.copy())
+    code, robot, log, _ = pipeline(tmp_path, monkeypatch, last=1, more=dict(absolute="true", frames=5))
+    assert code == 0 and "BASE 계획 실행 후 VIEW" in log, log
+    folder = next((tmp_path / "out").glob("*/robot.csv")).parent
+    plan = json.loads((folder / "plan_1.json").read_text())
+    assert json.loads((folder / "result_1.json").read_text())["act"] == plan["act"]
+    assert plan["gripper_poses"] == [c[1] for c in robot.calls if c[0] == "line" and c[1][1] > -190 and c[1][2] < 80]
+    assert (folder / "map_1/wall_view.npz").is_file() and np.allclose(robot.pose, VIEW, atol=.01)
 
 
 def test_f16_5_planning_does_not_move(tmp_path, monkeypatch):

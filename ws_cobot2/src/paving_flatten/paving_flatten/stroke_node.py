@@ -148,7 +148,7 @@ class OneStroke(Node):
         if far < 0.05 and turn < 0.05:
             return 0.0
         self.moved = True
-        self.ask(srv.MoveLine, "motion/move_line", pos=pose, vel=[float(speed), 30.0],
+        self.ask(srv.MoveLine, "motion/move_line", pos=pose, ref=0, mode=0, vel=[float(speed), 30.0],
                  acc=[2.0 * speed if accel is None else float(accel), 60.0], sync_type=1)
         return self.arrive(pose, force if rest is None else rest, 5 + 2 * max(far / speed, turn / 30), near=near, stop=stop)
 

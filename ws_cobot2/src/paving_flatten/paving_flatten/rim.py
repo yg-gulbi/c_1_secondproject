@@ -12,7 +12,8 @@ SURFACE = 28.6               # 작업대 벽의 안쪽 모서리 높이. 돌기 
 LIMIT = 5.0                  # 등록 위치와의 허용 차이, 보이지 않는 끝의 안쪽 여유 (mm)
 STRIP = 4.0                  # 서로 겹치지 않는 경계 구간 길이
 MOUNT_DEG = .3               # F8-4 가상 시험의 카메라 장착 회전 오차 범위
-OFFSETS = np.arange(-7.5, 7.51, .125)
+STEP = .125                 # 경계에 수직으로 밝기를 비교하는 간격 (mm)
+OFFSETS = np.arange(-7.5, 7.51, STEP)
 
 
 @dataclass(frozen=True)
@@ -62,8 +63,8 @@ def _profiles(image, K, T, area, axis, side, hide, *, overview=False):
     # 반사 한 곳의 강한 모서리보다 여러 구간에서 이어지는 선을 우선한다.
     arm = (positions - (area.length if axis else area.width) / 2) * (1 if axis != side else -1)
     slopes = np.tan(np.deg2rad(np.arange(-1.5, 1.51, .1))) if overview else np.zeros(1)
-    shifts = np.arange(-LIMIT, LIMIT + .01, .125)
-    idx = np.rint((shifts[None, :, None] + slopes[:, None, None] * arm - OFFSETS[0]) / .125).astype(int)
+    shifts = np.arange(-LIMIT, LIMIT + .01, STEP)
+    idx = np.rint((shifts[None, :, None] + slopes[:, None, None] * arm - OFFSETS[0]) / STEP).astype(int)
     vote = np.clip(gaussian_filter1d(energy, 1.6, axis=1) - 1.5, 0, 6)
     scores = vote[np.arange(len(arm)), idx.clip(0, len(OFFSETS) - 1)].sum(2)
     i, j = np.unravel_index(scores.argmax(), scores.shape)

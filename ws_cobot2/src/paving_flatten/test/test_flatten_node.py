@@ -15,7 +15,7 @@ from rclpy.executors import SingleThreadedExecutor
 from sensor_msgs.msg import CameraInfo, Image
 
 import scene
-from paving_flatten import choose, flatten_node, planner, sand_sim as sim, stroke_node
+from paving_flatten import choose, flatten_node, gripper, planner, rim, sand_sim as sim, stroke_node
 from paving_flatten.evaluate import WALLS
 from paving_flatten.height_map import posx_to_matrix
 from test_height_map import PKG
@@ -116,11 +116,7 @@ def test_f15_3_gives_up_safely(tmp_path, monkeypatch):
     assert code == 1 and log.count("이 쓸기는 하지 않음") == 4 and grips(w) == ["450", "c", "450"] and low(w) > 80 and np.allclose(w.pose, VIEW, atol=0.01)
 
 
-@pytest.mark.parametrize("visible", [True, False])
-def test_f17_2_measures_without_studs_or_turning(tmp_path, monkeypatch, visible):
-    """한쪽 벽을 못 찾으면 같은 지도로 다시 돌리지 않는다. 모든 원본은 남긴다."""
-    from paving_flatten import rim, walkway
-
+def mock_overview(monkeypatch):
     see = flatten_node.Flatten.see
 
     def photo(self, name):
@@ -130,6 +126,13 @@ def test_f17_2_measures_without_studs_or_turning(tmp_path, monkeypatch, visible)
         return area, z, info, got
 
     monkeypatch.setattr(flatten_node.Flatten, "see", photo)
+
+
+@pytest.mark.parametrize("visible", [True, False])
+def test_f17_2_measures_without_studs_or_turning(tmp_path, monkeypatch, visible):
+    """한쪽 벽을 못 찾으면 같은 지도로 다시 돌리지 않는다. 모든 원본은 남긴다."""
+    from paving_flatten import walkway
+    mock_overview(monkeypatch)
     monkeypatch.setattr(walkway, "find", lambda *a, **kw: pytest.fail("돌기 검출 호출"))
     if not visible:
         def missing(*a, **kw):
@@ -171,18 +174,118 @@ def test_f17_2_images_must_follow_depth(monkeypatch):
 
 
 def test_f17_2_view_only_does_not_pick(tmp_path, monkeypatch):
-    see = flatten_node.Flatten.see
-
-    def photo(self, name):
-        area, z, info, got = see(self, name)
-        info.update(T_color_cloud_from="카메라 공장 보정값", bed_faces=[[.5, .5]] * 3, bed_shift=[0.] * 3)
-        return area, z, info, got
-
-    monkeypatch.setattr(flatten_node.Flatten, "see", photo)
+    mock_overview(monkeypatch)
     code, w, log = run(tmp_path, monkeypatch, more=dict(wall_edges="true", frames=5, go="false"))
     assert code == 0 and not w.calls and "정지 지도 양옆 경계" in log, log
     folder = next((tmp_path / "out").glob("*/map_0"))
     assert (folder / "walls.json").is_file() and (folder / "wall_view.npz").is_file()
+
+
+STRAIGHT = np.array([35., 40., 263., 40., 7., 26., 26., 0.])
+
+
+def test_f18_1_base_views():
+    side = (-.3, -2.5)
+    plan = gripper.from_stroke(STRAIGHT, AREA, side=side)
+    camera = scene.K, (720, 1280)
+    def views(reference=AREA):
+        return flatten_node.base_views(STRAIGHT, AREA, plan, side, reference, camera, HANDEYE)
+    poses, gaps = views()
+    assert np.min(gaps) > 1
+    assert np.allclose(np.array(poses)[:, 3:], np.array(plan)[:, 3:])
+    assert np.allclose(poses[1][:2], plan[1][:2])
+    assert np.isclose(np.linalg.norm(np.subtract(poses[0][:2], plan[0][:2])), 15.)
+    assert np.allclose(np.array(poses)[:, 2], stroke_node.UP + gripper.BLADE - gripper.CAMERA_HIGH)
+    with pytest.raises(flatten_node.Refused, match="예상 간격"):
+        views(replace(AREA, center=np.add(AREA.center, [0., 3.])))
+    plan[1][0] = np.nan
+    with pytest.raises(RuntimeError, match="자세"):
+        views()
+
+
+@pytest.mark.parametrize("bad", [None, "끝", "시작", "누락", "오류", "파지 변화", "경계 한 칸"])
+def test_f18_1_local_clearance_only(monkeypatch, bad):
+    """사진에서 날끝이 움직여 보이더라도 재정렬하지 않는다. 한 장의 간격 미달도 거절한다."""
+    plan = gripper.from_stroke(STRAIGHT, AREA)
+    views, _ = flatten_node.base_views(STRAIGHT, AREA, plan, (0., 0.), AREA, (scene.K, (720, 1280)), HANDEYE)
+    poses, moves = [], []
+    node = SimpleNamespace(go=poses.append, move=lambda q, *a: moves.append(q), log=lambda _: None,
+                           execute_stroke=lambda *args: args)
+    def grasp():
+        wall = rim.Boundary(**vars(AREA), inset=(0.,) * 4, anchors=(0., 0.))
+        tip = np.array([.2, -1., gripper.BLADE, -3., 0., 0.])
+        node.samples = [(tip, wall)] * 5
+        if bad == ("끝" if len(poses) == 1 else "시작"):
+            node.samples[-1] = (tip, replace(wall, inset=(0., 0., 3., 3.)))
+        if bad == "누락":
+            node.samples.pop()
+        if bad == "오류":
+            node.samples[-1] = (tip, replace(wall, yaw=np.nan))
+        if bad == "경계 한 칸":
+            # F18 모형에서 0.992 mm를 1.076 mm로 읽은 상황을 재현한다.
+            measured = flatten_node.minimum_gaps(plan[1], node.samples, guard=False)
+            inset = measured.min() - 1.076
+            node.samples[-1] = (tip, replace(wall, inset=(0., 0., inset, inset)))
+        if bad == "파지 변화":
+            if len(poses) == 1:
+                node.samples[-1] = (tip, replace(wall, inset=(0., 0., .7, .7)))
+            else:
+                tip[0] = .9
+        return tip, wall.center, wall.yaw
+    node.grasp = grasp
+    monkeypatch.setattr(flatten_node.time, "sleep", lambda _: None)
+    def sweep():
+        return flatten_node.Flatten.sweep_base(node, STRAIGHT, AREA, plan, views)
+    if bad:
+        with pytest.raises(RuntimeError, match="마지막 날끝" if bad == "파지 변화" else "간격|측정 부족"):
+            sweep()
+        assert not moves and len(poses) == (2 if bad in ("시작", "파지 변화") else 1)
+    else:
+        ends, area, act = sweep()
+        assert ends is plan and area is AREA and act is STRAIGHT
+        assert poses == [views[1], views[0]] and len(moves) == 1
+        assert moves[0][:2] == plan[0][:2] and moves[0][3:] == plan[0][3:]
+
+
+@pytest.mark.parametrize("mode", ["plan", "clear", "narrow", "force"])
+def test_f18_4_absolute_robot(tmp_path, monkeypatch, mode):
+    class AbsoluteRobot(Robot):
+        def on_line(self, q, r):
+            self.calls.append(("frame", q.ref, q.mode))
+            super().on_line(q, r)
+    mock_overview(monkeypatch)
+    monkeypatch.setattr(flatten_node, "inward", lambda *_: pytest.fail("확정 뒤 재정렬"))
+    if mode == "narrow":
+        measure = flatten_node.Flatten.measure
+        def narrow(self):
+            got = measure(self)
+            got["areas"][-1] = replace(got["areas"][-1], inset=(0., 0., 3., 3.))
+            return got
+        monkeypatch.setattr(flatten_node.Flatten, "measure", narrow)
+    more = dict(absolute="true", frames=5, go="false" if mode == "plan" else "true")
+    code, w, log = run(tmp_path, monkeypatch, acts=[STRAIGHT], last=1, kind=AbsoluteRobot, more=more,
+                       hit=21. if mode == "force" else 0.)
+    assert log.count("BASE 절대좌표 확정") == 1, log
+    folder = next((tmp_path / "out").glob("*/robot.csv")).parent
+    plan = json.loads((folder / "plan_1.json").read_text())
+    assert plan["absolute"] and np.min(plan["view_gaps_mm"]) >= 1.
+    shots = list((tmp_path / "out").glob("*/capture.json"))
+    if mode == "plan":
+        assert code == 0 and not w.calls and not shots, log
+        return
+    assert all(c == ("frame", 0, 0) for c in w.calls if c[0] == "frame")
+    if mode == "force":
+        assert code == 1 and w.calls[-1] == ("stop", 1) and grips(w) == ["450", "c"], log
+        assert "힘이 21.0 N" in log
+        return
+    assert grips(w) == ["450", "c", "450"] and np.allclose(w.pose, VIEW, atol=.01), log
+    if mode == "narrow":
+        assert code == 1 and low(w) > 80 and len(shots) == 1 and "BASE 끝 최소 간격" in log, log
+        return
+    assert code == 0 and len(shots) == 2, log
+    sent = [c[1] for c in w.calls if c[0] == "line" and c[1][1] > -190 and c[1][2] < 80]
+    assert sent == plan["gripper_poses"]
+    assert json.loads((folder / "result_1.json").read_text())["act"] == plan["act"]
 
 
 def test_f15_4_force_stops_in_place(tmp_path, monkeypatch):
@@ -440,6 +543,7 @@ def test_f15_14_cut_path_uses_commanded_ends(monkeypatch):
         return node.tip, AREA.center, AREA.yaw
     node = SimpleNamespace(side=[0., 0.], go=lambda pose: None, grasp=grasp, log=lambda s: None,
                            move=lambda pose, *args: commands.append(pose), state=lambda: (None, np.zeros(3)))
+    node.execute_stroke = lambda *args: flatten_node.Flatten.execute_stroke(node, *args)
     monkeypatch.setattr(flatten_node.time, "sleep", lambda _: None)
     got = flatten_node.Flatten.sweep(node, act, AREA)
     assert len(commands) == 5
