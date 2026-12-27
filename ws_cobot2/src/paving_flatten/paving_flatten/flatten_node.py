@@ -14,6 +14,7 @@ find:=true 면 스크래퍼를 카메라로 찾아 잡는다 (camera_pick.py). �
 스크래퍼를 쥔 채 멈췄으면 held:=true 를 더해 이어서 한다. 집지 않고 시작하고, 끝나면 반납한다. 카메라로 잡았으면 run.log 의 잡을 자세를 pick 에 준다.
 find:=true일 때 descent_speed는 잡기의 마지막 45 mm 하강 속도다 (실수 5.0~10.0 mm/s, 기본 10.0).
 max_strokes는 쓸기 횟수의 상한이다 (정수 1~15, 기본 15). 마지막 쓸기 뒤에도 다시 촬영하고 반납한다.
+pipeline:=true 면 동작 전 상주 정책을 준비하고 쓸면서 다음 후보를 고른다. 들고 멈춘 곳에서 전 구역이 보이면 그 자리에서 다시 측정한다.
 view:="[관절 각도 6개]" 를 주면 go:=true 일 때 먼저 곧게 위로 올라간 뒤 그 자리(찍는 자리)로 간다. 주지 않으면 찍는 자리에서 시작해야 한다.
 
 그 자리에 멈추는 때 (스크래퍼를 쥔 채): 힘이 한도를 넘음, 로봇이 도착하지 못함, 스크래퍼를 찾거나 잡지 못함, 로봇이나 그리퍼가 대답하지 않음.
@@ -34,12 +35,14 @@ from scipy.stats import binned_statistic_2d
 
 from dsr_msgs2 import srv
 
-from . import blade, gripper, height_map as hmap, planner, sand_sim as sim, stroke_node
+from . import blade, gripper, height_map as hmap, lookahead, planner, sand_sim as sim, stroke_node
+from .accelerator import Accelerator
 from .camera_pick import CameraPick, check_speed
 from .choose import cut_depth, gentle
 from .evaluate import WALLS
 from .gap_node import GapNode, ImageUnavailable, WallNotFound
 from .height_map import posx_to_matrix, transform
+from .records import Records
 
 LAST = 15                        # 쓸기 횟수의 한도. 학습과 같음
 CLEAR = 2.4                      # 계획에서 날과 벽 사이 (mm). 폭 80 mm 인도에 날 75 mm 를 똑바로 두면 양쪽에 2.5 mm 남는다 (2026-12-24 사용자 결정)
@@ -132,6 +135,59 @@ class Flatten(CameraPick):
         self.holding, self.fault, self.shift = p("held", False), False, np.zeros(2)
         self.joints = np.array(p("view", [0.0] * 6), float)
         self.last_stamp, self.samples = 0, []                            # 마지막 사진의 시각, 사진별 (날끝, 벽)
+        self.pipeline = p("pipeline", False)
+        self.topic = p("topic", "/camera/depth/color/points")
+        self.worker = self.live = self.records = self.pending = self.camera = None
+        self.options = {}
+
+    def prepare(self):
+        if not os.path.isfile(self.policy):
+            raise RuntimeError(f"정책 파일 없음: {self.policy!r}")
+        self.log("상주 정책과 시뮬레이션 준비 중. 준비한 뒤 로봇 상태를 다시 확인함")
+        try:
+            self.worker = Accelerator(self.python, self.policy, self.out)
+        except Exception as e:
+            self.log(f"가속기 준비 실패 ({e}), CPU로 재시도. accelerator.log 확인")
+            self.worker = Accelerator(self.python, self.policy, self.out, "cpu")
+        self.log(f"상주 정책 {self.worker.device} 준비 {self.worker.ready_time:.2f}초")
+        if self.start:
+            self.records = Records(self.out, self.worker.fit if self.worker.device == "cuda" else None)
+
+    def enqueue_result(self):
+        # 실측 후보 검사를 먼저 끝내야 지난 쓸기의 깊이 추정이 계산기를 붙잡고 있지 않는다.
+        if self.pending is not None:
+            self.note(self.records.compare, *self.pending)
+            self.pending = None
+        for message in self.records.poll():
+            self.log(message)
+
+    def close_pipeline(self, cancel):
+        if self.live is not None:
+            self.live.stop.set()
+        if self.records is not None:
+            if not cancel:
+                self.enqueue_result()
+            for message in self.records.close(cancel=cancel):
+                self.log(message)
+            self.records = None
+        if self.worker is not None:
+            self.worker.close()
+            self.worker = None
+        if self.live is not None:
+            self.live.close()
+            self.live = None
+
+    def destroy_node(self):
+        # 예외·중단이면 stroke_node.main의 MoveStop 다음에만 정리한다.
+        self.close_pipeline(cancel=True)
+        return super().destroy_node()
+
+    def state(self):
+        stamp = time.time()
+        pose, force = super().state()
+        if self.live is not None and not self.live.stop.is_set():
+            self.live.history.append((stamp, pose))
+        return pose, force
 
     # ---- 로봇: 움직이다 잘못되면 fault 가 남는다. 그때는 스크래퍼를 반납하러 움직이지 않는다
     def move(self, *a, **k):
@@ -206,7 +262,7 @@ class Flatten(CameraPick):
         self.finish()
         return self.shoot(name + "_empty", last)
 
-    def shoot(self, name, last):
+    def shoot(self, name, last, at_end=False):
         """높이 지도를 찍는다. 쓸 수 없으면 WAIT 초까지 다시 찍고, 그랬으면 CALM 초 동안 그대로일 때만 돌려준다. 반환 (구역, 지도, info, got, 폴더)."""
         stopped = time.monotonic()
         time.sleep(0.5)
@@ -220,12 +276,34 @@ class Flatten(CameraPick):
                     self.log("로봇이 멈추기 전에 찍힌 영상이라 다시 찍음")
                     continue
                 if bad is None or time.monotonic() - bad >= CALM:
+                    if at_end and not lookahead.full_measurement(info, last, stopped):
+                        return None
                     return *self.follow(folder, area, z, info), info, got, folder
             except (RuntimeError, ValueError) as e:
+                if at_end and bad is None and isinstance(e, stroke_node.PartialMap):
+                    return None
                 bad, why = time.monotonic(), e
                 self.log(f"기다림: 인도 위에 손이나 물건이 있으면 치울 것. 치운 뒤 {CALM:.0f}초 동안 그대로면 이어서 움직임 ({e})")
             time.sleep(1)
         raise RuntimeError(f"{WAIT:.0f}초 동안 지도를 쓸 수 없음: {why}")
+
+    def after_sweep(self, name, area, last):
+        """시야가 부족하면 바로 VIEW로 간다. 끝 위치의 촬영에도 기존 정지·가림 확인을 적용한다."""
+        self.stage = "상승 후 측정"
+        self.fault = True
+        tcp = self.state()[0]
+        if self.width is None or not np.isfinite(self.width) or abs(self.width - stroke_node.HELD) > 2:
+            raise RuntimeError(f"쓸기 후 스크래퍼 파지 확인 실패: {self.width}")
+        self.fault = False
+        if tcp[2] >= stroke_node.TRAVEL and lookahead.covers(area, tcp, np.load(last[0]["handeye"]), self.camera):
+            result = self.shoot(name + "_end", last, at_end=True)
+            if result is not None:
+                self.log("상승한 자리에서 전체 지도와 벽 확인 완료. VIEW 이동 생략")
+                return result
+        self.log("상승한 자리에서 전체 구역과 벽을 확인할 수 없어 VIEW에서 측정")
+        self.stage = "복귀"
+        self.go(self.view)
+        return self.look(name, last)
 
     def follow(self, folder, area, z, info):
         """벽이 bed 파일의 자리와 MOVED 넘게 다르게 찍혔으면 구역을 벽에 맞춰 옮기고 같은 사진으로 지도를 다시 만든다. 날은 내리기 전에 벽을 보고 따로 맞춘다."""
@@ -261,6 +339,7 @@ class Flatten(CameraPick):
             if not (len(node.stamps) == len(node.tips) == len(node.areas) == node.frames) or not np.all(np.diff([self.last_stamp, *node.stamps]) > 0):
                 raise ValueError("사진의 시각이 누락되거나 중복·역전됨")
             self.last_stamp = node.stamps[-1]
+            self.camera = (node.K.copy(), node.images[-1].shape[:2]) if getattr(self, "pipeline", False) else None
             return got | {"tips": node.tips, "areas": node.areas}
         finally:
             node.destroy_node()
@@ -292,6 +371,19 @@ class Flatten(CameraPick):
             raise RuntimeError(f"정책 파일 없음: {self.policy!r}")
         given = os.path.join(self.out, f"choose_{n + 1}{'abc'[flip - 1] if flip else ''}.npz")
         np.savez_compressed(given, z=z, n=n, clear=p.clear, dig=p.dig, flip=flip)
+        if self.worker is not None and self.worker.enabled:
+            if flip in self.options:
+                try:
+                    act = self.worker.call("verify", z, n, p, flip, self.options[flip])
+                    return lookahead.validated_action(act)
+                except Exception as e:
+                    self.options.pop(flip)
+                    self.log(f"선계획 후보 {flip} 폐기: {e}")
+            try:
+                return lookahead.validated_action(self.worker.call("pick", z, n, p, flip))
+            except Exception as e:
+                self.log(f"상주 정책 사용 불가, 별도 CPU 프로세스로 실측에서 재계획: {e}")
+        self.options.pop(flip, None)
         env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
         env |= {"PYTHONPATH": os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "CUDA_VISIBLE_DEVICES": "", "OMP_NUM_THREADS": "2"}
         try:
@@ -300,7 +392,7 @@ class Flatten(CameraPick):
             raise Refused("정책이 60초 안에 답하지 않음") from None
         if r.returncode:
             raise Refused(f"정책 실행 실패: {r.stderr.strip()[-500:]}")
-        return np.array(json.loads(r.stdout.strip().splitlines()[-1]))
+        return lookahead.validated_action(json.loads(r.stdout.strip().splitlines()[-1]))
 
     def approved(self, text, high=True):
         """터미널에서 y 를 눌러야 True. 답을 받을 수 없으면 False. 기다리는 동안 사람이 로봇을 옮겼으면 RuntimeError. high: check 와 같다."""
@@ -360,28 +452,70 @@ class Flatten(CameraPick):
         while time.monotonic() < end:
             rest.append(self.state()[1])
         rest = np.mean(rest, 0)
-        self.move(ends[0], 2, rest)
-        self.move(ends[1], 10, rest)
-        self.move([*ends[1][:2], stroke_node.top(ends[1]), *ends[1][3:]], 50, rest)
         # 허용 오차 안에서 다음 보정을 생략했다면 want가 아니라 명령한 ends로 날끝 경로를 추정한다.
         path = real.to_local(np.array(ends)[:, :3] + R @ tip[:3])[:, :2]
-        return np.array([*path.ravel(), *act[4:]])
+        command = np.array([*path.ravel(), *act[4:]])
+        if getattr(self, "pipeline", False):
+            step, z, p, info = self.observation
+            self.live = None
+            if self.worker.enabled:
+                self.live = lookahead.LiveSweep(self.worker, self.out, step, real, info, z, command, p, self.topic,
+                                                plan=step < self.max_strokes)
+                try:
+                    self.live.start()
+                except Exception as e:
+                    self.live.stop.set()
+                    self.live = None
+                    self.log(f"이동 지도 시작 실패, 정지 촬영 후 재계획: {e}")
+        try:
+            self.move(ends[0], 2, rest)
+            self.move(ends[1], 10, rest)
+            self.move([*ends[1][:2], stroke_node.top(ends[1]), *ends[1][3:]], 50, rest)
+        finally:
+            if getattr(self, "live", None) is not None:
+                self.live.stop.set()
+        return command
+
+    def checked(self, z, n, p, flip):
+        """선계획도 실측에서 새로 고른 후보와 같은 검사를 거친다."""
+        act = lookahead.validated_action(gentle(z, self.choose(z, n, p, flip), p))
+        try:
+            low, push = self.allow(z, act, p)
+        except RuntimeError as e:
+            raise Refused(str(e)) from None
+        bed = sim.Bed(z, WALLS, p)
+        new = bed.push(act)
+        spill = new.amount()[1] - bed.amount()[1]
+        if not np.isfinite([low, push, spill]).all() or not np.isfinite(new.z).all():
+            raise Refused("쓸기 검사 결과가 유한하지 않음")
+        if spill > 0.11:
+            raise Refused(f"밖으로 {spill:.2f} mL 흘릴 것으로 계산됨")
+        if flip in self.options and planner.score(new.z)[1] >= planner.score(z)[1]:
+            raise Refused("실측 지형에서 선계획의 예상 편차가 줄지 않음")
+        return act, low, push, new
 
     def one(self, n, z, area, p):
         """쓸기 하나를 골라 쓴다. 할 수 없는 쓸기면 지도를 뒤집어 다른 쓸기를 고른다. 반환: 실제로 쓴 쓸기. 계획만 하거나 작업자가 끝내면 None."""
-        for flip in range(4):
+        started = time.monotonic()
+        self.options = self.live.candidates(n, z, p, self.log) if self.live is not None and self.worker.enabled else {}
+        order = list(self.options) + [i for i in range(4) if i not in self.options]
+        for flip in order:
             try:
-                act = gentle(z, self.choose(z, n, p, flip), p)
                 try:
-                    low, push = self.allow(z, act, p)
-                except RuntimeError as e:
-                    raise Refused(str(e)) from None
-                bed = sim.Bed(z, WALLS, p)
-                new = bed.push(act)
-                spill = new.amount()[1] - bed.amount()[1]
-                if spill > 0.11:
-                    raise Refused(f"밖으로 {spill:.2f} mL 흘릴 것으로 계산됨")
-                self.note(self.save, f"plan_{n + 1}", {"act": act.tolist(), "gripper_poses": gripper.from_stroke(act, area, side=self.side), "blade_side": self.side, "clear": p.clear, "dig": p.dig,
+                    act, low, push, new = self.checked(z, n, p, flip)
+                except Refused as e:
+                    if flip not in self.options:
+                        raise
+                    self.log(f"선계획 {flip} 폐기 후 실측 재계획: {e}")
+                    self.options.pop(flip)
+                    act, low, push, new = self.checked(z, n, p, flip)
+                if self.pipeline:
+                    source = "선계획 재검증" if flip in self.options else "실측 계획"
+                    self.log(f"{source} 방향 {flip} 검사 완료 {time.monotonic() - started:.3f}초")
+                if self.records is not None:
+                    self.enqueue_result()
+                save = self.records.plan if self.records is not None and not self.each else self.save
+                self.note(save, f"plan_{n + 1}", {"act": act.tolist(), "gripper_poses": gripper.from_stroke(act, area, side=self.side), "blade_side": self.side, "clear": p.clear, "dig": p.dig,
                                             "push_mL": push, "lowest_blade": low, "flip": flip}, area, act, before=z, expect=new.z)
                 text = (f"{n + 1}번째 쓸기: 길이 {act[0]:.0f} → {act[2]:.0f} mm, 폭 {act[1]:.0f} → {act[3]:.0f} mm, 날 {act[4]:.0f}도, 날끝 높이 {act[5]:.1f} → {act[6]:.1f} mm, 미는 양 {push:.1f} mL. "
                         f"예상 최대 차이 {planner.score(z)[1]:.2f} → {planner.score(new.z)[1]:.2f} mm. 그림 {self.out}/plan_{n + 1}.png")
@@ -394,7 +528,7 @@ class Flatten(CameraPick):
                     self.pick()
                     if not self.holding:
                         return None
-                if abs(self.width - stroke_node.HELD) > 2:
+                if self.width is None or not np.isfinite(self.width) or abs(self.width - stroke_node.HELD) > 2:
                     self.fault = True
                     raise RuntimeError(f"스크래퍼를 놓침: 그리퍼 폭 {self.width:.1f} mm")
                 return self.sweep(act, area)
@@ -414,20 +548,31 @@ class Flatten(CameraPick):
                 return self.log(f"{n}번 쓸어도 평평하지 않음. 최대 차이 {' -> '.join(f'{w:.1f}' for w in worst)} mm")
             if len(worst) > 2 and min(worst[-2:]) >= min(worst[:-2]):
                 self.log("주의: 두 번 이어서 나아지지 않음")
+            self.observation = (n + 1, z, p, info)
             act = self.one(n, z, area, p)
             if act is None:
                 return
-            self.stage = "복귀"
-            self.go(self.view)
             before, act_p = z, p
-            area, z, info, got, name = self.look(f"map_{n + 1}", (info, got))
+            if getattr(self, "pipeline", False):
+                area, z, info, got, name = self.after_sweep(f"map_{n + 1}", area, (info, got))
+                if self.live is not None:
+                    self.log(f"이동 지도 {self.live.frames}장, 선계획 준비 {self.live.proposal is not None}")
+                    while self.live.messages:
+                        self.log(self.live.messages.popleft())
+            else:
+                self.stage = "복귀"
+                self.go(self.view)
+                area, z, info, got, name = self.look(f"map_{n + 1}", (info, got))
             cut = cut_depth(before, z, act)
             if cut is not None:
                 depth.append(cut)
                 p = replace(p, dig=min(float(np.mean(depth)), MAX_DIG))
             measured = "근거 부족으로 갱신 안 함" if cut is None else f"{cut:.2f} mm"
             self.log(f"추가 파임 {measured} (유효 {len(depth)}회). 추정값 {act_p.dig:.2f} → {p.dig:.2f} mm")
-            self.note(self.compare, f"result_{n + 1}", before, z, sim.Bed(before, WALLS, act_p).push(act).z, act, area, act_p)
+            if getattr(self, "records", None) is not None:
+                self.pending = (f"result_{n + 1}", before, z, act, area, act_p)
+            else:
+                self.note(self.compare, f"result_{n + 1}", before, z, sim.Bed(before, WALLS, act_p).push(act).z, act, area, act_p)
             worst.append(planner.score(z)[1])
             self.note(self.spilled, name, area)
 
@@ -443,7 +588,12 @@ class Flatten(CameraPick):
         self.log(f"go={self.start} find={self.find} each={self.each} max_strokes={self.max_strokes} "
                  f"descent_speed={self.descent_speed} mm/s")
         ready = self.start and self.joints.any()
+        if self.pipeline:
+            before = self.check(self.holding, high=not ready)
+            self.prepare()
         self.view = self.check(self.holding, high=not ready)
+        if self.pipeline and max(stroke_node.gap(before, self.view)) > 1:
+            raise RuntimeError("계산 준비 중 로봇 자세가 달라져 시작하지 않음")
         if ready:
             self.ready()
             self.view = self.check(self.holding)
@@ -456,6 +606,7 @@ class Flatten(CameraPick):
             self.finish()
             raise
         self.finish()
+        self.close_pipeline(cancel=False)
 
     def finish(self):
         """쥐고 있으면 스크래퍼를 받침에 꽂고 찍는 자리로 돌아간다."""

@@ -11,7 +11,6 @@ import json
 import os
 import signal
 import time
-from dataclasses import replace
 from datetime import datetime
 
 import numpy as np
@@ -23,7 +22,7 @@ from rclpy.signals import SignalHandlerOptions
 from scipy.spatial.transform import Rotation
 from sensor_msgs.msg import JointState
 
-from . import gripper, planner, sand_sim as sim
+from . import gripper, planner, records, sand_sim as sim
 from .evaluate import WALLS
 from .height_map import posx_to_matrix
 from .height_map_node import HeightMapNode
@@ -46,6 +45,10 @@ WAYS = {"": None, "length": (0, 20), "diagonal": (20, 70), "width": (70, 90)}   
 
 class Touch(RuntimeError):
     """힘이 한도보다 많이 변함."""
+
+
+class PartialMap(RuntimeError):
+    """가린 칸은 없지만 구역 전체가 깊이 영상에 들어오지 않았다."""
 
 
 def above(z, act, room=5.0):
@@ -258,6 +261,8 @@ class OneStroke(Node):
         finally:
             node.destroy_node()
         if z is None:
+            if info.get("occluded") == 0 and info.get("missing", 0) > 0:
+                raise PartialMap(f"{name} 지도를 쓸 수 없음: {info['reason']}")
             raise RuntimeError(f"{name} 지도를 쓸 수 없음: {info['reason']}")
         return area, z, info, node.got
 
@@ -325,44 +330,12 @@ class OneStroke(Node):
 
     def compare(self, name, before, after, expect, act, area, p):
         """쓸고 난 지도를 예상과 비교해 저장한다."""
-        dig = planner.fit_dig(before, after, act, WALLS, p)
-        fitted = sim.Bed(before, WALLS, replace(p, dig=dig)).push(act).z
-        cells = np.abs(expect - before) > 0.5                # 바뀔 것으로 예상한 칸
-        rms = lambda e: float(np.sqrt((e[cells] ** 2).mean()))
-        result = {"act": act.tolist(), "dig": dig, "error_fitted": rms(after - fitted), "error_expected": rms(after - expect), "error_unchanged": rms(after - before),
-                  "volume_change_mL": float((after - before).sum() * sim.CELL ** 2 / 1000),
-                  "flat_before": [float(x) for x in planner.score(before)[:2]], "flat_after": [float(x) for x in planner.score(after)[:2]]}
+        result, fitted, message = records.comparison(before, after, expect, act, p)
         self.save(name, result, area, act, before=before, after=after, expect=expect, fitted=fitted)
-        self.log(f"파고든 깊이 {dig:.1f} mm (예상 {p.dig}), 바뀐 칸의 오차 {result['error_expected']:.2f} mm, 깊이를 맞추면 {result['error_fitted']:.2f} mm (그대로라고 보면 {result['error_unchanged']:.2f}), "
-                 f"블록 폭으로 평균 낸 높이의 (평균, 최대) 차이 {np.round(result['flat_before'], 2).tolist()} -> {np.round(result['flat_after'], 2).tolist()} mm")
+        self.log(message)
 
     def save(self, name, info, area, act, **maps):
-        with open(os.path.join(self.out, name + ".json"), "w") as f:
-            json.dump(info, f, ensure_ascii=False, indent=1)
-        np.savez_compressed(os.path.join(self.out, name + ".npz"), **maps)
-
-        import matplotlib
-        matplotlib.use("Agg")
-        import matplotlib.pyplot as plt
-        plt.rcParams["font.family"] = ["Noto Sans CJK JP", "DejaVu Sans"]
-        plt.rcParams["axes.unicode_minus"] = False
-        shown = {"쓸기 전": maps["before"], "예상": maps["expect"]}
-        if "after" in maps:
-            shown |= {"쓸기 후 (실제)": maps["after"], "실제 - 예상": maps["after"] - maps["expect"], "실제 - 깊이를 맞춘 계산": maps["after"] - maps["fitted"]}
-        fig, axes = plt.subplots(len(shown), 1, figsize=(10, 2.7 * len(shown)), layout="constrained", sharex=True)
-        lo, hi = np.percentile(maps["before"], [1, 99])
-        for ax, (title, z) in zip(axes, shown.items()):
-            kw = dict(cmap="RdBu_r", vmin=-5, vmax=5) if "-" in title else dict(cmap="viridis", vmin=lo, vmax=hi)
-            im = ax.imshow(z.T, origin="lower", extent=(0, sim.SHAPE[0] * sim.CELL, 0, sim.SHAPE[1] * sim.CELL), **kw)
-            fig.colorbar(im, ax=ax, label="차이 (mm)" if "-" in title else "카메라 높이 (mm)")
-            for (u, v), line in ((act[:2], "--"), (act[2:4], "-")):              # 날의 시작(점선)과 끝(실선)
-                d = sim.Params().blade / 2 * np.array([np.sin(np.radians(act[4])), np.cos(np.radians(act[4]))])
-                ax.plot([u - d[0], u + d[0]], [v - d[1], v + d[1]], line, color="red", lw=2)
-            ax.annotate("", act[2:4], act[:2], arrowprops=dict(arrowstyle="->", color="red", lw=1.5))
-            ax.set(title=title, ylabel="폭 방향 v (mm)")
-        axes[-1].set_xlabel("인도 길이 방향 u (mm) · 빨강: 날의 시작(점선)에서 끝(실선)")
-        fig.savefig(os.path.join(self.out, name + ".png"), dpi=130)
-        plt.close(fig)
+        records.save(self.out, name, info, act, **maps)
 
 
 def main(kind=OneStroke):

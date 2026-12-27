@@ -61,7 +61,8 @@ def run(tmp_path, monkeypatch, acts=EDGE, last=2, each=False, view=None, kind=Ro
     monkeypatch.setattr(stroke_node.rclpy, "init", lambda **_: None)
     monkeypatch.setattr(stroke_node.rclpy, "try_shutdown", lambda: None)
     monkeypatch.setattr(flatten_node, "LAST", last)
-    monkeypatch.setattr(flatten_node.Flatten, "choose", lambda self, z, n, p, flip=0: choose.flipped(acts[n], flip))
+    if acts is not None:
+        monkeypatch.setattr(flatten_node.Flatten, "choose", lambda self, z, n, p, flip=0: choose.flipped(acts[n], flip))
     w, ex = kind(Z, **world), SingleThreadedExecutor()
     ex.add_node(w)
     spin = threading.Thread(target=ex.spin)
