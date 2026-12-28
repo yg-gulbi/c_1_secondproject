@@ -153,6 +153,9 @@ class HmiNode(Node):
         if HAVE_ROSLOG:
             self.create_subscription(RosLog, "/rosout", self.on_rosout, 100)
         self.joint_deg, self.joint_time = None, 0.0
+        # 12-28 chan (사용자 "실측에서 AR 위치가 실시간으로 안 바뀜"): 관절값 2초치 (메시지 시각, 관절) → AR 이 영상 찍힌 시각의 자세를 고름
+        self.joint_hist = deque(maxlen=250)
+        self.ar_stamp = 0.0
         self.guard = Guard(self)          # 사전 차단 감시 (두산 서비스 직접 호출)
         self.dsr_events = []              # ("error", RobotError) / ("disconnect", None)
         self.defects = []                 # 12-24 chan: 블록 불량 기록 (P.DEFECT_TOPIC) → 로그 한 줄씩
@@ -287,6 +290,7 @@ class HmiNode(Node):
 
     def on_ar_image(self, msg):
         self.ar_jpeg, self.ar_jpeg_t = msg.data, time.time()
+        self.ar_stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9     # 12-28 chan: 찍힌 시각
 
     def on_ar_info(self, msg):
         k = msg.k
@@ -308,6 +312,20 @@ class HmiNode(Node):
             self.joint_deg = [math.degrees(p) for p in msg.position[:6]]
             self.joint_time = time.time()
             self.guard.on_joint(self.joint_deg, self.joint_time)
+            st = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+            self.joint_hist.append((st, self.joint_time, self.joint_deg))
+
+    def joint_at(self, stamp, near=0.15):
+        """12-28 chan: 영상 찍힌 시각(stamp)에 가장 가까운 관절값. 시각이 안 맞으면(0 이거나 near 초 넘게 차이) 최신 값.
+        → (관절 [deg], 받은 시각) 또는 (None, 0)."""
+        h = self.joint_hist
+        if not h:
+            return None, 0.0
+        if stamp > 0:
+            best = min(h, key=lambda e: abs(e[0] - stamp))
+            if abs(best[0] - stamp) <= near:
+                return best[2], h[-1][1]
+        return h[-1][2], h[-1][1]
 
 
 # ============================================================================
@@ -2217,6 +2235,15 @@ class MainWindow(QMainWindow):
     def ar_ctx(self):
         n, g = self.node, self.node.guard
         ok = time.time() - n.status_time < LINK_TIMEOUT
+        # 12-28 chan: TCP 는 관절값(100 Hz, 이동 중에도 옴) → 순기구학 으로. 두산 get_current_posx 는 이동 중 답이 늦거나 없어
+        #   박스가 지난 자리에 멈춰 있었음 (12-24 실측 영상). 관절값이 없을 때만 예전 서비스 값.
+        q, qt = n.joint_at(n.ar_stamp)
+        if q is not None and time.time() - qt < 0.5:
+            from paving_hmi.ar_view import tcp_T_from_joints
+            T = tcp_T_from_joints(q)
+            if T is not None:
+                return {"status": n.status if ok else None, "tcp_T": T, "tcp": True, "tcp_t": qt, "jpeg": n.ar_jpeg,
+                        "jpeg_t": n.ar_jpeg_t, "K": n.ar_K, "node": n}
         return {"status": n.status if ok else None, "tcp": g.tcp, "tcp_t": g.t_tcp, "jpeg": n.ar_jpeg,
                 "jpeg_t": n.ar_jpeg_t, "K": n.ar_K, "node": n}
 
