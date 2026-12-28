@@ -70,6 +70,10 @@ surface:
   inlier_mm: 2.0                  # 평면에서 이 안에 있는 점만 씀
   min_inlier: 0.8
 
+hmi:
+  by_plane: true                  # HMI ④ 의 합격·불합격: true 기준면에서 벗어난 칸 평균 높이 (12-28 사용자), false 이웃 칸과의 단차 (전 방식). 허용값은 HMI 에서 고른 값
+  lip_mm: 2.0                     # by_plane 일 때 줄눈 색과 "참고: 턱" 의 기준 (합격·불합격에는 안 들어감). 고른 허용값이 더 크면 그 값
+
 joint:
   limit_mm: 2.0                   # 이웃 두 칸 단차 허용값 (inspect.yaml judge.neighbor_tol_mm 과 같은 값에서 시작)
   noise_k: 2.0                    # 판정 여유 = noise_k x 중앙값의 노이즈 + repeat_mm. 여유를 감안해도 결과가 같을 때만 OK/OVER

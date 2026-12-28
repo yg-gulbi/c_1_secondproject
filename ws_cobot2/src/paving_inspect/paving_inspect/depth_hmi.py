@@ -3,6 +3,7 @@
 HMI [④ 단차 검사] → 블록 노드가 촬영 자세로 가서 깊이를 받음 → measure() → HMI 칸 값.
 설정은 depth_step 과 같은 depth_step.yaml·inspect.yaml 을 쓴다. 허용값만 HMI 계획의 값(tol)으로 바꾼다.
 허용값은 작업자가 고른다. 그래서 depth_step 과 달리 허용값 근처라고 판정을 미루지 않고, 잰 값이 허용값을 넘는지로 합격·불합격을 정한 뒤
+12-28 사용자: 판정은 기준면(블록 전체에 맞춘 평면)에서 벗어난 칸 평균 높이로 한다 (depth_step.yaml hmi.by_plane). 옆 칸과의 단차는 줄눈 그림과 참고 줄로만 보인다.
 오차 안에 있는 칸은 near(경계)로 알린다 (12-28: 허용 1.0 이면 재측정이 3~4칸씩 나왔고, 50장을 합쳐도 줄눈 6곳은 정해지지 않았음).
 """
 import json
@@ -86,9 +87,35 @@ def cell_values(res, limit, placed=()):
     return out
 
 
+PLANE_ERR_MM = 0.2      # 같은 블록을 다시 잰 기준면 높이의 흔들림 (12-28 실제: 묶음마다 최대 표준편차 0.09~0.11)
+
+
+def plane_values(res, limit, placed=()):
+    """칸 번호 → cell_values 와 같은 꼴. dz 는 기준면에서 벗어난 칸 평균 높이 (+ 높음), 이웃(with)은 없음."""
+    out = {}
+    for r in res['cells']:
+        n, dz, why, near = r['cell_id'], r['dev_mm'], None, False
+        if res['level']['status'] == OK and r['status'] == MISSING:
+            judge, why, dz = J_FAIL if n in placed else J_NOT_INST, DEFECT_KO[MISSING], None
+        elif res['level']['status'] != OK or r['status'] != OK or dz is None:
+            judge, why, dz = J_MEAS_FAIL, '못 잼', None
+        else:
+            judge, near = J_FAIL if abs(dz) > limit else J_PASS, abs(abs(dz) - limit) < PLANE_ERR_MM
+            why = DEFECT_KO[STEP_HIGH if dz > 0 else STEP_LOW] if judge == J_FAIL else None
+        out[n] = {'dz': None if dz is None else round(float(dz), 2), 'judge': judge, 'reason': why, 'near': near, 'with': None}
+    return out
+
+
+def lips(res, limit):
+    """합격·불합격에는 안 넣지만 알려 줄 큰 턱."""
+    if res['level']['status'] != OK:
+        return []
+    return [f"  참고: {j['cell_a']}번과 {j['cell_b']}번 사이 턱 {abs(j['worst_mm']):.1f} mm" for j in res['joints'] if j['worst_mm'] is not None and abs(j['worst_mm']) > limit]
+
+
 def value_lines(cells):
     """터미널에 보일 칸별 판정. 여유 있게 합격한 칸은 안 적는다."""
-    return [f"  {n}번 → {JUDGE_KO[c['judge']]}" + (f" ({c['reason']})" if c['reason'] else '') + (f" {c['with']}번과 {c['dz']:+.2f} mm" if c['dz'] is not None else '')
+    return [f"  {n}번 → {JUDGE_KO[c['judge']]}" + (f" ({c['reason']})" if c['reason'] else '') + ('' if c['dz'] is None else f" 기준면보다 {c['dz']:+.2f} mm" if c['with'] is None else f" {c['with']}번과 {c['dz']:+.2f} mm")
             + (', 경계' if c['near'] else '') for n, c in sorted(cells.items()) if c['judge'] != J_PASS or c['near']]
 
 
@@ -116,6 +143,11 @@ class DepthInspect:
     def per_cell(self):
         return bool(self.cfg['cells']['per_cell'])
 
+    def _joint(self, tol):
+        """tol_mm: 칸 판정의 허용값 (HMI). limit_mm: 줄눈 단차의 기준."""
+        h = self.cfg['hmi']
+        return dict(self.cfg['joint'], tol_mm=float(tol), limit_mm=max(float(tol), h['lip_mm']) if h['by_plane'] else float(tol))
+
     def _pose(self, before, after):
         mm, deg = moved(before, after)
         if mm > self.cfg['camera']['still_mm'] or deg > self.cfg['camera']['still_deg']:
@@ -126,7 +158,7 @@ class DepthInspect:
     def start(self, area, code, tol, depths, K, before, after):
         """전체 사진으로 기준면과 자리를 찾고, 갈 자리 [(묶음 가운데 칸, TCP posx)] 를 돌려준다. 블록 면을 못 찾으면 빈 목록."""
         cells, frame, block = scene(self.insp, area, [], code, self.cfg['layout'])
-        T, joint = self._pose(before, after), dict(self.cfg['joint'], limit_mm=float(tol))
+        T, joint = self._pose(before, after), self._joint(tol)
         base, at = measure_aligned(depths, K, T, cells, frame, block, self.cfg['surface'], joint, area_level(self.cfg['level'], area), self.cfg['align'], cells)
         self.job = dict(area=area, code=code, joint=joint, depths=depths, K=K, T=T, base=base, at=at, frame=frame, block=block, views={})
         return self.cell_poses(at, frame) if base['level']['status'] == OK else []
@@ -161,9 +193,10 @@ class DepthInspect:
         return out
 
     def _out(self, res, joint, placed):
-        values = cell_values(res, joint['limit_mm'], placed)
-        return {'cells': values, 'lines': result_lines(res) + value_lines(values), 'file': None,
-                'summary': summary(values, joint['limit_mm']) if res['level']['status'] == OK else
+        plane = self.cfg['hmi']['by_plane']
+        values = (plane_values if plane else cell_values)(res, joint['tol_mm'], placed)
+        return {'cells': values, 'lines': result_lines(res) + value_lines(values) + (lips(res, joint['limit_mm']) if plane else []), 'file': None,
+                'summary': ('기준면 ' if plane else '') + summary(values, joint['tol_mm']) if res['level']['status'] == OK else
                 f"블록 면을 찾지 못함 ({res['level']['reason']}) → 모두 측정 실패"}
 
     def view(self, area, code):
@@ -176,7 +209,7 @@ class DepthInspect:
         """before, after: 촬영 앞뒤 TCP posx. 반환 {'cells', 'summary', 'lines', 'file'}."""
         cells, frame, block = scene(self.insp, area, [], code, self.cfg['layout'])
         T = self._pose(before, after)
-        joint = dict(self.cfg['joint'], limit_mm=float(tol))
+        joint = self._joint(tol)
         res, at = measure_aligned(depths, K, T, cells, frame, block, self.cfg['surface'], joint, area_level(self.cfg['level'], area),
                                   self.cfg['align'], cells)
         out = self._out(res, joint, placed)

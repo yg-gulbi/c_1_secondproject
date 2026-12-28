@@ -2110,12 +2110,21 @@ class MainWindow(QMainWindow):
             for i in range(4):
                 if s["stage_st"][i] == P.S_DOING and prev[0][i] != P.S_DOING:     # 12-28 chan: 공정 시작
                     self.tts.say(TTS.stage_start_text(i, again=prev[0][i] == P.S_ALARM))
-                elif s["stage_st"][i] == P.S_DONE and prev[0][i] != P.S_DONE:
+                elif s["stage_st"][i] == P.S_DONE and prev[0][i] in (P.S_DOING, P.S_ALARM):   # 12-28 jhk: 건너뛴 공정(대기 → 완료)은 끝났다고 안 함
                     self.tts.say(TTS.stage_done_text(i, s))
+                    if i == 3 and getattr(self, "tts_all_wait", False) and not getattr(self, "insp_queue", None):
+                        self.tts_all_wait = False
+                        self.tts.say("모든 공정이 끝났습니다.")
                 elif s["stage_st"][i] == P.S_ALARM and prev[0][i] != P.S_ALARM:
                     self.tts.say(f"{P.STAGES[i]} 중 알람입니다. 화면을 확인해 주세요.")
             if s["state"] == P.DONE and prev[1] != P.DONE:
-                self.tts.say("모든 공정이 끝났습니다.")
+                # 12-28 jhk: ④ 를 이어서 잴 거면 그것까지 끝난 뒤에 말함
+                self.tts_all_wait = bool(getattr(self, "run_full", False) and ((s.get("plan") or {}).get("steps") or [True] * 4)[3]
+                                         and self.inspect_alive() and not self.insp_done_in_run(s))
+                if not self.tts_all_wait:
+                    self.tts.say("모든 공정이 끝났습니다.")
+            elif s["state"] == P.RUNNING:
+                self.tts_all_wait = False
         for i, l in enumerate(self.stage_lbls[:4]):
             bg, fg = STAGE_STYLE[s["stage_st"][i]]
             l.setStyleSheet(f"background: {bg}; color: {fg}; border-radius: 8px;")
@@ -2500,7 +2509,7 @@ class MainWindow(QMainWindow):
             self.lbl_insp.setText(f"{src}합격 {cnt[P.J_PASS]} · 불합격 {cnt[P.J_FAIL]} · 통과(작업자) {cnt[P.J_ACCEPT]}"
                                   f" · 측정 실패 {cnt[P.J_MEAS_FAIL]} · 미설치 {cnt[P.J_NOT_INST]}"
                                   + (f" · 경계 {len(near)}" if near else "")
-                                  + (f" · 최대 단차 {max(vals):.2f} mm ({tol_txt})" if vals else ""))
+                                  + (f" · 기준면에서 최대 {max(vals):.2f} mm ({tol_txt})" if vals else ""))
         else:
             self.lbl_insp.setText(f"{src}단차 {tol_txt} (설치한 블록 윗면을 눌러 높이 측정)")
         bad = bool(m) and (m.get("state") == "deciding" or not self.inspect_alive())
@@ -3256,7 +3265,7 @@ class MainWindow(QMainWindow):
         text = (f"<b>시공 완료</b><br><br>설치 {s['ok']}개 · 건너뜀 {s['skip']}개 · 실패 시도 {s['fail']}회<br>"
                 f"단차: 합격 {cnt[P.J_PASS]} · 통과(작업자) {cnt[P.J_ACCEPT]} · 측정 실패 {cnt[P.J_MEAS_FAIL]}"
                 f" · 미설치 {cnt[P.J_NOT_INST]}"
-                + (f"<br>최대 단차 {max(dz):.2f} mm" if dz else "")
+                + (f"<br>기준면에서 최대 {max(dz):.2f} mm" if dz else "")
                 + "<br><br>결과는 웹 대시보드에서 CSV 로 받을 수 있습니다")
         bad = self.problem_cells() if hasattr(self, "lbl_problem") else {}
         btns = [("④ 단차 결과 보기", lambda: self.tabs.setCurrentIndex(3))]

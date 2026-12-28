@@ -1,0 +1,41 @@
+"""음성 순서: 건너뛴 공정은 '끝났습니다'라고 안 하고, 이어서 재는 ④ 가 있으면 '모든 공정' 은 그 뒤에 (12-28 실제: ④ 를 하기 전에 끝났다고 나옴)."""
+import os
+from unittest.mock import MagicMock
+
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+M = pytest.importorskip("paving_hmi.hmi_main")
+P = M.P
+W, G, D = P.S_WAIT, P.S_DOING, P.S_DONE
+
+
+def said(*steps, full=True, queue=()):
+    w = MagicMock()
+    w.tts_prev, w.tts_all_wait, w.run_full, w.insp_queue, w.node.flat_st_time, w.node.insp_meas = None, False, full, list(queue), 0.0, None
+    w.stage_lbls, w.changed, w.inspect_alive = [MagicMock() for _ in range(5)], lambda *a: False, lambda: True
+    w.insp_done_in_run = lambda s: M.MainWindow.insp_done_in_run(w, s)
+    for st, state in steps:
+        s = {"stage_st": list(st), "state": state, "stage": -1, "ok": 12, "skip": 0, "plan": {"rows": 3, "cols": 4, "steps": [True] * 4},
+             "inspect": {"dz": [None] * 12, "judge": [0] * 12}, "stock": {}, "flat": {}, "place": {}}
+        old, P.stage_progress = P.stage_progress, lambda *a: [0] * 4
+        try:
+            M.MainWindow.update_stages(w, s)
+        finally:
+            P.stage_progress = old
+    return [c.args[0] for c in w.tts.say.call_args_list]
+
+
+def test_inspection_is_announced_in_order():
+    t = said(((D, D, G, W), P.RUNNING), ((D, D, D, W), P.DONE), ((D, D, D, G), P.DONE), ((D, D, D, D), P.DONE))
+    assert [q.split(".")[0] for q in t] == ["블록 설치가 끝났습니다", "단차 검사를 시작합니다", "단차 검사가 끝났습니다", "모든 공정이 끝났습니다"]
+
+
+def test_skipped_stage_is_not_said_to_be_finished():
+    t = said(((G, W, W, W), P.RUNNING), ((D, D, G, W), P.RUNNING), ((D, D, D, D), P.DONE), full=False)
+    assert not any("평탄화" in q or "단차" in q for q in t) and t[-1] == "모든 공정이 끝났습니다."
+
+
+def test_two_beds_wait_for_the_second_inspection():
+    t = said(((D, D, G, W), P.RUNNING), ((D, D, D, W), P.DONE), ((D, D, D, G), P.DONE), ((D, D, D, D), P.DONE), queue=[1])
+    assert not any("모든 공정" in q for q in t)

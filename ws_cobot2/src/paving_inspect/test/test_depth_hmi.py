@@ -73,3 +73,17 @@ def test_empty_bed_never_passes(di):
 def test_robot_moved_during_shots(di):
     with pytest.raises(RuntimeError, match='움직임'):
         di.measure('upper', CODE, 2.0, [render(cam(), cells=P1)] * 6, K, TCP, [513.0, *TCP[1:]], save=False)
+
+
+def test_verdict_is_by_the_reference_plane_not_the_neighbour(di):
+    """12-28 사용자: 옆 칸과의 단차가 아니라 기준면에서 벗어난 높이로 판정. 큰 턱은 참고로만 알림. 줄눈 색은 턱 기준(2.0)."""
+    kw = dict(dz={5: 0.8, 6: -0.8})
+    out = values(di, tol=1.0, **kw)
+    assert {c['judge'] for c in out['cells'].values()} == {J_PASS} and out['summary'].startswith('기준면 허용 1.0')
+    assert out['cells'][5]['dz'] == pytest.approx(0.8, abs=.2) and out['cells'][6]['dz'] == pytest.approx(-0.8, abs=.2)      # 두 칸이 어긋나면 기준면도 0.15 쯤 따라감
+    assert not any('참고' in q for q in out['lines'])
+    out = values(di, tol=1.0, dz={5: 1.2, 6: -1.2})
+    assert out['cells'][5]['judge'] == out['cells'][6]['judge'] == J_FAIL and any('참고: 5번과 6번' in q or '참고: 6번과 5번' in q for q in out['lines'])
+    assert any('5번 → 불합격 (높음) 기준면보다 +1.' in q for q in out['lines'])
+    di.cfg['hmi']['by_plane'] = False                            # 전 방식으로 되돌릴 수 있음
+    assert values(di, tol=1.0, **kw)['cells'][5]['judge'] == J_FAIL

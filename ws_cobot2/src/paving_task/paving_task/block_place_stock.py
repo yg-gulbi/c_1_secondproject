@@ -2826,9 +2826,12 @@ def main(args=None):
         # ④ 단차 검사: 검사 노드(paving_inspect)가 홈으로 간 뒤 칸마다 눌러서 잼. 작업자 선택은 HMI 에서
         go_travel(*get_current_posx(ref=DR_BASE)[0][:2])        # 이동 높이로 올라간 뒤 넘김
         if not prog["inspected"] and not (use_inspect and link.step_on(3)):         # launch inspect:=false -> 건너뜀
-            link.stage(3, "④ 단차 검사")
             prog["inspected"] = True
-            link.stage_done(3, "④ 단차 검사: inspect:=false -> 건너뜀")
+            if depth_inspect and link.step_on(3):               # 완료로 표시하지 않음: HMI 가 이어서 요청하면 depth_step 이 잼 (12-28 "하기도 전에 끝났다고 나옴")
+                link.action("④ 단차 검사: 블록 설치 뒤에 이어서 잽니다 (안 시작하면 [④ 단차 검사])")
+            else:
+                link.stage(3, "④ 단차 검사")
+                link.stage_done(3, "④ 단차 검사: 꺼져 있어 건너뜀")
         if not prog["inspected"]:
             link.stage(3, "④ 단차 검사")
             summary = link.run_inspect()
