@@ -154,6 +154,25 @@ ros2 run paving_hmi paving_hmi
 - [전체 기록] = DB 표 그대로. [이 표 CSV] = 지금 탭만. [전체 CSV] = 폴더에 탭마다 파일 + 지표 요약(summary). 작업 번호로 거르기 적용.
 - 다짐은 전용 표가 없어 로그(다짐·tamp 들어간 줄)로만.
 
+## 2026-12-28 DB 표 더함 + DB 열람 탭 (chan)
+- 예전엔 DB에 안 남던 것을 표로 저장 (db_logger.py). 예전 DB 파일은 켜질 때 표가 새로 생김 (기존 기록 그대로).
+
+| 표 | 무엇 | 언제 (어디서) |
+|---|---|---|
+| `stock_counts` | 적재대 칸별 개수·높이·측정 성공/실패, 측정 회차 | 재고 측정이 끝난 순간 (`/paving/status` stock.measuring 참 → 거짓) |
+| `flat_maps` | 평탄화 높이 지도: 전·후, 잰 점 전체 JSON, 점 수, z 최소·최대·표준편차, 로그 폴더 | `/paving/flat_surface` 가 끝난 상태(ok·user_stop·error)일 때 (정밀 모드) |
+| `inspect_rounds` | 단차 검사 회차별 칸 단차·판정·상태·사유 (재검사 전후 비교) | `/paving/inspect_result` state=done 마다 |
+| `announcements` | TTS 안내 문장·재생 여부·실패 이유 | HMI 가 `/paving/hmi_log` 에 kind=tts 로 보냄 |
+| `eta_results` | 설치 남은 시간: 처음 예측·실제·칸 평균 오차·배운 단계 수·모델 저장 여부 | 설치 끝 (HMI, kind=eta) |
+| `resume_points` | 정지 후 이어서 할 곳 (공정·칸·상태) | `/paving/status` resume 이 바뀔 때 |
+
+- DB 열람 탭 더함: 재고 측정(칸 측정 성공률) · 평탄화 지도(점 측정 성공률, 전·후 표준편차) · 검사 회차(재검사한 칸 수) ·
+  음성 안내(재생률, 못 한 이유) · 남은 시간·중단(처음 예측 오차). [전체 기록] 표 목록에도 6개.
+- 시험 DB 를 보려면 `PAVING_DB=<파일> ros2 run paving_hmi paving_hmi`.
+- 확인 (가상, 도메인 81, 임시 DB): 시작→일시정지→재개→정지 → stock_counts 4칸, announcements 8, resume_points 2.
+  정밀 모드 끝까지 → flat_maps 전·후 2줄(30점 중 29점), eta_results 1, runs 완료. inspect_rounds 는 검사 노드가 이 저장소에 없어 가짜 결과 1건으로 2칸 확인.
+- 아직 안 남는 것: 재고 측정 사진 (사진 찍는 측정 노드가 이 저장소에 없음).
+
 ## 2026-12-24 Ctrl+C·종료 신호에 HMI 가 안 꺼지던 것 (chan)
 - 신호가 ROS 처리(spin_once) 도중에 오면 종료 처리 안에서 다시 spin → `Executor is already spinning` 으로 창이 남았음 (가상 실행에서 확인).
 - 신호 처리를 Qt 이벤트로 미룸 → SIGINT·SIGTERM 3번 모두 1초 안에 종료.

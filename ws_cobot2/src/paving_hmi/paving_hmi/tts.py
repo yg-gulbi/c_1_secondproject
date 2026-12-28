@@ -57,7 +57,7 @@ def api_key():
 class Speaker:
     """say(text) 는 바로 돌아옴. 뒤 스레드가 하나씩 만들고 재생. 실패해도 HMI 는 멈추지 않음 (on_error 로 알림)."""
 
-    def __init__(self, on_error=None):
+    def __init__(self, on_error=None, on_record=None):
         self.key = api_key()
         self.edge = edge_bin()
         # 12-24 chan: 쓸 수 있는지 (edge: 실행 파일, openai: 키). hmi_main 체크박스가 이걸 봄
@@ -65,6 +65,7 @@ class Speaker:
         self.why_off = "" if self.ready else ("edge-tts 없음 (~/.venvs/edge-tts)" if ENGINE == "edge" else "OPENAI_API_KEY 없음")
         self.enabled = self.ready
         self.on_error = on_error or (lambda m: None)
+        self.on_record = on_record or (lambda text, played, why: None)   # 12-28 chan: DB 기록 (HMI 가 토픽으로 보냄)
         self.q = queue.Queue(maxsize=8)
         (LOG_DIR / "cache").mkdir(parents=True, exist_ok=True)
         threading.Thread(target=self._run, daemon=True).start()
@@ -81,6 +82,10 @@ class Speaker:
         with open(LOG_DIR / "announce.jsonl", "a") as f:
             f.write(json.dumps({"t": time.strftime("%Y-%m-%d %H:%M:%S"), "text": text,
                                 "played": played, "why": why}, ensure_ascii=False) + "\n")
+        try:
+            self.on_record(text, played, why)
+        except Exception:                        # noqa: BLE001  기록 실패가 안내를 막으면 안 됨
+            pass
 
     def _wav(self, text):
         p = LOG_DIR / "cache" / (hashlib.sha1(f"{ENGINE}|{MODEL if ENGINE == 'openai' else ''}|{VOICE}|{text}".encode()).hexdigest()[:16] + ".wav")

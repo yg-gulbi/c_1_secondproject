@@ -67,3 +67,41 @@ def test_old_db_without_defect_table(tmp_path):
     con.executescript(schema().replace("CREATE TABLE IF NOT EXISTS block_defects", "CREATE TABLE IF NOT EXISTS _x"))
     assert "아직 없음" in V.part_defects(con)[0]
     assert V.part_runs(con)[2] == []
+
+
+def test_new_tables_1228(tmp_path):
+    """12-28 chan: 재고 측정·평탄화 지도·검사 회차·음성 안내·남은 시간·중단 지점 탭."""
+    con = make_db(str(tmp_path / "p.db"))
+    t = "2026-12-28T10:00:00.000"
+    con.executemany("INSERT INTO stock_counts (ts, run_id, meas, slot, count, height_mm, measured, failed) "
+                    "VALUES (?,?,?,?,?,?,?,?)", [(t, 1, 1, 1, 3, 60.0, 1, 0), (t, 1, 1, 2, None, None, 1, 1)])
+    con.execute("INSERT INTO flat_maps (ts, run_id, tag, state, n_pts, n_ok, z_sd, pts) VALUES (?,?,?,?,?,?,?,?)",
+                (t, 1, "after", "ok", 10, 9, 0.4, "[]"))
+    con.executemany("INSERT INTO inspect_rounds (ts, run_id, seq, round, cell, install_no, dz_mm, judge) "
+                    "VALUES (?,?,?,?,?,?,?,?)", [(t, 1, 1, 1, 0, 1, 2.1, "불합격"), (t, 1, 2, 2, 0, 1, 0.4, "합격")])
+    con.executemany("INSERT INTO announcements (ts, run_id, text, played, why) VALUES (?,?,?,?,?)",
+                    [(t, 1, "블록 설치를 시작합니다.", 1, ""), (t, 1, "작업을 정지했습니다.", 0, "밀림")])
+    con.execute("INSERT INTO eta_results (ts, run_id, first_s, took_s, mae_s, learned, saved, msg) VALUES (?,?,?,?,?,?,?,?)",
+                (t, 1, 300.0, 330.0, 2.5, 12, 1, "설치 끝"))
+    con.execute("INSERT INTO resume_points (ts, run_id, state, stage, cell) VALUES (?,?,?,?,?)", (t, 1, "STOPPED", "블록 설치", 4))
+    s, _, rows = V.part_stock(con, 1)
+    assert "칸 측정 성공률 50.0%" in s and "블록 3장" in s and len(rows) == 2
+    s, _, rows = V.part_flatmap(con)
+    assert "90.0%" in s and "후 표준편차 0.40" in s and rows[0][2] == "후"
+    s, _, rows = V.part_rounds(con)
+    assert "재검사한 칸 1" in s and len(rows) == 2
+    s, _, rows = V.part_tts(con)
+    assert "재생률 50.0%" in s and "밀림 1" in s
+    s, _, rows = V.part_eta(con, 1)
+    assert "처음 예측 오차 평균 30초" in s and "중단 지점 1건" in s and len(rows) == 2
+    assert any("4번 칸부터" in r[3] for r in rows)
+
+
+def test_old_db_without_1228_tables(tmp_path):
+    con = sqlite3.connect(str(tmp_path / "old.db"))
+    sch = schema()
+    for t in ("stock_counts", "flat_maps", "inspect_rounds", "announcements", "eta_results", "resume_points"):
+        sch = sch.replace(f"CREATE TABLE IF NOT EXISTS {t} ", f"CREATE TABLE IF NOT EXISTS _old_{t} ")
+    con.executescript(sch)
+    for fn in (V.part_stock, V.part_flatmap, V.part_rounds, V.part_tts, V.part_eta):
+        assert "아직 없음" in fn(con)[0]

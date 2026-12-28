@@ -4,6 +4,8 @@
   탭 = 파트별 (실행 요약 · 자재·블록 불량 · 평탄화 · 다짐 · 설치 · 검사 · 알람·명령). 탭 위에 그 파트 지표(불량률·성공률·합격률 등).
   [전체 기록] 버튼 = DB 표 그대로 보기. [이 표 CSV] = 지금 보는 탭만, [전체 CSV] = 모든 탭을 폴더에 파일 하나씩.
   작업(run) 번호로 거르기. 읽기 전용 (기록 중인 DB 를 막지 않게 mode=ro).
+12-28 chan (사용자 "db에 추가하고 hmi db 열람에도"): 탭 더함 — 재고 측정 · 평탄화 높이 지도 · 검사 회차(재검사 이력) ·
+  음성 안내 · 남은 시간·중단 지점. 예전 DB 처럼 표가 없으면 "아직 없음"만 보여 줌.
 지표 계산은 Qt 없이 part_* 함수 (시험: test/test_db_view.py).
 """
 import csv
@@ -16,7 +18,9 @@ from PyQt5.QtWidgets import (QComboBox, QDialog, QFileDialog, QHBoxLayout, QHead
 
 DEFAULT_DB = os.path.expanduser("~/ws_cobot_pjt/paving_logs/paving.db")
 TABLES = [("runs", "작업(run)"), ("alarms", "알람"), ("events", "이벤트·로그"), ("block_results", "블록 결과"),
-          ("cycle_times", "공정 시간"), ("block_defects", "블록 불량"), ("robot_samples", "로봇 값 (10 Hz)")]
+          ("cycle_times", "공정 시간"), ("block_defects", "블록 불량"), ("robot_samples", "로봇 값 (10 Hz)"),
+          ("stock_counts", "재고 측정"), ("flat_maps", "평탄화 높이 지도"), ("inspect_rounds", "검사 회차"),
+          ("announcements", "음성 안내"), ("eta_results", "남은 시간 결과"), ("resume_points", "중단 지점")]   # 12-28 chan
 FLAT_NODES = ("paving_flat", "paving_scraper", "scraper_pick", "scraper_sweep")
 
 
@@ -179,8 +183,103 @@ def part_alarms(con, rid=None, lim=500):
     return summ, ["시각", "실행", "종류", "내용"], rows
 
 
+def _missing(t, cols, why=""):
+    return f"{t} 표가 아직 없음 (12-28 추가된 표: DB 기록 노드를 새 버전으로 켜면 생김{why})", cols, []
+
+
+def part_stock(con, rid=None, lim=500):
+    """12-28 chan: 재고 측정 회차별 칸 개수·높이. 성공률 = 측정 성공 칸 / 측정한 칸."""
+    cols = ["시각", "실행", "측정 회차", "칸", "개수", "높이 mm", "측정됨", "실패"]
+    if not has_table(con, "stock_counts"):
+        return _missing("stock_counts", cols)
+    w, a = _run(rid)
+    r = con.execute(f"SELECT COUNT(DISTINCT ts), COUNT(*), SUM(failed), SUM(count) FROM stock_counts WHERE 1=1{w}", a).fetchone()
+    last = con.execute(f"SELECT ts, SUM(count) FROM stock_counts WHERE 1=1{w} GROUP BY ts ORDER BY ts DESC LIMIT 1", a).fetchone()
+    summ = (f"측정 {r[0]}회 · 칸 {r[1]}개 기록 · 실패 칸 {r[2] or 0} · <b>칸 측정 성공률 {pct(r[1] - (r[2] or 0), r[1])}</b>"
+            + (f" · 마지막 측정 블록 {last[1] or 0}장 ({(last[0] or '')[:19]})" if last else ""))
+    rows = con.execute(f"SELECT substr(ts, 1, 19), run_id, meas, slot, count, ROUND(height_mm, 1), "
+                       f"CASE measured WHEN 1 THEN '예' WHEN 0 THEN '아니오' END, CASE failed WHEN 1 THEN '실패' ELSE '' END "
+                       f"FROM stock_counts WHERE 1=1{w} ORDER BY id DESC LIMIT ?", a + [lim]).fetchall()
+    return summ, cols, rows
+
+
+def part_flatmap(con, rid=None, lim=500):
+    """12-28 chan: 평탄화 높이 지도 (줄마다). 점 전체 JSON 은 [전체 기록] → flat_maps 의 pts 칸·CSV 로."""
+    cols = ["시각", "실행", "전후", "상태", "y mm", "바닥 z", "점 수", "잰 점", "z 최소", "z 최대", "z 표준편차", "로그 폴더"]
+    if not has_table(con, "flat_maps"):
+        return _missing("flat_maps", cols)
+    w, a = _run(rid)
+    r = con.execute(f"SELECT COUNT(*), AVG(z_sd), SUM(n_ok), SUM(n_pts) FROM flat_maps WHERE 1=1{w}", a).fetchone()
+    by = dict(con.execute(f"SELECT tag, AVG(z_sd) FROM flat_maps WHERE z_sd IS NOT NULL{w} GROUP BY tag", a).fetchall())
+    ba = " · ".join(f"{ {'before': '전', 'after': '후'}.get(k, k or '-') } 표준편차 {v:.2f} mm" for k, v in by.items())
+    summ = (f"높이 지도 {r[0]}줄 · 점 측정 성공률 {pct(r[2] or 0, r[3] or 0)}" + (f" · {ba}" if ba else "")
+            + " (점 전체는 [전체 기록] flat_maps.pts)")
+    rows = con.execute(f"SELECT substr(ts, 1, 19), run_id, CASE tag WHEN 'before' THEN '전' WHEN 'after' THEN '후' ELSE tag END, "
+                       f"state, ROUND(y_mm, 1), ROUND(floor_z, 2), n_pts, n_ok, ROUND(z_min, 2), ROUND(z_max, 2), z_sd, log_dir "
+                       f"FROM flat_maps WHERE 1=1{w} ORDER BY id DESC LIMIT ?", a + [lim]).fetchall()
+    return summ, cols, rows
+
+
+def part_rounds(con, rid=None, lim=500):
+    """12-28 chan: 검사 회차별 칸 결과. 같은 칸이 여러 회차면 재검사 (보수 전후)."""
+    cols = ["시각", "실행", "회차", "칸 번호", "단차 mm", "판정", "상태", "사유"]
+    if not has_table(con, "inspect_rounds"):
+        return _missing("inspect_rounds", cols)
+    w, a = _run(rid)
+    r = con.execute(f"SELECT COUNT(DISTINCT run_id || '-' || round), COUNT(*) FROM inspect_rounds WHERE 1=1{w}", a).fetchone()
+    re = con.execute(f"SELECT COUNT(*) FROM (SELECT run_id, cell FROM inspect_rounds WHERE 1=1{w} "
+                     f"GROUP BY run_id, cell HAVING COUNT(*) > 1)", a).fetchone()[0]
+    summ = f"검사 {r[0]}회 · 칸 결과 {r[1]}줄 · <b>재검사한 칸 {re}</b>"
+    rows = con.execute(f"SELECT substr(ts, 1, 19), run_id, round, COALESCE(install_no, cell), ROUND(dz_mm, 2), judge, status, reason "
+                       f"FROM inspect_rounds WHERE 1=1{w} ORDER BY id DESC LIMIT ?", a + [lim]).fetchall()
+    return summ, cols, rows
+
+
+def part_tts(con, rid=None, lim=500):
+    """12-28 chan: 음성 안내. 재생률 = 재생됨 / 전체."""
+    cols = ["시각", "실행", "문장", "재생", "실패 이유"]
+    if not has_table(con, "announcements"):
+        return _missing("announcements", cols)
+    w, a = _run(rid)
+    r = con.execute(f"SELECT COUNT(*), SUM(played) FROM announcements WHERE 1=1{w}", a).fetchone()
+    why = con.execute(f"SELECT why, COUNT(*) FROM announcements WHERE played = 0 AND why != ''{w} GROUP BY why "
+                      f"ORDER BY COUNT(*) DESC LIMIT 3", a).fetchall()
+    summ = (f"안내 {r[0]}건 · <b>재생률 {pct(r[1] or 0, r[0])}</b>"
+            + (f" · 못 한 이유 {', '.join(f'{k} {n}' for k, n in why)}" if why else ""))
+    rows = con.execute(f"SELECT substr(ts, 1, 19), run_id, text, CASE played WHEN 1 THEN '예' ELSE '아니오' END, why "
+                       f"FROM announcements WHERE 1=1{w} ORDER BY id DESC LIMIT ?", a + [lim]).fetchall()
+    return summ, cols, rows
+
+
+def part_eta(con, rid=None, lim=500):
+    """12-28 chan: 설치 남은 시간 결과 (처음 예측 대비 실제) + 정지 후 이어서 할 곳."""
+    cols = ["시각", "실행", "종류", "내용"]
+    have_e, have_r = has_table(con, "eta_results"), has_table(con, "resume_points")
+    if not have_e and not have_r:
+        return _missing("eta_results·resume_points", cols)
+    w, a = _run(rid)
+    parts, q, args = [], [], []
+    if have_e:
+        e = con.execute(f"SELECT COUNT(*), AVG(ABS(took_s - first_s)), AVG(mae_s) FROM eta_results "
+                        f"WHERE took_s IS NOT NULL AND first_s IS NOT NULL{w}", a).fetchone()
+        parts.append(f"설치 {e[0]}회 · 처음 예측 오차 평균 {e[1] or 0:.0f}초 · 칸 평균 오차 {e[2] or 0:.1f}초")
+        q.append(f"SELECT substr(ts, 1, 19), run_id, '남은 시간', COALESCE(msg, '') || "
+                 f"CASE saved WHEN 1 THEN ' (모델 저장)' ELSE '' END FROM eta_results WHERE 1=1{w}")
+        args += a
+    if have_r:
+        n = con.execute(f"SELECT COUNT(*) FROM resume_points WHERE 1=1{w}", a).fetchone()[0]
+        parts.append(f"중단 지점 {n}건")
+        q.append(f"SELECT substr(ts, 1, 19), run_id, '중단 지점', COALESCE(stage, '') || ' · ' || "
+                 f"COALESCE(cell, '-') || '번 칸부터 (' || COALESCE(state, '') || ')' FROM resume_points WHERE 1=1{w}")
+        args += a
+    rows = con.execute(f"SELECT * FROM ({' UNION ALL '.join(q)}) ORDER BY 1 DESC LIMIT ?", args + [lim]).fetchall()
+    return " · ".join(parts), cols, rows
+
+
 PARTS = [("실행 요약", part_runs), ("자재·블록 불량", part_defects), ("평탄화", part_flat), ("다짐", part_tamp),
-         ("설치", part_install), ("검사", part_inspect), ("알람·명령", part_alarms)]
+         ("설치", part_install), ("검사", part_inspect), ("알람·명령", part_alarms),
+         ("재고 측정", part_stock), ("평탄화 지도", part_flatmap), ("검사 회차", part_rounds),      # 12-28 chan
+         ("음성 안내", part_tts), ("남은 시간·중단", part_eta)]
 
 
 def raw_table(con, table, rid=None, lim=500):

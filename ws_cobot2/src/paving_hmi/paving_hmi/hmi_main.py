@@ -1586,7 +1586,8 @@ class MainWindow(QMainWindow):
         self.statusBar().addPermanentWidget(self.lbl_stt, 1)
         self.statusBar().addPermanentWidget(self.btn_mic)
         # 12-23 chan H-5: 공정 끝·완료·알람을 음성 안내 (tts.py). 키 없으면 꺼진 채로 기록만
-        self.tts = TTS.Speaker(on_error=lambda m: self.stt_q.append(("error", m)))
+        self.tts = TTS.Speaker(on_error=lambda m: self.stt_q.append(("error", m)),
+                               on_record=self.db_tts)    # 12-28 chan: 안내도 DB(announcements)에
         self.chk_tts = QCheckBox("음성 안내")
         self.chk_tts.setChecked(self.tts.enabled)
         self.chk_tts.setEnabled(self.tts.ready)    # 12-24 chan: edge-tts 로 바꿈 (키 대신 엔진 준비 여부)
@@ -1869,6 +1870,17 @@ class MainWindow(QMainWindow):
     def send_speed(self):
         v = self.sl_speed.value()
         self.cmd("control", "INFO", f"속도 {v}%", command="set_speed", value=float(v))
+
+    def db_pub(self, kind, **kw):
+        """12-28 chan: DB 기록 노드로 따로 저장할 것 (kind=tts·eta). /paving/hmi_log 에 kind 를 붙여 보냄."""
+        try:
+            self.node.log_pub.publish(String(data=json.dumps(dict(kind=kind, user=self.node.user, **kw),
+                                                             ensure_ascii=False, default=str)))
+        except Exception:                        # noqa: BLE001  rclpy 가 꺼지는 중일 때
+            pass
+
+    def db_tts(self, text, played, why):
+        self.db_pub("tts", level="INFO", text=text, played=bool(played), why=why)
 
     def log(self, level, text):
         row = (level, time.strftime("%H:%M:%S"), text)
@@ -2222,8 +2234,11 @@ class MainWindow(QMainWindow):
         real = not str(s.get("action", "")).startswith("[모의]")
         if r and r["mode"] == "done" and self.eta.learned and not self.eta_saved:
             self.eta_saved = True
-            if real and self.eta.save():                # 실기 실행만 다음 초기값으로 저장
+            saved = bool(real and self.eta.save())      # 실기 실행만 다음 초기값으로 저장
+            if saved:
                 self.log("INFO", f"설치 시간 모델 저장 ({ETA.MODEL_PATH}) · {ETA.text(r)}")
+            self.db_pub("eta", level="INFO", text=ETA.text(r), first=r.get("first"), took=r.get("took"),
+                        mae=r.get("mae"), learned=r.get("learned"), saved=saved)     # 12-28 chan: DB(eta_results)
         elif r and r["mode"] != "done":
             self.eta_saved = False
 
