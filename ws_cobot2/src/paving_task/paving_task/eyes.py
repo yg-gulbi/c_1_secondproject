@@ -2,6 +2,8 @@
 
 두산 함수(DSR_ROBOT2)와 섞이지 않게 별도 노드·별도 스레드에서 돈다. 로봇은 움직이지 않는다 (찍을 때의 TCP 는 부르는 쪽이 줌).
 """
+import json
+import os
 import threading
 import time
 
@@ -191,6 +193,14 @@ class Eyes:
         self.last_ground = (P, depth > 0)
         placed = [PL.seen(P, depth > 0, b) for b in placed]          # 계산한 자리가 아니라 깊이 속 블록에서 잼 (12-28)
         bad = PL.upset(P, depth > 0, placed, placed[0]["gravel"]) if placed else []
+        if bad:                                                 # 잘못 본 것인지 나중에 확인하게 남김 (12-28 위쪽 6번: 사진이 없어 이유를 못 밝힘)
+            try:
+                d = os.path.expanduser("~/c1_logs/upset")
+                os.makedirs(d, exist_ok=True)
+                np.savez_compressed(os.path.join(d, time.strftime("%Y%m%d_%H%M%S.npz")), depth=np.asarray(depth, np.float32), bgr=bgr, K=K, T=T,
+                                    bad=[f"{placed[i]['tag']} {kind}" for i, kind in bad], placed=json.dumps(placed, default=float))
+            except Exception as e:  # noqa: BLE001              기록 때문에 멈추지 않음
+                self.log.warn(f"이상 사진 저장 실패: {e}")
         for n, (i, kind) in enumerate(bad):
             if kind.startswith("걸침") and not PL.outside_clear(P, depth > 0, placed[i], kind[2:], CL.wall_at(placed[i], kind[2:]), placed[i]["gravel"]):
                 bad[n] = (i, kind + " (바깥이 막힘)")

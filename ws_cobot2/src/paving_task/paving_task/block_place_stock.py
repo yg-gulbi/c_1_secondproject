@@ -1194,6 +1194,7 @@ def main(args=None):
 
                 time.sleep(0.01)
         finally:
+            prog["felt"] = loaded                               # 민 동안 블록이 느껴졌는지 (off_curb)
             wait(0.3)
             release_compliance_ctrl()
             set_ref_coord(DR_BASE)
@@ -1952,6 +1953,7 @@ def main(args=None):
         if snug:
             job["at"] = (x, job["fy"] + (x - job["fx"]) * math.tan(math.radians(PL.YAW)))
             return
+        job["curb_felt"] = prog["felt"]
         press_in(job, x, y, resume=True)
 
     def look_placed(area, job=None, near=None):
@@ -1973,9 +1975,15 @@ def main(args=None):
                 fixes += 1
                 fix_tilted(ks[bad[0][0]], push=fixes == 2)
                 continue
-            if fixes < CURB_TRIES and all(kind in ("걸침+Y", "걸침-Y") for _, kind in bad):
+            untouched = all(not jobs[ks[i]].get("curb_felt", True) for i, _ in bad)
+            if fixes < CURB_TRIES + untouched and all(kind in ("걸침+Y", "걸침-Y") for _, kind in bad):
                 for i, kind in bad:
-                    off_curb(ks[i], kind[2:], more=CURB_MORE * fixes)
+                    # 경계석 안쪽 5.7 mm 까지 밀어도 손끝이 블록에 안 닿으면 걸친 것이 아님: 사람을 부르기 전에 옆 블록에 닿을 때까지 밂
+                    # (12-28 실제 위쪽 6번: 0.6~0.8 N 으로 허공만 세 번씩 밀고 옆 밀기는 안 함)
+                    snug = fixes >= CURB_TRIES
+                    if snug:
+                        log.warn(f"  {jobs[ks[i]]['tag']}: 경계석 쪽에서 밀어도 블록에 안 닿음 -> 걸친 것이 아니라 보고 옆 블록에 닿을 때까지 밂")
+                    off_curb(ks[i], kind[2:], more=CURB_MORE * fixes, snug=snug)
                     jobs[ks[i]]["loose"] = True
                 fixes += 1
                 continue

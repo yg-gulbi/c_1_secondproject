@@ -48,7 +48,7 @@ class World:
         self.slides = []                    # 가로 블록을 놓는 순간 Y 로 미끄러진 거리
         self.wedge = 0.0                    # 한번 걸친 블록은 벽 안쪽으로 이만큼 더 밀어야 떨어짐
         self.stud = 1.2                     # 경계석 윗면보다 이만큼은 떠야 옆으로 밀 때 안 걸림
-        self.lag, self.grips_v, self.curb_note = None, [], ""
+        self.lag, self.grips_v, self.curb_note, self.false_curb = None, [], "", None
         self.end_seen = True
         self.end_stuck = 0                                      # 마지막 줄 블록이 끝 벽에 걸친 것으로 보이는 사진 수
         self.toppled, self.kind, self.fixes = None, "섬", 0     # grips: 블록마다 Y 로 치우쳐 잡힌 정도
@@ -449,6 +449,8 @@ class World:
                 bad.append((i, ("걸침+Y" if b["v"] > 0 else "걸침-Y") + self.curb_note))
             else:
                 b["stuck"] = False                              # 떨어졌으면 벽에 다시 붙여도 걸침이 아님
+            if self.false_curb and self.false_curb in j["tag"] and not any("닿을 때까지 밂" in m for m in self.out):     # 바르게 놓였는데 걸침으로 잘못 봄
+                bad.append((i, "걸침-Y" if area == "upper" else "걸침+Y"))
             if self.end_stuck and b["u"] == max(q["u"] for q in self.blocks if q["a"] == area) and j["last"]:      # 끝 벽에 걸친 마지막 줄
                 self.end_stuck -= 1
                 bad.append((i, "걸침+X"))
@@ -812,6 +814,17 @@ def test_horizontal_block_stuck_on_curb_is_pushed_further_each_time(monkeypatch,
     assert sum("경계석에 걸침 -> 바깥에서" in m for m in w.out) == tries, [m for m in w.out if "걸침" in m]
     check(w, area, PL.CODES["1"], 2.0)
     assert w.max_force < 25 and all(abs(b["v"]) + b["hv"] <= PL.HALF_WIDTH + .05 for b in w.blocks)
+
+
+@pytest.mark.parametrize("area", ["upper", "lower"])
+def test_flat_block_taken_for_stuck_is_pushed_to_its_neighbour(monkeypatch, area):
+    """12-28 실제 위쪽 6번: 걸침으로 봤지만 경계석 쪽에서 밀어도 안 닿음 -> 사람을 부르기 전에 옆 블록까지 밀어 붙이고 이어서 함."""
+    w = World(droop=10.56)
+    w.false_curb, w.slides = "6번", [(1 if area == "upper" else -1) * -3.0]
+    no_hmi(monkeypatch, w, pattern="1", area=area)
+    assert sum("경계석에 걸침 -> 바깥에서" in m for m in w.out) == 3 and sum("닿을 때까지 밂" in m for m in w.out) == 1
+    check(w, area, PL.CODES["1"], 2.0)
+    assert w.max_force < 25
 
 
 def test_block_on_curb_with_equipment_outside_calls_person(monkeypatch):
