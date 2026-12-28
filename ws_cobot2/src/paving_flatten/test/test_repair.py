@@ -102,7 +102,7 @@ def test_repair_3_blocks():
     t = region.task(BED, at(130, 40.1, 104, 80.2), row, 22.5)
     z = np.where(t.ground & (U > 76), 22.5 + 2 * np.sin(U / 12) + (V - 40) / 15, 37.0)
     world = repair.ground(z, t, TOP, t.robot.params())
-    acts, end, r = repair.run(world, lambda b: b.z, t, TOP, np.random.default_rng(0))
+    acts, end, r = repair.run(world, lambda b: b.z, t, TOP, np.random.default_rng(0), steps=200, device="cpu")      # 시간 대신 횟수로 끊어 컴퓨터가 바빠도 답이 같다
     assert acts and r["flat"] and r["strokes"] == len(acts) == len(r["steps"])
     for a in acts:
         half = 2.5 if a[4] == region.LENGTH else 37.5
@@ -134,31 +134,32 @@ def test_pile_stays_below_the_curb(monkeypatch):
 
 
 @pytest.mark.parametrize("offset, why", [(1.49, "flat"), (1.51, "limit")])
-def test_five_strokes_per_request(monkeypatch, offset, why):
-    """V2-19. 구역을 바꾸거나 거절된 쓸기를 다시 골라도 다섯 번째 관측에서 끝난다."""
+def test_stroke_limit_per_request(monkeypatch, offset, why):
+    """V2-19. 구역을 바꾸거나 거절된 쓸기를 다시 골라도 한도째 쓸기 뒤의 관측에서 끝난다."""
     t = region.task(BED, BED, target=22.5)
     z = 22.5 + 3 * np.sin(U / 12)
     p = t.robot.params()
     monkeypatch.setattr(flow, "zones", lambda *_: [(0, 152), (152, 304)])
-    monkeypatch.setattr(repair, "choose", lambda *_a, **_k: (np.zeros(8), {}))
+    from paving_flatten import route
+    monkeypatch.setattr(route, "plan", lambda *_a, **_k: ([np.zeros(8)], dict(kind="시험", score=[0, 0]), [z]))
     monkeypatch.setattr(repair, "gentle", lambda _z, act, *_: act)
     job = repair.Job(t, z, TOP, np.random.default_rng(0))
     for _ in range(2):
         assert job.next(z, p)[0] is not None
     z[U < 152] = 22.5
-    for _ in range(3):
+    for _ in range(repair.LAST - 2):
         assert job.next(z, p)[0] is not None
     assert job.now == (152, 304)
     assert job.next(z, p, avoid=[np.zeros(8)])[0] is not None
     z[:] = 22.5 + offset
-    assert job.next(z, p)[0] is None and job.why == why and job.used == 5
+    assert job.next(z, p)[0] is None and job.why == why and job.used == repair.LAST == 15
 
 
 def test_replan_keeps_request_limit():
     """V2-19. 인도 위치를 다시 잡아도 마지막 관측으로 종료하고 부족량은 보존한다."""
     t = region.task(BED, BED, target=22.5)
     z = np.full(SHAPE, 19.5)
-    job = repair.Job(t, z, TOP, np.random.default_rng(0), used=5)
+    job = repair.Job(t, z, TOP, np.random.default_rng(0), used=repair.LAST)
     assert job.next(z, t.robot.params())[0] is None
     assert job.why == "limit" and job.result(z)["short_mL"] > 0
 
@@ -170,7 +171,7 @@ def test_zones_of_a_moving_robot():
     robot = region.Robot(near=0.0, far=float(np.hypot(160.5, 85)), moves=True)
     t = region.task(bed, bed, target=22.5, robot=robot)
     world = repair.ground(z, t, TOP, robot.params())
-    acts, end, r = repair.run(world, lambda b: b.z, t, TOP, np.random.default_rng(0), n=80, look=3)
+    acts, end, r = repair.run(world, lambda b: b.z, t, TOP, np.random.default_rng(0), n=80, look=3, steps=200, device="cpu")
     assert len(r["zones"]) == 2 and r["flat"] and r["fixed"] == 0
     long, first = flow.span(t), r["zones"][0]
     where = [min(range(2), key=lambda k: abs((a[0] + a[2]) / 2 - sum(r["zones"][k]) / 2)) for a in acts]

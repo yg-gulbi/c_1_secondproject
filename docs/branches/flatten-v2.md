@@ -201,3 +201,40 @@ v1은 도면 크기의 인도 한 칸 전체를 자갈 평균 높이로 평평�
 V2-19의 단위 29건과 ROS 2 모의 11건이 통과했습니다. 미달 지형을 그대로 다시 입력하면 25회에서 5회로 줄고, 여섯 번째 경로는 생성하지 않습니다. 동일한 블록 옆 파임 6건의 합격 수는 6건에서 4건으로 줄었습니다. [설계 문서의 검증 결과](../parts/flatten/design-v2.md#v2-19-요청당-5회-검증-2026-12-28)에 수치와 한계를 기록했습니다.
 
 로컬 근거는 `log/region5_20261228_1504/`의 `checks.md`, `before.log`, `final_probe.log`, `cli_bad.log`, `final_unit.log`, `final_ros.log`, `final_ros_runs/`, `final_build.log`, `final_install.log`, `compare.log`, `final_sim_results/`, `long_results/`입니다. 5회 설정의 전체 지형 평가와 두산 가상 로봇·실기·인수 검증은 남았습니다.
+
+## 2026-12-28 · 한도 15회, 영역 평균 목표, 담금질
+
+기준 `6c6276f`. 앞 절의 5회 한도를 대신합니다. 코드 경로는 `ws_cobot2/src/paving_flatten/` 기준입니다.
+
+| 위치 | 변경 전 | 변경 후와 이유 |
+| --- | --- | --- |
+| `paving_flatten/repair.py`의 `LAST` | 5 | 15. 사용자 요청. 옛 기록에서 인도 전체는 5회 안 합격이 12/100, 15회 안이 74/100 |
+| `paving_flatten/region.py`의 `DEPTH`, `request`, 새 `goal` | d가 없으면 7.5 mm | `DEPTH` 삭제. d가 없으면 `None`을 돌려주고 `goal`이 영역 평균을 목표로 정함. d가 있으면 연석 윗면 − d |
+| `paving_flatten/region_node.py`의 `goal`, 답 | 목표 = 연석 윗면 − d | 첫 지도에서 한 번만 정해 인도 위치를 다시 재도 유지. 답에 `target_from`(`region_mean` 또는 `d`)과 `method` 추가. d가 없으면 답의 `d`는 `null` |
+| `paving_flatten/region_node.py`의 파라미터 `method` | 없음 | `anneal`(기본) 또는 `greedy`. 다른 값은 거절 |
+| 새 `paving_flatten/route.py` | 없음 | 담금질. `AHEAD` 5, `CHAINS` 4, `STEPS` 24, `COST` 1.5. 날 0/90°, 한 축 이동만 |
+| `paving_flatten/repair.py`의 `Job(anneal=)`, 명령줄 `--greedy` | 한 번씩 고르기만 | 담금질 선택과 남은 순서 이어 쓰기 |
+| `test/eval_region.py` | `--last` 1~5, 목표는 지형의 값 | `--last` 1~15, 기본 목표는 영역 평균. `--greedy`, `--given`(지형의 값) 추가 |
+| 새 `test/test_route.py`, `test/test_region.py`, `test/test_repair.py`, `test/test_region_node.py` | 5회 기준 | V2-19를 15회로, V2-20·V2-21 추가 |
+| `docs/parts/flatten/design-v2.md` | 5회, d 7.5 mm | 위 내용과 결과 |
+
+위 파일을 모두 함께 옮기고 `paving_flatten`을 다시 빌드합니다. 답에 키가 늘고 `d`가 `null`일 수 있으므로, 토픽으로 붙일 때 HMI 담당과 맞춥니다. 일반 `flatten`은 바꾸지 않았습니다.
+
+남은 일: V2-20 최종 비교(담금질과 `greedy`), 실제 로봇 시험. 결과와 로컬 기록은 [설계 문서](../parts/flatten/design-v2.md#한도-15회와-영역-평균-목표-2026-12-28)에 있습니다.
+
+## 2026-12-28 · 경로 전체를 고르고 끝까지 쓴 뒤 찍기
+
+기준은 앞 절과 같은 `6c6276f`(커밋 전 변경을 이어서 함). 사용자 결정: 시뮬레이션에서 경로 전체(최대 15회)를 고르고, 한 번 찍고 끝까지 쓴다. 불합격이면 남은 횟수로 다시 고른다. 가정은 v1 `robust`처럼 여러 자갈 성질의 평균이다. 코드 경로는 `ws_cobot2/src/paving_flatten/` 기준입니다.
+
+| 위치 | 변경 전 | 변경 후와 이유 |
+| --- | --- | --- |
+| `paving_flatten/route.py` | `choose`: 앞으로 5번(`AHEAD`)을 담금질, 첫 쓸기만 내고 다시 찍음. 자갈 성질 하나 | `plan`: 남은 횟수 전체 경로. `CASES` 12조건(v1 `robust.CASES`와 같은 폭) 평균 점수. `greedy`는 `repair.search`로 6개(`LOOK`) 추려 12조건으로 붙이기, `anneal`은 그 경로에서 48번(`STEPS`) 담금질. `AHEAD`, `CHAINS` 삭제 |
+| `paving_flatten/repair.py`의 `Job` | `anneal=` dict, 쓸기마다 다시 고름 | `method=`, `workers=`, `steps=`. 고른 경로를 `queue`에 두고, 남은 동안 지도를 보지 않고 낸다(`waiting`). 못 한 쓸기가 생기면 그 자리에서 다시 고른다 |
+| `paving_flatten/repair.py`의 `run` | 쓸 때마다 찍고 파임을 고침 | 경로를 끝까지 쓴 뒤에만 찍음. 한 번만 쓰고 찍었을 때만 파임을 고침. 단계 기록에 `looked` 추가 |
+| `paving_flatten/region_node.py`의 `loop` | 쓸 때마다 촬영 자리로 돌아가 찍음 | 경로가 남으면 예상 지도로 다음 쓸기를 확인하고 바로 다음 시작점 위로 감(v1 `robust`와 같음). 벽 간격 측정은 그대로 |
+| `test/eval_region.py` | `anneal=` | `method=`. 결과에 `looks`(찍은 수) 추가 |
+| `test/test_route.py`, `test/test_repair.py`, `test/test_region_node.py` | V2-20 | V2-22 추가. 모의 시험은 조건 3개로 줄여 시간을 줄임 |
+
+함께 옮길 것: 위 파일과 앞 절의 파일 전부, `docs/parts/flatten/design-v2.md`. 요청·응답 형식은 앞 절과 같습니다. 일반 `flatten`은 바꾸지 않았습니다.
+
+남은 일: 담금질과 greedy의 넓은 비교(V2-20), 실제 로봇 시험. 경로 사이에 찍지 않으므로 사람 손이나 물체가 들어와도 다음 경로 전까지 알 수 없습니다.

@@ -1,7 +1,7 @@
 """V2-8, V2-17, V2-18: 지정한 영역을 고르는 성적을 잰다. docs/parts/flatten/design-v2.md
 
-python3 test/eval_region.py --out 폴더 [--kinds whole half narrow crater real long] [--maps real.npz] [--first 3000] [--n 100] [--no-rules] [--last 5]
---last 는 영역 보수 요청 전체의 쓸기 한도 (1~5회).
+python3 test/eval_region.py --out 폴더 [--kinds whole half narrow crater real long] [--maps real.npz] [--first 3000] [--n 100] [--no-rules] [--greedy] [--seconds 60] [--workers 1] [--given] [--last 15]
+--last 는 영역 보수 요청 전체의 쓸기 한도 (1~15회).
 자갈 성질은 계획이 모르게 바꾸고, 찍은 지도에는 칸마다 0.3 mm 잡음을 넣는다.
 """
 import argparse
@@ -70,6 +70,7 @@ def scene(kind, rng, real, z):
 
 def one(job):
     kind, seed, z, how, *last = job
+    how = dict(how)
     if last:
         repair.LAST = last[0]
     rng, t = np.random.default_rng(seed), time.perf_counter()
@@ -82,8 +83,9 @@ def one(job):
     task, p = region.task(bed, area, blocks, target, robot), robot.params(**real)
     world = repair.ground(z, task, WALLS, p)                           # 쓸기 전에 연석 위로 무너질 자갈은 미리 무너져 있다
     spill, z = np.array(world.amount()), world.z
-    if kind in ("rough", "real"):
-        task.target = float(z.mean())
+    given = how.pop("given", False)
+    if not given or kind in ("rough", "real"):
+        task.target = region.goal(task, z, None)
     acts, end, out = repair.run(world, lambda b: b.z + rng.normal(0, NOISE, z.shape), task, float(WALLS.mean()), rng, **how)
     w, pushed, gap, on = world, [0.0], [np.inf], ~task.ground
     for a in acts:                                                     # 실제 자갈 성질로 다시 계산한 민 양과 블록까지의 실제 거리
@@ -97,7 +99,7 @@ def one(job):
     return dict(kind=kind, seed=seed, why=out["why"], strokes=len(acts), before=float(task.worst(z)), after=float(task.worst(end.z)), rough=float(planner.score(z)[1]) if z.shape == sim.SHAPE else np.nan,
                 work=flow.plan(z, task).work, level=out["level"] - task.target, mean=float(z[task.region].mean() - task.target), short_mL=out["short_mL"], extra_mL=out["extra_mL"], fill_mL=out["fill_mL"], remove_mL=out["remove_mL"],
                 on_block_mL=on_block, wall_mL=rim - on_block, lost_mL=lost, pushed_mL=max(pushed), gap_mm=min(gap), zones=len(out["zones"]), fixed=out["fixed"],
-                rule=sum("규칙" in k for k in kinds), ahead=sum("앞" in k for k in kinds), area_mm2=out["judged_mm2"], lost_mm2=out["lost_mm2"], seconds=time.perf_counter() - t), z, end.z
+                rule=sum("규칙" in k for k in kinds), looks=1 + sum(s["looked"] for s in out["steps"]), ahead=sum("앞" in k for k in kinds), area_mm2=out["judged_mm2"], lost_mm2=out["lost_mm2"], seconds=time.perf_counter() - t), z, end.z
 
 
 def main():
@@ -108,6 +110,10 @@ def main():
     ap.add_argument("--first", type=int, default=3000)
     ap.add_argument("--n", type=int, default=100)
     ap.add_argument("--jobs", type=int, default=14)
+    ap.add_argument("--greedy", action="store_true", help="경로를 담금질하지 않고 한 번씩 골라 만든다")
+    ap.add_argument("--seconds", type=float, help="담금질 시간 (s). 비우면 route.SECONDS")
+    ap.add_argument("--workers", type=int, default=1, help="지형 하나에서 계산을 나눌 프로세스 수")
+    ap.add_argument("--given", action="store_true", help="영역 평균 대신 지형을 만들 때 정한 목표로 고른다")
     ap.add_argument("--no-rules", action="store_true", help="규칙 후보를 뺀다")
     ap.add_argument("--last", type=int, choices=range(1, repair.LAST + 1), default=repair.LAST, help="요청 전체의 쓸기 한도")
     a = ap.parse_args()
@@ -118,7 +124,7 @@ def main():
             log.write(f"{datetime.now().astimezone().isoformat(timespec='seconds')} {s}\n")
         say(f"시작 {vars(a)} LIMIT={planner.LIMIT} STOP={planner.STOP} {region.Robot()} repair={ {k: getattr(repair, k) for k in dir(repair) if k.isupper()} }")
         try:
-            how, todo = dict(rules=not a.no_rules), []
+            how, todo = dict(rules=not a.no_rules, given=a.given, method="greedy" if a.greedy else "anneal", seconds=a.seconds, workers=a.workers), []
             for k in a.kinds:
                 if k == "real":
                     maps = np.load(a.maps)

@@ -90,7 +90,7 @@ def test_v2_2_real_curb_top(name, want):
 def test_v2_3_request():
     box = dict(center=[508.0, -120.0], length=150.0, width=80.0, yaw=12.0)
     area, blocks, d = region.request(dict(region=box))
-    assert (area.length, area.width, area.center, area.yaw, blocks, d) == (150.0, 80.0, (508.0, -120.0), 12.0, [], 7.5)
+    assert (area.length, area.width, area.center, area.yaw, blocks, d) == (150.0, 80.0, (508.0, -120.0), 12.0, [], None)
     assert region.request(dict(region=box, d=5))[2] == 5.0 and region.request(dict(region=box, d=0))[2] == 0.0
     assert len(region.request(dict(region=box, exclude=[box, box]))[1]) == 2
     for bad in (dict(region=box, d=-1), dict(region=box, d=25), {}, dict(region=dict(box, length=0)), dict(region=dict(box, width=20)), dict(region=dict(length=100, width=50)),
@@ -176,3 +176,11 @@ def test_v2_14_robot_file(tmp_path):
     f.write_text(json.dumps(dict(nearr=400)))
     with pytest.raises(ValueError):
         region.robot(f)
+
+
+def test_v2_21_goal_is_the_mean_of_the_region():
+    """d 가 없으면 고를 칸만의 평균이다. 블록과 영역 밖은 넣지 않는다."""
+    t = region.task(BED, at(150, 40, 100, 80), [at(110, 40, 20, 80)])
+    z = np.where(t.region, 21.0 + U / 100, 40.0)
+    assert region.goal(t, z, 29.8) == pytest.approx(z[t.region].mean(), abs=1e-9) and region.goal(t, z, 29.8) < 24
+    assert region.goal(t, z, 29.8, 7.5) == pytest.approx(22.3) and region.goal(t, z, 29.8, 0.0) == pytest.approx(29.8)

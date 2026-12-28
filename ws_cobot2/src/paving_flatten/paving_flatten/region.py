@@ -12,10 +12,10 @@ from . import sand_sim as sim
 from .planner import LIMIT
 from .site import Area
 
-DEPTH, DEPTHS = 7.5, (0.0, 20.0)                                       # d: 연석 윗면에서 목표 자갈면까지 (mm). 주지 않았을 때의 값과 받을 수 있는 범위
+DEPTHS = (0.0, 20.0)                                                   # d: 연석 윗면에서 목표 자갈면까지 (mm). 받을 수 있는 범위. 주지 않으면 영역의 평균 높이로 고른다 (goal)
 N, RIM = 12, 3                                                         # 판정하는 네모 24 mm (블록 폭), 연석·블록 옆 띠 6 mm (칸)
 AROUND = 80.0                                                          # 영역 밖에서 자갈을 가져오거나 내보내는 거리 (mm)
-BAND, CORNER = (1.0, 14.0), 12.0                                       # 연석 윗면으로 보는 띠 (안쪽 면에서 바깥으로 mm)와 빼는 모서리. d 7.5 를 잰 정의와 같아야 한다
+BAND, CORNER = (1.0, 14.0), 12.0                                       # 연석 윗면으로 보는 띠 (안쪽 면에서 바깥으로 mm)와 빼는 모서리
 LENGTH, WIDTH = 0.0, 90.0                                              # 날 각도. 0 이면 길이 방향, 90 이면 폭 방향으로 민다
 ML = sim.CELL ** 2 / 1000                                              # 한 칸에서 높이 1 mm 의 부피 (mL)
 
@@ -55,7 +55,7 @@ def robot(path):
 
 
 def request(d):
-    """HMI 요청 → (영역, 제외할 블록들, d). 네모는 BASE 의 Area. 맞지 않으면 ValueError."""
+    """HMI 요청 → (영역, 제외할 블록들, d 또는 None). 네모는 BASE 의 Area. 맞지 않으면 ValueError."""
     def rect(r):
         try:
             a = Area(float(r["length"]), float(r["width"]), tuple(float(x) for x in r["center"]), float(r.get("yaw", 0.0)))
@@ -66,10 +66,10 @@ def request(d):
         return a
     if "region" not in d:
         raise ValueError("요청에 영역(region)이 없음")
-    area, depth = rect(d["region"]), DEPTH if d.get("d") is None else float(d["d"])
+    area, depth = rect(d["region"]), None if d.get("d") is None else float(d["d"])
     if min(area.length, area.width) < N * sim.CELL:
         raise ValueError(f"영역이 {N * sim.CELL:.0f} mm 보다 좁음: {area.length:.0f} x {area.width:.0f} mm")
-    if not DEPTHS[0] <= depth <= DEPTHS[1]:
+    if depth is not None and not DEPTHS[0] <= depth <= DEPTHS[1]:
         raise ValueError(f"d {depth:g} mm 가 {DEPTHS[0]:.0f}~{DEPTHS[1]:.0f} mm 밖")
     return area, [rect(r) for r in d.get("exclude") or []], depth
 
@@ -229,3 +229,8 @@ def task(area, region, blocks=(), target=0.0, robot=Robot(), curbs=(True,) * 4):
     if not t.full.any():
         raise ValueError("날이 들어가 판정할 수 있는 자리가 영역에 없음 (작업 범위 밖이거나 블록 사이가 좁음)")
     return t
+
+
+def goal(task, z, top, depth=None):
+    """목표 높이. depth 를 주면 연석 윗면 top - depth, 주지 않으면 지금 지도에서 고를 칸의 평균. 처음 찍은 지도에서 한 번만 정한다."""
+    return float(z[task.region].mean()) if depth is None else float(top - depth)
