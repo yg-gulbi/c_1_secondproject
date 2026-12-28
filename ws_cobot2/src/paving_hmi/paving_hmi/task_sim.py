@@ -358,7 +358,8 @@ class PavingTaskSim(Node):
         self.get_logger().info(f"[HMI] 단차 검사 요청 {d}" + (f" -> 안 함: {why}" if why else ""))
         n = len(st.s["dz"])
         st.s.update(state="measuring", current=-1, dz=[None] * n, judge=[0] * n, seq=st.s["seq"] + 1, msg="측정 중",
-                    tol=d.get("tol"), no_offset=int(d.get("no_offset") or 0), ask=None, summary=None, error=False)
+                    tol=d.get("tol"), no_offset=int(d.get("no_offset") or 0), ask=None, summary=None, error=False,
+                    area=d.get("area") or "upper", csv=None)     # 12-28 chan: 인도 (작업 노드 hmi_link 처럼). 없으면 아래쪽도 위쪽으로 보였음
         if why:
             st.s.update(state="done", error=True, msg=f"단차 검사 실패: {why}", summary=f"실패: {why}")
         else:
