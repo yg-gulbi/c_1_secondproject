@@ -15,6 +15,25 @@ import os
 import time
 
 DEFAULT_MODEL = os.path.expanduser("~/c1_logs/yolo/yolov8n_coco.pt")
+
+
+def bundled_model():
+    """12-28 chan: 패키지에 같이 넣은 모델 (setup.py → share/paving_hmi/models, 없으면 소스 models/). 없으면 None."""
+    try:
+        from ament_index_python.packages import get_package_share_directory
+        p = os.path.join(get_package_share_directory("paving_hmi"), "models", "yolov8n_coco.pt")
+        if os.path.isfile(p):
+            return p
+    except Exception:                                  # noqa: BLE001  ROS 없이 시험할 때
+        pass
+    p = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "models", "yolov8n_coco.pt"))
+    return p if os.path.isfile(p) else None
+
+
+def model_path(path=DEFAULT_MODEL):
+    """주어진 경로에 파일이 있으면 그것, 없으면 패키지에 들어 있는 모델 (다른 PC 에서 받아도 바로 됨)."""
+    p = os.path.expanduser(str(path))
+    return p if os.path.isfile(p) else (bundled_model() or p)
 DEFAULT_ZONE = [0.05, 0.05, 0.95, 0.05, 0.95, 0.95, 0.05, 0.95]   # 카메라 위치가 정해지면 로봇 둘레로 바꿈
 PERSON = 0
 
@@ -116,7 +135,7 @@ class CctvWorker:
         import cv2
         self.cv2 = cv2
         self.dev = int(device) if str(device).isdigit() else str(device)
-        self.model_path = os.path.expanduser(str(model))
+        self.model_path = model_path(model)        # 12-28 chan: 없으면 패키지 모델
         self.conf, self.imgsz, self.size, self.jpeg_q = float(conf), int(imgsz), size, int(jpeg_q)
         self.zone = zone_from_list(zone or DEFAULT_ZONE)
         self.deb = Debounce(on_frames, off_sec)

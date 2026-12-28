@@ -53,3 +53,14 @@ HMI 에는 알람창으로 '민간인이 작업구역 근처로 들어왔습니�
 - 확인 (가상, 도메인 84, task_sim + HMI + 웹, 사람 사진으로 만든 시험 영상): 침입 → HMI 일시정지·알람창, 사람 있을 때 [재개] 막힘,
   나간 뒤 [재개] → 진행, cctv_events 들어옴·나감 2줄. C270 실영상에서 앉은 사람 감지·판정 확인. 시험 test_cctv.py.
 - 급한 안내 확인: 안내 3개가 쌓인 상태에서 CCTV 안내 → 쌓인 것 건너뜀·말하던 것 끊고 바로 재생 (스피커 음소거라 재생 기록으로 확인).
+
+### 모델 파일 같이 넣음 · 다른 PC 설치 (12-28 chan, 사용자 "모델 넣어서 찬에 푸시")
+- `paving_hmi/models/yolov8n_coco.pt` (6.5 MB, md5 95a2449609c73cd69a072b09daaff0cc) → 빌드하면 `share/paving_hmi/models/` 에 설치.
+  `~/c1_logs/yolo/yolov8n_coco.pt` 가 없으면 이 파일을 씀 (`cctv.model_path`). API 가 아니라 이 PC 에서 돌림, 영상은 밖으로 안 나감.
+- 다른 PC 에서 사람 감지를 쓰려면 ultralytics 만 설치 (시스템 파이썬은 안 건드림):
+```bash
+python3 -m venv --system-site-packages ~/.venvs/yolo
+~/.venvs/yolo/bin/pip install --index-url https://download.pytorch.org/whl/cpu torch torchvision
+~/.venvs/yolo/bin/pip install "numpy<2" ultralytics "opencv-python-headless<4.11"
+```
+- 실행: `cd ws_cobot2 && source install/setup.bash && ~/.venvs/yolo/bin/python ../backend/app/main.py --ros-args -p cctv_device:=0`

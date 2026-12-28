@@ -31,3 +31,10 @@ def test_debounce():
     assert d.update(True, 0.2) is True
     assert d.update(False, 1.0) is True          # 1.5 s 안에는 유지
     assert d.update(False, 1.8) is False
+
+
+def test_bundled_model_fallback(tmp_path):
+    """12-28: 기본 경로에 없으면 패키지에 넣은 모델로."""
+    b = C.bundled_model()
+    assert b and b.endswith("yolov8n_coco.pt")
+    assert C.model_path(str(tmp_path / "none.pt")) == b
