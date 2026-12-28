@@ -242,6 +242,64 @@ class Eta:
         return float(np.mean(self.errs)) if self.errs else None
 
 
+# ---- ④ 단차 검사 시간 (12-28 chan, 사용자 "eta 도 포함해라": ④ 가 작업 노드에 붙어 [시작] 뒤 HMI 가 이어서 요청)
+INSP_PATH = os.path.expanduser("~/c1_logs/eta/inspect.json")
+INSP_DEFAULT = 60.0             # 인도 하나 검사 [s] 처음 값: 위로 → 홈 → 인도 위 → 깊이 촬영·판정 → 홈 (실기 재면 바뀜)
+
+
+class InspEta:
+    """인도 하나 검사 시간. 실제 걸린 시간의 지수 평균 (처음 3번은 0.5, 그 뒤 0.3). 멈춤·알람이 낀 검사는 안 배움."""
+    def __init__(self, sec=INSP_DEFAULT, n=0):
+        self.sec, self.n = float(sec), int(n)
+
+    @classmethod
+    def load(cls, path=INSP_PATH):
+        try:
+            with open(path) as f:
+                d = json.load(f)
+            return cls(float(d["sec"]), min(int(d["n"]), 10))
+        except (OSError, ValueError, KeyError, TypeError):
+            return cls()
+
+    def save(self, path=INSP_PATH):
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as f:
+                json.dump({"sec": self.sec, "n": self.n}, f)
+            return True
+        except OSError:
+            return False
+
+    def learn(self, sec):
+        if not 5.0 < sec < 1800.0:          # 너무 짧음(바로 실패)·너무 김(작업자 대기) 은 빼고
+            return False
+        a = 0.5 if self.n < 3 else 0.3
+        self.sec = (1 - a) * self.sec + a * sec if self.n else sec
+        self.n += 1
+        return True
+
+    def remain(self, areas, elapsed=0.0):
+        """남은 인도 수 areas (지금 하는 것 포함), 지금 것 경과 elapsed → 남은 초. 오래 걸려도 0 에 멈추지 않음."""
+        if areas <= 0:
+            return 0.0
+        return max(self.sec - elapsed, 0.1 * self.sec, 1.0) + self.sec * (areas - 1)
+
+
+def with_inspect(r, sec, now_measuring=False):
+    """설치 예측 r 에 ④ 시간을 더함 (설치가 끝나 있으면 ④ 만). 표시용 새 dict."""
+    if not r or sec <= 0:
+        return r
+    r = dict(r)
+    if r["mode"] == "done":
+        r.update(mode="inspect", remain=sec, lo=0.7 * sec, hi=1.5 * sec, end=time.time() + sec,
+                 place_took=r.get("took"), measuring=now_measuring)
+    else:
+        r.update(remain=r["remain"] + sec, lo=r["lo"] + 0.7 * sec, hi=r["hi"] + 1.5 * sec,
+                 end=None if r.get("end") is None else r["end"] + sec)
+    r["insp"] = sec
+    return r
+
+
 def fmt(sec):
     # 12-24 chan (사용자 "남은 2분 00초 이런 것도 실시간으로"): 1분 넘으면 10초 단위로 반올림하던 것을 1초 단위로
     if sec is None:
@@ -254,6 +312,10 @@ def text(r):
     """HMI 한 줄."""
     if not r:
         return "남은 시간: -"
+    if r["mode"] == "inspect":                  # 12-28 chan: 설치 끝, ④ 남음
+        took = f"설치 실제 {fmt(r['place_took'])} · " if r.get("place_took") else ""
+        what = "④ 단차 검사 중" if r.get("measuring") else "④ 단차 검사 대기"
+        return f"{took}{what} · 남은 약 {fmt(r['remain'])} · 끝 {time.strftime('%H:%M', time.localtime(r['end']))}"
     if r["mode"] == "done":
         took = f"실제 {fmt(r['took'])}" if r.get("took") else "끝"
         first = f" · 처음 예측 {fmt(r['first'])}" if r.get("first") else ""
@@ -263,7 +325,8 @@ def text(r):
     tag = {"sim": "시뮬 기준 · 보정 전", "learning": f"보정 중 {r['learned']}/{MIN_LEARN}",
            "ok": "실측 보정", "paused": "멈춤"}[r["mode"]]
     mae = f" · MAE {r['mae']:.1f}초" if r.get("mae") is not None else ""
-    return f"남은 약 {fmt(r['remain'])} · 끝 {end} · 90% {fmt(r['lo'])}~{fmt(r['hi'])} ({tag}{mae})"
+    insp = f" · ④ {fmt(r['insp'])} 포함" if r.get("insp") else ""      # 12-28 chan
+    return f"남은 약 {fmt(r['remain'])}{insp} · 끝 {end} · 90% {fmt(r['lo'])}~{fmt(r['hi'])} ({tag}{mae})"
 
 
 def top_text(r, now=None):
@@ -273,6 +336,8 @@ def top_text(r, now=None):
         return ""
     now = time.time() if now is None else now
     hm = lambda x: time.strftime("%H:%M", time.localtime(x))      # noqa: E731
+    if r["mode"] == "inspect":                  # 12-28 chan: 설치 끝, ④ 남음
+        return f"설치 끝 · ④ 단차 검사 남은 {fmt(r['remain'])} · 종료 예정 {hm(r['end'])}"
     if r["mode"] == "done":
         took = f" · 걸린 시간 {fmt(r['took'])}" if r.get("took") else ""
         return f"설치 끝{took}"
