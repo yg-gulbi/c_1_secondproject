@@ -17,6 +17,14 @@ HMI·작업 노드와 독립적으로 토픽만 듣고 기록한다 → 실물/�
   block_results 칸별 결과 (설치 상태, 단차, 판정)
   block_defects 블록 불량 기록 (2026-12-24): /paving/block_defect 한 줄마다 (적재대 칸·층·판정·방법·점수·조치·사진)
   cycle_times   걸린 시간 (2026-12-14): kind=stage 단계별, kind=cell 칸별 설치 (시작·끝·초) → 사이클 타임 지표
+  12-28 chan (사용자 "db에 안 되는 것 추가 / hmi db 열람에도"):
+  stock_counts  적재대 재고 측정 1회마다 칸별 개수·높이·측정 성공/실패 (/paving/status 의 stock, 측정이 끝난 순간)
+  flat_maps     평탄화 높이 지도 (/paving/flat_surface 가 끝난 상태일 때): 잰 점 전체 JSON·전후 표시·바닥 z
+  announcements TTS 음성 안내 (/paving/hmi_log 의 kind=tts): 문장·재생 여부·실패 이유
+  eta_results   설치 남은 시간 결과 (/paving/hmi_log 의 kind=eta): 처음 예측·실제·평균 오차·배운 단계 수
+  resume_points 정지 후 이어서 할 곳 (/paving/status 의 resume 이 바뀔 때)
+  cctv_events   CCTV 접근 (12-28): HMI 가 받은 침입 시작(in)·끝(out), 사람 수, 그때 작업 상태 (/paving/hmi_log kind=cctv)
+  inspect_rounds 단차 검사 회차별 칸 결과 (검사 끝날 때마다, 재검사 전후 비교용. block_results 는 최종값만)
   events 의 kind (2026-12-14 추가): hmi (HMI 로그), node (모든 노드 로그, message 앞에 [노드 이름]),
                 flat (평탄화 상태), inspect (검사 끝 결과 JSON)
 
@@ -74,6 +82,36 @@ CREATE TABLE IF NOT EXISTS block_defects (
   ts TEXT, run_id INTEGER, slot INTEGER, layer INTEGER, judge TEXT, method TEXT, score REAL, action TEXT,
   image TEXT, msg TEXT, raw TEXT
 );
+CREATE TABLE IF NOT EXISTS stock_counts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts TEXT, run_id INTEGER, meas INTEGER, slot INTEGER, count INTEGER, height_mm REAL, measured INTEGER, failed INTEGER
+);
+CREATE TABLE IF NOT EXISTS flat_maps (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts TEXT, run_id INTEGER, tag TEXT, state TEXT, y_mm REAL, floor_z REAL, n_pts INTEGER, n_ok INTEGER,
+  z_min REAL, z_max REAL, z_sd REAL, pts TEXT, log_dir TEXT
+);
+CREATE TABLE IF NOT EXISTS announcements (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts TEXT, run_id INTEGER, text TEXT, played INTEGER, why TEXT
+);
+CREATE TABLE IF NOT EXISTS eta_results (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts TEXT, run_id INTEGER, first_s REAL, took_s REAL, mae_s REAL, learned INTEGER, saved INTEGER, msg TEXT
+);
+CREATE TABLE IF NOT EXISTS resume_points (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts TEXT, run_id INTEGER, state TEXT, stage TEXT, cell INTEGER, raw TEXT
+);
+CREATE TABLE IF NOT EXISTS inspect_rounds (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts TEXT, run_id INTEGER, seq INTEGER, round INTEGER, cell INTEGER, install_no INTEGER, dz_mm REAL, judge TEXT,
+  status TEXT, reason TEXT
+);
+CREATE TABLE IF NOT EXISTS cctv_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts TEXT, run_id INTEGER, event TEXT, n INTEGER, state TEXT
+);
 CREATE INDEX IF NOT EXISTS idx_events_run ON events(run_id);
 CREATE INDEX IF NOT EXISTS idx_samples_run ON robot_samples(run_id);
 """
@@ -125,6 +163,8 @@ class DbLogger(Node):
         self.mon, self.mon_time = None, 0.0           # HMI 로봇 값 (2026-12-14)
         self.insp, self.flat_state = None, None
         self.cyc = {}                                 # 진행 중인 걸린 시간 줄: kind → (row id, 시작 monotonic)
+        self.stock_meas, self.flat_key, self.resume_key, self.insp_round = 0, None, None, 0   # 12-28 chan
+        self.last_run, self.last_end = None, 0.0     # 12-28 chan: 끝난 직후 늦게 온 기록(안내·ETA)도 그 실행에 붙임
 
         self.create_subscription(String, P.STATUS_TOPIC, self.on_status, 10)
         self.create_subscription(String, P.MONITOR_TOPIC, self.on_monitor, 10)
@@ -133,6 +173,7 @@ class DbLogger(Node):
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.create_subscription(String, P.INSPECT_TOPIC, self.on_inspect, latched)
         self.create_subscription(String, "/paving/flat_status", self.on_flat, latched)
+        self.create_subscription(String, P.FLAT_SURF_TOPIC, self.on_flat_surface, latched)   # 12-28 chan
         self.create_subscription(String, P.CMD_TOPIC, self.on_cmd, 10)
         self.create_subscription(String, P.DEFECT_TOPIC, self.on_defect, 50)     # 12-24 chan
         self.create_subscription(JointState, P.JOINT_TOPIC, self.on_joint, 10)
@@ -146,6 +187,14 @@ class DbLogger(Node):
     def event(self, level, kind, msg):
         self.db.execute("INSERT INTO events (ts, run_id, level, kind, message) VALUES (?,?,?,?,?)",
                         (now(), self.run_id, level, kind, msg))
+
+    LATE_S = 120.0
+
+    def run_or_last(self):
+        """12-28 chan: 안내는 다 말한 뒤에 기록이 와서 실행이 이미 끝났을 수 있음 → 끝난 지 LATE_S 안이면 그 실행."""
+        if self.run_id is not None:
+            return self.run_id
+        return self.last_run if time.time() - self.last_end < self.LATE_S else None
 
     def start_run(self, s):
         self.db.execute("INSERT INTO runs (started_at, plan, calib) VALUES (?,?,?)",
@@ -167,6 +216,7 @@ class DbLogger(Node):
                          round(time.time() - self.run_t0, 1), self.run_id))
         self.event("INFO", "run", f"시공 #{self.run_id} 종료: {result} (완료 {s.get('ok')}, 건너뜀 {s.get('skip')})")
         self.db.commit()
+        self.last_run, self.last_end = self.run_id, time.time()
         self.run_id = None
 
     # ------------------------------------------------------------------ 구독
@@ -187,6 +237,22 @@ class DbLogger(Node):
         try:
             m = json.loads(msg.data)
         except json.JSONDecodeError:
+            return
+        kind = m.get("kind")
+        if kind == "tts":                            # 12-28 chan: HMI 음성 안내
+            self.db.execute("INSERT INTO announcements (ts, run_id, text, played, why) VALUES (?,?,?,?,?)",
+                            (now(), self.run_or_last(), m.get("text", ""), int(bool(m.get("played"))), m.get("why", "")))
+            return
+        if kind == "cctv":                           # 12-28 chan: CCTV 접근 (HMI 가 일시정지·알람창·안내)
+            self.db.execute("INSERT INTO cctv_events (ts, run_id, event, n, state) VALUES (?,?,?,?,?)",
+                            (now(), self.run_or_last(), m.get("event"), m.get("n"), m.get("state")))
+            self.event(m.get("level", "WARN"), "cctv", f"[CCTV] {m.get('text', '')} ({m.get('n', 0)}명, {m.get('state')})")
+            return
+        if kind == "eta":                            # 12-28 chan: 설치 남은 시간 결과 (설치 끝)
+            self.db.execute("INSERT INTO eta_results (ts, run_id, first_s, took_s, mae_s, learned, saved, msg) "
+                            "VALUES (?,?,?,?,?,?,?,?)",
+                            (now(), self.run_or_last(), m.get("first"), m.get("took"), m.get("mae"), m.get("learned"),
+                             int(bool(m.get("saved"))), m.get("text", "")))
             return
         who = f"[{m['user']}] " if m.get("user") else ""
         self.event(m.get("level", "INFO"), "hmi", who + m.get("text", ""))
@@ -209,6 +275,49 @@ class DbLogger(Node):
             self.event("INFO", "flat", f"평탄화 {m.get('state')} · {m.get('pass_done')}/{m.get('passes')}회 · "
                                        f"스크래퍼 {m.get('tool')} · {m.get('msg', '')}")
 
+    def on_flat_surface(self, msg):
+        """12-28 chan: 평탄화 높이 지도. 점마다 오는 중간값은 빼고 끝난 상태(ok·user_stop·error)만 한 줄."""
+        try:
+            m = json.loads(msg.data)
+        except json.JSONDecodeError:
+            return
+        st = str(m.get("state") or "")
+        if st == "measuring" or not st:
+            return
+        pts = m.get("pts") or []
+        key = (m.get("run"), m.get("tag"), m.get("y"), st, len(pts))
+        if key == self.flat_key:
+            return
+        self.flat_key = key
+        zs = [p["z"] for p in pts if isinstance(p, dict) and p.get("z") is not None]
+        mean = sum(zs) / len(zs) if zs else None
+        sd = (sum((z - mean) ** 2 for z in zs) / len(zs)) ** 0.5 if zs else None
+        self.db.execute("INSERT INTO flat_maps (ts, run_id, tag, state, y_mm, floor_z, n_pts, n_ok, z_min, z_max, z_sd, "
+                        "pts, log_dir) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (now(), self.run_id, m.get("tag") or "", st, m.get("y"), m.get("floor_z"), len(pts), len(zs),
+                         min(zs) if zs else None, max(zs) if zs else None, None if sd is None else round(sd, 3),
+                         json.dumps(pts, ensure_ascii=False), m.get("run")))
+
+    def inspect_rounds(self, m):
+        """12-28 chan: 검사 한 번 끝날 때마다 칸별 단차·판정 (재검사 전후를 비교할 수 있게)."""
+        dz, judge = m.get("dz") or [], m.get("judge") or []
+        status, reasons = m.get("status") or [], m.get("reasons") or []
+        plan = (self.status or {}).get("plan")
+        order = {idx: n + 1 for n, idx in enumerate(P.plan_order(plan))} if plan else {}
+        self.insp_round += 1
+        pick = lambda v, i: v[i] if isinstance(v, list) and i < len(v) else None      # noqa: E731
+        for i in range(max(len(dz), len(judge))):
+            d, j = pick(dz, i), pick(judge, i)
+            if d is None and j in (None, P.J_NONE):
+                continue
+            r = pick(reasons, i)
+            self.db.execute("INSERT INTO inspect_rounds (ts, run_id, seq, round, cell, install_no, dz_mm, judge, status, "
+                            "reason) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                            (now(), self.run_id, m.get("seq"), self.insp_round, i, order.get(i), d,
+                             JUDGE_TEXT.get(j, "" if j is None else str(j)), None if pick(status, i) is None
+                             else str(pick(status, i)), None if r is None else (r if isinstance(r, str)
+                                                                                 else json.dumps(r, ensure_ascii=False))))
+
     def on_inspect(self, msg):
         try:
             m = json.loads(msg.data)
@@ -222,6 +331,7 @@ class DbLogger(Node):
             keep = {k: m.get(k) for k in ("dz", "judge", "status", "reasons", "tilt", "notes", "actions",
                                            "ref_z", "tol", "summary", "csv", "rows", "cols")}
             self.event("INFO", "inspect", json.dumps(keep, ensure_ascii=False))
+            self.inspect_rounds(m)
         else:
             self.event("INFO", "inspect", f"검사 {m.get('state')}: {m.get('msg', '')}")
 
@@ -305,6 +415,8 @@ class DbLogger(Node):
             self.cycle("cell", f"{order.get(cur, cur)}번 칸" if cur is not None and cur >= 0 else None)
         if s["action"] and s["action"] != p.get("action"):
             self.event("INFO", "action", s["action"])
+        self.log_stock(s, p)                                   # 12-28 chan
+        self.log_resume(s)
 
         # 알람 발생 / 해제
         alarm, palarm = s.get("alarm"), p.get("alarm")
@@ -330,6 +442,37 @@ class DbLogger(Node):
         self.db.execute("UPDATE alarms SET cleared_at=?, action=? WHERE id=?",
                         (now(), {"reset": "비상정지 해제"}.get(action, P.ACTIONS.get(action, action)), self.alarm_row))
         self.alarm_row = None
+
+    def log_stock(self, s, p):
+        """12-28 chan: 재고 측정이 끝난 순간(measuring True → False) 칸별 개수·높이 한 벌."""
+        st, pst = s.get("stock") or {}, p.get("stock") or {}
+        if not (pst.get("measuring") and not st.get("measuring")):
+            return
+        counts, heights = st.get("counts") or [], st.get("heights") or []
+        measured, failed = st.get("measured") or [], st.get("failed") or []
+        pick = lambda v, i: v[i] if i < len(v) else None      # noqa: E731
+        self.stock_meas += 1
+        t = now()
+        for i in range(max(len(counts), len(heights))):
+            self.db.execute("INSERT INTO stock_counts (ts, run_id, meas, slot, count, height_mm, measured, failed) "
+                            "VALUES (?,?,?,?,?,?,?,?)",
+                            (t, self.run_id, self.stock_meas, i + 1, pick(counts, i), pick(heights, i),
+                             None if pick(measured, i) is None else int(bool(pick(measured, i))),
+                             None if pick(failed, i) is None else int(bool(pick(failed, i)))))
+
+    def log_resume(self, s):
+        """12-28 chan: 정지 후 이어서 할 곳이 생기거나 바뀔 때 (작업 노드를 끄면 메모리에서 사라지므로 DB 에 남김)."""
+        r = s.get("resume")
+        key = json.dumps(r, sort_keys=True) if r else None
+        if key == self.resume_key:
+            return
+        self.resume_key = key
+        if not r:
+            return
+        stg = r.get("stage")
+        self.db.execute("INSERT INTO resume_points (ts, run_id, state, stage, cell, raw) VALUES (?,?,?,?,?,?)",
+                        (now(), self.run_id, s.get("state"),
+                         P.STAGES[stg] if isinstance(stg, int) and 0 <= stg < 4 else str(stg), r.get("cell"), key))
 
     def update_blocks(self, s):
         if self.run_id is None or not s.get("plan"):

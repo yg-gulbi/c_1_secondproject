@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>보도블럭 시공 대시보드</title>
+<link rel="stylesheet" href="style.css">
+</head><body>
+<header><h1>보도블럭 자동 시공</h1><span id="state">-</span>
+<span class="led"><i id="l_web"></i>웹 연결</span><span class="led"><i id="l_task"></i>작업 노드</span><span class="led"><i id="l_robot"></i>로봇</span>
+<span class="led" id="user"></span>
+<a class="btn" href="/history">작업 이력</a>
+<span class="ro">읽기 전용 · 갱신 <b id="upd">-</b></span></header>
+<main class="fit">
+<!-- 2026-12-15 사용자 "스크롤 안 하고 볼 수 있게", "작업장 위에서 본 2D 빼고 단면도만": 3열 한 화면, 칸 안에서만 스크롤 -->
+<div class="col">
+ <section><h2>진행 (U-W1)</h2>
+  <div id="action" style="font-weight:700">-</div><p class="hint" id="hint"></p>
+  <div class="stages" id="stages"></div>
+  <div class="bar"><b id="bar" style="width:0"></b></div>
+  <div class="hint" id="prog">-</div>
+  <div id="eta" class="eta"></div><!-- 12-28 chan: 2차 남은 시간 (HMI 와 같은 계산) -->
+ </section>
+ <!-- 12-28 chan (사용자 "웹페이지는 CCTV 도, 사람이 로봇 근처면 HMI 에 알림"): Logi 카메라 + 사람 감지 -->
+ <section class="grow cctv"><h2>CCTV · 접근 감시 <span class="hint" id="cctvinfo"></span></h2>
+  <img id="cctv" src="/cctv.mjpg" alt="CCTV 화면 없음"><div id="cctvst" class="hint"></div>
+ </section>
+ <section class="grow"><h2>평탄화 단면 (x–z) <span class="hint" id="secinfo"></span></h2>
+  <canvas id="cv_sec" width="640" height="440"></canvas>
+  <div class="lg" id="seclg"></div><div class="hint" id="secstat"></div>
+ </section>
+</div>
+<div class="col">
+ <section class="grow"><h2>칸 맵 (U-W2)</h2>
+  <div id="map"><p class="hint">시공 계획 없음</p></div>
+  <div class="lg" id="legend"></div>
+  <div class="hint" id="inspinfo"></div>
+ </section>
+ <!-- 2026-12-16 사용자 "웹도 전부 바꿔": HMI ④ 롤러 단면과 같은 그림 (줄마다 블록·굴린 높이 선·허용 띠·굴리는 바퀴, 세로 2배) -->
+ <section class="grow"><h2>단차 단면 (롤러, x–z) <span class="hint" id="inspsecinfo"></span></h2>
+  <canvas id="cv_insp" width="640" height="300"></canvas>
+ </section>
+ <section>
+  <h2 style="margin-top:10px">적재 기둥</h2><div class="pillars" id="pillars"></div><div class="hint" id="stockinfo"></div>
+ </section>
+</div>
+<div class="col">
+ <section><h2>현재 알람 (U-W3)</h2><div id="alarm" class="ok">알람 없음</div></section>
+ <section><h2>로봇</h2><div id="robot" style="font-size:13px;line-height:1.6">-</div></section>
+ <!-- 12-28 chan (사용자 "기능 추가된 것들만 모니터링"): 2차 추가 기능 -->
+ <section class="grow scroll" style="flex:1.6"><h2>2차 추가 기능</h2><div id="extra" class="extra">-</div></section>
+ <section class="grow scroll"><h2>결과 (U-W4) <a class="btn" href="/api/results" download>CSV 받기</a></h2>
+  <div class="hint" id="restime"></div>
+  <table><thead><tr><th>칸</th><th>구역</th><th>줄</th><th>열</th><th>설치</th><th>단차 dz (mm)</th><th>판정</th></tr></thead><tbody id="res"></tbody></table>
+ </section>
+ <section class="grow scroll"><h2>알람 · 이벤트 이력</h2><div id="events"></div></section>
+</div>
+</main>
+<script src="app.js"></script>
+</body></html>

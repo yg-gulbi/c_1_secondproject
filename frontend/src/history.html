@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>보도블럭 시공 작업 이력</title>
+<link rel="stylesheet" href="style.css">
+</head><body>
+<!-- 작업 이력 (2026-12-14, chan): DB 기록 노드(paving_db_logger)가 쌓은 SQLite 를 백엔드가 읽기 전용으로 내려 줌 -->
+<header><h1>작업 이력</h1><a class="btn" href="/">← 현황</a>
+<span class="ro">읽기 전용 · DB 기록 <b id="cnt">-</b>건 <a class="btn" href="#" id="reload">새로고침</a></span></header>
+<main class="hist">
+<div>
+ <section><h2>지난 시공</h2>
+  <div class="hint" id="err"></div>
+  <table class="pick"><thead><tr><th>#</th><th>시작</th><th>걸린 시간</th><th>계획</th><th>결과</th><th>설치</th><th>검사 합격/불합격</th><th>알람</th></tr></thead>
+  <tbody id="runs"><tr><td colspan="8">불러오는 중…</td></tr></tbody></table>
+ </section>
+</div>
+<div>
+ <section id="detail"><h2>시공 상세</h2><p class="hint">왼쪽 목록에서 시공을 고르세요</p></section>
+</div>
+</main>
+<script src="history.js"></script>
+</body></html>

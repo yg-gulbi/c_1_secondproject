@@ -14,6 +14,7 @@ from pathlib import Path
 
 RATE = 16000
 MAX_SEC = 6.0
+SILENT_PEAK = 300      # 12-24 chan: 녹음 최대 크기(int16)가 이보다 작으면 무음으로 봄 (말소리는 보통 수천)
 STT_MODEL = os.environ.get("PAVING_STT_MODEL", "small")
 VOSK_DIR = Path.home() / "c1_logs" / "stt" / "vosk-ko"
 
@@ -125,6 +126,12 @@ class Listener:
             audio = np.concatenate(chunks)[:, 0] if chunks else np.zeros(0, np.int16)
             if len(audio) < RATE * 0.3:
                 self.on_error("너무 짧습니다. 버튼을 누르고 말한 뒤 다시 누르세요")
+                return
+            # 12-24 chan: 무음이면 인식에 안 보냄. whisper 가 무음에 힌트 문장("양쪽 ... 적용 취소")을 지어내
+            #   시공 계획 창이 바뀌고 닫혔음 (모의 HMI 17:55, 마이크 입력 0)
+            peak = int(np.abs(audio.astype(np.int32)).max())
+            if peak < SILENT_PEAK:
+                self.on_error(f"마이크 소리가 안 들어옵니다 (최대 {peak}). 마이크 연결·음소거를 확인하세요")
                 return
             self.on_text(self._transcribe(eng, audio))
         except Exception as e:          # 마이크 없음·엔진 오류 → 화면에 알림

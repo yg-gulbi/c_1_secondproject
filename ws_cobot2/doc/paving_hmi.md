@@ -77,7 +77,12 @@ ros2 run paving_hmi paving_hmi
 
 **시공 계획 창이 떠 있을 때** 말 전체를 계획 키워드로 바꿉니다(`plan_voice.py`, 수업 예시 keyword_extraction 방식). GPT(gpt-4o-mini)가 `area=both upper=1 lower=3 flat=precise passes=4 tol=1.5 steps=0011 do=apply` 같은 키워드만 뽑고, 목록 밖 값은 버립니다. 키나 네트워크가 없으면 낱말 맞추기로 대신합니다. 예: "양쪽 하고 위쪽 패턴 1 아래쪽 패턴 3", "고속 네 번", "단차 1.5", "평탄화 빼고 설치랑 검사만", "적용".
 
-**음성 안내 (TTS)** 공정이 끝나거나 알람이 나면 결과를 말합니다(`tts.py`, OpenAI gpt-4o-mini-tts, 같은 문장은 캐시). 상태 줄 [음성 안내]로 켜고 끕니다. 기록: `~/c1_logs/tts/announce.jsonl`.
+**음성 안내 (TTS)** 공정이 끝나거나 알람이 나면 결과를 말합니다(`tts.py`, 같은 문장은 캐시). 상태 줄 [음성 안내]로 켜고 끕니다. 기록: `~/c1_logs/tts/announce.jsonl`.
+
+- 12-24: 엔진을 **edge-tts**(키 없음, 한국어 `ko-KR-SunHiNeural`)로 바꿨습니다. OpenAI gpt-4o-mini-tts는 이 키의 프로젝트에 모델 권한이 없어 403이 났습니다(whisper-1 STT는 같은 키로 됨). 설치: `python3 -m venv ~/.venvs/edge-tts && ~/.venvs/edge-tts/bin/pip install edge-tts` (mp3 → `ffmpeg` → wav). 문장이 인터넷으로 나갑니다. 예전 방식은 `PAVING_TTS_ENGINE=openai`.
+- 12-24: 실패 기록의 OpenAI 프로젝트 ID는 `proj_***`로 가립니다.
+- 12-28: 공정 시작("블록 설치를 시작합니다.", 알람 뒤면 "다시 시작")과 일시정지·재개·정지·비상정지도 말합니다. 상태가 바뀌는 순간 한 번만.
+- 12-24: 마이크 녹음이 무음(최대 크기 < 300)이면 인식에 보내지 않습니다. whisper가 무음에 힌트 문장을 지어내 시공 계획 창이 바뀌고 닫힌 일이 있었습니다(모의).
 
 오른쪽 아래 **마이크 아이콘 버튼**을 누르고 말한 뒤 다시 누르면(최대 6초) 이 PC 엔진(faster-whisper/vosk)이 있으면 이 PC 안에서, 없으면 OpenAI whisper-1(키 `ws_cobot2/.env`)로 글자로 바꾸고 명령을 찾습니다.
 
@@ -149,6 +154,30 @@ ros2 run paving_hmi paving_hmi
 - [전체 기록] = DB 표 그대로. [이 표 CSV] = 지금 탭만. [전체 CSV] = 폴더에 탭마다 파일 + 지표 요약(summary). 작업 번호로 거르기 적용.
 - 다짐은 전용 표가 없어 로그(다짐·tamp 들어간 줄)로만.
 
+## 2026-12-28 DB 표 더함 + DB 열람 탭 (chan)
+- 예전엔 DB에 안 남던 것을 표로 저장 (db_logger.py). 예전 DB 파일은 켜질 때 표가 새로 생김 (기존 기록 그대로).
+
+| 표 | 무엇 | 언제 (어디서) |
+|---|---|---|
+| `stock_counts` | 적재대 칸별 개수·높이·측정 성공/실패, 측정 회차 | 재고 측정이 끝난 순간 (`/paving/status` stock.measuring 참 → 거짓) |
+| `flat_maps` | 평탄화 높이 지도: 전·후, 잰 점 전체 JSON, 점 수, z 최소·최대·표준편차, 로그 폴더 | `/paving/flat_surface` 가 끝난 상태(ok·user_stop·error)일 때 (정밀 모드) |
+| `inspect_rounds` | 단차 검사 회차별 칸 단차·판정·상태·사유 (재검사 전후 비교) | `/paving/inspect_result` state=done 마다 |
+| `announcements` | TTS 안내 문장·재생 여부·실패 이유 | HMI 가 `/paving/hmi_log` 에 kind=tts 로 보냄 |
+| `eta_results` | 설치 남은 시간: 처음 예측·실제·칸 평균 오차·배운 단계 수·모델 저장 여부 | 설치 끝 (HMI, kind=eta) |
+| `resume_points` | 정지 후 이어서 할 곳 (공정·칸·상태) | `/paving/status` resume 이 바뀔 때 |
+
+- DB 열람 탭 더함: 재고 측정(칸 측정 성공률) · 평탄화 지도(점 측정 성공률, 전·후 표준편차) · 검사 회차(재검사한 칸 수) ·
+  음성 안내(재생률, 못 한 이유) · 남은 시간·중단(처음 예측 오차). [전체 기록] 표 목록에도 6개.
+- 시험 DB 를 보려면 `PAVING_DB=<파일> ros2 run paving_hmi paving_hmi`.
+- 확인 (가상, 도메인 81, 임시 DB): 시작→일시정지→재개→정지 → stock_counts 4칸, announcements 8, resume_points 2.
+  정밀 모드 끝까지 → flat_maps 전·후 2줄(30점 중 29점), eta_results 1, runs 완료. inspect_rounds 는 검사 노드가 이 저장소에 없어 가짜 결과 1건으로 2칸 확인.
+- 아직 안 남는 것: 재고 측정 사진 (사진 찍는 측정 노드가 이 저장소에 없음).
+- 늦게 온 기록: 안내는 다 말한 뒤 기록돼서 실행이 끝난 뒤 올 수 있음 → 끝나고 120초 안이면 그 실행 번호로 붙임.
+
+## 2026-12-28 task_sim 실행은 설치 시간 모델을 저장하지 않음 (chan)
+- task_sim 은 action 에 "[모의]" 가 없어 HMI 가 실기로 보고 `~/c1_logs/eta/model.json` 을 저장했음 → task_sim 상태에 `"sim": true`, HMI 는 그때 저장 안 함.
+- 관제 웹 2차: `doc/paving_web.md`.
+
 ## 2026-12-24 Ctrl+C·종료 신호에 HMI 가 안 꺼지던 것 (chan)
 - 신호가 ROS 처리(spin_once) 도중에 오면 종료 처리 안에서 다시 spin → `Executor is already spinning` 으로 창이 남았음 (가상 실행에서 확인).
 - 신호 처리를 Qt 이벤트로 미룸 → SIGINT·SIGTERM 3번 모두 1초 안에 종료.
@@ -167,7 +196,7 @@ ros2 run paving_hmi paving_hmi
 | 요청 | 바꾼 것 |
 |---|---|
 | 불량 블록 팝업이 5초 뒤 저절로 닫히게 | `update_notice` 팝업을 `NOTICE_CLOSE_MS`(5000) 뒤 닫음. 그 사이 새 알림이 오면 새 팝업은 안 닫음 |
-| 맨 위 남은 시간에 시작·종료 시각, 실시간 초 | `eta.top_text`: `시작 HH:MM · 남은 M분 SS초 · 종료 예정 HH:MM`. 시작 전엔 `예상 … · 지금 시작하면 HH:MM 종료`, 멈춤이면 `(멈춤)`(종료 시각은 지금 + 남은 시간). `fmt` 는 1분 넘어도 10초 단위로 반올림하지 않고 1초 단위 |
+| 맨 위 남은 시간에 시작·종료 시각, 실시간 초 | `eta.top_text`: `시작 HH:MM · 남은 시간 M분 SS초 · 종료 예정 HH:MM`. 시작 전엔 `예상 … · 지금 시작하면 HH:MM 종료`, 멈춤이면 `(멈춤)`(종료 시각은 지금 + 남은 시간). `fmt` 는 1분 넘어도 10초 단위로 반올림하지 않고 1초 단위 |
 | 로봇 상태의 현재 동작·대기 사유가 2줄 넘으면 잘림 | 줄이 겹친 원인은 창 최소 높이(1050) > 화면(1011)이라 칸이 눌린 것. 줄 수만큼 높이를 꼭 갖게 하고 툴팁·글자 선택 추가 |
 | 전체화면이 망가짐 | 왼쪽·오른쪽 칸을 세로 스크롤 영역에 넣어 최소 높이 1050 → 907. 알람 칸 140 → 96, 안전 감시를 힘 그래프 위로 (1920x1011 에서 안전 감시까지 한 화면) |
 | 전체화면 버튼 | 맨 위 [전체 화면] / [창 모드] (F11 과 같음) |

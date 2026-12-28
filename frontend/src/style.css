@@ -1,0 +1,47 @@
+/* C-1 관제 웹 (읽기 전용) 스타일 */
+:root{--g:#28b463;--o:#e67e22;--r:#c0392b;--gr:#d5d8dc;--t:#17202a;--m:#5d6d7e}
+*{box-sizing:border-box}body{margin:0;font-family:"Noto Sans CJK KR","Malgun Gothic",sans-serif;background:#eef1f3;color:var(--t)}
+header{display:flex;align-items:center;gap:14px;padding:10px 18px;background:#fff;border-bottom:1px solid #d5d8dc;flex-wrap:wrap}
+h1{font-size:20px;margin:0}#state{padding:6px 16px;border-radius:8px;font-weight:700;font-size:17px;color:#fff}
+.led{display:inline-flex;align-items:center;gap:5px;font-size:13px}.led i{width:12px;height:12px;border-radius:50%;background:#aaa;display:inline-block}
+.ro{margin-left:auto;font-size:12px;color:var(--m)}
+main{display:grid;grid-template-columns:2fr 1fr;gap:12px;padding:12px}
+section{background:#fff;border-radius:10px;padding:12px 14px;box-shadow:0 1px 2px #0001}
+h2{font-size:15px;margin:0 0 8px}.hint{color:var(--m);font-size:13px;margin:4px 0 0}
+.stages{display:flex;gap:6px;margin:8px 0}.stages div{flex:1;text-align:center;padding:6px 0 8px;border-radius:6px;font-size:13px;font-weight:700;position:relative;overflow:hidden}
+/* 공정별 진행도 (2026-12-14): 글자 옆 %, 칸 아래 얇은 막대 */
+.stages .pct{font-weight:400;opacity:.9}.stages .sbar{position:absolute;left:0;bottom:0;height:4px;background:#1b4f72;opacity:.55}
+.bar{height:16px;background:#eaecee;border-radius:8px;overflow:hidden}.bar b{display:block;height:100%;background:var(--g)}
+.area{font-size:12px;color:var(--m);margin:8px 0 4px;font-weight:700}
+.grid{display:grid;gap:5px}.cell{border:1px solid #909497;border-radius:5px;padding:6px 2px;text-align:center;font-size:12px;min-height:40px;line-height:1.25}
+.cell.cur{outline:3px solid #1b4f72}.shift{margin-left:calc(50% / var(--cols))}
+.robot{text-align:center;font-size:12px;color:var(--m);margin-top:6px}
+.pillars{display:flex;gap:14px;align-items:flex-end;min-height:120px}.pillar{flex:1;text-align:center;font-size:12px}
+.stack{display:flex;flex-direction:column-reverse;gap:3px;min-height:80px;justify-content:flex-start;border-bottom:5px solid #aab7b8;padding:0 6px}
+.stack span{height:18px;background:var(--g);border-radius:3px}.pillar.cur .stack{outline:2px solid #1b4f72}
+#alarm{padding:10px;border-radius:8px;font-size:14px}.ok{background:#d5f5e3;color:#1e8449}.bad{background:#fadbd8;color:#922b21}
+#events{max-height:260px;overflow:auto;font-size:12px;font-family:monospace}#events div{padding:1px 0}
+.ERROR{color:var(--r)}.WARN{color:#b9770e}
+table{border-collapse:collapse;width:100%;font-size:12px}th,td{border-bottom:1px solid #eaecee;padding:3px 4px;text-align:center}
+a.btn{display:inline-block;padding:4px 10px;background:#2e86c1;color:#fff;border-radius:6px;text-decoration:none;font-size:13px}
+.lg{display:flex;flex-wrap:wrap;gap:4px;font-size:11px;margin-top:6px}.lg span{padding:1px 6px;border-radius:4px}
+@media(max-width:900px){main{grid-template-columns:1fr}}
+/* 작업 이력 화면 (2026-12-14) */
+main.hist{grid-template-columns:1fr 1fr}
+table.pick tbody tr{cursor:pointer}table.pick tbody tr:hover{background:#f4f6f7}tr.sel{background:#d6eaf8 !important}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:3px 10px;font-size:13px;margin-bottom:8px}.kv span{color:var(--m)}
+/* 한 화면 배치 (2026-12-15 사용자 "스크롤 안 하고"): 3열, 화면 높이에 맞춤, 넘치는 칸만 안에서 스크롤 */
+html,body{height:100%}body:has(main.fit){display:flex;flex-direction:column;overflow:hidden}
+main.fit{flex:1;min-height:0;grid-template-columns:1.25fr 1fr 1fr;padding:10px;gap:10px}
+main.fit .col{display:flex;flex-direction:column;gap:10px;min-height:0}
+main.fit section{margin:0 !important}main.fit .grow{flex:1;min-height:0}main.fit .scroll{overflow:auto}
+main.fit #events{max-height:none}
+main.fit .cell{min-height:30px;padding:3px 2px}main.fit .pillars{min-height:90px}main.fit .stack{min-height:60px}main.fit .stack span{height:9px}
+canvas{width:100%;height:auto;max-height:calc(100% - 70px);background:#fbfcfc;border:1px solid #eaecee;border-radius:8px}
+/* 12-28 chan: 2차 추가 기능 칸 */
+.eta{margin-top:6px;font-size:14px;font-weight:700;color:#1b4f72}.eta small{font-weight:400;color:var(--m)}
+.extra{font-size:12px;line-height:1.5}.extra h3{font-size:13px;margin:6px 0 2px}.extra .row{display:flex;gap:6px}
+.extra .row span:first-child{color:var(--m);min-width:56px}.extra .no{color:#b9770e}
+.cctv img{width:100%;max-height:calc(100% - 52px);object-fit:contain;background:#111;border-radius:8px;display:block}
+.cctv.alert{outline:4px solid var(--r)}#cctvst.alert{color:var(--r);font-weight:700}
+@media(max-width:1100px){body:has(main.fit){overflow:auto;display:block}main.fit{grid-template-columns:1fr}}

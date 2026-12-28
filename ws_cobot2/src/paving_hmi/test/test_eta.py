@@ -115,9 +115,9 @@ def test_top_text_start_end_seconds():
     import time as _t
     now = _t.mktime((2026, 12, 24, 13, 30, 0, 0, 0, -1))
     r = {"mode": "ok", "remain": 125.4, "start": now - 600, "end": now + 125.4}
-    assert E.top_text(r, now) == "시작 13:20 · 남은 2분 05초 · 종료 예정 13:32"
+    assert E.top_text(r, now) == "시작 13:20 · 남은 시간 2분 05초 · 종료 예정 13:32"
     assert E.fmt(119.6) == "2분 00초" and E.fmt(61) == "1분 01초"
-    assert E.top_text(dict(r, start=None, end=None), now).startswith("시작 전 · 예상 2분 05초")
+    assert E.top_text(dict(r, start=None, end=None), now).startswith("시작 전 · 예상 시간 2분 05초")
     assert E.top_text(dict(r, mode="paused", end=None), now).endswith("13:32 (멈춤)")
-    assert E.top_text({"mode": "done", "took": 900}, now) == "설치 끝 · 걸린 15분 00초"
+    assert E.top_text({"mode": "done", "took": 900}, now) == "설치 끝 · 걸린 시간 15분 00초"
     assert E.top_text(None, now) == ""

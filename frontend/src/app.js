@@ -1,0 +1,219 @@
+// C-1 관제 웹 (읽기 전용)
+// 12-28 chan (2차): 남은 시간(ETA)·음성 안내·음성 명령·블록 불량·중단 지점·로그인 사용자 표시 (snapshot.extra). 명령 경로는 여전히 없음
+// 백엔드(backend/app/main.py)의 /api/snapshot, /events(SSE), /api/results 를 받아 화면을 그린다.
+// 명령을 보내는 경로는 없다. 주소 끝에 ?poll=1 이면 SSE 대신 0.5초마다 다시 받아온다.
+// 변경 (2026-12-13, chan): 칸 번호 3 2 1 / 6 5 4 / 9 8 7 (HMI 와 같음), 힘 "정지" → "위험",
+//   단차 검사 노드 결과(insp_meas)를 칸 맵에 덮어 표시, 검사 노드 질문(ask)을 알람 칸에 표시, repress = "두드려 넣기"
+const SC={IDLE:["#d5d8dc","#17202a"],READY:["#2e86c1","#fff"],CALIB:["#8e44ad","#fff"],RUNNING:["#28b463","#fff"],
+PAUSED:["#d4ac0d","#fff"],ALARM:["#e67e22","#fff"],STOPPED:["#7f8c8d","#fff"],ESTOP:["#c0392b","#fff"],DONE:["#1e8449","#fff"]};
+const ST={IDLE:"대기",READY:"준비 완료",CALIB:"기준 측정 중",RUNNING:"자동 운전 중",PAUSED:"일시정지",ALARM:"알람",STOPPED:"정지",ESTOP:"비상정지",DONE:"완료"};
+const STAGES=["적재대 확인","바닥 평탄화","블록 설치","단차 검사"];
+const STG=[["#eaecee","#5d6d7e"],["#28b463","#fff"],["#abebc6","#1e8449"],["#e67e22","#fff"]];
+const CELLC=["#eaecee","#f9e79f","#58d68d","#ec7063","#aab7b8"], CELLT=["대기","작업 중","완료","실패","건너뜀"];
+const JC={1:"#58d68d",2:"#ec7063",3:"#d2b4de",4:"#f5cba7",5:"#566573"};
+const AREAS={upper:"위쪽 인도",lower:"아래쪽 인도",both:"양쪽 인도"};
+const ACT={retry:"재시도",skip:"건너뛰기",stop:"정지",remeasure:"보충 후 재측정",repress:"두드려 넣기",replace:"재설치",accept:"그대로 통과",redo:"재측정",use:"그대로 사용",partial:"있는 만큼 진행",refill:"보충 후 재개"};
+const $=id=>document.getElementById(id), esc=t=>String(t??"").replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"})[c]);
+let live=false,lastMsg=0,lastRes="";
+// 칸 번호 = 설치 순서 (protocol.install_order 와 같게): 가까운 줄부터, 줄마다 왼쪽(로봇 +Y)→오른쪽. 화면은 아래가 로봇 쪽 (… / 4 5 6 / 1 2 3)
+function order(rows,cols,na){const o=[];for(let a=0;a<na;a++)for(let r=0;r<rows;r++)for(let c=cols-1;c>=0;c--)o.push(a*rows*cols+r*cols+c);return o;}
+function led(id,on){$(id).style.background=on?"#28b463":"#c0392b";}
+function render(d){
+ lastMsg=Date.now(); $("upd").textContent=d.time; led("l_task",d.task_ok); led("l_robot",d.robot_ok);
+ const s=d.status;
+ if(!s||!d.task_ok){$("state").textContent="작업 노드 연결 없음";$("state").style.background="#7f8c8d";}
+ if(!s)return;
+ const [bg,fg]=SC[s.state]||["#7f8c8d","#fff"]; $("state").textContent=ST[s.state]||s.state; $("state").style.background=d.task_ok?bg:"#7f8c8d"; $("state").style.color=d.task_ok?fg:"#fff";
+ $("action").textContent=s.action||"-"; $("hint").textContent=d.hint||"";
+ $("stages").innerHTML=STAGES.map((n,i)=>{const[b,f]=STG[s.stage_st[i]];return `<div style="background:${b};color:${f}">${"①②③④"[i]} ${n} <span class="pct">${(d.stage_pct||[])[i]??0}%</span><i class="sbar" style="width:${(d.stage_pct||[])[i]??0}%"></i></div>`}).join("")   // 공정별 진행도 (2026-12-14)
+  +`<div style="background:${s.state=="DONE"?"#1e8449":"#eaecee"};color:${s.state=="DONE"?"#fff":"#5d6d7e"}">완료</div>`;
+ const p=s.plan, n=p?s.place.cells.length:0, done=s.ok+s.skip;
+ $("bar").style.width=(n?100*done/n:0)+"%";
+ $("prog").textContent=p?`${done} / ${n} 칸 · 완료 ${s.ok} · 실패 시도 ${s.fail} · 건너뜀 ${s.skip}`+(s.resume?` · 이어서: ${STAGES[s.resume.stage]}${s.resume.cell?" "+s.resume.cell+"번 칸":""}`:""):"시공 계획 없음";
+ // 칸 맵 (단차 검사 노드 결과가 있고 크기가 같으면 첫 인도에 그 값을 덮어 보여 줌)
+ const im=d.insp_meas, IST={idle:"요청 대기",measuring:"측정 중",deciding:"작업자 선택 대기",done:"검사 끝"};
+ $("inspinfo").textContent=im?`[단차 검사 노드 · ${IST[im.state]||im.state}${d.insp_ok?"":" · 연결 끊김"}] ${im.msg||""}`:(d.insp_ok?"단차 검사 노드 대기 중":"");
+ if(!p&&im){render_map({rows:im.rows,cols:im.cols,area:"upper",pattern:"grid"},null,im);}
+ else if(p)render_map(p,s,im&&im.rows==p.rows&&im.cols==p.cols?im:null);
+ else{$("map").innerHTML='<p class="hint">시공 계획 없음</p>';$("legend").innerHTML="";}
+ stock(d,s);
+ extra(d.extra||{},s);                 // 12-28 chan
+ cctv((d.extra||{}).cctv);
+ if(d.cell2d)draw_sec(d.cell2d,s);   // 2026-12-15: 위에서 본 2D 는 뺌 (사용자 "단면도만")
+ draw_insp(im,p);                     // 2026-12-16: ④ 롤러 단면 (HMI insp_view 와 같음)
+}
+// ---------------------------------------------------------------- CCTV (12-28 chan)
+let cctvRetry=0;
+function cctv(c){
+ const sec=document.querySelector("section.cctv"), st=$("cctvst");
+ if(!c){$("cctvinfo").textContent="꺼짐";st.textContent="CCTV 없음 (웹을 ~/.venvs/yolo 파이썬으로 켜야 사람 감지)";return;}
+ $("cctvinfo").textContent=c.ok?`${c.fps??0} fps · 사람 ${c.n_all??0}명`:"감지 안 됨";
+ sec.classList.toggle("alert",!!c.intrude); st.classList.toggle("alert",!!c.intrude);
+ st.textContent=c.intrude?`⚠ 민간인이 작업구역 근처로 들어왔습니다 (${c.n_zone}명) → HMI 에 알림 (일시정지·알람창·안내)`
+  :(c.ok?"작업구역 근처 사람 없음":(c.msg||"카메라 확인"))+((c.hist||[]).length?` · 최근: ${c.hist.map(h=>`${h.t} ${h.in?"들어옴":"나감"}`).join(", ")}`:"");
+ if(Date.now()-cctvRetry>5000&&$("cctv").naturalWidth===0){cctvRetry=Date.now();$("cctv").src="/cctv.mjpg?"+cctvRetry;}  // 끊기면 다시 연결
+}
+// ---------------------------------------------------------------- 2차 추가 기능 (12-28 chan)
+function extra(x,s){
+ $("user").innerHTML=x.user?`👤 <b>${esc(x.user)}</b>`:"";
+ const e=x.eta; $("eta").innerHTML=e?`${esc(e.top||e.text)}${e.top&&e.text?`<br><small>${esc(e.text)}</small>`:""}`:"";
+ const rs=s.resume, df=x.defects||{n:{}}, n=df.n||{}, tts=x.tts||[], vo=x.voice||[];
+ const k=x.stock||{}, cnt=(k.counts||[]).map((c,i)=>(k.failed||[])[i]?"실패":c==null?"-":c);
+ const row=(a,b)=>`<div class="row"><span>${a}</span><b>${b}</b></div>`;
+ $("extra").innerHTML=
+  `<h3>남은 시간 (ETA)</h3>`+row("지금",esc(e?e.text:"-"))+(x.eta_last&&(!e||x.eta_last.text!=e.text)?row("지난 설치",esc(x.eta_last.text)):"")+
+  `<h3>적재대 재고 (깊이 측정)</h3>`+row("칸별",cnt.length?cnt.map((c,i)=>`${i+1}번 ${c}`).join(" · "):"측정 전")+
+   row("필요",k.need??"-")+
+  `<h3>블록 불량 (YOLO·RGB)</h3>`+row("판정",`불량 ${n.defect||0} · 정상 ${n.ok||0} · 재확인 ${n.unknown||0}`+(df.rate!=null?` · 불량률 ${df.rate}%`:""))+
+   (df.last||[]).slice(0,3).map(d=>`<div class="${d.judge=="defect"?"WARN":""}">${d.t} ${esc(d.text)}</div>`).join("")+
+  `<h3>중단 지점</h3>`+row("이어서",rs?`${STAGES[rs.stage]??rs.stage}${rs.cell!=null?` · ${rs.cell}번 칸부터`:""}`:"없음")+
+  `<h3>음성 안내 (TTS)</h3>`+(tts.length?tts.slice(0,5).map(t=>`<div class="${t.played?"":"no"}">${t.t} ${esc(t.text)}${t.played?"":` (못 함: ${esc(t.why)})`}</div>`).join(""):`<div class="hint">아직 없음</div>`)+
+  `<h3>음성 명령 (STT)</h3>`+(vo.length?vo.slice(0,4).map(v=>`<div class="${v.level}">${v.t} ${esc(v.text)}</div>`).join(""):`<div class="hint">아직 없음</div>`);
+}
+// ---------------------------------------------------------------- ④ 롤러 단면 (2026-12-16, 사용자 "웹도 전부 바꿔")
+// HMI paving_hmi/insp_view.py 와 같은 그림. 줄마다 한 칸: 블록(윗면 = 기준 + 단차, 판정 색, 번호·단차), 굴린 높이 선(바퀴 바닥 z),
+//   기준 점선·허용 띠, 굴리는 중이면 바퀴(지름 64). 가로 = 로봇 X (왼쪽 로봇 쪽 벽 354.6), 세로 2배.
+//   칸 x = 354.6 + 37.5 + 75·r (HMI real3d.cell_xy), 줄 c ↔ 롤러 c+1 번 줄 (roller_test.yaml row_y 1 = 도로 쪽)
+function draw_insp(im,p){
+ const cv=$("cv_insp"), g=cv.getContext("2d"), W=cv.width, H=cv.height;
+ g.clearRect(0,0,W,H); g.font="13px sans-serif";   // 캔버스가 칸 폭으로 줄어 보여서 13px
+ if(!im){g.fillStyle="#7f8c8d";g.textAlign="center";g.fillText("단차 검사 노드 소식 없음",W/2,H/2);$("inspsecinfo").textContent="";return;}
+ const rows=im.rows, cols=im.cols, rol=im.roller||{}, lines=rol.lines||[], tf=rol.to_finger||38.5, ZEX=2, WR=32, BL=75, X0=354.6, X1=659.4;
+ const allz=[].concat(...lines.map(l=>(l.pts||[]).map(q=>q[1]))).sort((a,b)=>a-b);
+ const ref=im.ref_z!=null?im.ref_z+tf:(allz.length?allz[allz.length>>1]:null), tol=im.tol||(p&&p.tol);
+ const no={}; order(rows,cols,1).forEach((idx,k)=>no[idx]=k+1+(im.no_offset||0));
+ const rolling=rol.held&&rol.rolling&&(im.state=="measuring"||im.state=="deciding");
+ $("inspsecinfo").textContent=(rolling?`${rol.row}번 줄 굴리는 중 x ${Math.round(rol.x)} · `:rol.held?"롤러 쥠 · ":"")+`세로 ${ZEX}배`+(tol?` · 허용 ±${tol} mm`:"");
+ const L=62, R=W-8, T0=6, B0=H-18, kx=(R-L)/(X1-X0), kz=kx*ZEX, PX=x=>L+(x-X0)*kx, h=(B0-T0)/Math.max(cols,1);
+ g.fillStyle="#909497"; g.textAlign="center"; for(let x=400;x<=650;x+=50)g.fillText(x,PX(x),H-5);
+ for(let k=0;k<cols;k++){
+  const c=cols-1-k, rowno=c+1, T=T0+k*h+2, B=T0+(k+1)*h-2, mid=(T+B)/2, zc=ref!=null?ref:28, PZ=z=>mid-(z-zc)*kz;
+  const ln=lines.find(l=>l.row==rowno);
+  g.save(); g.beginPath(); g.rect(L,T,R-L,B-T); g.clip();
+  g.fillStyle="#f8f9f9"; g.fillRect(L,T,R-L,B-T);
+  if(ref!=null&&tol){g.fillStyle="rgba(61,165,255,0.16)"; g.fillRect(L,PZ(ref+tol),R-L,PZ(ref-tol)-PZ(ref+tol));}
+  for(let r=0;r<rows;r++){const i=r*cols+c, j=im.judge[i]; if(j==5)continue;
+   const d=im.dz[i]==null?0:im.dz[i], x=X0+BL/2+BL*r, zt=PZ(zc+d);
+   g.fillStyle=JC[j]||"#d5d8dc"; g.strokeStyle="#7f8c8d"; g.fillRect(PX(x-BL/2)+1,zt,BL*kx-2,B-zt+2); g.strokeRect(PX(x-BL/2)+1,zt,BL*kx-2,B-zt+2);}
+  if(ref!=null){g.strokeStyle="#2e86c1"; g.setLineDash([4,3]); g.beginPath(); g.moveTo(L,PZ(ref)); g.lineTo(R,PZ(ref)); g.stroke(); g.setLineDash([]);}
+  if(ln&&ln.pts&&ln.pts.length){g.strokeStyle="#1b2631"; g.lineWidth=1.6; g.beginPath(); ln.pts.forEach((q,n)=>n?g.lineTo(PX(q[0]),PZ(q[1])):g.moveTo(PX(q[0]),PZ(q[1]))); g.stroke(); g.lineWidth=1;}
+  if(rolling&&rol.row==rowno){g.fillStyle="rgba(211,84,0,0.24)"; g.strokeStyle="#a04000"; g.beginPath();
+   g.ellipse(PX(rol.x),PZ(rol.z+WR),WR*kx,WR*kz,0,0,2*Math.PI); g.fill(); g.stroke();}
+  g.restore();
+  g.fillStyle="#5d6d7e"; g.textAlign="right"; g.fillText(`${rowno}번 줄`,L-6,mid+4);
+  g.fillStyle="#1b2631"; g.textAlign="center";
+  for(let r=0;r<rows;r++){const i=r*cols+c, j=im.judge[i], d=im.dz[i], x=X0+BL/2+BL*r;
+   g.fillText(`${no[i]}번`+(j==5?" 미설치":d!=null?` ${d>0?"+":""}${d.toFixed(2)}`:""),PX(x),T+12);}
+ }
+}
+// 칸 맵: p = 계획(없으면 검사 노드 격자), s = 작업 상태(없을 수 있음), im = 단차 검사 노드 결과(크기가 같을 때만)
+function render_map(p,s,im){
+  const areas=p.area=="both"?["upper","lower"]:[p.area||"upper"], rc=p.rows*p.cols, no={};
+  order(p.rows,p.cols,areas.length).forEach((idx,k)=>no[idx]=k+1);
+  // 2026-12-16: 검사 중인 인도 자리에 덮음 (전엔 아래쪽을 검사해도 첫 인도에 덮었음). 번호는 1~24
+  const i0=im?Math.max(0,areas.indexOf(im.area||"upper"))*rc:0, has=i=>im&&i>=i0&&i<i0+rc;
+  const J=i=>has(i)?im.judge[i-i0]:s?s.inspect.judge[i]:0, DZ=i=>has(i)?im.dz[i-i0]:s?s.inspect.dz[i]:null;
+  const insp=!s||im&&im.seq>0||s.stage>=3||s.state=="DONE"||s.inspect.judge.some(j=>j>0);
+  // 2026-12-15 사용자 "칸맵 넘버가 이상함": HMI GridView 와 같게 — 가까운 줄(r=0)이 맨 아래, 줄 안에서 c 큰 칸(먼저 놓는 칸, 로봇 +Y)이 왼쪽,
+  //   양쪽 인도면 위쪽 인도(로봇 +Y) 왼쪽 · 아래쪽 인도 오른쪽 나란히. 예전엔 1 2 3 줄이 맨 위·3 2 1 순서로 반대였음
+  let h=`<div class="areas" style="display:grid;grid-template-columns:repeat(${areas.length},1fr);gap:14px">`;
+  areas.forEach((a,ai)=>{h+=`<div><div class="area">${AREAS[a]}</div>`;
+   for(let r=p.rows-1;r>=0;r--){h+=`<div class="grid ${p.pattern=="running"&&r%2?"shift":""}" style="--cols:${p.cols};grid-template-columns:repeat(${p.cols},1fr);margin-bottom:5px">`;
+    for(let c=p.cols-1;c>=0;c--){const i=ai*rc+r*p.cols+c, st=s?s.place.cells[i]:0, j=J(i), dz=DZ(i);
+     let col=CELLC[st], txt=`${no[i]}<br><small>${CELLT[st]}</small>`;
+     if(insp&&j>0){col=JC[j]; txt=`${no[i]}<br><small>${j==5?"미설치":j==4?"측정 실패":(dz==null?"-":(dz>0?"+":"")+dz.toFixed(2))+(j==3?" 통과":"")}</small>`;}
+     const cur=s&&i==s.place.current||(has(i)?i-i0==im.current:s&&i==s.inspect.current);
+     h+=`<div class="cell ${cur?"cur":""}" style="background:${col};${j==5&&insp?"color:#fff":""}">${txt}</div>`;}
+    h+="</div>";}
+   h+="</div>";});
+  $("map").innerHTML=h+`</div><div class="robot">▼ 로봇 쪽</div>`;
+  $("legend").innerHTML=(insp?[["#58d68d","합격"],["#ec7063","불합격"],["#d2b4de","통과(작업자)"],["#f5cba7","측정 실패"],["#566573","미설치"]]
+   :CELLC.map((c,i)=>[c,CELLT[i]])).map(([c,t])=>`<span style="background:${c};${c=="#566573"?"color:#fff":""}">${t}</span>`).join("");
+}
+// 적재 기둥 · 알람 · 로봇 · 이벤트 · 결과 (작업 상태 s 가 있을 때)
+function stock(d,s){
+ // 적재 기둥
+ const m=d.stock_meas, k=m?{counts:m.counts,heights:m.heights,failed:m.failed,current:m.current,next:null,
+   need:s.plan?s.stock.need:m.need}:Object.assign({},s.stock); let ph="";
+ // 12-13: 설치 중에는 '필요' = 아직 놓을 칸(대기 0 + 실패 3). 처음 개수와 비교해 설치 중 '부족'이 잘못 뜨던 문제
+ const pc=(s.place&&s.place.cells)||[]; if(pc.some(c=>c!=0)) k.need=pc.filter(c=>c==0||c==3||(c==1&&s.place.phase=="집기")).length;  // 집기 전 작업 중 칸도 필요
+ k.counts.forEach((c,i)=>{const f=(k.failed||[])[i];
+  ph+=`<div class="pillar ${i==k.current?"cur":""}"><b>기둥 ${i+1}${i===k.next?" ◀ 다음":""}</b><div class="stack">${"<span></span>".repeat(c||0)}</div>
+  <div style="color:${f?"#c0392b":c==null?"#7f8c8d":"#17202a"}">${f?"측정 실패":c==null?"측정 전":c+"개 · "+k.heights[i].toFixed(1)+" mm"}</div></div>`;});
+ $("pillars").innerHTML=ph;
+ const have=k.counts.reduce((a,c)=>a+(c||0),0), meas=k.counts.some(c=>c!=null);
+ $("stockinfo").textContent=(m?"[재고 측정] ":"")+(meas?(k.need?`적재 ${have}개 / 필요 ${k.need}개${have<k.need?" ⚠ 부족":""}`:`적재 ${have}개`):`필요 ${k.need}개 (측정 전)`)
+  +(m&&m.state=="measuring"?" · 측정 중…":"")+(m&&m.failed.some(x=>x)?" (측정 실패 기둥은 세지 않음)":"");
+ // 알람
+ const ia=d.insp_meas&&d.insp_ok&&d.insp_meas.ask?{...d.insp_meas.ask,msg:"[단차 검사] "+d.insp_meas.ask.msg,unit:d.insp_meas.ask.unit||""}:null;
+ const a=s.alarm||ia||(s.config_error?{code:"CONFIG_INVALID",msg:s.config_error+" → 파일을 고친 뒤 작업 노드를 다시 실행",actions:[]}:null);
+ if(a){const e=d.alarm_e[a.code]; let t=`[${e?e+" ":""}${a.code}]`+(a.cell?` ${a.cell}번 칸`:"");
+  if(a.value!=null&&a.limit!=null)t+=a.unit=="개"?` · 보유 ${a.value}개 / 필요 ${a.limit}개`:a.unit=="mm"?` · ${a.value>0?"+":""}${a.value} mm (허용 ±${a.limit} mm)`:` · ${a.value} ${a.unit} (한계 ${a.limit} ${a.unit})`;
+  $("alarm").className="bad"; $("alarm").innerHTML=`<b>${esc(t)}</b><br>${esc(a.msg)}<br><small>선택지 (HMI 에서 처리): ${(a.actions||[]).map(x=>ACT[x]||x).join(" · ")}</small>`;}
+ else{$("alarm").className="ok";$("alarm").textContent="알람 없음";}
+ $("robot").innerHTML=`상태 <b>${esc(s.robot_state)}</b><br>그리퍼 <b>${s.gripper_closed?"닫힘":"열림"}</b> · 속도 <b>${s.speed_pct??"-"} %</b><br>`+
+  `힘 <b class="${s.force>=d.force_danger?"ERROR":s.force>=d.force_warn?"WARN":""}">${s.force.toFixed(1)} N</b> (경고 ${d.force_warn} / 위험 ${d.force_danger} N) · 툴 높이 ${s.height.toFixed(1)} mm`+   // 힘 표시선 고정 (2026-12-14)
+  (s.calib?`<br>바닥 Z ${s.calib.floor_z.toFixed(2)} mm · 블록 두께 ${s.calib.block_t.toFixed(2)} mm`:"<br>기준 미측정");
+ $("events").innerHTML=d.events.slice().reverse().map(e=>`<div class="${e.level}">${e.t} ${e.by_user?"[사용자] ":""}${esc(e.text)}</div>`).join("");
+ // 결과 (끝났을 때와 처음 한 번만 다시 받음)
+ const rk=d.result_time||"live"; if(rk!=lastRes||!d.result_time&&s.state!="IDLE"&&Math.random()<0.1){lastRes=rk;loadResults();}
+}
+function loadResults(){fetch("/api/results?format=json").then(r=>r.json()).then(r=>{
+ $("restime").textContent=r.time?`마지막 완료 작업: ${r.time}`:"아직 끝난 작업 없음 (지금 진행 중인 값)";
+ $("res").innerHTML=r.rows.map(x=>`<tr><td>${x.cell}</td><td>${x.area}</td><td>${x.row}</td><td>${x.col}</td><td>${x.install}</td>
+ <td>${x.dz_mm==null?"-":x.dz_mm.toFixed(2)}</td><td style="${x.by_user?"font-weight:700;color:#7d3c98":""}">${x.judge}${x.by_user?" ★":""}</td></tr>`).join("");}).catch(()=>{});}
+function connect(){const es=new EventSource("/events");
+ es.onopen=()=>{live=true};es.onmessage=e=>render(JSON.parse(e.data));es.onerror=()=>{live=false};}
+function poll(){fetch("/api/snapshot").then(r=>r.json()).then(d=>{live=true;render(d);}).catch(()=>{live=false;}).finally(()=>setTimeout(poll,500));}
+setInterval(()=>led("l_web",live&&Date.now()-lastMsg<2000),500);
+// 기본은 SSE(서버가 밀어줌, 끊기면 자동 재연결). 주소 끝에 ?poll=1 이면 0.5초마다 다시 받아오기
+if(location.search.includes("poll"))poll();else{fetch("/api/snapshot").then(r=>r.json()).then(render).catch(()=>{});connect();}
+
+// ---------------------------------------------------------------- 2D 작업장 (2026-12-15 chan)
+// 평탄화 단면: 인도 x(벽 354.6 → 659.4) vs 날 끝 z. 잰 점 = 재는 동안 날 끝이 가장 낮게 내려간 곳 (HMI 와 같은 근사)
+function sd(a){if(a.length<2)return null;const m=a.reduce((x,y)=>x+y,0)/a.length;return Math.sqrt(a.reduce((x,y)=>x+(y-m)**2,0)/a.length);}
+function draw_sec(c,s){
+ const cv=$("cv_sec"), g=cv.getContext("2d"), W=cv.width, H=cv.height, L=c.layout, fz=L.floor_z;
+ // 12-16 사용자 "전부 3배로 통일": 세로 = 가로 mm 당 픽셀 × 고정 배율 (HMI 2D·3D 와 같음). 전엔 높이 24 mm 를 칸에 꽉 채워 9배쯤
+ //   12-16 "1배로 줄여달라고 하네": 3 → 1 (HMI sand_view Z_EX 1 과 같음)
+ const ZEX=1, x0=L.flat_x[0]-10, x1=L.flat_x[1]+10, ml=38, mb=22, kx=(W-ml-8)/(x1-x0), zspan=(H-mb-8)/(ZEX*kx), z0=fz-2, z1=z0+zspan;
+ const PX=x=>ml+(x1-x)/(x1-x0)*(W-ml-8), PZ=z=>H-mb-(z-z0)/(z1-z0)*(H-mb-8);   // 로봇 쪽 = 오른쪽 (위에서 본 그림과 같게 먼 쪽이 왼쪽)
+ g.clearRect(0,0,W,H); g.font="10px sans-serif"; g.fillStyle="#5d6d7e"; g.strokeStyle="#eaecee"; g.lineWidth=1;
+ const zst=zspan>120?20:zspan>60?10:zspan>30?5:2;   // 12-16: 1배면 범위가 넓어 눈금 간격도 넓게 for(let z=Math.ceil(z0/zst)*zst;z<=z1;z+=zst){g.beginPath();g.moveTo(ml,PZ(z));g.lineTo(W-8,PZ(z));g.stroke();g.textAlign="right";g.fillText(z.toFixed(0),ml-4,PZ(z)+3);}
+ g.textAlign="center"; for(let x=400;x<=650;x+=50)g.fillText(x,PX(x),H-6);
+ g.textAlign="left";g.fillText("← 먼 쪽 (x 큼)",ml+2,12);g.textAlign="right";g.fillText("로봇 쪽 →",W-10,12);
+ g.fillStyle="#a6acaf"; g.fillRect(ml,PZ(fz),W-ml-8,PZ(z0)-PZ(fz));                              // 바닥
+ g.fillStyle="#bdc3c7"; [L.flat_x[0],L.flat_x[1]].forEach(x=>g.fillRect(PX(x)-3,PZ(fz+20),6,PZ(fz)-PZ(fz+20)));   // 벽
+ const pr=c.probe||{}, runs=pr.runs||[], st=[];
+ const COL={before:"#e67e22",after:"#2e86c1"};
+ runs.forEach(r=>{const pts=(r.pts||[]).filter(p=>p.z!=null).sort((a,b)=>a.x-b.x); if(!pts.length)return;
+  g.strokeStyle=COL[r.tag]||"#7f8c8d"; g.lineWidth=2; g.beginPath(); pts.forEach((p,i)=>i?g.lineTo(PX(p.x),PZ(p.z)):g.moveTo(PX(p.x),PZ(p.z))); g.stroke();
+  g.fillStyle=COL[r.tag]||"#7f8c8d"; pts.forEach(p=>{g.beginPath();g.arc(PX(p.x),PZ(p.z),3,0,7);g.fill();});
+  const zs=pts.map(p=>p.z); st.push(`${r.tag=="before"?"전":"후"} σ ${sd(zs)?.toFixed(2)??"-"} mm · 범위 ${(Math.max(...zs)-Math.min(...zs)).toFixed(2)} mm · ${zs.length}점`);});
+ if(pr.plan&&pr.plan.sweeps){g.strokeStyle="rgba(39,174,96,.8)";g.lineWidth=1.5;pr.plan.sweeps.forEach(w=>{const y=PZ(w.z);g.beginPath();g.moveTo(PX(w.x0),y);g.lineTo(PX(w.x1),y);g.stroke();
+  const d=w.x1>w.x0?1:-1;g.beginPath();g.moveTo(PX(w.x1),y);g.lineTo(PX(w.x1)+6*d,y-3);g.lineTo(PX(w.x1)+6*d,y+3);g.fill();});}
+ const t=c.tcp, fy=c.flat&&c.flat.y;
+ // 12-16 chan: 다지기 (다짐판). 자리마다 잰 높이: 보라 = 누르기 전, 초록 = 누른 뒤 (↓ 내려앉은 mm), 지금 자리 파란 띠.
+ //   다짐판 노드 z 는 판 바닥 → + plate_offset(31.2) 해서 이 단면(TCP·날끝 기준)과 같은 높이로. 손의 판 밑면 = TCP
+ const tp=c.tamp; let tinfo="";
+ if(tp&&(tp.state!="idle"||(tp.done||[]).length)){
+  const off=tp.plate_offset_mm||31.2, dn={}; (tp.done||[]).forEach(d=>dn[d.area+":"+d.spot]=d);
+  (tp.xs||[]).forEach((x,i)=>{const d=dn[tp.area+":"+(i+1)], cur=tp.state=="running"&&tp.spot==i+1, a=PX(x+35),b=PX(x-35);
+   if(cur){g.fillStyle="rgba(46,134,193,.12)";g.fillRect(a,8,b-a,PZ(z0)-8);}
+   g.textAlign="center";
+   if(d&&d.z_before!=null){const zb=d.z_before+off, za=d.z_after!=null?d.z_after+off:null;
+    g.strokeStyle="#8e44ad";g.lineWidth=2;g.beginPath();g.moveTo(a+2,PZ(zb));g.lineTo(b-2,PZ(zb));g.stroke();
+    if(za!=null){g.strokeStyle="#1e8449";g.lineWidth=2.5;g.beginPath();g.moveTo(a+2,PZ(za));g.lineTo(b-2,PZ(za));g.stroke();}
+    if(d.settle_mm!=null){g.fillStyle="#1e8449";g.fillText("↓"+d.settle_mm.toFixed(2),(a+b)/2,PZ(za??zb)+12);}}
+   else if(d){g.fillStyle="#c0392b";g.fillText("건너뜀",(a+b)/2,PZ(fz)-6);}});
+  if(tp.holding&&t&&t[0]>x0-40&&t[0]<x1+40&&t[2]<z1+40){const zz=Math.min(t[2],z1);g.fillStyle="#7d6608";
+   g.fillRect(PX(t[0]+35),PZ(zz)-6,PX(t[0]-35)-PX(t[0]+35),6);g.fillRect(PX(t[0])-3,PZ(zz)-30,6,24);
+   if(tp.phase=="press"){g.fillStyle="#a04000";g.font="bold 14px sans-serif";g.fillText("↓",PX(t[0])+14,PZ(zz)-10);g.font="10px sans-serif";}}
+  tinfo=" · 다지기 "+(tp.state=="running"?`${tp.area=="lower"?"아래쪽":"위쪽"} ${tp.spot||"-"}/${tp.spots||"-"} 자리`+(tp.phase=="press"&&tp.press_n?` 누르기 ${tp.press_k||0}/${tp.press_n}`:""):tp.state=="done"?"끝":(tp.msg||tp.state));
+ }
+ if(t&&c.scraper&&t[0]>x0-40&&t[0]<x1+40&&t[2]<z1+40){const zz=Math.min(t[2],z1);g.fillStyle="#2c3e50";g.fillRect(PX(t[0])-2,PZ(zz)-26,4,26);g.beginPath();g.arc(PX(t[0]),PZ(zz),4,0,7);g.fill();}
+ $("secinfo").textContent=`${fy!=null?(fy>0?"위쪽":"아래쪽")+" 인도 y "+fy.toFixed(1)+" · ":""}${c.flat&&c.flat.mode=="precise"?"정밀":"빠른"} 모드${c.flat&&c.flat.phase?" · "+({measure:"재기",sweep:"쓸기",remeasure:"다시 재기"}[c.flat.phase]||c.flat.phase):""}${tinfo}`;
+ $("seclg").innerHTML=[["#e67e22","쓸기 전 잰 높이"],["#2e86c1","쓸기 후"],["rgba(39,174,96,.8)","쓸기 (날 z)"],["#2c3e50","지금 날"],["#7d6608","다짐판"],["#8e44ad","누르기 전"],["#1e8449","누른 뒤"],["#a6acaf","바닥 "+fz.toFixed(2)]]
+  .map(([b,t2])=>`<span style="background:${b};color:#fff">${t2}</span>`).join("");
+ $("secstat").textContent=st.length?st.join("  ·  "):(c.flat&&c.flat.mode=="precise"?"잰 점 없음 (재는 중이면 점이 생김)":"빠른 모드는 높이를 재지 않음");
+}

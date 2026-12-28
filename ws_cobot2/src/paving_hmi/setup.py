@@ -17,6 +17,8 @@ setup(
                                             # 12-16: 롤러 v6 D64 (origin/main hardware/cad/rg2_roller_v6_d64/cad fork+pin+clip, roller63, stand, 1 mm 로 줄임)
                                             'resource/cad/rg2_roller_fork_v6.stl', 'resource/cad/rg2_roller_wheel_v6.stl',
                                             'resource/cad/rg2_roller_stand_v6.stl']),
+        # 12-28 chan: CCTV 사람 감지 모델 (YOLOv8n COCO 공식, github ultralytics/assets v8.3.0, 6.5 MB)
+        ('share/' + package_name + '/models', ['models/yolov8n_coco.pt']),
     ],
     install_requires=['setuptools'],
     zip_safe=True,
