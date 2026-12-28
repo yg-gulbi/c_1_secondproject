@@ -37,6 +37,21 @@ def zyz_T(p):
     return T
 
 
+TCP_LEN = 228.0          # 12-28 chan: TCP GripperDA_v1 = 플랜지에서 툴 z 로 228 mm (block_locator tcp_length, 손-눈 보정 기준)
+
+
+def tcp_T_from_joints(q_deg):
+    """12-28 chan: 관절 [deg] x6 → BASE→TCP(GripperDA_v1) 4x4 [mm]. URDF(dsr_description2 m0609) 순기구학. 모델 없으면 None.
+    두산 posx 와 같은 값인지는 에뮬레이터에서 확인 (doc/paving_hmi.md 12-28 AR)."""
+    from paving_hmi import robot_model
+    m = robot_model.load()
+    if m is None:
+        return None
+    T = m.fk(q_deg)[m.flange].copy()
+    T[:3, 3] *= 1000.0
+    return T @ np.array([[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, TCP_LEN], [0, 0, 0, 1]], float)
+
+
 def load_g2c():
     """TCP → 카메라. 작업 노드와 같은 파일 (paving_vision/config), 없으면 paving_stock 값. 못 찾으면 None."""
     try:
@@ -137,7 +152,7 @@ class ArView(QWidget):
 
     def showEvent(self, ev):
         super().showEvent(ev)
-        self.timer.start(100)                   # 10 Hz
+        self.timer.start(50)                    # 20 Hz (12-28 chan: 10 → 20, 이동 중 더 매끄럽게)
         self._want(True)
 
     def hideEvent(self, ev):
@@ -215,7 +230,7 @@ class ArView(QWidget):
         if why:
             self.note(p, " · ".join(why), top=True)
             return
-        T_bc = zyz_T(tcp) @ self.g2c
+        T_bc = (c["tcp_T"] if c.get("tcp_T") is not None else zyz_T(tcp)) @ self.g2c     # 12-28 chan: 관절값 순기구학 우선
         items = overlay_items(self.kind, c.get("status"), self.blocks, self.cell_color, self.judge_color)
         tf = lambda q: QPointF(ox + q[0] * sc, oy + q[1] * sc)       # noqa: E731
         for it in items:

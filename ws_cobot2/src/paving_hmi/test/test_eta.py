@@ -121,3 +121,19 @@ def test_top_text_start_end_seconds():
     assert E.top_text(dict(r, mode="paused", end=None), now).endswith("13:32 (멈춤)")
     assert E.top_text({"mode": "done", "took": 900}, now) == "설치 끝 · 걸린 시간 15분 00초"
     assert E.top_text(None, now) == ""
+
+
+def test_inspect_eta_1228():
+    ETA = E
+    """12-28: ④ 단차 검사 시간 (InspEta) 과 설치 예측에 더하기."""
+    ie = ETA.InspEta()
+    assert ie.remain(2) == 2 * ETA.INSP_DEFAULT
+    assert ie.learn(40.0) and ie.sec == 40.0 and ie.n == 1           # 첫 값은 그대로
+    assert not ie.learn(2.0)                                         # 너무 짧은 (바로 실패) 건 안 배움
+    assert ie.remain(1, elapsed=100.0) == 4.0                        # 오래 걸려도 10 % 아래로 안 내려감
+    r = {"mode": "ok", "remain": 100.0, "lo": 90.0, "hi": 120.0, "end": 1000.0, "learned": 5}
+    a = ETA.with_inspect(r, 40.0)
+    assert a["remain"] == 140.0 and a["end"] == 1040.0 and "④" in ETA.text(a)
+    d = ETA.with_inspect({"mode": "done", "remain": 0.0, "lo": 0.0, "hi": 0.0, "end": None, "took": 300.0}, 30.0, True)
+    assert d["mode"] == "inspect" and "검사 중" in ETA.text(d) and "④" in ETA.top_text(d)
+    assert ETA.with_inspect(r, 0.0) is r

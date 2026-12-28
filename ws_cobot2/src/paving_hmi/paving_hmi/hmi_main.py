@@ -153,6 +153,9 @@ class HmiNode(Node):
         if HAVE_ROSLOG:
             self.create_subscription(RosLog, "/rosout", self.on_rosout, 100)
         self.joint_deg, self.joint_time = None, 0.0
+        # 12-28 chan (사용자 "실측에서 AR 위치가 실시간으로 안 바뀜"): 관절값 2초치 (메시지 시각, 관절) → AR 이 영상 찍힌 시각의 자세를 고름
+        self.joint_hist = deque(maxlen=250)
+        self.ar_stamp = 0.0
         self.guard = Guard(self)          # 사전 차단 감시 (두산 서비스 직접 호출)
         self.dsr_events = []              # ("error", RobotError) / ("disconnect", None)
         self.defects = []                 # 12-24 chan: 블록 불량 기록 (P.DEFECT_TOPIC) → 로그 한 줄씩
@@ -287,6 +290,7 @@ class HmiNode(Node):
 
     def on_ar_image(self, msg):
         self.ar_jpeg, self.ar_jpeg_t = msg.data, time.time()
+        self.ar_stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9     # 12-28 chan: 찍힌 시각
 
     def on_ar_info(self, msg):
         k = msg.k
@@ -308,6 +312,20 @@ class HmiNode(Node):
             self.joint_deg = [math.degrees(p) for p in msg.position[:6]]
             self.joint_time = time.time()
             self.guard.on_joint(self.joint_deg, self.joint_time)
+            st = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+            self.joint_hist.append((st, self.joint_time, self.joint_deg))
+
+    def joint_at(self, stamp, near=0.15):
+        """12-28 chan: 영상 찍힌 시각(stamp)에 가장 가까운 관절값. 시각이 안 맞으면(0 이거나 near 초 넘게 차이) 최신 값.
+        → (관절 [deg], 받은 시각) 또는 (None, 0)."""
+        h = self.joint_hist
+        if not h:
+            return None, 0.0
+        if stamp > 0:
+            best = min(h, key=lambda e: abs(e[0] - stamp))
+            if abs(best[0] - stamp) <= near:
+                return best[2], h[-1][1]
+        return h[-1][2], h[-1][1]
 
 
 # ============================================================================
@@ -353,7 +371,8 @@ class GridView(QWidget):
         self.update()
 
     def paintEvent(self, _):
-        """12-14 (사용자): 블록은 로봇 기준 세로(긴 쪽이 로봇 앞뒤)로 그림. 로봇에 가까운 줄(r=0)이 아래,
+        """12-28 chan: 아래 설명은 예전(세로) 기준. 지금은 90° 돌려 로봇 쪽 왼쪽·인도 가로·양쪽 인도 위아래 (아래 코드 주석).
+        12-14 (사용자): 블록은 로봇 기준 세로(긴 쪽이 로봇 앞뒤)로 그림. 로봇에 가까운 줄(r=0)이 아래,
         그 줄의 왼쪽이 1번 (jhk 1번 칸 Y 175 = 로봇 왼쪽). 양쪽 인도는 옆으로 나란히 (위쪽 인도 = 로봇 왼쪽, 아래쪽 = 오른쪽,
         jhk AREA_DY lower -272 mm). 칸 인덱스·설치 순서는 그대로, 그림 위치만."""
         p = QPainter(self)
@@ -368,34 +387,37 @@ class GridView(QWidget):
         if len(self.blocks) == self.rows * self.cols * na:
             self._paint_real(p, m, band, agap, na)
             return
+        # 12-28 chan (사용자 "위쪽 아래쪽 도로 세로로 띄우잖아 그냥 가로로, 양쪽 인도도 가로로"): 90° 돌림.
+        #   로봇 쪽 = 왼쪽, 오른쪽 = 로봇에서 먼 쪽(+X), 위 = +Y. 양쪽 인도는 위(위쪽 인도)·아래(아래쪽 인도)로 쌓음.
+        #   예전: 로봇 쪽 아래, 인도 세로, 양쪽 인도 옆으로 나란히. 칸 인덱스·설치 순서·색·번호는 그대로.
         extra = 0.5 if self.shift else 0.0
-        free_w = self.width() - 2 * m - (na - 1) * agap - na * (self.cols - 1) * gap
-        free_h = self.height() - 2 * m - 24 - band - (self.rows - 1) * gap
-        w = free_w / (na * (self.cols + extra))
-        h = free_h / self.rows
-        if h > 2 * w:                    # 블록 비율 세로 2 : 가로 1
-            h = 2 * w
+        lab = 22                                        # 왼쪽 "◀ 로봇" 글자 폭
+        free_w = self.width() - 2 * m - lab - (self.rows - 1) * gap
+        free_h = self.height() - 2 * m - na * band - (na - 1) * agap - na * (self.cols - 1) * gap
+        w = free_w / self.rows                          # 블록 긴 변 = 로봇 앞뒤 (화면 가로)
+        h = free_h / (na * (self.cols + extra))
+        if w > 2 * h:                                   # 블록 비율 가로 2 : 세로 1
+            w = 2 * h
         else:
-            w = h / 2
-        area_w = (self.cols + extra) * w + (self.cols - 1) * gap
-        x0 = (self.width() - (na * area_w + (na - 1) * agap)) / 2
-        y0 = m + band
-        bottom = y0 + self.rows * h + (self.rows - 1) * gap
-        p.setPen(QColor("#5d6d7e"))
-        p.drawText(QRectF(0, bottom + 4, self.width(), 20), Qt.AlignCenter, "▼ 로봇 쪽")
+            h = w / 2
+        area_h = (self.cols + extra) * h + (self.cols - 1) * gap
+        tot_w = self.rows * w + (self.rows - 1) * gap
+        left = m + lab + (self.width() - 2 * m - lab - tot_w) / 2
+        y0 = (self.height() - (na * (area_h + band) + (na - 1) * agap)) / 2
+        self._robot_label(p, left, y0, na * (area_h + band) + (na - 1) * agap)
         for a, name in enumerate(self.areas):
-            ax = x0 + a * (area_w + agap)
+            ay = y0 + a * (area_h + band + agap)
             if band:
                 p.setPen(QColor("#5d6d7e"))
                 p.setFont(QFont(FONT, 9, QFont.Bold))
-                p.drawText(QRectF(ax, m, area_w, band), Qt.AlignCenter, name)
+                p.drawText(QRectF(left, ay, tot_w, band), Qt.AlignLeft | Qt.AlignVCenter, name)
                 p.setFont(QFont(FONT, 10))
             for r in range(self.rows):
-                y = bottom - (r + 1) * h - r * gap                  # r=0 (가까운 줄) 이 맨 아래
-                sx = (w + gap) / 2 if (self.shift and r % 2) else 0
+                x = left + r * (w + gap)                                # r=0 (가까운 줄) 이 맨 왼쪽
+                sy = (h + gap) / 2 if (self.shift and r % 2) else 0
                 for c in range(self.cols):
                     i = a * self.rows * self.cols + r * self.cols + c
-                    x = ax + sx + (self.cols - 1 - c) * (w + gap)   # c 큰 쪽(먼저 놓는 칸)이 왼쪽
+                    y = ay + band + sy + (self.cols - 1 - c) * (h + gap)   # c 큰 쪽(+Y, 먼저 놓는 칸)이 위
                     color, text = self.cells[i]
                     p.setBrush(QColor(color))
                     p.setPen(QPen(QColor("#1b4f72"), 4) if i == self.current else QPen(QColor("#909497"), 1))
@@ -403,8 +425,20 @@ class GridView(QWidget):
                     p.setPen(QColor("#17202a"))
                     p.drawText(QRectF(x, y, w, h), Qt.AlignCenter | Qt.TextWordWrap, text)
 
+    def _robot_label(self, p, left, top, height):
+        """12-28 chan: 로봇 쪽이 왼쪽이라는 표시 (세로 글자)."""
+        p.save()
+        p.setPen(QColor("#5d6d7e"))
+        p.setFont(QFont(FONT, 9))
+        p.drawText(QRectF(left - 22, top + height / 2 - 40, 16, 16), Qt.AlignCenter, "◀")     # 화살표는 안 돌림
+        p.translate(left - 8, top + height / 2 + 8)
+        p.rotate(-90)
+        p.drawText(QRectF(-40, -14, 80, 14), Qt.AlignCenter, "로봇 쪽")
+        p.restore()
+
     def _paint_real(self, p, m, band, agap, na):
-        """12-23 chan: 블록을 실제 놓는 자리(BASE mm)에 그림. 화면 위 = 로봇에서 먼 쪽(+X), 왼쪽 = +Y (예전 격자와 같은 방향)."""
+        """12-23 chan: 블록을 실제 놓는 자리(BASE mm)에 그림.
+        12-28 chan: 90° 돌림 → 왼쪽 = 로봇 쪽, 오른쪽 = +X (먼 쪽), 위 = +Y. 양쪽 인도는 위아래로 쌓음 (위쪽 인도가 위)."""
         L, W = 75.0, 24.0
         per = self.rows * self.cols
         boxes = []
@@ -413,31 +447,30 @@ class GridView(QWidget):
             xs = [b["x"] + s * (L if b["dir"] == "H" else W) / 2 for b in bs for s in (-1, 1)]
             ys = [b["y"] + s * (W if b["dir"] == "H" else L) / 2 for b in bs for s in (-1, 1)]
             boxes.append((min(xs), max(xs), min(ys), max(ys)))
-        span_x = max(b[1] - b[0] for b in boxes)
-        span_y = max(b[3] - b[2] for b in boxes)
-        area_w = (self.width() - 2 * m - (na - 1) * agap) / na
-        area_h = self.height() - 2 * m - 24 - band
-        s = min(area_w / span_y, area_h / span_x)
-        aw, ah = span_y * s, span_x * s
-        x0 = (self.width() - (na * aw + (na - 1) * agap)) / 2
-        top = m + band
-        bottom = top + ah
-        p.setPen(QColor("#5d6d7e"))
-        p.drawText(QRectF(0, bottom + 4, self.width(), 20), Qt.AlignCenter, "▼ 로봇 쪽")
+        span_x = max(bx[1] - bx[0] for bx in boxes)
+        span_y = max(bx[3] - bx[2] for bx in boxes)
+        lab = 22
+        area_w = self.width() - 2 * m - lab
+        area_h = (self.height() - 2 * m - na * band - (na - 1) * agap) / na
+        s = min(area_w / span_x, area_h / span_y)
+        aw, ah = span_x * s, span_y * s
+        left = m + lab + (area_w - aw) / 2
+        y0 = (self.height() - (na * (ah + band) + (na - 1) * agap)) / 2
+        self._robot_label(p, left, y0, na * (ah + band) + (na - 1) * agap)
         for a, name in enumerate(self.areas):
-            ax = x0 + a * (aw + agap)
+            ay = y0 + a * (ah + band + agap)
             xmin, _, _, ymax = boxes[a]
             if band:
                 p.setPen(QColor("#5d6d7e"))
                 p.setFont(QFont(FONT, 9, QFont.Bold))
-                p.drawText(QRectF(ax, m, aw, band), Qt.AlignCenter, name)
+                p.drawText(QRectF(left, ay, aw, band), Qt.AlignLeft | Qt.AlignVCenter, name)
                 p.setFont(QFont(FONT, 10))
             for k in range(per):
                 i = a * per + k
                 b = self.blocks[i]
-                lx, ly = (L, W) if b["dir"] == "H" else (W, L)
-                cx, cy = ax + (ymax - b["y"]) * s, bottom - (b["x"] - xmin) * s
-                rc = QRectF(cx - ly * s / 2 + 1, cy - lx * s / 2 + 1, ly * s - 2, lx * s - 2)
+                lx, ly = (L, W) if b["dir"] == "H" else (W, L)          # lx = X 방향 길이 (화면 가로)
+                cx, cy = left + (b["x"] - xmin) * s, ay + band + (ymax - b["y"]) * s
+                rc = QRectF(cx - lx * s / 2 + 1, cy - ly * s / 2 + 1, lx * s - 2, ly * s - 2)
                 color, text = self.cells[i]
                 p.setBrush(QColor(color))
                 p.setPen(QPen(QColor("#1b4f72"), 4) if i == self.current else QPen(QColor("#909497"), 1))
@@ -1580,6 +1613,10 @@ class MainWindow(QMainWindow):
         if cmd == "control" and kw.get("command") in ("home", "gripper_open", "gripper_close", "move_joint") \
                 and not self.check_lock("manual", text):
             return
+        if cmd in ("start", "resume"):                   # 12-28 chan (P-1): [시작] 흐름이면 ③ 뒤 ④ 를 이어서 요청
+            self.run_full, self.auto_insp_sent = True, False
+        elif cmd == "run_stage":
+            self.run_full = False
         self.node.send(cmd, **kw)
         self.log(level, f"[사용자] {text}")
 
@@ -1934,6 +1971,7 @@ class MainWindow(QMainWindow):
     # ---------------------------------------------------------------- 갱신
     def refresh(self):
         self.inspect_queue_tick()
+        self.auto_inspect_tick()                 # 12-28 chan (P-1): ③ 뒤 ④ 자동 요청, ④ 시간 재기
         self.defect_tick()
         self.cctv_tick()                         # 12-28 chan
         now = time.time()
@@ -2217,6 +2255,15 @@ class MainWindow(QMainWindow):
     def ar_ctx(self):
         n, g = self.node, self.node.guard
         ok = time.time() - n.status_time < LINK_TIMEOUT
+        # 12-28 chan: TCP 는 관절값(100 Hz, 이동 중에도 옴) → 순기구학 으로. 두산 get_current_posx 는 이동 중 답이 늦거나 없어
+        #   박스가 지난 자리에 멈춰 있었음 (12-24 실측 영상). 관절값이 없을 때만 예전 서비스 값.
+        q, qt = n.joint_at(n.ar_stamp)
+        if q is not None and time.time() - qt < 0.5:
+            from paving_hmi.ar_view import tcp_T_from_joints
+            T = tcp_T_from_joints(q)
+            if T is not None:
+                return {"status": n.status if ok else None, "tcp_T": T, "tcp": True, "tcp_t": qt, "jpeg": n.ar_jpeg,
+                        "jpeg_t": n.ar_jpeg_t, "K": n.ar_K, "node": n}
         return {"status": n.status if ok else None, "tcp": g.tcp, "tcp_t": g.t_tcp, "jpeg": n.ar_jpeg,
                 "jpeg_t": n.ar_jpeg_t, "K": n.ar_K, "node": n}
 
@@ -2243,8 +2290,9 @@ class MainWindow(QMainWindow):
                 self.eta.sim = None
                 self.log("WARN", f"남은 시간 계산 실패: {e!r}")
         r = self.eta.update(s, time.monotonic())
-        self.lbl_eta.setText(ETA.text(r))
-        self.lbl_eta_top.setText(ETA.top_text(r))     # 12-24 chan: 시작 · 남은 (1초 단위) · 종료 예정
+        rd = self.insp_eta_apply(r, s, plan)           # 12-28 chan: ④ 포함 (표시만, 저장 판단은 설치 r 그대로)
+        self.lbl_eta.setText(ETA.text(rd))
+        self.lbl_eta_top.setText(ETA.top_text(rd))    # 12-24 chan: 시작 · 남은 (1초 단위) · 종료 예정
         # 12-28 chan: task_sim 은 "[모의]" 가 없어 실기로 저장되던 것 → status.sim 도 봄
         real = not str(s.get("action", "")).startswith("[모의]") and not s.get("sim")
         if r and r["mode"] == "done" and self.eta.learned and not self.eta_saved:
@@ -2256,6 +2304,64 @@ class MainWindow(QMainWindow):
                         mae=r.get("mae"), learned=r.get("learned"), saved=saved)     # 12-28 chan: DB(eta_results)
         elif r and r["mode"] != "done":
             self.eta_saved = False
+
+    # ---- 12-28 chan (P-1·H-7, 사용자 "저거 붙인 거 … 전부 반영", "eta 도 포함해라")
+    #   jhk a26eab8: 작업 노드(block_place_stock)가 [④ 단차 검사] 요청을 받아 깊이로 직접 잼. 다만 [시작] 흐름 안에서는
+    #   ④ 를 건너뛰고(inspect:=false) 끝냄 → HMI 가 ③ 이 끝나 DONE 이 되면 같은 요청을 이어서 보냄 (작업 노드 코드는 안 건드림).
+    #   ④ 를 흐름 안에서 이미 했으면(status.inspect.dz 에 값) 안 보냄. ④ 걸린 시간은 InspEta 로 배워 남은 시간에 더함.
+    def insp_done_in_run(self, s):
+        dz = ((s or {}).get("inspect") or {}).get("dz") or []
+        return any(v is not None for v in dz)
+
+    def insp_will_auto(self, s, plan):
+        steps = (plan or {}).get("steps") or [True] * 4
+        return bool(plan) and steps[3] and self.inspect_alive() and not getattr(self, "auto_insp_sent", False) \
+            and not self.insp_done_in_run(s)
+
+    def auto_inspect_tick(self):
+        s = self.node.status or {}
+        st, plan = s.get("state"), s.get("plan") or {}
+        prev, self.auto_prev = getattr(self, "auto_prev", None), st
+        # ④ 시간 재기 (자동·수동 모두): 측정 시작 → done. 작업자에게 묻는 동안(deciding)이 낀 검사는 안 배움
+        m = self.node.insp_meas or {}
+        ms = m.get("state") if self.inspect_alive() else None
+        if ms in ("measuring", "deciding"):
+            if getattr(self, "insp_t0", None) is None:
+                self.insp_t0, self.insp_clean = time.monotonic(), True
+            if ms == "deciding":
+                self.insp_clean = False
+        elif getattr(self, "insp_t0", None) is not None:
+            took, clean, self.insp_t0 = time.monotonic() - self.insp_t0, self.insp_clean, None
+            if not hasattr(self, "ieta"):
+                self.ieta = ETA.InspEta.load()
+            ok = ms == "done" and not m.get("error") and clean and self.ieta.learn(took)
+            saved = bool(ok and not s.get("sim") and self.ieta.save())      # 실기만 저장 (설치 ETA 와 같은 규칙)
+            self.log("INFO", f"④ 단차 검사 걸린 시간 {ETA.fmt(took)}" + (f" → 인도당 예상 {ETA.fmt(self.ieta.sec)}" if ok else " (학습 안 함)")
+                     + (" 저장" if saved else ""))
+        if not (st == P.DONE and prev not in (None, P.DONE) and getattr(self, "run_full", False)):
+            return
+        steps = plan.get("steps") or [True] * 4
+        if not steps[3] or self.insp_done_in_run(s):
+            return
+        if not self.inspect_alive():
+            self.log("WARN", "④ 단차 검사: 검사하는 노드 소식이 없어 이어서 못 함 → 연결 뒤 [④ 단차 검사]")
+            return
+        self.auto_insp_sent = True
+        self.log("INFO", "[자동] ③ 설치가 끝나 ④ 단차 검사를 이어서 요청 (작업 노드가 깊이로 잼)")
+        self.request_inspect()
+
+    def insp_eta_apply(self, r, s, plan):
+        """설치 남은 시간 r 에 ④ 를 더한 표시용 값."""
+        if not r:
+            return r
+        if not hasattr(self, "ieta"):
+            self.ieta = ETA.InspEta.load()
+        if getattr(self, "insp_t0", None) is not None:
+            left = len(getattr(self, "insp_queue", []) or []) + 1
+            return ETA.with_inspect(r, self.ieta.remain(left, time.monotonic() - self.insp_t0), True)
+        if self.insp_will_auto(s, plan):
+            return ETA.with_inspect(r, self.ieta.remain(len(P.plan_areas(plan))))
+        return r
 
     def defect_tick(self):
         """12-24 chan: 불량 판정 담당 노드가 보낸 블록 불량 기록을 로그에 (DB 는 db_logger 가 따로 저장)."""

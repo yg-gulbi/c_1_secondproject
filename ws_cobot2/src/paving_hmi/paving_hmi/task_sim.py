@@ -104,6 +104,15 @@ class PavingTaskSim(Node):
         if self.robot_mode == "virtual":
             self.setup_robot()
 
+        # 12-28 chan: 작업 노드(jhk a26eab8)처럼 [시작] 흐름에서는 ④ 를 건너뛰고, HMI [④ 단차 검사] 요청을 받아 '깊이로' 잼
+        #   (/paving/inspect_request → /paving/inspect_result). insp_sec = 인도 하나 검사 시간 [s] (speed 로 나눔)
+        self.depth_inspect = bool(dp("depth_inspect", False).value)
+        self.insp_sec = float(dp("insp_sec", 20.0).value)
+        self.dinsp, self.dinsp_state = None, None
+        if self.depth_inspect:
+            self.insp_pub = self.create_publisher(String, P.INSPECT_TOPIC, tl)
+            self.create_subscription(String, P.INSPECT_REQ_TOPIC, self.on_insp_req, 10)
+            self.create_timer(1.0, self.pub_dinsp)
         self.dt = 0.1
         # 2026-12-14: HMI 에서 [기준 측정]을 없앴으므로 실제 작업 노드(jhk)처럼 고정값으로 시작 ([calibrate] 명령은 그대로 받음)
         self.calib = {"floor_z": -45.42, "block_t": 12.0}
@@ -313,7 +322,77 @@ class PavingTaskSim(Node):
         self.stock_cur = self.place_cur = self.insp_cur = -1
 
     # ------------------------------------------------------------------ 진행
+    # ---- 12-28 chan: 깊이 단차 검사 흉내 (depth_inspect:=true)
+    def _dstate(self):
+        if self.dinsp_state is None:
+            rc = (self.plan or {}).get("rows", 3) * (self.plan or {}).get("cols", 4)
+            try:
+                from paving_inspect.hmi_state import InspectState
+                self.dinsp_state = InspectState((self.plan or {}).get("rows", 3), (self.plan or {}).get("cols", 4))
+            except Exception:                                    # noqa: BLE001  paving_inspect 가 없으면 같은 모양만
+                self.dinsp_state = type("S", (), {})()
+                self.dinsp_state.s = {"state": "idle", "current": -1, "dz": [None] * rc, "judge": [0] * rc, "seq": 0,
+                                      "msg": "요청 대기", "error": False, "summary": None, "ask": None}
+        return self.dinsp_state
+
+    def pub_dinsp(self):
+        self.insp_pub.publish(String(data=json.dumps(self._dstate().s, ensure_ascii=False)))
+
+    def on_insp_req(self, msg):
+        try:
+            d = json.loads(msg.data or "{}")
+        except json.JSONDecodeError:
+            return
+        st = self._dstate()
+        if d.get("cancel"):                                      # HMI 정지·종료 → 하던 검사만 멈춤 (새 검사로 보지 않음)
+            if self.dinsp:
+                self.dinsp, self.stage, self.stage_st[3] = None, -1, P.S_WAIT
+                st.s.update(state="done", error=True, msg="단차 검사 실패: 취소됨", summary="실패: 취소됨")
+                self.pub_dinsp()
+            return
+        why = ("작업 노드가 일하는 중" if self.state not in (P.READY, P.STOPPED, P.DONE, P.IDLE) or self.dinsp else
+               "시공 계획을 먼저 적용하세요" if not self.plan else None)
+        self.get_logger().info(f"[HMI] 단차 검사 요청 {d}" + (f" -> 안 함: {why}" if why else ""))
+        n = len(st.s["dz"])
+        st.s.update(state="measuring", current=-1, dz=[None] * n, judge=[0] * n, seq=st.s["seq"] + 1, msg="측정 중",
+                    tol=d.get("tol"), no_offset=int(d.get("no_offset") or 0), ask=None, summary=None, error=False)
+        if why:
+            st.s.update(state="done", error=True, msg=f"단차 검사 실패: {why}", summary=f"실패: {why}")
+        else:
+            self.dinsp = {"t0": time.time(), "dur": self.insp_sec / max(self.speed, 0.05), "off": int(d.get("no_offset") or 0)}
+            self.stage, self.stage_st[3] = 3, P.S_DOING
+            self.action = "④ 단차 검사 (깊이, 모의)"
+        self.pub_dinsp()
+
+    def dinsp_tick(self):
+        if not self.dinsp:
+            return
+        st, el = self._dstate().s, time.time() - self.dinsp["t0"]
+        st["msg"] = f"깊이 촬영·판정 중 ({el:.0f}초)"
+        if el < self.dinsp["dur"]:
+            return
+        tol, order, off = float(st.get("tol") or self.plan.get("tol") or 1.0), P.plan_order(self.plan), self.dinsp["off"]
+        npass = nfail = 0
+        for k in range(len(st["dz"])):
+            if off + k >= len(order):
+                break
+            idx = order[off + k]
+            if self.cells[idx] != P.CELL_DONE:
+                self.judge[idx] = P.J_NOT_INST
+                continue
+            dz = round(random.gauss(0, tol * 0.35), 2)
+            j = P.J_PASS if abs(dz) <= tol else P.J_FAIL
+            i = self.dinsp_state.idx(k + 1) if hasattr(self.dinsp_state, "idx") else k     # 설치번호 → 화면 칸 (InspectState 와 같게)
+            st["dz"][i], st["judge"][i] = dz, j
+            self.dz[idx], self.judge[idx] = dz, j
+            npass, nfail = npass + (j == P.J_PASS), nfail + (j == P.J_FAIL)
+        st.update(state="done", current=-1, summary=f"합격 {npass} · 불합격 {nfail}", msg="검사 끝")
+        self.dinsp, self.stage, self.stage_st[3] = None, -1, P.S_DONE
+        self.action = f"④ 단차 검사 끝 (모의): {st['summary']}"
+        self.pub_dinsp()
+
     def tick(self):
+        self.dinsp_tick()
         # E14: 자동 운전 중 HMI 신호가 끊기면 지금 동작을 멈추고 일시정지 (다시 연결되면 [재개])
         if (self.use_heartbeat and self.state == P.RUNNING and self.last_hb
                 and time.time() - self.last_hb > P.HEARTBEAT_TIMEOUT):
@@ -541,6 +620,10 @@ class PavingTaskSim(Node):
         for i, fn in enumerate(stages):
             if not steps[i]:
                 self.stage_st[i] = P.S_DONE
+                continue
+            if i == 3 and self.depth_inspect:                     # 12-28 chan: 작업 노드와 같게 흐름 안 ④ 는 건너뜀
+                self.stage_st[i] = P.S_DONE
+                self.action = "④ 단차 검사: inspect:=false -> 건너뜀 (HMI 요청으로 깊이 검사)"
                 continue
             if self.stage_st[i] != P.S_DONE:
                 self.set_stage(i)
