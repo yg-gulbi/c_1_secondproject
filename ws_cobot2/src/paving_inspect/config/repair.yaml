@@ -1,0 +1,3 @@
+# 07 부분 보수 한 번에 (repair): 블록 빼기 → 판정·밀기 → 다지기. 단계별 값은 각 단계의 설정 파일을 그대로 쓴다
+#   블록 빼기·도로에 놓기: repair_lift.yaml   밀기·판정: repair_scrap.yaml   다지기: repair_tamp.yaml, tamp_flat.yaml
+log_dir: "~/c1_logs/repair"
