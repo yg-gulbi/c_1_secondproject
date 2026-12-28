@@ -80,7 +80,7 @@
 
 ## 다시 계산하기
 
-깊이 원본은 이 PC의 `~/c1_logs/depth_step/depth_20261228_10*.npz`(9개)입니다. 계산 스크립트도 같은 폴더에 있습니다. 저장소에는 넣지 않았습니다.
+깊이 원본은 이 PC의 `~/c1_logs/depth_step/depth_20261228_10*.npz`입니다. 10개 중 10:18 것은 인도 위에서 찍은 것이 아니라 스크립트가 뺍니다. 계산 스크립트도 같은 폴더에 있습니다. 저장소에는 넣지 않았습니다.
 
 ```bash
 cd ~/c_1_secondproject && source ws_cobot2/install/setup.bash
