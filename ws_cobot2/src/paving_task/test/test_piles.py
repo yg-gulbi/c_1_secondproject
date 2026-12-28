@@ -1,0 +1,76 @@
+"""piles.py: 3장씩 쌓은 적재대에서 다음에 할 일."""
+from paving_task import piles as PI
+
+
+def pile(layers, top=(0, 1, 2), x=258.0, y=150.0, defects=(), where="rack", lines=None):
+    """블록 길이가 X, 폭이 Y 인 묶음. top: 맨 위층에 있는 줄."""
+    z = 11.0 + 15.0 * layers
+    blocks = [{"x": x, "y": y + (k - 1) * 24.5, "angle": 0.0, "top_z": z, "k": k} for k in top]
+    lines = lines or [layers if k in top else layers - 1 for k in range(3)]
+    s = {"x": x, "y": y, "angle": 0.0, "top_z": z, "layers": layers, "lines": lines, "total": sum(lines), "blocks": blocks}
+    return PI.describe([s], lambda b: b["k"] in defects, where)[0]
+
+
+def do(piles, want, **kw):
+    r = PI.decide(piles, want, **kw)
+    return r and (r[0], [b["k"] for b in r[1]])
+
+
+def test_full_stack():
+    s = [pile(10)]
+    assert PI.usable(s) == 30
+    assert do(s, "row") == ("take", [0, 1, 2])
+    assert do(s, "one") == ("aside", [0, 1, 2])
+
+
+def test_partial_top_layer():
+    assert PI.usable([pile(10, (1, 2))]) == 29
+    assert do([pile(10, (1, 2))], "row") == ("aside", [1, 2])               # 붙은 2장은 한 번에
+    assert do([pile(10, (0, 2))], "row") == ("aside", [0])                  # 떨어진 2장은 한 장씩
+    assert do([pile(10, (1,))], "row") == ("aside", [1])
+    assert do([pile(10, (1, 2))], "one") == ("take", [1])
+    assert do([pile(10, (1, 2), defects=(2,))], "one") == ("discard", [2])
+
+
+def test_defect_in_three():
+    s = pile(5, defects=(1,))
+    assert PI.usable([s]) == 14
+    assert do([s], "row") == ("aside", [0, 1, 2]) == do([s], "one")
+    out = pile(1, y=30.0, defects=(1,))
+    assert do([pile(4), out], "row") == ("discard", [1]) == do([pile(4), out], "one")
+    left = pile(1, (0, 2), y=30.0)                                          # 버린 뒤: 가운데가 빈 2장
+    assert do([pile(4), left], "row") == ("take", [0, 1, 2])                # 가로는 새 3장
+    assert do([pile(4), left], "one")[0] == "take" and len(do([pile(4), left], "one")[1]) == 1
+
+
+def test_leftovers():
+    a, b = pile(1, (0, 1), y=30.0), pile(1, (0,), x=500.0, y=0.0, where="road")
+    assert do([pile(4), a], "row") == ("take", [0, 1, 2])
+    assert do([pile(4), a], "row", last_row=True)[0] == "singles"
+    assert do([pile(4)], "row", last_row=True)[0] == "take"
+    assert do([pile(4), a, b], "row")[0] == "singles"
+    assert do([a], "row") is None and do([], "one") is None
+    assert "도로에" in PI.text([b])
+
+
+def test_ends_first():
+    """꺼내 둔 3장은 양 끝부터, 더미에서 먼 쪽부터."""
+    assert do([pile(9), pile(1, y=30.0)], "one") == ("take", [0])
+
+
+def test_last_layer_is_taken_at_once():
+    assert do([pile(1)], "row") == ("take", [0, 1, 2])
+    assert do([pile(1)], "one")[0] == "take"
+
+
+def test_unknown_lines():
+    s = PI.describe([dict(pile(3), lines=None, total=None)], lambda b: False)
+    assert PI.usable(s) == 3 and not s[0]["known"] and "못 셈" in PI.text(s)
+
+
+def test_grab():
+    g = PI.grab(pile(3)["blocks"])
+    assert (g["kind"], g["x"], g["y"], g["across"]) == ("U", 258.0, 150.0, 90.0)
+    assert PI.grab(pile(3)["blocks"][:2])["kind"] == "D"
+    g = PI.grab(pile(3)["blocks"][:1])
+    assert g["kind"] == "H" and g["across"] == 0.0

@@ -164,7 +164,8 @@ class RobotIO:
     def probe_z(self, x, y, z_start, z_limit, orient, p):
         """(x, y) 위 z_start에서 내려가 접촉 Z를 잰다. z_limit 아래로는 내려가지 않는다.
         p: dict(probe_vel, contact_n, timeout_s, settle_s, approach_vel, approach_acc, stiffness,
-                rest_below_z(선택: 이보다 위에서 힘 없이 끝나면 early_stop))
+                rest_below_z(선택: 이보다 위에서 힘 없이 끝나면 early_stop),
+                stay(선택: 참이면 닿았을 때 위로 안 올라가고 그 자리에 있음. 쥔 것을 바로 놓을 때))
         early_stop 이면 같은 점을 한 번 더 잰다. 또 early_stop 이면 ok=False 로 돌려준다."""
         return retry_early_stop(lambda: self._probe_once(x, y, z_start, z_limit, orient, p), self.log)
 
@@ -220,7 +221,8 @@ class RobotIO:
             time.sleep(0.3)
             dr.release_compliance_ctrl()
         self.log.info(f'접촉 측정 결과: {result}')
-        self.movel(start, p['approach_vel'], p['approach_acc'])  # 측정 후 다시 위로
+        if not (p.get('stay') and result.ok):
+            self.movel(start, p['approach_vel'], p['approach_acc'])  # 측정 후 다시 위로
         return result
 
     # 두드려 넣기 (repress, SR-F12)

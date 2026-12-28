@@ -1,11 +1,12 @@
 """07 부분 보수를 한 번에 한다.
 
-블록을 빼서 도로에 놓기 → 빈 자리를 찍어 판정 → 스크래퍼로 밀기(판정이 그만하라고 할 때까지)
+블록을 빼서 판의 빈 곳(없으면 도로)에 놓기 → 빈 자리를 찍어 판정 → 스크래퍼로 밀기(판정이 그만하라고 할 때까지)
 → 다짐판으로 다지기 → 다시 찍어 비교 → 도로의 블록을 다시 집어 빈 자리에 깔기 → 찍어서 단차 판정.
 각 단계는 repair_lift, repair_scrap, repair_tamp 의 함수를 그대로 쓴다. 다시 깔기는 repair_lift.run_reinstall (jhk 놓기 방식).
 
 실행 (로봇이 움직임. 옆에서 비상정지를 누를 수 있게. 그리퍼는 비어 있고, 스크래퍼·다짐판은 받침에, 도로의 놓을 곳은 비어 있어야 함):
   ros2 run paving_inspect repair --ros-args -p cell:=12
+  -p road:=true         빼낸 블록을 늘 도로에 (기본은 적재대 판의 빈 곳 먼저, 없으면 도로. 12-28 사용자, plate_spot.py)
   -p stop_after:=lift   블록을 도로에 놓고 끝      -p stop_after:=push   밀기까지 하고 끝 (다지지 않음)
   -p stop_after:=tamp   다지고 끝 (블록은 도로에)
   -p unseen_ok:=true    repair_lift 와 같음 (바깥 경계석 깊이가 안 찍힐 때, 눈으로 확인한 뒤에만)
@@ -31,6 +32,7 @@ import numpy as np
 
 from .depth_step import measure_aligned, view_pose
 from .depth_step_node import capture, go_home, load_hand_eye, param_text, plan_view, scene, wait_camera
+from .plate_spot import color_shot, find_put, plan_plate, plate_cfg, stack_top
 from .repair_lift import LiftAbort, compare, lift_level, lift_units, plan_lift, plan_line as lift_line, run_lift, run_reinstall
 from .repair_lift_node import change_lines, go_look
 from .repair_next import NAMES, next_step
@@ -39,6 +41,8 @@ from .repair_scrap import ForceWatch, PushAbort, compare_push, merge, plan_lines
 from .repair_scrap_node import result_lines as push_lines
 from .repair_tamp import curb_mid, plan_line as tamp_line, plan_tamp, result_lines as tamp_lines, run_tamp, tamp_result, why_not, x_range
 
+PLATE_POSE = [320.0, 15.0, 275.0, 131.15, 179.97, 131.66]   # 적재대 판을 찍는 TCP (paving_stock.stock_depth.RACK_CAPTURE)
+PLATE_NEAR = (260.0, 60.0, 0.0)                             # 판에서 이쪽에 가까운 빈 곳부터
 STAGES = ('lift', 'push', 'tamp', 'back')
 STAGE_NAME = {'lift': '블록 빼기', 'push': '밀기', 'tamp': '다지기', 'back': '다시 깔기', None: '단계 사이'}
 HELD = {'lift': ('블록', 'ros2 run paving_inspect repair_lift --ros-args -p put_back:=true'),
@@ -70,7 +74,7 @@ def need_mm(tcfg, push, scfg):
 
 def on_road_text(plans):
     cells = [c for p in plans for c in p['cells']]
-    return f'. 도로에 있는 블록: {cells}번' if cells else ''
+    return f'. 빼 둔 블록: {cells}번' if cells else ''
 
 
 class RunStop(RuntimeError):
@@ -95,7 +99,7 @@ def main(args=None):
              ('depth_config', 'depth_step.yaml'), ('inspect_config', 'inspect.yaml'))
     paths = [param(k, os.path.join(share, f)) for k, f in names]
     area, cell, unseen_ok = param('area', 'upper'), int(param('cell', 0)), bool(param('unseen_ok', False))
-    stop_after = param('stop_after', 'back')
+    stop_after, only_road = param('stop_after', 'back'), bool(param('road', False))
     pattern = param_text(tmp, 'pattern')
     seq = param('seq', -1)                                  # 12-28 chan: HMI 요청 번호 (repair_serve 가 넘김)
     tmp.destroy_node()
@@ -191,6 +195,16 @@ def main(args=None):
             np.savez_compressed(f'{base}_{name}.npz', depths=np.stack(shot[0]), K=shot[1], T=shot[2], pattern=pattern)
             return shot
 
+        def shoot_plate(name):
+            """적재대 판 사진 (색, 깊이들, K, T)."""
+            go_look(robot, r, v, PLATE_POSE)
+            depths, K, T = capture(node, cam, r['id'], topic)[:3]
+            bgr = color_shot(node)
+            if bgr is None:
+                raise RunStop('색 사진이 안 들어옴 → 카메라 확인')
+            np.savez_compressed(f'{base}_{name}.npz', depths=np.stack(depths), K=K, T=T, bgr=bgr)
+            return bgr, depths, K, T
+
         def look_again(plan_with, extra):
             """손가락 자리 깊이가 안 보이면 카메라를 그 자리 위로 옮겨 한 장 더 찍고 다시 계산한다 (첫 사진의 빈 곳만 채움).
             extra: 앞서 옮겨 찍은 사진들. 새로 찍으면 여기에 더해 다음 묶음도 쓴다."""
@@ -215,8 +229,8 @@ def main(args=None):
         # 1. 블록을 빼서 도로에 놓기. 세로 칸이면 이웃 묶음까지 차례로 (lift_units)
         stage = 'lift'
         many = len(units) > 1
-        st.set(stage='lift', step=1, msg='블록 빼서 도로에 놓기')
-        log.info(f'[1/4] {gone}번 칸 블록을 빼서 도로에 놓기'
+        st.set(stage='lift', step=1, msg='블록 빼서 옆에 놓기')
+        log.info(f'[1/4] {gone}번 칸 블록을 빼서 옆에 놓기'
                  + (f' (세로 칸만 빼면 빈 자리가 {need:.0f} mm 가 안 돼 스크래퍼·다짐판이 못 들어감 → {len(units)}묶음을 차례로 뺌)' if many else ''))
         shot = shoot('lift_before')
         np.savez_compressed(f'{lift_base}_before.npz', depths=np.stack(shot[0]), K=shot[1], T=shot[2], pattern=pattern)
@@ -228,33 +242,46 @@ def main(args=None):
             log.info(lift_line(plans[-1]))
         record['lift_plans'], spots, lifts = plans, [], []
         record['spots'], record['lifts'] = spots, lifts
-        road = shoot('road', True)
+        plate, road = None if only_road else shoot_plate('plate'), None
+        carry = plate_cfg(lift, stack_top(*plate) if plate else None)      # 더미 위로 지나갈 수 있는 높이. 닿으면 바로 놓음
+        record['travel_z'] = carry['move']['travel_z']
         for k, plan in enumerate(plans):
             if many:
                 log.info(f"{k + 1}/{len(plans)}번째 묶음 {plan['cells']}번")
             lift_rec['plan'] = plan
-            spots.append(plan_place(*road, frame, plan, res0['level']['coef'], shot[2], lift, dcfg['level']))     # 앞서 놓은 블록은 사진에 보여 피한다
-            spot = spots[-1]
-            log.info(f"도로에 놓을 자리: X {spot['xy'][0]:.1f}, Y {spot['xy'][1]:.1f} (도로가 블록 윗면보다 {spot['road_from_top_mm']:+.1f} mm)")
+            spot = plan_plate(*plate, plan, PLATE_NEAR, carry) if plate else None      # 앞서 놓은 블록은 사진에 보여 피한다
+            if spot is None:
+                road = road or shoot('road', True)
+                spot = plan_place(*road, frame, plan, res0['level']['coef'], shot[2], carry, dcfg['level'])
+            spots.append(spot)
+            where = spot.get('place', '도로')
+            log.info(f"놓을 자리: {where} X {spot['xy'][0]:.1f}, Y {spot['xy'][1]:.1f} (바닥이 블록 윗면보다 {spot['road_from_top_mm']:+.1f} mm)"
+                     + (' - 판에는 손까지 들어갈 빈 곳이 없음' if plate and where == '도로' else ''))
             lift_rec['result'] = out = {}
             lifts.append(out)
             stage = 'lift'
             try:
-                run_lift(robot, hand, plan, lift, insp['probe'], log, False, out=out, spot=spot)
-            except (LiftAbort, PlaceError) as e:            # 앞서 뺀 묶음이 도로에 있음을 알린다
+                run_lift(robot, hand, plan, carry, insp['probe'], log, False, out=out, spot=spot)
+            except (LiftAbort, PlaceError) as e:            # 앞서 뺀 묶음이 밖에 있음을 알린다
                 if not k:
                     raise
                 raise LiftAbort(f'{e}{on_road_text(plans[:k])}', getattr(e, 'holding', False)) from None
             if out.get('where') != 'road':
-                raise RunStop(f"블록을 도로에 못 놓아 제자리에 되돌림: {out.get('road_error', '?')}" + on_road_text(plans[:k]))
+                raise RunStop(f"블록을 {where}에 못 놓아 제자리에 되돌림: {out.get('road_error', '?')}" + on_road_text(plans[:k]))
             stage = None                                    # 블록을 놓아 그리퍼가 비었음
-            road = shoot(f'road_after{k + 1}' if many else 'road_after', True)
-            up = out['placed_mm'] = placed_height(*road, frame, spot, dcfg['level'])
-            log.info(f"도로에 놓음. 놓인 블록 높이 {up} mm (블록 두께 {lift['place']['block_mm']:.0f})"
-                     + ('' if up is not None and abs(up - lift['place']['block_mm']) < 4 else '  ← 확인'))
+            tail = str(k + 1) if many else ''
+            if where == '도로':
+                road = shoot('road_after' + tail, True)
+                up = out['placed_mm'] = placed_height(*road, frame, spot, dcfg['level'])
+                log.info(f"도로에 놓음. 놓인 블록 높이 {up} mm (블록 두께 {lift['place']['block_mm']:.0f})"
+                         + ('' if up is not None and abs(up - lift['place']['block_mm']) < 4 else '  ← 확인'))
+            else:
+                plate = shoot_plate('plate_after' + tail)
+                n = out['seen'] = (find_put(*plate, spot) or {'count': 0})['count']
+                log.info(f"{where}에 놓음. 사진에서 {n}장" + ('' if n == len(plan['cells']) else f"  ← 확인 ({len(plan['cells'])}장이어야 함)"))
         record.update(lift_plan=plans[0], spot=spots[0], lift=lifts[0])
         if stop_after == 'lift':
-            raise RunStop('stop_after:=lift → 블록을 도로에 놓고 끝')
+            raise RunStop('stop_after:=lift → 블록을 빼 놓고 끝')
 
         # 2. 찍고 판정 → 밀기를 판정이 그만하라고 할 때까지
         stage = 'push'
@@ -306,17 +333,26 @@ def main(args=None):
         for line in [*tamp_lines(c), *change_lines(rows)]:
             log.info(line)
         if stop_after == 'tamp':
-            raise RunStop('stop_after:=tamp → 다지고 끝 (블록은 도로에 있음)')
+            raise RunStop('stop_after:=tamp → 다지고 끝 (블록은 빼 둔 곳에 있음)')
 
         # 4. 도로의 블록을 다시 집어 빈 자리에 깔고, 찍어서 단차 판정
         stage = 'back'
         st.set(stage='back', step=4, msg='블록 다시 깔기')
-        log.info('[4/4] 도로의 블록을 다시 집어 빈 자리에 깔기')
-        road = shoot('road_back', True)
+        log.info('[4/4] 빼 둔 블록을 다시 집어 빈 자리에 깔기')
+        at_plate = ['place' in q for q in spots]
+        road = shoot('road_back', True) if not all(at_plate) else None
+        plate = shoot_plate('plate_back') if any(at_plate) else None
         for plan, spot in zip(plans, spots):
+            if 'place' in spot:
+                n = (find_put(*plate, spot) or {'count': 0})['count']
+                if n != len(plan['cells']):
+                    raise RunStop(f"{spot['place']}에 둔 {plan['cells']}번 블록이 {len(plan['cells'])}장이 아니라 {n}장으로 보임: 블록이 옮겨졌는지 볼 것")
+                continue
             up = placed_height(*road, frame, spot, dcfg['level'])
             if up is None or abs(up - lift['place']['block_mm']) > 4:
                 raise RunStop(f"도로에 놓은 {plan['cells']}번 블록이 안 보임 (높이 {up} mm, 블록 두께 {lift['place']['block_mm']:.0f}): 블록이 옮겨졌는지 볼 것")
+        if plate:                                           # 그 사이 더미가 높아졌을 수 있음
+            carry = plate_cfg(lift, stack_top(*plate))
         hand.ready(lift['grip']['force_steps'])             # 높은 촬영 자세에서
         backs = record['backs'] = []
         for k, (plan, spot, lifted) in enumerate(zip(plans, spots, lifts)):     # 로봇 쪽(X 작은 쪽) 묶음부터, jhk 처럼
@@ -324,7 +360,7 @@ def main(args=None):
             if many:
                 log.info(f"{k + 1}/{len(plans)}번째 묶음 {plan['cells']}번 다시 깔기")
             try:
-                backs.append(run_reinstall(robot, hand, plan, lifted, spot, after['mean_off_mm'], lift, log))
+                backs.append(run_reinstall(robot, hand, plan, lifted, spot, after['mean_off_mm'], carry, log))
             except LiftAbort as e:
                 raise LiftAbort(f'{e}{on_road_text(plans[k + 1:] if e.holding else plans[k:])}' if many else str(e), e.holding) from None
             stage = None                                    # 블록을 놓아 그리퍼가 비었음

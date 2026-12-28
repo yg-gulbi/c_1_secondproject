@@ -15,5 +15,6 @@ setup(
     description='HMI의 [블록 설치] 명령을 받아 비전으로 블록을 놓는 작업 노드',
     license='MIT',
     entry_points={'console_scripts': ['paving_task = paving_task.node:main',
-                                      'block_place_stock = paving_task.block_place_stock:main']},
+                                      'block_place_stock = paving_task.block_place_stock:main',
+                                      'take_three = paving_task.take_three:main']},
 )

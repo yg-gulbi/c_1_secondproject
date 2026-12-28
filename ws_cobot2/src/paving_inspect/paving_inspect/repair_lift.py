@@ -217,6 +217,7 @@ def run_put_back(robot, hand, plan, cfg, log):
 def run_lift(robot, hand, plan, cfg, probe, log, dry_run=False, sleep=time.sleep, out=None, spot=None):
     """잡아서 들었다가 제자리에 놓는다. probe: inspect.yaml 의 probe (윗면에 대기). 반환 결과 dict, 실패하면 LiftAbort.
     spot: repair_place.plan_place 결과. 있으면 제자리 대신 도로에 놓고, 도로에 못 놓으면 제자리에 되돌린다.
+        spot['orient'] 가 있으면 도로에서는 그 자세로 돌려 놓는다 (적재대 묶음은 비스듬할 수 있음. paving_task/take_three.py).
     out: 결과를 채울 dict. 중단돼도 거기까지의 값이 남는다."""
     g, m, t, o = cfg['grip'], cfg['move'], cfg['touch'], plan['orient']
     (x, y), (tx, ty) = plan['xy'], plan['touch_xy']
@@ -236,6 +237,7 @@ def run_lift(robot, hand, plan, cfg, probe, log, dry_run=False, sleep=time.sleep
         sleep(m['hover_s'])
         robot.movel([tx, ty, m['travel_z'], *o], *fast)
         if spot:
+            o = spot.get('orient', o)
             (px, py), pz = spot['xy'], plan.get('touch_expect_z', t['expect_z']) + spot['road_from_top_mm'] + m['hover_mm']
             robot.movel([px, py, m['travel_z'], *o], *fast)
             robot.movel([px, py, pz, *o], *slow)
@@ -288,7 +290,7 @@ def run_lift(robot, hand, plan, cfg, probe, log, dry_run=False, sleep=time.sleep
         try:
             if abs(w3 - w) > g['slip_mm']:
                 raise PlaceError(f'올리는 동안 폭이 {w:.1f} → {w3:.1f} mm 로 변함')
-            out.update(put_on_road(robot, hand, spot, z, o, cfg, log), where='road')
+            out.update(put_on_road(robot, hand, spot, z, spot.get('orient', o), cfg, log), where='road')
             return out
         except PlaceError as e:
             out['road_error'] = str(e)
@@ -311,38 +313,41 @@ def run_reinstall(robot, hand, plan, lifted, spot, bed_off, cfg, log):
     r, m, g = cfg['reinstall'], cfg['move'], cfg['grip']
     fast, slow = (m['vel'], m['acc']), (m['slow_vel'], m['slow_acc'])
     o, (x, y) = plan['orient'], plan['xy']
+    ro = spot.get('orient', o)                              # 판에는 돌려 놓았을 수 있음. 그 자세로 다시 집음
     (rx, ry), rz = lifted['place_xy'], lifted['place_z']
     out = {}
     # 1. 도로에서 다시 잡기: 놓은 높이 그대로 (손가락이 블록 옆으로 내려감)
     hand.open(g['open_mm'])
-    robot.movel([rx, ry, m['travel_z'], *o], *fast)
-    why, _ = descend_check(robot, rx, ry, rz, o, cfg, log, '도로 블록 잡으러 빈손')
+    robot.movel([rx, ry, m['travel_z'], *ro], *fast)
+    why, _ = descend_check(robot, rx, ry, rz, ro, cfg, log, '도로 블록 잡으러 빈손')
     if why:
-        robot.movel([rx, ry, m['travel_z'], *o], *fast)
+        robot.movel([rx, ry, m['travel_z'], *ro], *fast)
         raise LiftAbort(f'도로의 블록을 잡으러 내려가는 길이 막힘 ({why}): 블록이 옮겨졌는지 볼 것')
-    robot.movel([rx, ry, rz, *o], *slow)
+    robot.movel([rx, ry, rz, *ro], *slow)
     w = hand.close()
     out['grip_width'] = round(w, 1)
     log.info(f'도로에서 다시 잡은 폭 {w:.1f} mm')
     if not g['held_mm'][0] <= w <= g['held_mm'][1]:
         hand.open(g['open_mm'])
-        robot.movel([rx, ry, m['travel_z'], *o], *slow)
+        robot.movel([rx, ry, m['travel_z'], *ro], *slow)
         raise LiftAbort(f"도로에서 잡지 못함 (폭 {w:.1f} mm, 정상 {g['held_mm']})")
-    robot.movel([rx, ry, rz + m['lift_mm'], *o], *slow)
+    robot.movel([rx, ry, rz + m['lift_mm'], *ro], *slow)
     if abs(hand.width() - w) > g['slip_mm']:
         raise LiftAbort(f'드는 동안 폭이 변함 ({w:.1f} → {hand.width():.1f} mm): 블록이 빠졌을 수 있음', holding=True)
-    robot.movel([rx, ry, m['travel_z'], *o], *slow)
+    robot.movel([rx, ry, m['travel_z'], *ro], *slow)
 
     # 2. 빈 자리에 내리기
     shift = bed_off - float(np.mean([float(v) for v in plan['dev_mm'].values()]))
     z = lifted['grip_z'] + shift
     out.update(expect_z=round(z, 2), bed_shift_mm=round(shift, 2))
     robot.movel([x, y, m['travel_z'], *o], *fast)
-    q = robot.probe_z(x, y, z + r['above_mm'], z - r['below_mm'], o, cfg['check'])
+    stay = bool(cfg['place'].get('stay'))                   # 닿으면 올라갔다 오지 않고 바로 놓음 (12-28 사용자)
+    q = robot.probe_z(x, y, z + r['above_mm'], z - r['below_mm'], o, dict(cfg['check'], stay=True) if stay else cfg['check'])
     log.info(f'빈 자리에 내리기: {q.reason}' + (f', Z {q.z:.2f}' if q.z is not None else '') + f' (예상 {z:.2f}, 뺄 때보다 {shift:+.2f})')
     off = None if q.z is None else q.z - z
     if q.ok and off is not None and -r['below_mm'] <= off <= r['high_mm']:
-        robot.movel([x, y, q.z, *o], *slow)
+        if not stay:
+            robot.movel([x, y, q.z, *o], *slow)
         out['release_width'] = round(hand.open(g['open_mm']), 1)
         robot.movel([x, y, q.z + m['lift_mm'], *o], *slow)
         robot.movel([x, y, m['travel_z'], *o], *fast)
@@ -355,7 +360,7 @@ def run_reinstall(robot, hand, plan, lifted, spot, bed_off, cfg, log):
     log.warn(f'빈 자리에 놓지 않음: {why} → 도로에 되돌림')
     robot.movel([x, y, m['travel_z'], *o], *slow)
     try:
-        out.update(put_on_road(robot, hand, dict(spot, xy=[rx, ry], tcp_from_grip_mm=0.0), rz, o, cfg, log), where='road')
+        out.update(put_on_road(robot, hand, dict(spot, xy=[rx, ry], tcp_from_grip_mm=0.0), rz, ro, cfg, log), where='road')
     except PlaceError as e:
         raise LiftAbort(f'빈 자리에도 도로에도 못 놓음 ({why} / {e})', holding=True)
     raise LiftAbort(f'다시 깔지 못하고 도로에 되돌려 놓음: {why}')

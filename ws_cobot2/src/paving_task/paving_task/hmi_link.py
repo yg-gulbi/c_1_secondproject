@@ -642,7 +642,8 @@ class HmiLink:
             if text:
                 self.st["action"] = text
 
-    def stock(self, i=None, count=None, height=None, failed=None, current=None, nxt="keep", measuring=None):
+    def stock(self, i=None, count=None, height=None, failed=None, current=None, nxt="keep", measuring=None, piles=None):
+        """piles: 3장씩 쌓는 방식에서 사진으로 찾은 묶음들 (HMI 가 그 자리에 그림)."""
         with self.lock:
             st = self.st["stock"]
             if i is not None:
@@ -657,6 +658,8 @@ class HmiLink:
                 st["next"] = nxt
             if measuring is not None:
                 st["measuring"] = measuring
+            if piles is not None:
+                st["piles"] = piles
 
     def cell(self, n, state, phase=None):
         """n번째(0부터)로 놓는 블록의 칸 상태."""

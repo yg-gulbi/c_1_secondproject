@@ -15,6 +15,9 @@ from paving_task import plan as PL
 
 
 
+ROAD_AREA = ((395.0, 685.0), (-58.0, 88.0))      # 도로에서 꺼내 둔 블록을 찾는 범위 (take_three.ROAD 와 같음)
+
+
 class EyeError(Exception):
     """작업자가 봐야 하는 문제."""
 
@@ -155,6 +158,35 @@ class Eyes:
         if info.get("handeye_warn"):
             self.log.warn(info["handeye_warn"])
         return [judge(r) for r in add_defect(slots, self.defect, bgr, K, posx_to_T(tcp) @ self.g2c)]
+
+    def piles(self, tcp, road=False):
+        """3장씩 나란히 쌓은 적재대 (12-28): 묶음마다 자리·줄별 층수·불량 (piles.describe). 자리는 정해져 있지 않음. road: 도로에 꺼내 둔 것."""
+        from paving_stock import triple as TR
+        from paving_stock.stock_depth import median_depth, points_in_base, posx_to_T
+        from paving_task import piles as PI
+        frames, bgr = self._grab()
+        K, T, d = self.K, posx_to_T(tcp) @ self.g2c, median_depth(frames)
+        K = (K[0, 0], K[1, 1], K[0, 2], K[1, 2])
+        self.pile_shot = (bgr, d, K, T)
+        if road:
+            P = points_in_base(d, K, T)
+            (x0, x1), (y0, y1) = ROAD_AREA
+            z = P[..., 2][(d > 0) & (P[..., 0] > x0) & (P[..., 0] < x1) & (P[..., 1] > y0) & (P[..., 1] < y1)]
+            if len(z) < 1000:
+                raise EyeError("도로가 카메라에 안 보임")
+            found = TR.find_stacks(bgr, d, K, T, ROAD_AREA, float(np.median(z)))
+        else:
+            self.last_rack = (frames, bgr, K, T)                # 불량 버릴 보라 판도 이 사진에서
+            found = TR.find_stacks(bgr, d, K, T)
+        inspect = self.defect.inspector(bgr, K, T)
+        return PI.describe(found, inspect, "road" if road else "rack")
+
+    def put_spot(self, kind, near, road=False):
+        """방금 piles() 로 찍은 사진에서 꺼낸 묶음을 내려놓을 빈 곳 {x, y, angle, z} 또는 None. near: 가까우면 좋은 곳 (x, y, 각도)."""
+        from paving_stock import free_spot as FS
+        from paving_task import piles as PI
+        kw = FS.ROAD if road else {"center": ((200.0, 330.0), (14.0, 205.0))}       # 다시 찾는 범위 (triple.AREA) 안
+        return FS.find_free(*self.pile_shot, PI.SIZE[kind], near, 95.0, (10.2, 12.5), again=kind != "H", **kw)
 
     def shoot(self, tcp):
         """지금 자세에서 한 장 찍어 plate() 가 쓰게 함 (적재대 자세에서는 판이 일부만 보임)."""

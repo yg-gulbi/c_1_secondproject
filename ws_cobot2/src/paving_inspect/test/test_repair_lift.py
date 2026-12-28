@@ -495,3 +495,31 @@ def test_go_look_skips_home_when_already_high_and_pointing_down(monkeypatch, pos
     assert any(k == 'movej' for k, _ in rb.log) == home and rb.pos == VIEW
     if not home:
         assert all(p[2] >= min(pos[2], VIEW[2]) - 1e-6 for _, p in rb.log)          # 가는 동안 지금 높이·촬영 높이 아래로 안 내려감
+
+
+# ---- 12-28 사용자: 빼낸 블록을 적재대 판의 빈 곳에 (plate_spot)
+def test_reinstall_picks_up_turned_and_lays_straight_and_lets_go_at_once():
+    turned = [131.15, 179.97, -49.0]
+    cfg = copy.deepcopy(CFG)
+    cfg['place']['stay'] = True
+
+    class Stay(Robot):
+        def probe_z(self, x, y, z0, z1, orient, p):
+            if not p.get('stay'):
+                return super().probe_z(x, y, z0, z1, orient, CFG['check'] if p == cfg['check'] else p)
+            self.pos = [x, y, EXPECT - 0.4, *orient]         # 닿은 자리에 그대로
+            return ProbeResult(True, EXPECT - 0.4, 'contact')
+    r = Stay(stop=(None,))
+    out = run_reinstall(r, Hand(r), PLAN, LIFTED, dict(SPOT, orient=turned, place='판'), -1.0, cfg, Log())
+    assert out['where'] == 'gap'
+    moves = [q[1] for q in r.log if q[0] == 'movel']
+    assert all(p[5] == turned[2] for p in moves if p[:2] == LIFTED['place_xy'])
+    assert all(p[5] == PLAN['orient'][2] for p in moves if p[:2] == PLAN['xy'])
+    assert [q for q in r.log if q[0] == 'open'][-1][2] == pytest.approx(EXPECT - 0.4, abs=0.1)
+    assert not [p for p in moves if p[:2] == PLAN['xy'] and abs(p[2] - EXPECT + 0.4) < 0.01]      # 다시 내려오지 않음
+
+
+def test_carry_height_clears_the_stack():
+    from paving_inspect.plate_spot import plate_cfg
+    assert plate_cfg(CFG)['move']['travel_z'] == CFG['move']['travel_z']
+    assert plate_cfg(CFG, 190.0)['move']['travel_z'] == 245.0 and CFG['move']['travel_z'] == 200.0

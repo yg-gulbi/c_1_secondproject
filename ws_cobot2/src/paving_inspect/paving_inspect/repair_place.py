@@ -110,12 +110,14 @@ def put_on_road(robot, hand, spot, z_grip, o, cfg, log):
     fast, slow = (m['vel'], m['acc']), (m['slow_vel'], m['slow_acc'])
     (x, y), z = spot['xy'], z_grip + spot['tcp_from_grip_mm']
     robot.movel([x, y, m['travel_z'], *o], *fast)
-    q = robot.probe_z(x, y, z + c['above_mm'], z - c['below_mm'], o, cfg['check'])
+    stay = bool(c.get('stay'))                              # 닿으면 올라갔다 오지 않고 그 자리에서 바로 놓음 (12-28 사용자, take_three)
+    q = robot.probe_z(x, y, z + c['above_mm'], z - c['below_mm'], o, dict(cfg['check'], stay=True) if stay else cfg['check'])
     log.info(f'도로에 내리기: {q.reason}' + (f', Z {q.z:.2f} (예상 {z:.2f})' if q.z is not None else f' (예상 {z:.2f})'))
     if not q.ok or q.z is None or abs(q.z - z) > c['touch_tol_mm']:
         robot.movel([x, y, m['travel_z'], *o], *fast)
         raise PlaceError(f'도로에 닿은 높이가 이상함 ({q.reason}' + (f', 예상보다 {q.z - z:+.1f} mm' if q.z is not None else '') + ')')
-    robot.movel([x, y, q.z, *o], *slow)
+    if not stay:
+        robot.movel([x, y, q.z, *o], *slow)
     w = hand.open(g['open_mm'])
     robot.movel([x, y, q.z + c['above_mm'], *o], *slow)
     robot.movel([x, y, m['travel_z'], *o], *fast)
