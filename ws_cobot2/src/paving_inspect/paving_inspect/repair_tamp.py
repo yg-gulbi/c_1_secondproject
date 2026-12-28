@@ -32,10 +32,37 @@ def why_not(view, judge):
     return None
 
 
-def plan_tamp(view, frame, cfg, offset_xy, area_y, shift=(0.0, 0.0), x_range=None):
+def curb_mid(depths, K, T, frame, gap):
+    """빈 자리 양쪽 경계석 안쪽 면을 깊이에서 직접 재서 인도 가운데의 Y (카메라가 본 값). 못 재거나 폭이 이상하면 None.
+    12-28 16:38 실제: 이웃 블록 자리로 짐작한 가운데가 약 2 mm +Y 로 치우쳐(블록은 +Y 경계석에 붙여 놓음) 멀쩡한 인도를 옮겨졌다고 보고 멈춤."""
+    z = np.median(np.asarray(depths, float), 0)
+    v, u = np.nonzero(z > 0)
+    d = z[v, u]
+    c = np.stack([(u - K[0, 2]) / K[0, 0] * d, (v - K[1, 2]) / K[1, 1] * d, d], 1)
+    p = c @ np.asarray(T)[:3, :3].T + np.asarray(T)[:3, 3]
+    um, vm = (gap.u0 + gap.u1) / 2, (gap.v0 + gap.v1) / 2
+    x, y = (float(q) for q in frame.to_base(um, vm))
+    half = (gap.u1 - gap.u0) / 2 - 10
+    p = p[(abs(p[:, 0] - x) < half) & (abs(p[:, 1] - y) < 50)]
+    floor = p[abs(p[:, 1] - y) < 25, 2]
+    if len(floor) < 500:
+        return None
+    top, got = float(np.median(floor)) + 4.5, []                    # 경계석은 바닥보다 약 9 높음: 그 절반
+    ys = np.arange(y - 48, y + 48, 0.5)
+    for a in np.arange(x - half, x + half - 4, 5.0):
+        q = p[(p[:, 0] >= a) & (p[:, 0] < a + 5)]
+        h = np.array([np.median(q[m, 2]) if (m := abs(q[:, 1] - t) < 0.8).sum() > 5 else np.nan for t in ys])
+        lo, hi = ys[(ys < y - 25) & (h > top)], ys[(ys > y + 25) & (h > top)]
+        if len(lo) and len(hi) and 76 <= hi.min() - lo.max() <= 88:
+            got.append((lo.max() + hi.min()) / 2)
+    return float(np.median(got)) if len(got) >= 5 else None
+
+
+def plan_tamp(view, frame, cfg, offset_xy, area_y, shift=(0.0, 0.0), x_range=None, mid_y=None):
     """see_bed 의 결과 → 판을 댈 자리와 높이. 판이 안 들어가면 PushAbort.
     X 는 카메라로 본 빈 자리의 가운데, Y 는 인도 가운데(area_y). offset_xy: 카메라가 본 자리 → 로봇 자리. shift: 사용자가 더한 dx, dy.
     x_range: 판 가운데가 갈 수 있는 X (로봇으로 잰 인도 양 끝 벽에서 구함). 줄 끝 칸은 카메라로 본 가운데가 이보다 바깥이라 벽 쪽으로 당긴다.
+    mid_y: curb_mid 로 직접 잰 인도 가운데. 없으면 빈 자리의 계산한 가운데로 확인한다.
     빈 자리가 판보다 길어 끝에 판이 안 닿는 폭이 plate.edge_mm 를 넘으면 (세로 칸 옆 가로 묶음까지 뺀 약 100 mm) 판을 여러 자리에 댄다:
     양 끝에서 clear_mm 떨어진 두 자리 사이를 plate.step_mm 이하 간격으로 나눔. 반환의 spots 가 댈 자리들이고 xy 는 그 첫 자리."""
     p = cfg['plate']
@@ -45,7 +72,7 @@ def plan_tamp(view, frame, cfg, offset_xy, area_y, shift=(0.0, 0.0), x_range=Non
         raise PushAbort(f'빈 자리 {size[0]:.0f} x {size[1]:.0f} 에 다짐판 {need[0]:.0f} x {need[1]:.0f} 이 들어가기에 좁음')
     vm = (gap.v0 + gap.v1) / 2
     x, y = frame.to_base((gap.u0 + gap.u1) / 2, vm)
-    seen_y, bed = float(y) + offset_xy[1], view['bed']
+    seen_y, bed = float(y if mid_y is None else mid_y) + offset_xy[1], view['bed']
     if abs(seen_y - area_y) > p['y_tol_mm']:
         raise PushAbort(f'카메라로 본 인도 가운데 Y {seen_y:.1f} 가 정해 둔 {area_y:.1f} 과 다름: 인도 판이나 카메라가 옮겨졌는지 볼 것')
     seen_x = float(x) + offset_xy[0]

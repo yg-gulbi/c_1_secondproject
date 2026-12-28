@@ -21,7 +21,7 @@ from .depth_step_node import capture, go_home, load_hand_eye, param_text, plan_v
 from .repair_lift import compare, lift_level, unit_cells
 from .repair_lift_node import change_lines, go_look
 from .repair_scrap import ForceWatch, PushAbort, merge, put, rates, see_bed, view_line
-from .repair_tamp import plan_line, plan_tamp, result_lines, run_tamp, setup, tamp_result, why_not, x_range
+from .repair_tamp import curb_mid, plan_line, plan_tamp, result_lines, run_tamp, setup, tamp_result, why_not, x_range
 from .tcp_check import check_tcp
 
 
@@ -77,7 +77,8 @@ def main(args=None):
             why = why_not(view, push['judge'])
             if why:
                 raise PushAbort(f'다지지 않음. {why}')
-            plan = plan_tamp(view, frame, cfg, push['pose']['offset_xy'], float(flat['areas'][area]['y']), shift, x_range(flat))
+            plan = plan_tamp(view, frame, cfg, push['pose']['offset_xy'], float(flat['areas'][area]['y']), shift, x_range(flat),
+                              curb_mid(*shot, frame, view['gap']))
             log.info(plan_line(plan))
             record['plan'] = plan
             return view, res, plan

@@ -37,7 +37,7 @@ from .repair_next import NAMES, next_step
 from .repair_place import PlaceError, placed_height, plan_place
 from .repair_scrap import ForceWatch, PushAbort, compare_push, merge, plan_lines, plan_push, rates, run_push, see_bed, view_line
 from .repair_scrap_node import result_lines as push_lines
-from .repair_tamp import plan_line as tamp_line, plan_tamp, result_lines as tamp_lines, run_tamp, tamp_result, why_not, x_range
+from .repair_tamp import curb_mid, plan_line as tamp_line, plan_tamp, result_lines as tamp_lines, run_tamp, tamp_result, why_not, x_range
 
 STAGES = ('lift', 'push', 'tamp', 'back')
 STAGE_NAME = {'lift': '블록 빼기', 'push': '밀기', 'tamp': '다지기', 'back': '다시 깔기', None: '단계 사이'}
@@ -136,7 +136,7 @@ def main(args=None):
         def judge(shot, last=None, done=None):
             """빈 자리 사진 → (view, 다음 할 일). last, done: 바로 앞의 view 와 지금까지 민 결과."""
             res, placed = measure(shot)
-            seen['res'] = res
+            seen.update(res=res, shot=shot)
             view = see_bed(*shot, placed, res, frame, block, gone, push, scfg, dcfg['level'], last)
             log.info(view_line(view))
             if last is not None and done is not None:
@@ -279,7 +279,8 @@ def main(args=None):
         why = why_not(view, push['judge'])
         if why:
             raise RunStop(f'다지지 않음. {why}')
-        tp = record['tamp_plan'] = plan_tamp(view, frame, tcfg, push['pose']['offset_xy'], float(flat['areas'][area]['y']), (0.0, 0.0), x_range(flat))
+        tp = record['tamp_plan'] = plan_tamp(view, frame, tcfg, push['pose']['offset_xy'], float(flat['areas'][area]['y']), (0.0, 0.0), x_range(flat),
+                                             curb_mid(*seen['shot'], frame, view['gap']))
         log.info(tamp_line(tp))
         hand.ready(tcfg['plate']['force_steps'])
         result = record['tamp'] = {}

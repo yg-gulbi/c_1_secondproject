@@ -209,3 +209,26 @@ def test_repair_tap_raises_only_the_limit_and_keeps_the_first_project_values():
     t, f = tap_cfg(CFG, FLAT), FLAT['tap']
     assert t['max_force_n'] == 60.0 and f['max_force_n'] == 45.0
     assert {k: v for k, v in t.items() if k != 'max_force_n'} == {k: v for k, v in f.items() if k != 'max_force_n'}
+
+
+def test_bed_middle_is_measured_from_the_curbs():
+    """12-28 16:38 실제: 블록이 +Y 경계석에 붙어 있어 짐작한 가운데가 치우침 -> 멀쩡한 인도를 옮겨졌다고 보고 멈춤. 경계석을 직접 재면 통과, 정말 옮겨졌으면 그대로 멈춤."""
+    from paving_inspect.repair_tamp import curb_mid
+    gap = PLAN and view()['gap']
+    x, y = FRAME.to_base((gap.u0 + gap.u1) / 2, (gap.v0 + gap.v1) / 2)
+    K, T = np.array([[900., 0, 320], [0, 900., 240], [0, 0, 1]]), np.eye(4)
+    T[:3, :3], T[:3, 3] = np.diag([1., -1., -1.]), (x, y, 375.0)      # 바로 위에서 아래를 봄
+    v, _ = np.mgrid[0:480, 0:640]
+
+    def shot(off, wide=80.0):
+        by = -(v - 240) / 900 * 350                                 # 인도 가운데에서 폭 방향 거리 (바닥 높이에서)
+        z = np.where(abs(by - off) > wide / 2, 344.0, 353.0)
+        return [z.astype(np.uint16)] * 3, K, T
+    for off in (-3.0, 0.0, 3.0):
+        assert curb_mid(*shot(off), FRAME, gap) == pytest.approx(y + off, abs=1.2)
+    assert curb_mid(*shot(0.0, 60.0), FRAME, gap) is None           # 폭이 이상하면 안 씀 -> 전처럼 계산한 가운데로 확인
+    with pytest.raises(PushAbort, match='옮겨졌는지'):
+        plan_tamp(view(), FRAME, CFG, [0.0, 3.0], Y)
+    assert plan_tamp(view(), FRAME, CFG, [0.0, 3.0], Y, mid_y=Y - 3.0)['xy'][1] == Y
+    with pytest.raises(PushAbort, match='옮겨졌는지'):
+        plan_tamp(view(), FRAME, CFG, [0.0, 0.0], Y, mid_y=Y + 4.0)
