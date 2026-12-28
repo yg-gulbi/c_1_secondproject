@@ -82,6 +82,11 @@ def scene(insp, area, ids, pattern='2', layout=None):
     return cells, frame, insp['layout']['block']
 
 
+def area_level(level, area):
+    """기준면 설정에서 그 인도 값 (by_area) 을 덮어쓴 것. 카메라가 보는 블록 면의 기울기가 인도마다 다르다 (12-28 아래쪽 X 0.006, 위쪽 0.029)."""
+    return {**{k: v for k, v in level.items() if k != 'by_area'}, **(level.get('by_area') or {}).get(area, {})}
+
+
 def plan_view(insp, frame, cfg, hand_eye):
     """인도 가운데를 보는 촬영 자세 (TCP posx). 작업 범위 밖이면 ValueError."""
     eu, ev = insp['area'].get('size_uv') or grid_extent(insp['layout'])
@@ -311,7 +316,7 @@ def main(args=None):
             log.warn('저장 자료에 패턴이 없어 설정값을 씀')
 
         def judge(depths, K, T):
-            return measure_aligned(depths, K, T, cells, frame, block, cfg['surface'], cfg['joint'], cfg['level'], cfg['align'], whole)
+            return measure_aligned(depths, K, T, cells, frame, block, cfg['surface'], cfg['joint'], area_level(cfg['level'], area), cfg['align'], whole)
 
         def draw(depths, K, T, title):
             res, placed = judge(depths, K, T)

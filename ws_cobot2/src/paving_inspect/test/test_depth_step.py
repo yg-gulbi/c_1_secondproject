@@ -466,3 +466,12 @@ def test_empty_bed_beside_blocks_on_the_road():
     moved_out = moved_cells(P1, 0, -100)
     r, _, js = aligned([render(cam(), cells=moved_out)] * 2)
     assert r['level']['reason'] == 'no_level' and all(j['status'] == UNCERTAIN for j in js.values())
+
+
+def test_area_level_only_changes_that_area():
+    """아래쪽 인도만 기준면 값이 바뀌고 위쪽과 한계는 그대로."""
+    from paving_inspect.depth_step_node import area_level
+    raw = load('depth_step.yaml')['level']
+    up, low = area_level(raw, 'upper'), area_level(raw, 'lower')
+    assert up == {k: v for k, v in raw.items() if k != 'by_area'}
+    assert {k for k in up if up[k] != low[k]} == {'seen_z', 'seen_slope'}

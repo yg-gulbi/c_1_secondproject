@@ -126,6 +126,22 @@ class Eyes:
         frames, self.depths = self.depths, None
         return frames, self.bridge.imgmsg_to_cv2(self.color, "bgr8")
 
+    def depth_shots(self, n, gap):
+        """④ 단차용 깊이 n 장 (gap 초 넘게 띄워서) 과 K. 로봇이 멈춘 뒤 부를 것."""
+        out, t = [], time.monotonic()
+        while len(out) < n:
+            self.depths = []
+            while not self.depths or self.K is None:
+                if time.monotonic() - t > 5 + 2 * n * gap:
+                    self.depths = None
+                    raise EyeError(f"깊이 영상이 들어오지 않음 ({len(out)}/{n}장)")
+                time.sleep(0.01)
+            d = self.depths[0]
+            out.append(np.where(d > 10000, 0, d).astype(np.uint16))
+            time.sleep(gap)
+        self.depths = None
+        return out, self.K
+
     def rack(self, tcp):
         """적재대 4칸: 갯수, 윗면 높이, 집을 자리와 각도, 불량."""
         from paving_stock.stock_depth import measure_rack, posx_to_T

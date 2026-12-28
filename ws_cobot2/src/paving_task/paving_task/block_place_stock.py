@@ -432,6 +432,7 @@ def main(args=None):
     old_way = tilt_test = bool(node.declare_parameter("old_way", False).value)  # true: 1차처럼 기울이고 옆으로도 밂
     tamp_only = bool(node.declare_parameter("tamp_only", False).value)  # true: [시작]을 누르면 다지기만 (launch tamp_only:=true)
     use_inspect = bool(node.declare_parameter("inspect", False).value)  # false: ④ 단차 검사 건너뜀
+    depth_inspect = bool(node.declare_parameter("depth_inspect", True).value) and not use_inspect     # HMI [④ 단차 검사]를 이 노드가 깊이로 직접 잼 (12-28). inspect:=true (롤러 검사 노드) 면 안 함
     discard_xy = [float(v) for v in node.declare_parameter("discard_xy", [0.0]).value][:2]   # 12-24 chan: 고정 자리 (안 주면 사진)
     discard_z = float(node.declare_parameter("discard_z", float("nan")).value)
     discard_fixed = len(discard_xy) == 2 and discard_z == discard_z
@@ -440,7 +441,7 @@ def main(args=None):
         link = HmiLink(ROBOT_ID, n_cells=NUM_ROWS * NUM_COLS, rows=NUM_ROWS, cols=NUM_COLS,
                        stock_rows=2, stock_cols=2, max_stack=MAX_STACK,
                        calib={"floor_z": CL.GRAVEL, "block_t": BLOCK_H}, wait_start=wait_hmi, logger=log,
-                       area=area0)
+                       area=area0, inspect_here=depth_inspect)
     else:
         link = NullLink()
 
@@ -2822,9 +2823,45 @@ def main(args=None):
 
     HOME_J = [0.0, 0.0, 90.0, 0.0, 90.0, 0.0]      # 수동 [홈] (검사 노드 home_j 와 같음)
 
+    def depth_step(area, code, tol, off):
+        """HMI [④ 단차 검사]: 위로 → 홈 → 인도 위 → 깊이 촬영·판정 → 홈. 블록에 닿지 않고 그리퍼는 안 씀.
+        paving_inspect 의 depth_step 을 따로 켜지 않아도 되고, 두 프로그램이 로봇을 같이 움직일 일이 없음 (12-28)."""
+        try:
+            from paving_inspect.depth_hmi import DepthInspect
+            if prog["holding"] or prog["tool"]:
+                raise StopJob("블록이나 공구를 들고 있음. [시작]으로 이어서 끝낸 뒤 검사하세요")
+            link.stage(3, f"④ 단차 검사 ({AREA_KO[area]})")
+            ensure_tcp("단차 검사")
+            di = DepthInspect(eyes.g2c)
+            pose, vel, acc, settle = di.view(area, code)
+            eyes.depth_shots(1, 0.0)                            # 카메라가 안 되면 움직이기 전에 멈춤
+            go_travel(*get_current_posx(ref=DR_BASE)[0][:2])
+            link.checkpoint()
+            movej(HOME_J, vel=60, acc=60)
+            move(*pose[:3], vel, acc, ori=pose[3:])
+            wait(settle)
+            before = list(get_current_posx(ref=DR_BASE)[0])[:6]
+            depths, K = eyes.depth_shots(*di.frames)
+            after = list(get_current_posx(ref=DR_BASE)[0])[:6]
+            link.checkpoint()
+            out = di.measure(area, code, tol, depths, K, before, after, link.inspect_placed(off) or ())
+            for line in out["lines"]:
+                log.info(f"[단차] {line}")
+            link.inspect_result(out, off)
+            link.checkpoint()
+            movej(HOME_J, vel=60, acc=60)
+            link.checkpoint()
+            link.stage_done(3, f"④ 단차 검사 끝: {out['summary']}")
+            link.inspect_done()
+        except Exception as e:
+            link.inspect_done(str(e))
+            raise
+
     def manual(what):
         """HMI 수동 조작 (대기·정지·완료 상태에서 serve_controls 가 부름)."""
-        if isinstance(what, tuple) and what[0] == "move_joint":
+        if what[0] == "inspect":
+            depth_step(*what[1:])
+        elif isinstance(what, tuple) and what[0] == "move_joint":
             # HMI 관절 조작 창 (2026-12-14, chan): 그 자세로 movej. 범위는 두산 한계 - 2.5° 로 한 번 더 자름
             lim = [357.5, 92.5, 132.5, 357.5, 132.5, 357.5]   # protocol.JOG_LIMIT_DEG 와 같음
             movej([max(-l, min(l, float(x))) for x, l in zip(what[1], lim)], vel=20, acc=20)
