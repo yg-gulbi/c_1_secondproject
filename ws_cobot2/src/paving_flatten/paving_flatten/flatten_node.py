@@ -347,7 +347,7 @@ class Flatten(CameraPick):
             rest.append(self.state()[1])
         rest = np.mean(rest, 0)
         self.move(ends[0], 2, rest)
-        self.move(ends[1], 10, rest)
+        self.move(ends[1], self.sweep_speed, rest)
         self.move([*ends[1][:2], stroke_node.top(ends[1]), *ends[1][3:]], 50, rest)
         return np.array([*spots[0], *spots[1], *act[4:]])
 

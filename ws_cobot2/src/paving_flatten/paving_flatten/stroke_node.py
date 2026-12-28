@@ -73,6 +73,7 @@ class Late(RuntimeError):
 
 class OneStroke(Node):
     force = FORCE
+    sweep_speed = 30.0           # 자갈을 쓸 때의 선속도 (mm/s)
 
     def __init__(self, name="one_stroke"):
         super().__init__(name)
@@ -210,7 +211,7 @@ class OneStroke(Node):
         if z is not None:
             self.move([*a[:2], a[2] + above(z, act) - act[5], *a[3:]], FAST, rest)
         self.move(a, SLOW, rest)
-        self.move(b, 10, rest)
+        self.move(b, self.sweep_speed, rest)
         self.move([*b[:2], top(b), *b[3:]], 50, rest)
 
     # ---- 순서

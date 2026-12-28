@@ -125,6 +125,35 @@ v1은 도면 크기의 인도 한 칸 전체를 자갈 평균 높이로 평평�
 
 - 시험해 보고 넣지 않은 것: 남은 일(흐름 × 거리)을 점수에 넣기. 쌍대값으로 어림하면 상관이 실제 지도에서 −0.4~1.0으로 흔들렸고, 정확히 풀어 넣어도 실제 지도 31장의 평균 쓸기가 6.26 → 6.65번으로 늘었습니다(`log/tune_20261226_102533`).
 
+### 쓸기 한도를 25번으로 바꿈 (2026-12-27)
+
+사용자 결정: 한도를 25번으로 바꾸고 남은 평가 2개를 이어서 돌린다("계속진행해").
+
+| 위치 | 전 | 후 | 이유 |
+| --- | --- | --- | --- |
+| `ws_cobot2/src/paving_flatten/paving_flatten/repair.py`의 `LAST` | 15 | 25 | 아래 근거 |
+| `ws_cobot2/src/paving_flatten/test/eval_region.py`의 사용법 설명 | `[--last 15]` | `[--last 25]` | 기본값은 `repair.LAST`를 따라가므로 설명만 맞춤 |
+| `docs/parts/flatten/design-v2.md`의 결정 표, 전체 순서, 쓸기 고르기, 거절과 예외, V2-10 합격 기준 | 15번 | 25번 | 한도와 맞춤 |
+
+- 근거(시뮬레이션): V2-8에서 합격하거나 부족량을 알린 지형이 인도 전체 74 → 96개, 절반 87 → 95개, 폭 40 mm 88 → 92개, 크레이터 + 블록 92 → 97개로 늘었습니다(각각 100개 중, 15번 안 → 25번 안).
+- 근거(실제 로봇, v1): 2026-12-26 실기에서 최대 차이 12.90 mm인 지형을 15번(7번 + 8번) 쓸고 2.63 mm에 그쳤습니다(`flatten`의 `93d9fc8`, `docs/branches/flatten.md`).
+- 비용: 한 영역에 최대 약 26분 걸립니다. 같은 실기의 15번, 15분 44초로 계산한 값입니다.
+- 넓은 구역은 25번 × max(구역 넓이 / (304 × 80 mm²), 1)입니다. 노드 `flatten_region`과 시뮬레이션이 모두 `repair.LAST`를 씁니다.
+- 바꾸지 않은 것: v1의 `flatten_node.LAST`는 15번 그대로입니다. 학습한 정책과 같은 값입니다.
+
+### 합칠 때 고칠 것: `flatten`의 2026-12-26 변경 (아직 합치지 않음)
+
+원격 `flatten`에 로봇 PC에서 올린 `31e87ff`(카메라 잡기, 파임 추정, 재파지 판정)와 `93d9fc8`(실기 기록)이 있습니다. 2026-12-27에 임시 폴더에서 `6fd2771`과 합쳐 보니 글자 충돌은 없지만, `flatten_region`이 가져오는 이름 3개가 없어져 시작하지 못합니다. 이름만 대조했고 실행하지는 않았습니다.
+
+| `region_node.py` 위치 | 없어지는 이름 | `flatten`에서 바뀐 것 |
+| --- | --- | --- |
+| 15줄 `from .choose import DEPTH, cut_depth` | `choose.DEPTH` (3.2 mm) | 파임 추정을 0 mm에서 시작 |
+| 16줄 `from .flatten_node import DEEP, NEAR, SURE, Refused` | `flatten_node.SURE` (3번), `flatten_node.DEEP` (2.5~3.8 mm) | 가상 관측 3번과 하한 2.5 mm를 없앰. 상한만 `MAX_DIG` 3.8 mm |
+
+- `region_node.py`의 `loop()`에서 이 이름을 쓰는 `dig=DEPTH`, `[DEPTH] * SURE`, `np.clip(np.mean(depth), *DEEP)`도 `flatten_node.loop()`와 같은 방식으로 바꿔야 합니다.
+- `flatten`에 새로 생긴 파라미터 `max_strokes`(1~15)는 `flatten_region`의 한도에 쓰이지 않습니다.
+- 사용자가 로봇 PC의 `flatten` 작업이 끝났다고 확인한 뒤에 합칩니다.
+
 ### 검증
 
 | 시험 | 결과 | 로그 |
@@ -137,7 +166,7 @@ v1은 도면 크기의 인도 한 칸 전체를 자갈 평균 높이로 평평�
 ### 남은 일
 
 - 최종 평가: V2-8(새 번호 지형 100개씩), V2-17(거친 지형 100개, 규칙 후보 뺀 것과 비교), V2-18(900 mm 인도 20개). `log/final_20261226_135935`에서 진행 중
-- 쓸기 한도: 거친 연습 지형은 15번 안 26/42, 25번 안 40/42. 한도를 늘릴지 사용자 결정 필요(지금 코드는 15번)
+- `flatten`의 2026-12-26 변경 합치기(위 '합칠 때 고칠 것')
 - V2-7 토픽과 같은 `req_id` 처리(팀 합의 뒤), V2-9 두산 가상 로봇, V2-10~12 실제 로봇
 - `log/`는 공개하지 않으므로 필요한 로그는 `flatten-log` 브랜치로 옮김
 
@@ -145,3 +174,12 @@ v1은 도면 크기의 인도 한 칸 전체를 자갈 평균 높이로 평평�
 
 - `flatten`에서 만든 브랜치입니다. 시험을 통과하면 `flatten`에 합치고 지웁니다(2026-12-24 사용자 결정).
 - 작업 폴더는 `cobot2_ws/C_1_flatten_v2`(git worktree)입니다. `C_1_second_project`에서는 `flatten`의 다른 작업이 진행 중이라 따로 열었습니다.
+
+## 2026-12-28 · 쓸기 기본 속도 30 mm/s
+
+브랜치 `flatten-v2` · 기준 `6fd2771e5a5e` · 사용자 요청에 따라 단일·연속·영역 쓸기의 기본 속도를 맞췄습니다.
+
+- `ws_cobot2/src/paving_flatten/paving_flatten/stroke_node.py`의 `OneStroke.sweep`에서 `self.move(b, 10, rest)`의 10을 `self.sweep_speed`로 바꾸고 `OneStroke.sweep_speed = 30.0`을 추가했습니다. `flatten_node.py`의 `Flatten.sweep`에서 `self.move(ends[1], 10, rest)`도 같은 속성을 사용합니다. `region_node.py`의 `FlattenRegion`도 이 동작을 상속합니다.
+- 변경 구간의 속도 10 → 30 mm/s, 기존 두 배 계산식으로 가속도 20 → 60 mm/s². 회전 없는 150 mm 이동의 제한시간은 35 → 15초입니다. 자갈 진입 2 mm/s, 상승 50 mm/s, 힘 변화 정지 기준(단일 30 N, 연속·영역 20 N)은 유지했습니다.
+- 두 노드의 변경 및 [one-stroke.md](../parts/flatten/one-stroke.md)를 함께 옮기고 `paving_flatten`을 다시 빌드합니다.
+- SWEEP-30 소스·설치본 비교 통과. ROS 2 시험용 서비스에서 F5-2·3, F15-1·4, 블록이 있는 영역 쓸기 5건 통과. 실기 접촉력·정지 거리·파고든 깊이는 미확인입니다. 로컬 기록 `C_1_flatten_repair/log/sweep_all_20261228_135430/C_1_flatten_v2/`의 `before.log`, `after.log`, `build.log`, `installed.log`, `ros_test.log`.

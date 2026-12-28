@@ -1,6 +1,6 @@
 """V2-8, V2-17, V2-18: 지정한 영역을 고르는 성적을 잰다. docs/parts/flatten/design-v2.md
 
-python3 test/eval_region.py --out 폴더 [--kinds whole half narrow crater real long] [--maps real.npz] [--first 3000] [--n 100] [--no-rules] [--last 15]
+python3 test/eval_region.py --out 폴더 [--kinds whole half narrow crater real long] [--maps real.npz] [--first 3000] [--n 100] [--no-rules] [--last 25]
 --last 는 구역마다의 쓸기 한도 (repair.LAST). 구역이 하나면 처음 15번은 한도와 상관없이 같으므로, 크게 주고 15번 안 합격 수도 함께 센다.
 자갈 성질은 계획이 모르게 바꾸고, 찍은 지도에는 칸마다 0.3 mm 잡음을 넣는다.
 """

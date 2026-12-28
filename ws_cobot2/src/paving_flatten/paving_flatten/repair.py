@@ -16,7 +16,7 @@ from .choose import gentle
 from .planner import LIMIT, STOP
 from .region import AROUND, LENGTH, WIDTH, apart
 
-LAST, FULL = 15, 304 * 80                                              # 넓이 FULL mm² 까지 쓸기 횟수의 한도. 더 넓은 구역은 넓이에 비례해 늘린다
+LAST, FULL = 25, 304 * 80                                              # 넓이 FULL mm² 까지 쓸기 횟수의 한도. 더 넓은 구역은 넓이에 비례해 늘린다
 WIDE = (11, 21)                                                        # 점수에서 둘레 평균을 보는 크기 22, 42 mm (칸)
 AGAIN = 3                                                              # 좋은 후보 둘레를 다시 뽑는 횟수
 OVER = 6.0                                                             # 후보를 뽑을 때 날 앞 더미가 연석이나 블록 윗면보다 높아도 되는 양 (mm). 실제로 넘치는 양은 정밀 계산에서 SPILL 로 센다
