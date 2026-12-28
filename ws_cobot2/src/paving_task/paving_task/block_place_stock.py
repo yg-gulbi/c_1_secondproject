@@ -2452,6 +2452,10 @@ def main(args=None):
             return got
 
         z, rounds = eyes.ground(ar) if done else see(), 0       # 놓은 블록이 있으면 look_front 가 방금 찍었음
+        more = LV.ahead(z, ar, [jobs[k] for k in order[order.index(n) + len(ks):]]) if z is not None and not started else []
+        if more:
+            log.warn(f"  땅 확인: 마지막 줄 ({', '.join(j['tag'] for j in more)})의 자갈이 솟아 있음 -> 앞쪽이 비어 있는 지금 함께 폄")
+            group.extend(more)
         while True:
             why = ""
             got, text = judge(z) if z is not None else ([], "땅 높이를 못 잼")

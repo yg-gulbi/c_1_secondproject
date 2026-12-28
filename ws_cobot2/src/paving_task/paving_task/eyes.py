@@ -178,7 +178,7 @@ class Eyes:
         depth, K, T = median_depth(frames), self.K, posx_to_T(tcp) @ self.g2c
         P = points_in_base(depth, (K[0, 0], K[1, 1], K[0, 2], K[1, 2]), T)
         self.last_ground = (P, depth > 0)
-        return read_bed(area, code, bgr, P, depth > 0, K, T, self.relevel)
+        return read_bed(area, code, bgr, P, depth > 0, K, T, self.relevel, self.log.warn)
 
     def look(self, job, placed, tcp, near=None):
         """작업면 한 장: (놓을 칸 바로 앞 블록의 뒷면 X, 제대로 누워 있지 않은 블록들, 옆 블록 near 의 다음 칸 쪽 옆면 Y).
@@ -246,7 +246,7 @@ def trusted_ends(area, ends, done):
 HUMP_MAX = 2.5      # 빈 자리 자갈이 놓인 블록 밑보다 이만큼 넘게 높으면 고르라고 함 [mm]
 
 
-def read_bed(area, code, bgr, P, valid, K, T, relevel=False):
+def read_bed(area, code, bgr, P, valid, K, T, relevel=False, note=None):
     name = PL.NAMES[area]
     gravel = CL.gravel_z(P, valid, area)
     if gravel is not None and not 18 <= gravel <= 29:
@@ -258,6 +258,20 @@ def read_bed(area, code, bgr, P, valid, K, T, relevel=False):
     occ = [PL.occupied(P, valid, {"x": guess[k]["fx"], "y": guess[k]["fy"], "angle": guess[k]["angle"]}, g) for k in order]
     if None in occ:
         raise EyeError(f"{name}의 {order[occ.index(None)] + 1}번 자리가 카메라에 안 보임")
+    heaps = []
+    for i, k in enumerate(order):                       # 높은 자리가 블록인지 솟은 자갈인지 (12-28 실제: 솟은 자갈을 블록으로 보고 멈춤)
+        if occ[i]:
+            # 자갈이 많이 솟으면 g 도 높게 나와 블록이 낮아 보이므로 설계 높이보다 높게는 안 봄
+            kind, mid, high = PL.heap(P, valid, {"x": guess[k]["fx"], "y": guess[k]["fy"], "angle": guess[k]["angle"]}, min(g, CL.GRAVEL))
+            if kind == "gravel" and relevel:
+                occ[i] = False
+                heaps.append(f"{k + 1}번 (가운데 {mid:+.1f}, 높은 곳 {high:+.1f} mm)")
+            elif kind != "block":
+                what = "자갈이 솟아 있음" if kind == "gravel" else "블록인지 솟은 자갈인지 알 수 없음"
+                raise EyeError(f"{name}의 {k + 1}번 자리: {what} (자갈보다 가운데 {mid:.1f}, 높은 곳 {high:.1f} mm 높음. 블록은 약 15). "
+                               "자갈이면 고르게 펴고, 블록이면 바르게 놓거나 치운 뒤 다시 시작하세요")
+    if heaps and note:
+        note(f"{name}: 자갈이 솟은 자리 {', '.join(heaps)} -> 블록이 아니므로 놓기 전에 스크래퍼로 고름")
     done = PL.filled(occ)
     if done is None:
         k = max(i for i, o in enumerate(occ) if o)

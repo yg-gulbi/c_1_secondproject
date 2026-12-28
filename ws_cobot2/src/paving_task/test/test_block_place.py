@@ -1406,6 +1406,54 @@ def test_ground_height_comes_from_placed_blocks(monkeypatch, ground, ok):
             read()
 
 
+def bed_photo(tall):
+    """위쪽 인도 깊이 사진. tall: 놓는 순서 -> 그 자리의 높이 (수 또는 칸 안 x, y 의 함수). 나머지는 자갈 22.2."""
+    x, y = np.meshgrid(np.arange(340, 680, .5), np.arange(90, 215, .5))
+    P = np.stack([x, y, np.full(x.shape, 22.2)], -1)
+    g = CL.cells(PL.CODES["1"], CL.bed("upper"))
+    for i, k in enumerate(CL.put_order(g)):
+        if i in tall:
+            hx, hy = (12.3, 37.5) if g[k]["dir"] == "V" else (37.5, 12.3)
+            m = (abs(x - g[k]["fx"]) < hx) & (abs(y - g[k]["fy"]) < hy)
+            P[m, 2] = 22.2 + (tall[i]((x - g[k]["fx"])[m], (y - g[k]["fy"])[m]) if callable(tall[i]) else tall[i])
+    return P
+
+
+def read_photo(monkeypatch, tall, relevel=True):
+    from paving_task import eyes as E
+    monkeypatch.setattr(PL, "measure_bed_x", lambda *a: None)
+    P, said = bed_photo(tall), []
+    return E.read_bed("upper", PL.CODES["1"], None, P, np.ones(P.shape[:2], bool), None, None, relevel, said.append)[1], said
+
+
+PILE = lambda x, y: 4.5 + x / 37.5 * 6.5                         # 12-28 실제와 비슷하게: 가운데 4, 높은 곳 9 mm
+
+
+@pytest.mark.parametrize("at", [4, 11])
+def test_gravel_heap_is_not_a_block(monkeypatch, at):
+    """솟은 자갈은 놓인 블록 바로 다음 칸이든 떨어진 칸이든 블록으로 세지 않음 (2026-12-28 실제: 10번 자리)."""
+    done, said = read_photo(monkeypatch, {**{i: 15.8 for i in range(4)}, at: PILE})
+    assert done == 4 and len(said) == 1 and "솟은" in said[0]
+
+
+@pytest.mark.parametrize("what,relevel,msg", [(15.8, True, "앞이 비어"), (9.5, True, "알 수 없음"), (PILE, False, "솟아 있음"),
+                                              (lambda x, y: np.where(x > 5, 15.8, 0.0), True, "알 수 없음")])
+def test_block_or_unsure_still_stops(monkeypatch, what, relevel, msg):
+    """떨어져 놓인 진짜 블록, 애매한 높이, 비켜 놓인 블록은 쓸지 않고 사람에게 알림. 스크래퍼를 안 쓰면 솟은 자갈도."""
+    from paving_task import eyes as E
+    with pytest.raises(E.EyeError, match=msg):
+        read_photo(monkeypatch, {**{i: 15.8 for i in range(4)}, 11: what}, relevel)
+
+
+@pytest.mark.parametrize("k", [9, 10, 11])
+def test_heap_in_last_row_is_spread_early(monkeypatch, k):
+    """마지막 줄에 솟은 자갈은 그 앞 줄을 놓기 전(6장 놓았을 때)에 함께 폄."""
+    w = World()
+    w.dent("lower", "1", k, 5)
+    no_hmi(monkeypatch, w, area="lower")
+    assert w.strokes and all(s[3] == 6 for s in w.strokes) and len(w.blocks) == 12 and not w.tool, (w.strokes, w.out[-4:])
+
+
 # ---- 05-8: 놓을 자리만 다시 평탄화
 @pytest.mark.parametrize("k,h", [(1, -6), (4, -7), (5, 6), (6, -8), (8, 5)])
 def test_relevel(monkeypatch, k, h):

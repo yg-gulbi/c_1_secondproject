@@ -132,6 +132,12 @@ def check(z, area, job):
     return {"off": off, "tilt": tilt, "hole": hole, "bad": bad, "dent": not bad and hole > HOLE_MAX}
 
 
+def ahead(z, area, rest):
+    """이 칸들 다음이 마지막 줄이고 거기 자갈이 솟았으면 그 칸들, 아니면 []. 마지막 줄 차례에는 앞은 블록, 뒤는 벽이라 남는 자갈이
+    갈 데가 없으므로, 앞쪽이 비어 있을 때 함께 넓게 폄 (12-28 실제 21 mL: 차례에 쓸면 5번에도 불합격, 미리 펴면 1~2번에 합격. 계산)."""
+    return list(rest) if 0 < len(rest) <= 3 and any(check(z, area, j)["off"] > OFF_MAX for j in rest) else []
+
+
 def amount(z, area, jobs):
     """그 칸들을 설계 높이로 만들려면 더 넣어야 하는 자갈 [mL]. 음수면 걷어 낼 양."""
     return sum(float((j["gravel"] - z[cell_box(area, j, 0.0)]).sum()) for j in jobs) * sim.CELL ** 2 / 1000
