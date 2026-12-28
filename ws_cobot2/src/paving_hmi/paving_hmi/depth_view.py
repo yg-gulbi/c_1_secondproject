@@ -276,7 +276,10 @@ class DepthMap2D(QWidget):
                 val = (f"{c['dev_mm']:+.1f}" if c.get("dev_mm") is not None and c.get("status") == J_OK
                        else str(c.get("status") or "-")[:4])
                 p.setPen(QColor("#17202a"))
-                if r.width() < r.height():                  # 세로 블록: 가운데는 줄눈 글자 자리 → 번호 위, 높이 아래
+                if s < 1.6:                                 # 아주 작으면 번호만
+                    p.setFont(QFont(FONT, 7, QFont.Bold))
+                    p.drawText(r, Qt.AlignCenter, f"{no(cid)}")
+                elif r.width() < r.height():                # 세로 블록: 가운데는 줄눈 글자 자리 → 번호 위, 높이 아래
                     p.setFont(QFont(FONT, max(7, min(10, int(r.width() / 3.2))), QFont.Bold))
                     p.drawText(QRectF(r.left(), r.top() + r.height() * 0.12, r.width(), r.height() * 0.25), Qt.AlignCenter, f"{no(cid)}")
                     p.setFont(QFont(FONT, max(7, min(9, int(r.width() / 3.6)))))
@@ -285,12 +288,15 @@ class DepthMap2D(QWidget):
                     p.setFont(QFont(FONT, max(7, min(10, int(r.height() / 2.6))), QFont.Bold))
                     p.drawText(r, Qt.AlignCenter, f"{no(cid)}번  {val}")
             p.setFont(QFont(FONT, 7, QFont.Bold))
-            for j in d["joints"]:
+            small = s < 2.2                                     # 12-28: 그림이 작으면(px/mm) 합격 줄눈 글자는 숨김 (문제 줄눈만)
+            for j in sorted(d["joints"], key=lambda j_: j_["status"] in BLINK):   # 문제 줄눈을 위에
                 col = QColor(J_COLOR.get(j["status"], "#8a8a8a"))
                 if j["status"] in BLINK and not self.on:
                     col.setAlpha(60)
                 p.setPen(QPen(col, 3.2, Qt.SolidLine, Qt.RoundCap))
                 p.drawLine(QPointF(sx(j["p0"][0]), sy(j["p0"][1])), QPointF(sx(j["p1"][0]), sy(j["p1"][1])))
+                if small and j["status"] == J_OK:
+                    continue
                 t = joint_text(j, no)
                 w = p.fontMetrics().horizontalAdvance(t) + 6
                 r = QRectF(sx(j["mid"][0]) - w / 2, sy(j["mid"][1]) - 7, w, 14)

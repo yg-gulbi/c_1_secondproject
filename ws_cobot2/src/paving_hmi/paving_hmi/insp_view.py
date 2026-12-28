@@ -27,7 +27,7 @@ class InspectPanel2D(QWidget):
         super().__init__()
         self.grid, self.map = grid, DepthMap2D()
         self.grid.setMinimumHeight(200)
-        _stack(self, self.grid, self.map, 5, 4)
+        _stack(self, self.grid, self.map, 1, 1)     # 12-28: 높이 지도 글자가 읽히게 반반
 
     def set_data(self, *a, **kw):
         self.grid.set_data(*a, **kw)

@@ -327,7 +327,11 @@ class PavingTaskSim(Node):
     # ------------------------------------------------------------------ 진행
     # ---- 12-28 chan: 깊이 단차 검사 흉내 (depth_inspect:=true)
     def _dstate(self):
+        dims = ((self.plan or {}).get("rows", 3), (self.plan or {}).get("cols", 4))
+        if self.dinsp_state is not None and getattr(self, "dinsp_dims", None) != dims and not self.dinsp:
+            self.dinsp_state = None      # 12-28 chan: 계획 전(3x4 기본)에 만든 것 → 4x3 계획과 안 맞아 HMI 가 한 인도만 그렸음
         if self.dinsp_state is None:
+            self.dinsp_dims = dims
             rc = (self.plan or {}).get("rows", 3) * (self.plan or {}).get("cols", 4)
             try:
                 from paving_inspect.hmi_state import InspectState
