@@ -518,38 +518,9 @@ if V3.HAVE_3D:
             self.probe = self.mesh(V3.C_ACCENT)
             self.probe.hide()
             self.probe_z = 120.0
-            self.rlines, self._rsig = [], None       # 12-16: 롤러 굴린 높이 선 (줄마다 GLLinePlotItem)
-
-        def draw_roller_lines(self):
-            """12-16 사용자 "얘도 평탄화처럼": 검사 노드가 보낸 굴린 높이 선(바퀴 바닥 z)을 블록 위에 그림.
-            선 높이 = 블록 윗면(벽 윗면) + (z − 기준) × EXAG. 기준 = ref_z(손끝) + to_finger, 없으면 선의 중앙값 (2D 롤러 단면과 같음)."""
-            rol = self.extra.get("roller") or {}
-            lines = rol.get("lines") or []
-            sig = (len(lines), sum(len(ln.get("pts", [])) for ln in lines), self.extra.get("ref_z"))
-            if sig == self._rsig:
-                return
-            self._rsig = sig
-            for it in self.rlines:
-                self.removeItem(it)
-            self.rlines = []
-            allz = [z for ln in lines for _, z in ln.get("pts", [])]
-            if not allz:
-                return
-            ref = self.extra.get("ref_z")
-            ref = ref + float(rol.get("to_finger", 38.5)) if ref is not None else sorted(allz)[len(allz) // 2]
-            top0 = self.STOP + BLOCK[2]
-            for ln in lines:
-                pts = [self.w(x, ln["y"], top0 + (z - ref) * self.EXAG + 0.8) for x, z in ln.get("pts", [])]
-                if len(pts) < 2:
-                    continue
-                it = gl.GLLinePlotItem(pos=np.array(pts, dtype=float), color=(0.11, 0.15, 0.19, 1.0), width=2.5,
-                                       antialias=True)
-                it.setGLOptions("opaque")
-                self.addItem(it)
-                self.rlines.append(it)
 
         def update_cells(self, built):
-            self.draw_roller_lines()
+            # 12-28 chan: 12-16 롤러 굴린 높이 선(draw_roller_lines) 지움. ④ 는 깊이로 재고 높이는 아래 칸 높이 지도 (insp_view.InspectPanel3D)
             P_ = V3.P
             n = len(self.cells_it)
 

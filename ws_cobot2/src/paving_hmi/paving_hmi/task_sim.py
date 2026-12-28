@@ -27,6 +27,7 @@
   config_error: 설정 파일 오류 흉내 (E13). 문구를 주면 IDLE 에 머물고 계획·보정·시작을 거부
 """
 import json
+import os
 import math
 import random
 import subprocess
@@ -108,6 +109,8 @@ class PavingTaskSim(Node):
         #   (/paving/inspect_request → /paving/inspect_result). insp_sec = 인도 하나 검사 시간 [s] (speed 로 나눔)
         self.depth_inspect = bool(dp("depth_inspect", False).value)
         self.insp_sec = float(dp("insp_sec", 20.0).value)
+        # 12-28 chan: 깊이 결과 파일 경로 ({area} 를 인도 이름으로). 있으면 작업 노드처럼 inspect_result 의 csv 칸에 실음 (HMI 높이 지도 시험)
+        self.depth_json = str(dp("depth_json", "").value)
         self.dinsp, self.dinsp_state = None, None
         if self.depth_inspect:
             self.insp_pub = self.create_publisher(String, P.INSPECT_TOPIC, tl)
@@ -324,7 +327,11 @@ class PavingTaskSim(Node):
     # ------------------------------------------------------------------ 진행
     # ---- 12-28 chan: 깊이 단차 검사 흉내 (depth_inspect:=true)
     def _dstate(self):
+        dims = ((self.plan or {}).get("rows", 3), (self.plan or {}).get("cols", 4))
+        if self.dinsp_state is not None and getattr(self, "dinsp_dims", None) != dims and not self.dinsp:
+            self.dinsp_state = None      # 12-28 chan: 계획 전(3x4 기본)에 만든 것 → 4x3 계획과 안 맞아 HMI 가 한 인도만 그렸음
         if self.dinsp_state is None:
+            self.dinsp_dims = dims
             rc = (self.plan or {}).get("rows", 3) * (self.plan or {}).get("cols", 4)
             try:
                 from paving_inspect.hmi_state import InspectState
@@ -355,7 +362,8 @@ class PavingTaskSim(Node):
         self.get_logger().info(f"[HMI] 단차 검사 요청 {d}" + (f" -> 안 함: {why}" if why else ""))
         n = len(st.s["dz"])
         st.s.update(state="measuring", current=-1, dz=[None] * n, judge=[0] * n, seq=st.s["seq"] + 1, msg="측정 중",
-                    tol=d.get("tol"), no_offset=int(d.get("no_offset") or 0), ask=None, summary=None, error=False)
+                    tol=d.get("tol"), no_offset=int(d.get("no_offset") or 0), ask=None, summary=None, error=False,
+                    area=d.get("area") or "upper", csv=None)     # 12-28 chan: 인도 (작업 노드 hmi_link 처럼). 없으면 아래쪽도 위쪽으로 보였음
         if why:
             st.s.update(state="done", error=True, msg=f"단차 검사 실패: {why}", summary=f"실패: {why}")
         else:
@@ -386,7 +394,9 @@ class PavingTaskSim(Node):
             st["dz"][i], st["judge"][i] = dz, j
             self.dz[idx], self.judge[idx] = dz, j
             npass, nfail = npass + (j == P.J_PASS), nfail + (j == P.J_FAIL)
-        st.update(state="done", current=-1, summary=f"합격 {npass} · 불합격 {nfail}", msg="검사 끝")
+        path = self.depth_json.format(area=st.get("area") or "upper") if self.depth_json else None
+        st.update(state="done", current=-1, summary=f"합격 {npass} · 불합격 {nfail}", msg="검사 끝",
+                  csv=path if path and os.path.exists(path) else None)
         self.dinsp, self.stage, self.stage_st[3] = None, -1, P.S_DONE
         self.action = f"④ 단차 검사 끝 (모의): {st['summary']}"
         self.pub_dinsp()
