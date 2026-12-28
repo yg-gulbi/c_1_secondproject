@@ -1431,6 +1431,9 @@ class MainWindow(QMainWindow):
             return
         if not self.check_lock("inspect", "단차 검사"):
             return
+        if getattr(self, "cctv_on", False):                  # 12-28 chan: CCTV 침입 중에는 ④ 도 막음 ([시작]·[재개] 와 같게)
+            self.log("WARN", f"[CCTV] {P.CCTV_ALARM} 사람이 나간 뒤 다시 누르세요")
+            return
         s = self.node.status
         plan = s["plan"] if s and s.get("plan") else {}
         tol = plan.get("tol")
@@ -2396,22 +2399,32 @@ class MainWindow(QMainWindow):
         hit = bool(link and d.get("intrude"))
         s = self.node.status if now - self.node.status_time < LINK_TIMEOUT else None
         st = s.get("state") if s else None
+        # 12-28 chan (사용자 "공정 하나만 실행할 때 안 되는 것 같은데?"): ① 재고 측정·④ 단차 검사는 작업 노드가 수동 조작으로 해서
+        #   로봇이 움직여도 상태가 READY·STOPPED·DONE 그대로 → 예전엔 일시정지·팝업 없이 로그만. pause 는 RUNNING 에서만 먹혀서
+        #   [정지] 와 같은 취소(stop_all: 검사·재고 취소, ④ 는 작업 노드가 로봇을 멈추고 끝냄)를 보냄. ③ 만 실행은 RUNNING 이라 예전대로 일시정지
+        #   ① 재고 측정은 멈추지도 알리지도 않음 (사용자 "재고 측정 중에는 뭐가 없어도 되긴 해", "팝업도 띄우지 마 재고 측정만"):
+        #   적재대 위에서 사진 한 장, 그리고 작업 노드는 다음 이동 전에만 멈춤 (move_stop 없음)
+        manual_job = "④ 단차 검사" if self.insp_busy() else None
         if hit and not self.cctv_on:
             self.cctv_on = True
             n = d.get("n_zone", 0)
             if st in (P.RUNNING, P.CALIB):
                 self.node.send("pause", reason="cctv")        # 안전 정지는 권한과 관계없이 보냄
                 self.log("WARN", f"[CCTV] {P.CCTV_ALARM} ({n}명) → 일시정지")
+                what = "작업을 일시정지했습니다.<br>사람이 작업구역 밖으로 나간 것을 확인한 뒤 [재개]를 누르세요."
+            elif manual_job:
+                self.stop_all(f"CCTV 침입 ({manual_job})")
+                self.log("WARN", f"[CCTV] {P.CCTV_ALARM} ({n}명) → {manual_job} 멈춤")
+                what = ("④ 단차 검사를 멈췄습니다.<br>사람이 작업구역 밖으로 나간 것을 확인한 뒤 [④ 단차 검사] 버튼을 다시 누르세요.")
             else:
                 self.log("WARN", f"[CCTV] {P.CCTV_ALARM} ({n}명)")
-            if st in self.CCTV_ACTIVE:
-                self.popup("cctv", QMessageBox.Warning, "접근 경고 (CCTV)",
-                           f"<b>{P.CCTV_ALARM}</b><br><br>작업을 일시정지했습니다."
-                           "<br>사람이 작업구역 밖으로 나간 것을 확인한 뒤 [재개]를 누르세요.")
+                what = None
+            if what and (st in self.CCTV_ACTIVE or manual_job):
+                self.popup("cctv", QMessageBox.Warning, "접근 경고 (CCTV)", f"<b>{P.CCTV_ALARM}</b><br><br>{what}")
                 self.tts.say(P.CCTV_TTS, urgent=True)
                 self.cctv_said = now
             self.db_pub("cctv", level="WARN", text=P.CCTV_ALARM, event="in", n=n, state=st)
-        elif hit and st in self.CCTV_ACTIVE and now - self.cctv_said > self.CCTV_REPEAT_S:
+        elif hit and (st in self.CCTV_ACTIVE or manual_job) and now - self.cctv_said > self.CCTV_REPEAT_S:
             self.tts.say(P.CCTV_TTS, urgent=True)             # 계속 있으면 다시 안내
             self.cctv_said = now
         elif not hit and self.cctv_on:
