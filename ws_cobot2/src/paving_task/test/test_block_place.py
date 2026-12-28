@@ -1952,3 +1952,30 @@ def test_cell_numbers_match_the_inspection():
             for c, m in zip(CL.cells(code, CL.bed(area)), cells, strict=True):
                 x, y = frame.to_base(*m.center_uv)
                 assert math.hypot(c["x"] - x, c["y"] - y) < 11, (area, code, m.cell_id, c["x"] - x, c["y"] - y)
+
+
+def curb_photo(sand, curb=(31.0, 31.0), tall={}, edge=0.0):
+    """bed_photo 에 경계석 윗면을 넣은 것. curb: (+Y, -Y) 높이, sand: 자갈 높이, edge: 경계석 안쪽 모서리 6 mm 가 뭉개져 틀리는 양."""
+    P = bed_photo(tall)
+    off = P[..., 1] - PL.BEDS["upper"]["mid"][1] - (P[..., 0] - PL.BEDS["upper"]["mid"][0]) * np.tan(np.radians(PL.YAW))
+    P[..., 2] += sand - 22.2
+    for s, h in zip((1, -1), curb):
+        P[s * off > PL.HALF_WIDTH, 2] = h
+        P[(s * off > PL.HALF_WIDTH) & (s * off < PL.HALF_WIDTH + 5), 2] = h + edge
+    return P
+
+
+@pytest.mark.parametrize("sand,curb,tall,relevel,want", [
+    (23.0, (31.0, 31.0), {}, True, 23.0),                       # 비슷하면 자갈 높이 그대로
+    (26.0, (31.0, 31.0), {}, True, 22.1),                       # 자갈이 통째로 높음 -> 경계석 기준
+    (19.0, (31.0, 31.0), {}, True, 22.1),                       # 통째로 낮음
+    (26.0, (31.0, 31.0), {}, False, 26.0),                      # 고를 수 없으면 (스크래퍼 끔) 전처럼
+    (26.0, (31.0, 34.0), {}, True, 26.0),                       # 양쪽 경계석이 서로 다르면 못 믿음
+    (26.0, (31.0, 31.0), {0: 15.8, 1: 15.8}, True, 26.0)])      # 블록이 놓여 있으면 블록에 맞춤
+def test_ground_target_from_the_curb(monkeypatch, sand, curb, tall, relevel, want):
+    from paving_task import eyes as E
+    P = curb_photo(sand, curb, tall, edge=2.5)
+    monkeypatch.setattr(PL, "measure_bed_x", lambda *a: PL.BEDS["upper"]["x"])
+    monkeypatch.setattr(CL, "side_shift", lambda *a: 0.0)
+    bed, _ = E.read_bed("upper", PL.CODES["1"], None, P, np.ones(P.shape[:2], bool), None, None, relevel)
+    assert bed["gravel"] == pytest.approx(want, abs=.15)

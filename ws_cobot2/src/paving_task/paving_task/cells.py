@@ -138,6 +138,26 @@ def side_shift(P, valid, area):
     return float(np.median(got)) if len(got) >= 4 else None
 
 
+CURB_BAND = (6.0, 10.0)             # 경계석 안쪽 면에서 바깥으로 이 띠만 잼. 6 mm 안쪽은 깊이가 뭉개져 2~3 mm 틀림 (12-28 저장된 사진 12장)
+CURB_DOWN = 8.9                     # 맞출 자갈 높이 = 경계석 윗면 - 이 값. 같은 사진에서 놓인 블록으로 구한 높이와의 차이 8.6~9.2 (flatten-v2 계획은 7.5)
+CURB_AGREE = 1.5                    # 양쪽 경계석이 이보다 다르면 안 씀
+
+
+def curb_ground(P, valid, area, shift=0.0):
+    """경계석 윗면에서 구한, 맞출 자갈 높이. 양쪽이 다 잘 보이고 서로 비슷할 때만, 아니면 None (12-28, flatten-v2 계획의 '연석 윗면 - d')."""
+    x0, x1 = BEDS[area]["x"]
+    mx, my = BEDS[area]["mid"]
+    q = P[valid]
+    q = q[(q[:, 2] > 25) & (q[:, 2] < 40) & (q[:, 0] > x0 + 12) & (q[:, 0] < x1 - 12)]
+    off = (q[:, 1] - my - shift - (q[:, 0] - mx) * math.tan(math.radians(YAW))) * math.cos(math.radians(YAW))
+    a, b = (HALF_WIDTH + k for k in CURB_BAND)
+    z = [q[(s * off > a) & (s * off < b), 2] for s in (1, -1)]
+    if min(map(len, z)) < 500:
+        return None
+    hi = [float(np.median(k)) for k in z]
+    return None if abs(hi[0] - hi[1]) > CURB_AGREE else sum(hi) / 2 - CURB_DOWN
+
+
 def gravel_z(P, valid, area):
     """인도 안쪽 자갈 높이. 블록이 많이 덮여 있으면 None."""
     x0, x1 = BEDS[area]["x"]

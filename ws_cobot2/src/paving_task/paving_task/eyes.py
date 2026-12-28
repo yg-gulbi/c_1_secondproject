@@ -243,6 +243,7 @@ def trusted_ends(area, ends, done):
     return (PL.BEDS[area]["x"][0], ends[1]) if done else tuple(ends)
 
 
+CURB_FAR = 2.5      # 놓인 블록이 없을 때, 자갈이 경계석 기준보다 이만큼 넘게 다르면 경계석 기준을 씀 [mm] (level.OFF_MAX 와 같아 모든 칸을 고르게 됨)
 HUMP_MAX = 2.5      # 빈 자리 자갈이 놓인 블록 밑보다 이만큼 넘게 높으면 고르라고 함 [mm]
 
 
@@ -281,6 +282,13 @@ def read_bed(area, code, bgr, P, valid, K, T, relevel=False, note=None):
         if gravel is not None and gravel - under > HUMP_MAX and not relevel:
             raise EyeError(f"{name}의 빈 자리 자갈이 놓인 블록 밑보다 {gravel - under:.1f} mm 높음. 자갈을 고르게 편 뒤 다시 시작하세요")
         g = under
+    s = CL.side_shift(P, valid, area)
+    curb = CL.curb_ground(P, valid, area, s if s is not None and abs(s) <= 4 else 0.0)
+    if curb is not None:                                # 자갈이 통째로 높거나 낮으면 그 높이를 따라가지 않고 경계석에 맞춤 (12-28 flatten-v2 계획)
+        far = done < 2 and relevel and abs(g - curb) > CURB_FAR
+        if note:
+            note(f"{name}: 경계석 기준 자갈 높이 {curb:.1f}, 지금 쓰는 높이 {g:.1f} mm" + (f" -> {abs(g - curb):.1f} mm 달라 경계석 기준으로 고름" if far else ""))
+        g = curb if far else g
     if area == "lower":
         ends, hi, lo = PL.measure_lower(bgr, K, T, g) or (None, None, None)
         shift = None
