@@ -32,6 +32,8 @@ DSR_ROBOT2 노드와 섞이지 않게 **별도 노드를 별도 스레드**에�
   - ④ 단차 검사: run_inspect() 가 검사 노드(paving_inspect)에 요청하고 끝날 때까지 기다림
       /paving/inspect_request {"tol"} → /paving/inspect_result 를 HMI 상태 inspect 에 옮겨 담음.
       작업자 선택(ask)은 HMI 가 검사 노드와 직접 주고받음. 정지면 {"cancel": true} 와 ask 에 "stop" 을 보냄
+      12-28: 그 노드 대신 이 노드가 직접 잴 수 있음 (inspect_here). HMI [④ 단차 검사] 요청을 받아 수동 조작처럼 실행하고
+      결과를 같은 주제로 보냄. 다른 검사 노드가 켜져 있으면 요청도 발행도 하지 않음 (둘이 로봇을 같이 움직이지 않게)
   - 설치 결과: 칸을 끝낼 때마다 /paving/install_result {"cell_id": 설치번호, "status": "PLACED"} (검사 노드가 받음)
   - 계획: 줄·칸은 티칭한 고정 배치. 평탄화 횟수·평탄화 힘·단차 허용만 받아서 씀
   - 수동 조작 (대기·정지·완료 상태): 홈 / 그리퍼 열기·닫기 / 재고 측정 → 작업 스크립트가 serve_controls() 로 실행
@@ -100,8 +102,10 @@ class StopJob(Exception):
 
 
 class HmiLink:
+    insp, insp_cancel = None, False             # 이 노드가 직접 재는 ④ (InspectState), 취소 요청
+
     def __init__(self, robot_id, n_cells, rows, cols, stock_rows, stock_cols, max_stack,
-                 calib, wait_start, logger, area="upper"):
+                 calib, wait_start, logger, area="upper", inspect_here=False):
         import rclpy
         self.log = logger
         self.lock = threading.Lock()
@@ -174,6 +178,13 @@ class HmiLink:
         self.stop_reason = None         # None 이면 계속, 문구가 있으면 다음 checkpoint 에서 StopJob
         self.alarm_id = 0
 
+        if inspect_here:
+            from paving_inspect.hmi_state import InspectState
+            self.insp = InspectState(rows, cols)
+            self.insp.s["area"] = area
+            self.insp_pub = self.node.create_publisher(String, INSPECT_TOPIC, latched)
+            self.node.create_subscription(String, INSPECT_REQ_TOPIC, self._on_inspect_req, 10)
+            self.node.create_timer(1.0, self._pub_inspect)
         self.node.create_timer(0.1, self.publish)
         self.exe = SingleThreadedExecutor()
         self.exe.add_node(self.node)
@@ -211,6 +222,87 @@ class HmiLink:
         except json.JSONDecodeError:
             pass
 
+    # ------------------------------------------------------------------ ④ 단차 검사를 이 노드가 직접 (12-28)
+    def _other_inspector(self):
+        return self.node.count_publishers(INSPECT_TOPIC) > 1
+
+    def _pub_inspect(self):
+        if self.insp and not self._other_inspector():
+            with self.lock:
+                d = dict(self.insp.s)
+            self._pub(self.insp_pub, d)
+
+    def inspect_busy(self):
+        return bool(self.insp) and self.insp.s["state"] == "measuring"
+
+    def _on_inspect_req(self, msg):
+        """HMI [④ 단차 검사] → 수동 조작 대기열. {"cancel": true} 면 로봇을 멈추고 끝냄."""
+        try:
+            d = json.loads(msg.data or "{}")
+        except json.JSONDecodeError:
+            return
+        if not isinstance(d, dict) or self._other_inspector():
+            return
+        if d.get("cancel"):
+            with self.lock:
+                busy = self.inspect_busy()
+                queued = [c for c in self.controls if isinstance(c, tuple) and c[0] == "inspect"]
+                for c in queued:
+                    self.controls.remove(c)
+                self.insp_cancel = busy and not queued
+            if queued:
+                self.inspect_done("취소됨")
+            elif busy:
+                self._call_move_stop()
+            return
+        with self.lock:
+            if self.inspect_busy():
+                return
+            area = d.get("area") or "upper"
+            code = (self.area_codes or {}).get(area)
+            tol, off = d.get("tol"), d.get("no_offset")
+            tol = float(tol) if isinstance(tol, (int, float)) and 0 < tol <= 5 else float(self.plan["tol"])
+            off = off if isinstance(off, int) and off >= 0 else 0
+            why = ("작업 노드가 일하는 중" if self.st["state"] not in (READY, STOPPED, DONE, IDLE) or self.started.is_set() else
+                   "이 인도의 시공 계획을 먼저 적용하세요" if not code else None)
+            # 고른 칸만 (cells) 요청해도 전체를 잼: 단차는 이웃 칸과의 차이이고, 한 번 찍으면 모두 나옴
+            self.insp.start(range(1, self.cells_per_area + 1), tol, off)
+            self.insp.s.update(area=area, seq=max(self.insp.s["seq"], int(time.time())))      # 노드를 다시 켜도 지난 번호와 안 겹치게
+            self.insp_cancel = False
+            if not why:
+                self.controls.append(("inspect", area, code, tol, off))
+        self.log.info(f"[HMI] 단차 검사 요청: {AREA_KO.get(area, area)} (허용 {tol:.1f} mm)" + (f" -> 안 함: {why}" if why else ""))
+        if why:
+            self.inspect_done(why)
+        else:
+            self._pub_inspect()
+
+    def inspect_placed(self, off):
+        """이 인도에서 놓은 것으로 아는 칸 번호 (1부터)."""
+        with self.lock:
+            c = self.st["place"]["cells"]
+            return {k + 1 for k in range(self.cells_per_area) if off + k < len(self.order) and c[self.order[off + k]] == CELL_DONE}
+
+    def inspect_result(self, out, off):
+        """잰 값을 HMI 에 보임. 로봇이 홈에 돌아갈 때까지는 아직 '측정 중'."""
+        with self.lock:
+            s, mine = self.insp.s, self.st["inspect"]
+            for n, r in out["cells"].items():
+                i = self.insp.idx(n)
+                s["dz"][i], s["judge"][i], s["reasons"][i] = r["dz"], r["judge"], r["reason"]
+                if off + self.cells_per_area <= len(mine["dz"]):
+                    mine["dz"][off + i], mine["judge"][off + i] = r["dz"], r["judge"]
+            s.update(summary=out["summary"], csv=out["file"], msg="홈으로 돌아가는 중")
+        self._pub_inspect()
+
+    def inspect_done(self, error=None):
+        with self.lock:
+            self.insp_cancel = False
+            self.insp.done(f"실패: {error}" if error else self.insp.s["summary"], self.insp.s["csv"])
+            if error:
+                self.insp.s.update(error=True, msg=f"단차 검사 실패: {error}")
+        self._pub_inspect()
+
     # ------------------------------------------------------------------ HMI -> 작업
     def on_cmd(self, msg):
         try:
@@ -240,7 +332,9 @@ class HmiLink:
         self.log.info(f"[HMI] 명령: {cmd} {c.get('name', c.get('command', ''))}")
         with self.lock:
             s = self.st
-            if cmd == "start" and not self.area_codes:
+            if cmd == "start" and self.inspect_busy():
+                s["action"] = "단차 검사 중입니다. 끝난 뒤 [시작]을 누르세요"
+            elif cmd == "start" and not self.area_codes:
                 s["action"] = "시공 계획을 먼저 적용하세요"
             elif cmd == "start" and c.get("cmd") == "start" and not self.steps[2]:
                 s["action"] = "계획에서 ③ 블록 설치가 꺼져 있습니다"
@@ -487,7 +581,9 @@ class HmiLink:
         self.apply_speed()
         while handler and self.controls:
             what = self.controls.pop(0)
-            if isinstance(what, tuple):         # ("move_joint", [J1..J6]) (2026-12-14, chan)
+            if what[0] == "inspect":
+                text = f"④ 단차 검사 ({AREA_KO[what[1]]})"
+            elif isinstance(what, tuple):         # ("move_joint", [J1..J6]) (2026-12-14, chan)
                 text = "수동: 관절 이동 " + " ".join(f"{x:.0f}" for x in what[1])
             else:
                 text = {"home": "수동: 홈 이동", "gripper_open": "수동: 그리퍼 열기",
@@ -516,8 +612,8 @@ class HmiLink:
         self.apply_speed()
         while True:
             with self.lock:
-                if self.stop_reason:
-                    raise StopJob(self.stop_reason)
+                if self.stop_reason or self.insp_cancel:
+                    raise StopJob(self.stop_reason or "단차 검사 취소")
                 if self.st["state"] != PAUSED:
                     return
             time.sleep(0.1)

@@ -2351,7 +2351,7 @@ class MainWindow(QMainWindow):
             if j == P.J_NOT_INST or (j == P.J_NONE and skip[i]):
                 cells.append((DARK, f"{head}\n미설치"))
             elif j == P.J_MEAS_FAIL:
-                cells.append((MEASFAIL_C, f"{head}\n측정 실패"))
+                cells.append((MEASFAIL_C, f"{head}\n" + ("측정 실패" if dz is None else f"재측정 {dz:+.2f}")))      # 12-28: 허용값 근처라 판정을 미룬 칸은 값도 보임
             elif j == P.J_ACCEPT:
                 cells.append((ACCEPT_C, f"{head}\n통과" + (f" {dz:+.2f}" if dz is not None else "")))
             else:

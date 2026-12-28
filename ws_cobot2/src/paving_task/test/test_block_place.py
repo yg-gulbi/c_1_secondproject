@@ -1623,3 +1623,166 @@ def test_tap_low_from_sand_height():
     assert LV.tap_low(58.43, 59.9, 22.5) == 57.5
     assert LV.tap_low(62.0, 62.5, 22.5) == 59.5                 # 많이 높으면 모래 높이에서 3 mm 까지만
     assert LV.tap_low(57.6, 59.0, 22.5) is None                 # 이미 바닥
+
+
+@pytest.mark.parametrize("off", [0.0, 1.5, 3.0, 4.5])
+def test_curb_check_uses_the_block_in_the_depth(off):
+    """걸침은 계산한 자리가 아니라 깊이에서 찾은 블록 가운데에서 잼 (2026-12-28 실제: 평평한 6번, 12번이 계산보다 약 3 mm 벽 쪽에 나와 "걸침-Y" 로 봄)."""
+    X, Y = np.meshgrid(np.arange(420, 520, 1.0), np.arange(-175, -100, 1.0))
+    ok = np.ones(X.shape, bool)
+    j = next(q for q in CL.cells(PL.CODES["1"], CL.bed("lower", gravel=21.0)) if q["dir"] == "H" and q["cell"] == 3)
+
+    def depth(lean, beside=False):
+        v = Y - (j["y"] - off)
+        # 그날 깊이의 단면: 안쪽 모서리는 둥글게 떨어지고, 벽 쪽은 경계석(31)으로 이어짐
+        Z = 36.8 - v * lean / 24.5 - (0 if beside else np.interp(v, [5.9, 7.9, 9.9, 11.9, 13.9, 16], [0, 1, 4, 8, 12, 15.8]))
+        Z = np.where(v < -12.25, 31.0, np.maximum(Z, 21.0))
+        return np.stack([X, Y, np.where(abs(X - j["x"]) < 37.5, Z, 21.0)], -1)
+
+    def kinds(P, b):
+        return [k for _, k in PL.upset(P, ok, [b], 21.0)]
+    P = depth(0.0)
+    if off >= 3:
+        assert kinds(P, j) == ["걸침-Y"]                          # 계산한 자리로 재면 오판 (그날 그대로)
+    assert kinds(P, PL.seen(P, ok, j)) == []
+    assert PL.seen(P, ok, j)["at"][1] == pytest.approx(j["y"] - off, abs=1.5)
+    for lean in (8.0, 10.0):
+        P = depth(lean)
+        assert kinds(P, PL.seen(P, ok, j)) == ["걸침-Y"]          # 정말 걸친 것은 그대로 잡음
+    assert PL.seen(depth(0.0, beside=True), ok, j) is j          # 옆 블록이 붙어 있어 옆면이 없으면 계산한 자리 그대로
+
+
+# ---- ④ 단차 검사를 이 노드가 직접 (12-28)
+def inspect_link(others=0):
+    from paving_inspect.hmi_state import InspectState
+    k = make_link()
+    k.insp, k.insp_pub, k.sent, k.stops = InspectState(4, 3), "insp", [], []
+    k.node = types.SimpleNamespace(count_publishers=lambda t: 1 + others)
+    k._pub = lambda pub, d: k.sent.append(json.loads(json.dumps(d))) if pub == "insp" else None
+    k._call_move_stop = lambda: k.stops.append(1)
+    k.ask4 = lambda **d: k._on_inspect_req(types.SimpleNamespace(data=json.dumps(d)))
+    return k
+
+
+def test_inspect_button_is_queued_and_finishes():
+    k = inspect_link()
+    k.send(**PLAN)
+    k.ask4(area="lower", tol=1.8, no_offset=12)
+    assert k.controls == [("inspect", "lower", PL.CODES["3"], 1.8, 12)]
+    assert k.sent[-1]["state"] == "measuring" and k.sent[-1]["area"] == "lower" and k.sent[-1]["seq"] > 1e9
+    k.ask4(area="lower")                                        # 재는 중 다시 누름
+    k.send(cmd="run_stage", stage=2)                            # 재는 중 [시작]
+    assert len(k.controls) == 1 and not k.started.is_set()
+    from paving_inspect.hmi_state import J_FAIL, J_PASS
+    cells = {n: {"dz": 0.1 * n, "judge": J_FAIL if n == 5 else J_PASS, "reason": None} for n in range(1, 13)}
+    k.serve_controls(lambda what: (k.inspect_result({"cells": cells, "summary": "끝", "file": None}, 12), k.inspect_done()))
+    m = k.sent[-1]
+    assert k.sent[-2]["state"] == "measuring" and m["state"] == "done" and not m["error"]
+    assert m["judge"][k.order[4]] == J_FAIL and m["judge"].count(J_PASS) == 11
+    assert k.st["inspect"]["judge"][k.order[12 + 4]] == J_FAIL and not any(k.st["inspect"]["judge"][:12])
+
+
+def test_inspect_refused_or_left_to_the_other_node():
+    k = inspect_link()
+    k.ask4(area="lower")                                        # 계획 없음
+    assert not k.controls and k.sent[-1]["error"] and "계획" in k.sent[-1]["msg"]
+    k.send(**PLAN)
+    k.st["state"] = "RUNNING"
+    k.ask4(area="lower")
+    assert not k.controls and k.sent[-1]["error"]
+    k = inspect_link(others=1)                                  # 롤러 검사 노드가 켜져 있음
+    k.send(**PLAN)
+    k.ask4(area="lower")
+    k._pub_inspect()
+    assert not k.controls and not k.sent
+
+
+def test_inspect_cancel_stops_the_robot():
+    from paving_task.hmi_link import StopJob
+    k = inspect_link()
+    k.send(**PLAN)
+    k.ask4(cancel=True)
+    k.checkpoint()                                              # 재지 않을 때의 취소는 아무 일도 없음
+    k.ask4(area="upper")
+    k.ask4(cancel=True)                                         # 아직 시작 전
+    assert not k.controls and k.sent[-1]["error"] and not k.stops
+    k.ask4(area="upper")
+
+    def moving(what):
+        k.ask4(cancel=True)
+        with pytest.raises(StopJob):
+            k.checkpoint()
+        k.inspect_done("취소")
+    k.serve_controls(moving)
+    k.checkpoint()                                              # 다음 작업까지 멈추면 안 됨
+    assert k.stops == [1] and k.sent[-1]["state"] == "done"
+
+
+class Inspecting(Answers):
+    def __init__(self, stop_at=None):
+        super().__init__()
+        self.got, self.n, self.stop_at, self.error = None, 0, stop_at, None
+
+    def wait_start(self, manual):
+        try:
+            manual(("inspect", "lower", PL.CODES["1"], 2.0, 0))
+        except Exception as e:                                  # noqa: BLE001  실제로는 serve_controls 가 받음
+            self.error = e
+        raise KeyboardInterrupt
+
+    def checkpoint(self):
+        from paving_task.hmi_link import StopJob
+        self.n += 1
+        if self.n == self.stop_at:
+            raise StopJob("단차 검사 취소")
+
+    def inspect_placed(self, off):
+        return set()
+
+    def inspect_result(self, out, off):
+        self.got = out
+
+    def inspect_done(self, error=None):
+        self.done = error
+
+
+def inspect_world(monkeypatch):
+    from paving_inspect import depth_hmi
+    from paving_inspect.depth_step import posx_to_matrix
+    w = World()
+    w.g2c, w.at = np.load(os.path.dirname(__file__) + "/../../paving_vision/config/T_gripper2camera.npy"), []
+
+    def shots(n, gap):
+        w.at.append(list(w.p))
+        return [np.zeros((4, 4), np.uint16)] * n, np.eye(3)
+    w.depth_shots = shots
+    monkeypatch.setattr(depth_hmi.DepthInspect, "measure", lambda s, *a, **k: {"cells": {}, "lines": [], "summary": "끝", "file": None, "arg": a})
+    return w
+
+
+def test_inspect_goes_to_the_view_and_touches_nothing(monkeypatch):
+    w, k = inspect_world(monkeypatch), Inspecting()
+    run(monkeypatch, w, link=k, hmi=True, wait_hmi=True, area="lower")
+    assert k.error is None and k.done is None and k.got["arg"][:3] == ("lower", PL.CODES["1"], 2.0)
+    assert np.allclose(w.at[-1], [542.8, -202.7, 170.2, 0, 180, 0], atol=1.0), w.at      # 12-28 실제로 간 자리
+    assert w.w == 95.0 and not w.bad and w.max_force == 0
+
+
+def test_inspect_stopped_before_the_view(monkeypatch):
+    w, k = inspect_world(monkeypatch), Inspecting(stop_at=2)
+    run(monkeypatch, w, link=k, hmi=True, wait_hmi=True, area="lower")
+    assert k.error and k.got is None and "취소" in k.done and len(w.at) == 1
+
+
+def test_cell_numbers_match_the_inspection():
+    """놓는 칸 번호와 단차 칸 번호가 같은 자리 (블록 폭 24.5 의 절반 안). 아래쪽은 단차 설정의 경계가 추정값이라 8 mm 다르고, 잴 때 align 이 맞춤."""
+    import yaml
+    from paving_inspect.depth_step_node import scene
+    d = os.path.dirname(__file__) + "/../../paving_inspect/config/"
+    cfg, insp = (yaml.safe_load(open(d + f)) for f in ("depth_step.yaml", "inspect.yaml"))
+    for area in ("upper", "lower"):
+        for code in (PL.CODES["1"], PL.CODES["3"]):
+            cells, frame, _ = scene(insp, area, [], code, cfg["layout"])
+            for c, m in zip(CL.cells(code, CL.bed(area)), cells, strict=True):
+                x, y = frame.to_base(*m.center_uv)
+                assert math.hypot(c["x"] - x, c["y"] - y) < 11, (area, code, m.cell_id, c["x"] - x, c["y"] - y)

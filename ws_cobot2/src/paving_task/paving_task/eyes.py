@@ -126,6 +126,22 @@ class Eyes:
         frames, self.depths = self.depths, None
         return frames, self.bridge.imgmsg_to_cv2(self.color, "bgr8")
 
+    def depth_shots(self, n, gap):
+        """④ 단차용 깊이 n 장 (gap 초 넘게 띄워서) 과 K. 로봇이 멈춘 뒤 부를 것."""
+        out, t = [], time.monotonic()
+        while len(out) < n:
+            self.depths = []
+            while not self.depths or self.K is None:
+                if time.monotonic() - t > 5 + 2 * n * gap:
+                    self.depths = None
+                    raise EyeError(f"깊이 영상이 들어오지 않음 ({len(out)}/{n}장)")
+                time.sleep(0.01)
+            d = self.depths[0]
+            out.append(np.where(d > 10000, 0, d).astype(np.uint16))
+            time.sleep(gap)
+        self.depths = None
+        return out, self.K
+
     def rack(self, tcp):
         """적재대 4칸: 갯수, 윗면 높이, 집을 자리와 각도, 불량."""
         from paving_stock.stock_depth import measure_rack, posx_to_T
@@ -173,6 +189,7 @@ class Eyes:
         self.last_bed = (bgr, K, T)
         P = points_in_base(depth, (K[0, 0], K[1, 1], K[0, 2], K[1, 2]), T)
         self.last_ground = (P, depth > 0)
+        placed = [PL.seen(P, depth > 0, b) for b in placed]          # 계산한 자리가 아니라 깊이 속 블록에서 잼 (12-28)
         bad = PL.upset(P, depth > 0, placed, placed[0]["gravel"]) if placed else []
         for n, (i, kind) in enumerate(bad):
             if kind.startswith("걸침") and not PL.outside_clear(P, depth > 0, placed[i], kind[2:], CL.wall_at(placed[i], kind[2:]), placed[i]["gravel"]):

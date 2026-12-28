@@ -1,0 +1,14 @@
+# 06-3 보수 대상 판정 허용값. 길이 mm, 각도 °.
+# 높이 기준은 1차 inspect.yaml judge 와 같은 값에서 시작한다 (2차 허용값은 팀 미확정).
+tolerance_mm: 1.5           # 기준 높이와의 편차
+tilt_mm: 2.0                # 한 칸 안의 높이 차이 (0 = 끔)
+neighbor_mm: 2.0            # 상하좌우 이웃 칸과의 높이 차이 (0 = 끔)
+missing_below_mm: 8.0       # target_z 보다 이만큼 넘게 낮으면 블록 없음
+boundary_inclusive: true    # 허용값과 같으면 합격
+reference: mean             # mean: 유효한 측정점 평균 | fixed: target_z
+
+band_mm: 0.0                # 허용값 ± 이 폭 안이면 재측정. 0 = 끔. 롤러 반복 오차를 잰 뒤 정한다
+agree_mm: 0.0               # 접촉 높이와 영상 높이 차이가 이보다 크면 재측정. 0 = 끔. 깊이 오차를 잰 뒤 정한다
+angle_deg: 0.0              # 틀어진 각도 허용값. 0 = 끔. 06-2 가 준비되면 정한다
+
+max_recheck: 2              # 재측정 최대 횟수. 다 하고도 불확실하면 HOLD
