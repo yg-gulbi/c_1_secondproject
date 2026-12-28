@@ -23,7 +23,7 @@ TABLES = [("runs", "작업(run)"), ("alarms", "알람"), ("events", "이벤트·
           ("cycle_times", "공정 시간"), ("block_defects", "블록 불량"), ("robot_samples", "로봇 값 (10 Hz)"),
           ("stock_counts", "재고 측정"), ("flat_maps", "평탄화 높이 지도"), ("inspect_rounds", "검사 회차"),
           ("announcements", "음성 안내"), ("eta_results", "남은 시간 결과"), ("resume_points", "중단 지점"),
-          ("cctv_events", "CCTV 접근")]   # 12-28 chan
+          ("cctv_events", "CCTV 접근"), ("repairs", "부분 보수")]   # 12-28 chan
 FLAT_NODES = ("paving_flat", "paving_scraper", "scraper_pick", "scraper_sweep")
 
 
@@ -294,10 +294,34 @@ def part_cctv(con, rid=None, lim=500):
     return summ, cols, rows
 
 
+def part_repairs(con, rid=None, lim=500):
+    """12-28 chan: 07 부분 보수 1회마다. 성공률 = 끝까지 + 다시 깐 칸 합격 / 전체."""
+    import json
+    cols = ["시작", "실행", "인도", "요청 칸", "뺀 칸", "단계", "밀기", "마지막 판정", "결과", "합격", "쥔 채 멈춤", "걸린 s", "메시지"]
+    if not has_table(con, "repairs"):
+        return _missing("repairs", cols)
+    w, a = _run(rid)
+    n, ok, stop = con.execute(f"SELECT COUNT(*), COALESCE(SUM(result='끝' AND ok=1),0), COALESCE(SUM(result!='끝' AND result!='진행 중'),0) "
+                              f"FROM repairs WHERE 1=1{w}", a).fetchone()
+    summ = f"<b>부분 보수 {n}번</b> · 다시 깐 칸 합격 {ok}번 · 멈춤·실패 {stop}번" + (f" · 성공률 {100 * ok / n:.0f} %" if n else "")
+    names = {"lift": "빼기", "push": "밀기", "tamp": "다지기", "back": "다시 깔기"}
+    rows = []
+    for r in con.execute(f"SELECT substr(started_at, 1, 19), run_id, area, cell, gone, stages, pushes, judge, result, ok, holding, "
+                         f"took_s, msg FROM repairs WHERE 1=1{w} ORDER BY id DESC LIMIT ?", a + [lim]).fetchall():
+        try:
+            stg = " → ".join(dict.fromkeys(names.get(x[1], x[1]) for x in json.loads(r[5] or "[]")))
+        except (ValueError, TypeError, IndexError):
+            stg = ""
+        rows.append((r[0], r[1], {"upper": "위쪽", "lower": "아래쪽"}.get(r[2], r[2]), r[3], r[4], stg, r[6], r[7], r[8],
+                     "" if r[9] is None else ("합격" if r[9] else "단차"), "예" if r[10] else "", r[11], r[12]))
+    return summ, cols, rows
+
+
 PARTS = [("실행 요약", part_runs), ("자재·블록 불량", part_defects), ("평탄화", part_flat), ("다짐", part_tamp),
          ("설치", part_install), ("검사", part_inspect), ("알람·명령", part_alarms),
          ("재고 측정", part_stock), ("평탄화 지도", part_flatmap), ("검사 회차", part_rounds),      # 12-28 chan
-         ("음성 안내", part_tts), ("남은 시간·중단", part_eta), ("CCTV 접근", part_cctv)]
+         ("음성 안내", part_tts), ("남은 시간·중단", part_eta), ("CCTV 접근", part_cctv),
+         ("부분 보수", part_repairs)]                                                                  # 12-28 chan
 
 
 def raw_table(con, table, rid=None, lim=500):
