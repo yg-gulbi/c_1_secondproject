@@ -30,6 +30,7 @@ setup(
             'repair_scrap = paving_inspect.repair_scrap_node:main',
             'repair_tamp = paving_inspect.repair_tamp_node:main',
             'repair = paving_inspect.repair_node:main',
+            'repair_serve = paving_inspect.repair_serve:main',   # 12-28 chan: HMI 부분 보수 요청
         ],
     },
 )

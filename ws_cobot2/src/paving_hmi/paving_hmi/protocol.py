@@ -63,6 +63,10 @@ STOCK_LINK_TIMEOUT = 3.0                    # 이 시간 동안 소식이 없으
 INSPECT_REQ_TOPIC = "/paving/inspect_request"        # 관제 → 검사: {"cells": [설치번호...] 생략시 전체, "tol": mm}
 INSPECT_TOPIC = "/paving/inspect_result"             # 검사 → 관제: 상태 전체 (transient_local, 1초마다)
 INSPECT_DECISION_TOPIC = "/paving/inspect_decision"  # 관제 → 검사: {"id": ask id, "cell": 설치번호, "choice": ...}
+# 12-28 chan (사용자 "추가 보수 … 팝업창에 추가 보수 버튼 … 2D 3D ar에", "b둘다"): 07 부분 보수 (paving_inspect repair_serve·repair)
+REPAIR_REQ_TOPIC = "/paving/repair_request"          # 관제 → 보수: {"cmd": "start", "area", "cell": 인도 안 설치번호, "pattern", "seq"} | {"cmd": "stop"}
+REPAIR_TOPIC = "/paving/repair_state"                # 보수 → 관제: {"state", "area", "cell", "gone", "stage", "step", "pushes", "judge", "msg", "ok", "holding", "seq"}
+REPAIR_STAGE = {"lift": "블록 빼기", "push": "밀기", "tamp": "다지기", "back": "다시 깔기"}
 # 12-28 chan: ④ 깊이 단차 그림 (HMI → 웹, transient_local). HMI 가 작업 노드의 결과 파일(같은 PC)을 읽어 다시 보냄 → 웹 서버는 다른 PC 여도 됨
 #   {"seq", "areas": [{"name", "area", "real", "bbox", "boxes": [[번호, [[x, y]×4], 높이|null]], "joints": [{"p0", "p1", "mid", "status", "text"}],
 #    "grid": {"w", "h", "step", "x0", "y1", "b64"} (int8 = 높이 mm × 20, -128 = 없음)} | null], "per"}  번호 = HMI 칸 번호, BASE mm

@@ -97,8 +97,9 @@ def main(args=None):
     area, cell, unseen_ok = param('area', 'upper'), int(param('cell', 0)), bool(param('unseen_ok', False))
     stop_after = param('stop_after', 'back')
     pattern = param_text(tmp, 'pattern')
+    seq = param('seq', -1)                                  # 12-28 chan: HMI 요청 번호 (repair_serve 가 넘김)
     tmp.destroy_node()
-    node = robot = base = lift_base = r = None
+    node = robot = base = lift_base = r = st = None
     stage = None
     record = {'area': area, 'cell': cell, 'unseen_ok': unseen_ok, 'stop_after': stop_after}
     lift_rec = {'area': area, 'cell': cell, 'unseen_ok': unseen_ok, 'to_road': True, 'from': 'repair'}
@@ -117,12 +118,15 @@ def main(args=None):
         r, cam = {**insp['robot'], 'tool_name': flat['robot']['tool_name']}, dcfg['camera']
         node = rclpy.create_node('paving_repair', namespace=r['id'])
         log = node.get_logger()
+        from .repair_hmi import StatePub                    # 12-28 chan: HMI 에 단계 알림 (/paving/repair_state)
+        st = StatePub(node, area=area, cell=cell, seq=seq, msg='준비 중')
         pattern = pattern or str(dcfg['layout']['pattern'])
         cells, frame, block = scene(insp, area, [], pattern, dcfg['layout'])
         need = need_mm(tcfg, push, scfg)
         units = lift_units(cells, cell, block, need)
         gone = [c.cell_id for _, g in units for c in g]
         record.update(pattern=pattern, gone=gone, units=[[c.cell_id for c in g] for _, g in units])
+        st.set(gone=gone, msg=f'{gone}번 칸 보수 준비')
         lift_rec['pattern'] = pattern
 
         def measure(shot):
@@ -145,6 +149,7 @@ def main(args=None):
                     log.info(line)
             step = next_step(view, lambda: plan_push(view, frame, push, scfg), done or [], push, scfg['accept'])
             log.info(f"판정: {NAMES[step['action']]} - {step['why']}")
+            st.set(judge=f"{NAMES[step['action']]} - {step['why']}")
             for line in plan_lines(step['plan']) if step['action'] == 'SCRAPE' else ():
                 log.info(line)
             record.setdefault('steps', []).append({**{k: q for k, q in view.items() if k not in ('bed', 'gap', 'same', 'expect')},
@@ -210,6 +215,7 @@ def main(args=None):
         # 1. 블록을 빼서 도로에 놓기. 세로 칸이면 이웃 묶음까지 차례로 (lift_units)
         stage = 'lift'
         many = len(units) > 1
+        st.set(stage='lift', step=1, msg='블록 빼서 도로에 놓기')
         log.info(f'[1/4] {gone}번 칸 블록을 빼서 도로에 놓기'
                  + (f' (세로 칸만 빼면 빈 자리가 {need:.0f} mm 가 안 돼 스크래퍼·다짐판이 못 들어감 → {len(units)}묶음을 차례로 뺌)' if many else ''))
         shot = shoot('lift_before')
@@ -252,6 +258,7 @@ def main(args=None):
 
         # 2. 찍고 판정 → 밀기를 판정이 그만하라고 할 때까지
         stage = 'push'
+        st.set(stage='push', step=2, msg='빈 자리를 찍어 판정')
         log.info('[2/4] 빈 자리를 찍어 판정, 필요하면 스크래퍼로 밀기')
         done, n = [], 0
         view, step = judge(shoot('gap0'))
@@ -264,6 +271,7 @@ def main(args=None):
             result = {}
             record.setdefault('pushes', []).append({'plan': p, 'result': result})
             log.info(f'밀기 {n}번째')
+            st.set(pushes=n, msg=f'스크래퍼로 밀기 {n}번째')
             run_push(robot, hand, ForceWatch(robot), p, push, log, False, False, out=result)
             last = view
             view, step = judge(shoot(f'push{n}'), last, done)
@@ -275,6 +283,7 @@ def main(args=None):
 
         # 3. 다짐판으로 다지고 다시 찍어 비교
         stage = 'tamp'
+        st.set(stage='tamp', step=3, msg='다짐판으로 다지기')
         log.info('[3/4] 다짐판으로 다지기')
         why = why_not(view, push['judge'])
         if why:
@@ -301,6 +310,7 @@ def main(args=None):
 
         # 4. 도로의 블록을 다시 집어 빈 자리에 깔고, 찍어서 단차 판정
         stage = 'back'
+        st.set(stage='back', step=4, msg='블록 다시 깔기')
         log.info('[4/4] 도로의 블록을 다시 집어 빈 자리에 깔기')
         road = shoot('road_back', True)
         for plan, spot in zip(plans, spots):
@@ -360,6 +370,9 @@ def main(args=None):
         if robot is not None and stage:
             print(f'로봇은 그 자리에 있음. 펜던트 알람을 확인하고, {HELD[stage][0]}을(를) 쥐고 있으면 {HELD[stage][1]}')
     finally:
+        if st is not None:                                  # 12-28 chan: 끝·멈춤을 HMI 에
+            st.final(record, stage)
+            time.sleep(0.5)                                 # 노드를 닫기 전에 마지막 상태가 나가게
         if base is not None:
             record['stage'] = stage
             with open(base + '.json', 'w', encoding='utf-8') as f:

@@ -125,11 +125,20 @@ def rule_keywords(text):
 class PlanKeyword:
     """extract(text) → (키워드 dict, 쓴 방법 'llm'|'rule'). LLM 호출은 느리므로 HMI 는 뒤 스레드에서 부름."""
 
-    def __init__(self, api_key=None):
+    def __init__(self, api_key=None, gemini=None):
         self.key = api_key
         self._client = None
+        self.gemini = gemini            # 12-28 chan: gemini.Gemini — 있으면 먼저 (실패하면 OpenAI → 낱말)
 
     def extract(self, text):
+        if self.gemini is not None and self.gemini.ready():
+            try:
+                out = self.gemini.ask(PROMPT.replace("{user_input}", text))
+                kw = parse_keywords(out.splitlines()[0] if out else "")
+                if kw:
+                    return kw, "gemini"
+            except Exception:           # noqa: BLE001  → OpenAI·낱말
+                pass
         if self.key:
             try:
                 if self._client is None:
