@@ -39,6 +39,7 @@ class World:
         self.sand, self.strokes, self.tool, self.press = {}, [], False, 0.0     # sand: 인도마다 땅 높이 지도 / press: 쓸 때 걸리는 힘
         self.shows = []                         # 스크래퍼를 든 채 찍은 사진 때마다 그때까지 쓴 횟수
         self.picks = 0
+        self.ghost = 0.0
         self.taps, self.sink, self.plate_err, self.hard, self.no_plate, self.plates = 0, 0.0, 0.0, 1.0, False, 0
         self.no_tool = 0                        # 받침에 스크래퍼가 없는 횟수
         self.heals = []                         # 쓸 때마다 차례로 쓰는 값 (다 쓰면 heal)
@@ -523,7 +524,8 @@ def run(monkeypatch, world, link=None, **params):
     def force(ref=0):
         W.sleep(.005)
         s = -1 if ref == 1 else 1
-        return [s * v for v in W.f] + [0.0] * 3
+        g = W.ghost if W.stx and W.held is not None and W.p[0] > 600 and W.p[2] < 40 else 0.0      # 내려가는 도중부터 안 닿았는데 느끼는 옆 힘
+        return [s * v for v in (W.f[0] + g, W.f[1] + g / 4, W.f[2])] + [0.0] * 3
     D.get_tool_force = force
     plain = D.get_tool_force
 
@@ -1230,6 +1232,19 @@ def test_defect_without_plate_asks_to_remove_top_only(monkeypatch):
     run(monkeypatch, w, link=k, hmi=True, wait_hmi=True, area="lower")
     check(w, "lower", PL.CODES["3"], 1.6)
     assert [a[0] for a in k.asked] == ["STOCK_SHORT"] and not w.junk
+
+
+@pytest.mark.parametrize("ghost, jam", [(3.3, False), (7.0, True)])
+def test_small_side_force_without_contact_does_not_stop_the_drop(monkeypatch, ghost, jam):
+    """12-28 실제: 위쪽 11번이 아무것도 안 닿았는데 옆 힘 2.1~3.4 N 으로 계속 들어 올림. 큰 옆 힘에는 그대로 멈춤."""
+    w = World()
+    w.ghost = ghost
+    k = Answers(*["stop"] * 3)
+    run(monkeypatch, w, link=k, hmi=True, wait_hmi=True, area="lower")
+    assert any("위에서 걸림" in m for m in w.out) == jam and any("높이별 힘 변화" in m for m in w.out)
+    if not jam:
+        assert not k.asked
+        check(w, "lower", PL.CODES["3"], 1.6)
 
 
 def restarted(monkeypatch, n, counts):

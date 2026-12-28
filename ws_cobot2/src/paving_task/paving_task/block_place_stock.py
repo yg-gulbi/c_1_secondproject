@@ -165,7 +165,8 @@ PLACE_CLEAR_DZ = 27.5       # 놓는 높이보다 이만큼 위에서 누름 하
 # 경계석 높이 구간에서만 민감하게 (12-16 사용자 "판단하는걸 좀더 민감하게"): 이 구간엔 바닥이 없으므로 조금만 닿아도 경계석으로 봄
 PLACE_EDGE_DZ = 10.5        # 기준 + 이 값보다 위에 있는 동안 [mm] (평소 바닥은 +5.8~+8.4, 걸림 판정 PLACE_HIGH_DZ 9 + 멈출 때 더 내려가는 1.5)
 PLACE_EDGE_FZ = 2.0         # 위로 받치는 힘 변화 [N] (적재대 윗면 측정에서 쓰는 값과 같음. 바닥은 PLACE_CONTACT_FORCE 3 그대로)
-PLACE_EDGE_FXY = 2.0        # 옆으로 미는 힘 변화 [N] (블록 옆면이 경계석 모서리에 비스듬히 닿는 경우)
+PLACE_EDGE_FXY = 5.0        # 옆으로 미는 힘 변화 [N] (블록 옆면이 경계석 모서리에 비스듬히 닿는 경우)
+#   12-28 사용자 확인: 2 -> 5. 위쪽 11번이 아무것도 안 닿았는데 2.1~3.4 N 이 나와 계속 들어 올림 (놓인 1~10번은 0.2~1.0 N)
 PLACE_MAX_SINK = 15.0       # 놓는 높이보다 이만큼 더 내려가도 안 닿으면 그 자리에서 놓음 [mm]
 PLACE_VEL = 15.0            # 누름 하강 속도 [mm/s] (12-16 사용자 "내려찍는 속도가 너무 느린데": 10 -> 15)
 #   빨라진 만큼 처음 판정 안 하는 구간도 약 5 mm 로 늘어 시작을 25 -> 27.5 로 (옆 블록에 얹히는 높이 +21 보다 위에서 판정 시작)
@@ -679,6 +680,7 @@ def main(args=None):
             f0 = sum(f0) / len(f0)
             amovel(posx(x, y, min_z, *(ori or (RX, RY, rz))), vel=vel, acc=vel * 4, ref=DR_BASE, mod=DR_MV_MOD_ABS)
             t0, hits, df, moving = time.monotonic(), 0, 0.0, []
+            trace = []                                          # 내려가는 동안의 (Z, dFx, dFy, dFz). 진짜 닿은 것과 헛느낌을 가르려고 남김 (12-28)
             side0, side, peak, in_edge = [], None, (0.0, 0.0, 0.0, 0.0), edge_z is not None     # 옆 힘 기준 / (크기, dFx, dFy, Z)
             while True:
                 f = tool_fz()
@@ -711,6 +713,8 @@ def main(args=None):
                         dxy = (dx * dx + dy * dy) ** 0.5
                         if in_edge and dxy > peak[0]:
                             peak = (dxy, dx, dy, z_now)
+                        if f is not None and (not trace or trace[-1][0] - z_now >= 1.0):
+                            trace.append((z_now, dx, dy, f - f0))
                     if in_edge:
                         th = min(force_th, PLACE_EDGE_FZ)
                 if f is not None:
@@ -743,6 +747,7 @@ def main(args=None):
             set_ref_coord(DR_BASE)
         if edge_z is not None:                                  # 민감도(PLACE_EDGE_FXY) 조정용
             log.info(f"  {what}: 경계석 높이 구간 옆 힘 최대 {peak[0]:.2f} N (Fx {peak[1]:+.2f}, Fy {peak[2]:+.2f}, Z {peak[3]:.2f})")
+            log.info(f"  {what}: 높이별 힘 변화 Z:Fx/Fy/Fz " + " ".join(f"{t[0]:.0f}:{t[1]:+.1f}/{t[2]:+.1f}/{t[3]:+.1f}" for t in trace))
         return z, why
 
     def descend_checked(x, y, start_z, min_z, rz, vel, stiff_z, force_th, timeout, what, edge_z=None, ori=None):
@@ -1295,7 +1300,7 @@ def main(args=None):
                 hit, why = descend_contact(x, y, z + DROP_CLEAR_DZ, z + prog["droop"], RZ, PLACE_VEL, STIFF_Z, PLACE_CONTACT_FORCE, PLACE_TIMEOUT,
                                            "놓기", on_contact=lambda: touch.update(ft=base_ft()), on_base=lambda: touch.update(base=base_ft()),
                                            on_end=lambda: end.update(z=get_current_posx(ref=DR_BASE)[0][2]),
-                                           edge_z=z + DROP_Z_TOL)       # 옆 블록을 살짝 밟아도 (위 2 N, 옆 2 N) 멈춤. 3 N 만 봤더니 10번을 넘어뜨림
+                                           edge_z=z + DROP_Z_TOL)       # 옆 블록을 살짝 밟아도 (위 2 N, 옆 5 N) 멈춤. 3 N 만 봤더니 10번을 넘어뜨림
                 if hit is None and "z" not in end:              # 힘 값을 못 읽음, 시간 초과
                     move(x, y, z + DROP_CLEAR_DZ, DOWN_VEL, DOWN_ACC)
                     stop_with("ROBOT_ERROR", f"놓으러 내려가다 멈춤: {why}")
