@@ -506,5 +506,6 @@ CAPS = {
     "move_joint": True,       # 수동 관절 조작 (control move_joint). 12-24 chan (사용자 "관절 조작 살려라"): block_place_stock manual() 에 movej 있음
     "run_flat": False,        # ② 평탄화만 (run_stage 1)
     "flat_in_start": False,   # [시작] 전체 공정에 평탄화 포함
-    "inspect_in_start": False,  # [시작] 전체 공정에 단차 검사 포함
+    "inspect_in_start": True,   # [시작] 전체 공정에 단차 검사 포함. 12-28 chan: 작업 노드는 ④ 를 건너뛰고 HMI 가 ③ 끝에 이어서 요청 (P-1)
+                                # → 계획에 ④ 를 켜도 [시작] 됨 (사용자 "평탄화 빼고 체크했는데 왜 시작 버튼 활성화 안 되냐")
 }
