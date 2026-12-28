@@ -2824,7 +2824,7 @@ def main(args=None):
     HOME_J = [0.0, 0.0, 90.0, 0.0, 90.0, 0.0]      # 수동 [홈] (검사 노드 home_j 와 같음)
 
     def depth_step(area, code, tol, off):
-        """HMI [④ 단차 검사]: 위로 → 홈 → 인도 위(전체) → 칸마다 그 위 → 판정 → 홈. 블록에 닿지 않고 그리퍼는 안 씀.
+        """HMI [④ 단차 검사]: 위로 → 홈 → 인도 위(전체) → 블록 3개씩 4자리 → 판정 → 홈. 블록에 닿지 않고 그리퍼는 안 씀.
         paving_inspect 의 depth_step 을 따로 켜지 않아도 되고, 두 프로그램이 로봇을 같이 움직일 일이 없음 (12-28)."""
         try:
             from paving_inspect.depth_hmi import DepthInspect

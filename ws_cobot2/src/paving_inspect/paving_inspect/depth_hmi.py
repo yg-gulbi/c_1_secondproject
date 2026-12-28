@@ -119,9 +119,9 @@ class DepthInspect:
             raise RuntimeError(f'촬영 중 로봇이 움직임: {mm:.2f} mm, {deg:.2f}°')
         return camera_pose(before, 0.0, self.hand_eye)
 
-    # ---- 칸마다 가서 재기: start → (자리마다 add) → finish
+    # ---- 여러 자리로 가서 재기: start → (자리마다 add) → finish
     def start(self, area, code, tol, depths, K, before, after):
-        """전체 사진으로 기준면과 자리를 찾고, 갈 자리 [(칸, TCP posx)] 를 돌려준다. 블록 면을 못 찾으면 빈 목록."""
+        """전체 사진으로 기준면과 자리를 찾고, 갈 자리 [(묶음 가운데 칸, TCP posx)] 를 돌려준다. 블록 면을 못 찾으면 빈 목록."""
         cells, frame, block = scene(self.insp, area, [], code, self.cfg['layout'])
         T, joint = self._pose(before, after), dict(self.cfg['joint'], limit_mm=float(tol))
         base, at = measure_aligned(depths, K, T, cells, frame, block, self.cfg['surface'], joint, area_level(self.cfg['level'], area), self.cfg['align'], cells)
@@ -129,9 +129,11 @@ class DepthInspect:
         return self.cell_poses(at, frame) if base['level']['status'] == OK else []
 
     def cell_poses(self, cells, frame):
-        v = self.cfg['view']
-        return [(c.cell_id, reachable(view_pose([*frame.to_base(*c.center_uv), self.cfg['surface']['expected_top_z']], v['distance_mm'], v['tool_orient'],
-                                                self.hand_eye), self.cfg['cells']['max_xy'])) for c in cells]
+        """번호 순서로 group 개씩 묶어, 묶음의 가운데가 화면 가운데 오는 자세."""
+        v, g = self.cfg['view'], max(1, int(self.cfg['cells']['group']))
+        sets = [cells[i:i + g] for i in range(0, len(cells), g)]
+        return [(q[len(q) // 2].cell_id, reachable(view_pose([*np.mean([frame.to_base(*c.center_uv) for c in q], 0), self.cfg['surface']['expected_top_z']], v['distance_mm'], v['tool_orient'],
+                                                self.hand_eye), self.cfg['cells']['max_xy'])) for q in sets]
 
     def add(self, cell, depths, before, after):
         self.job['views'][cell] = (depths, self._pose(before, after))
@@ -145,8 +147,8 @@ class DepthInspect:
         out = self._out(res, j['joint'], placed)
         if j['views']:
             gaps = [q['view_gap_mm'] for q in res['joints'] if q['view_gap_mm'] is not None]
-            out['lines'].append(f"칸 위 {len(j['views'])}곳에서 잼. 같은 줄눈을 두 자리에서 잰 값의 차이: 평균 {np.mean(gaps):.2f}, 최대 {max(gaps):.2f} mm" if gaps
-                                else f"칸 위 {len(j['views'])}곳에서 잼")
+            out['lines'].append(f"{len(j['views'])}자리에서 잼. 같은 줄눈을 여러 자리에서 잰 값의 차이: 평균 {np.mean(gaps):.2f}, 최대 {max(gaps):.2f} mm" if gaps
+                                else f"{len(j['views'])}자리에서 잼")
         if save:
             try:
                 out['file'] = self._save(j['area'], j['code'], j['depths'], j['K'], j['T'], j['at'], j['frame'], j['block'], res, j['joint'], out['cells'],

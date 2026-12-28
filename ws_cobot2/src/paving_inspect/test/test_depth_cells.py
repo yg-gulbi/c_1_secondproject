@@ -35,7 +35,7 @@ def go(di, bowl=0.0, spots=0.0, phase=0, tol=1.0, placed=(), skip=(), **kw):
 
 def test_finds_the_same_steps_without_camera_error(di):
     out, todo = go(di, dz={5: 3.0})
-    assert [n for n, _ in todo] == list(range(1, 13)) and '12곳' in out['lines'][-1]
+    assert [n for n, _ in todo] == [2, 5, 8, 11] and '4자리' in out['lines'][-1]
     c = out['cells']
     assert c[5]['judge'] == J_FAIL and c[5]['dz'] == pytest.approx(3.0, abs=0.05) and c[5]['reason'] == '높음'
     assert all(c[n]['judge'] == J_PASS and abs(c[n]['dz']) < 0.05 for n in c if n != 5)
@@ -65,8 +65,14 @@ def test_missing_and_unseen_cells(di):
     c = go(di, gone=(5,))[0]['cells']
     assert c[5]['judge'] == J_NOT_INST and c[4]['judge'] == J_PASS
     assert go(di, gone=(5,), placed={5})[0]['cells'][5]['judge'] == J_FAIL
-    c = go(di, skip=(8,))[0]['cells']
-    assert c[8]['judge'] == J_MEAS_FAIL and c[1]['judge'] == J_PASS
+    c = go(di, skip=(8,))[0]['cells']                            # 한 자리가 빠져도 다른 자리에서 잼
+    assert all(c[n]['judge'] == J_PASS for n in c) and min(j['views'] for j in di.last['joints']) >= 2
+
+
+def test_one_place_per_cell_still_works(di):
+    di.cfg['cells']['group'] = 1
+    out, todo = go(di, dz={5: 3.0})
+    assert [n for n, _ in todo] == list(range(1, 13)) and out['cells'][5]['dz'] == pytest.approx(3.0, abs=0.05)
 
 
 def test_empty_bed_visits_nothing(di):
