@@ -24,6 +24,9 @@ HMI·작업 노드와 독립적으로 토픽만 듣고 기록한다 → 실물/�
   eta_results   설치 남은 시간 결과 (/paving/hmi_log 의 kind=eta): 처음 예측·실제·평균 오차·배운 단계 수
   resume_points 정지 후 이어서 할 곳 (/paving/status 의 resume 이 바뀔 때)
   cctv_events   CCTV 접근 (12-28): HMI 가 받은 침입 시작(in)·끝(out), 사람 수, 그때 작업 상태 (/paving/hmi_log kind=cctv)
+  repairs       07 부분 보수 1회마다 (12-28 chan, 사용자 "부분 보수 DB 저장도 추가해", /paving/repair_state):
+                시작·끝 시각, 인도, 요청 칸, 뺀 칸, 단계 기록(JSON), 밀기 횟수, 마지막 판정, 결과, 다시 깐 칸 합격, 쥔 채 멈춤
+                run_id = 그 보수 직전의 시공 (보수는 시공이 끝난 뒤에 하므로)
   inspect_rounds 단차 검사 회차별 칸 결과 (검사 끝날 때마다, 재검사 전후 비교용. block_results 는 최종값만)
   events 의 kind (2026-12-14 추가): hmi (HMI 로그), node (모든 노드 로그, message 앞에 [노드 이름]),
                 flat (평탄화 상태), inspect (검사 끝 결과 JSON)
@@ -112,6 +115,11 @@ CREATE TABLE IF NOT EXISTS cctv_events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   ts TEXT, run_id INTEGER, event TEXT, n INTEGER, state TEXT
 );
+CREATE TABLE IF NOT EXISTS repairs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id INTEGER, seq INTEGER, started_at TEXT, ended_at TEXT, area TEXT, cell INTEGER, gone TEXT, stages TEXT,
+  last_stage TEXT, pushes INTEGER, judge TEXT, result TEXT, ok INTEGER, holding INTEGER, took_s REAL, msg TEXT
+);
 CREATE INDEX IF NOT EXISTS idx_events_run ON events(run_id);
 CREATE INDEX IF NOT EXISTS idx_samples_run ON robot_samples(run_id);
 """
@@ -177,6 +185,8 @@ class DbLogger(Node):
         self.create_subscription(String, P.CMD_TOPIC, self.on_cmd, 10)
         self.create_subscription(String, P.DEFECT_TOPIC, self.on_defect, 50)     # 12-24 chan
         self.create_subscription(JointState, P.JOINT_TOPIC, self.on_joint, 10)
+        self.create_subscription(String, P.REPAIR_TOPIC, self.on_repair, latched)  # 12-28 chan: 07 부분 보수
+        self.rep = None                               # 진행 중인 보수 줄 {"id", "seq", "t0", "stages", ...}
         self.create_timer(self.sample_period, self.sample)
         self.create_timer(1.0, self.check_link)
         self.create_timer(2.0, self.db.commit)
@@ -345,6 +355,55 @@ class DbLogger(Node):
             cur = self.db.execute("INSERT INTO cycle_times (run_id, kind, name, started_at) VALUES (?,?,?,?)",
                                   (self.run_id, kind, name, now()))
             self.cyc[kind] = (cur.lastrowid, time.monotonic())
+
+    def on_repair(self, msg):
+        """12-28 chan: 부분 보수 상태 → repairs 한 줄 (시작에 만들고 단계마다 고치고 끝에 결과)."""
+        try:
+            d = json.loads(msg.data)
+        except ValueError:
+            return
+        st = d.get("state")
+        r = self.rep
+        if st in ("starting", "running") and (r is None or r["seq"] != d.get("seq")):
+            if r is not None:                         # 끝 소식 없이 새 보수가 시작됨
+                self.repair_end(r, "fail", {"msg": "끝 소식 없이 다음 보수가 시작됨"})
+            rid = self.run_id if self.run_id is not None else self.last_run
+            if rid is None:
+                row = self.db.execute("SELECT MAX(id) FROM runs").fetchone()
+                rid = row[0] if row else None
+            self.db.execute("INSERT INTO repairs (run_id, seq, started_at, area, cell, gone, stages, pushes, result, msg) "
+                            "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                            (rid, d.get("seq"), now(), d.get("area"), d.get("cell"), json.dumps(d.get("gone") or []),
+                             "[]", 0, "진행 중", d.get("msg") or ""))
+            r = self.rep = {"id": self.db.execute("SELECT last_insert_rowid()").fetchone()[0], "seq": d.get("seq"),
+                            "t0": time.time(), "stages": [], "stage": None}
+            self.event("INFO", "repair", f"부분 보수 시작: {d.get('area')} {d.get('cell')}번")
+        if r is None or d.get("seq") != r["seq"]:
+            return
+        if st == "running":
+            key = (d.get("stage"), d.get("pushes"))
+            if d.get("stage") and key != r["stage"]:
+                r["stage"] = key
+                r["stages"].append([now()[11:19], d["stage"], d.get("pushes") or 0])
+            self.db.execute("UPDATE repairs SET gone=?, stages=?, last_stage=?, pushes=?, judge=?, msg=? WHERE id=?",
+                            (json.dumps(d.get("gone") or []), json.dumps(r["stages"]), d.get("stage"), d.get("pushes") or 0,
+                             d.get("judge") or None, d.get("msg") or "", r["id"]))
+        elif st in ("done", "stopped", "fail"):
+            self.repair_end(r, st, d)
+        elif st == "exited":                          # 보수 노드가 끝 소식 없이 끝남
+            self.repair_end(r, "fail", d)
+
+    def repair_end(self, r, st, d):
+        res = {"done": "끝", "stopped": "멈춤", "fail": "실패"}[st]
+        ok = d.get("ok")
+        self.db.execute("UPDATE repairs SET ended_at=?, result=?, ok=?, holding=?, took_s=?, msg=?, stages=?, "
+                        "judge=COALESCE(?, judge), last_stage=COALESCE(?, last_stage) WHERE id=?",
+                        (now(), res, None if ok is None else int(bool(ok)), int(bool(d.get("holding"))),
+                         round(time.time() - r["t0"], 1), d.get("msg") or "", json.dumps(r["stages"]),
+                         d.get("judge") or None, d.get("stage"), r["id"]))
+        self.db.commit()
+        self.event("WARN" if st != "done" or not ok else "INFO", "repair", f"부분 보수 {res}: {d.get('msg') or ''}")
+        self.rep = None
 
     def on_defect(self, msg):
         """12-24 chan: 블록 불량 기록 (불량 판정·버리기 담당 노드가 보냄). 틀린 메시지는 events 에 경고만."""
