@@ -1232,6 +1232,35 @@ def test_defect_without_plate_asks_to_remove_top_only(monkeypatch):
     assert [a[0] for a in k.asked] == ["STOCK_SHORT"] and not w.junk
 
 
+def restarted(monkeypatch, n, counts):
+    """n장 놓은 뒤 노드를 다시 켠 상태."""
+    w = World()
+    run(monkeypatch, w, link=Answers(), hmi=True, wait_hmi=True, area="lower")
+    v = World(counts=counts)
+    v.blocks, v.beds = w.blocks[:n], w.beds
+    return v
+
+
+def test_restart_counts_placed_blocks_before_asking_for_stock(monkeypatch):
+    """12-28 실제: 4장 놓고 다시 켜니 남은 8개가 있는데도 4개 부족하다고 물음."""
+    w, k = restarted(monkeypatch, 4, (6, 2, 0, 0)), Answers()
+    run(monkeypatch, w, link=k, hmi=True, wait_hmi=True, area="lower")
+    assert not k.asked and len(w.blocks) == 12
+    check(w, "lower", PL.CODES["3"], 1.6)
+
+
+def test_restart_still_asks_when_stock_is_really_short(monkeypatch):
+    w, k = restarted(monkeypatch, 4, (5, 0, 0, 0)), Answers("partial")
+    said = []
+    ask = k.ask
+    k.ask = lambda code, msg, actions: (said.append(msg), ask(code, msg, actions))[1]
+    try:
+        run(monkeypatch, w, link=k, hmi=True, wait_hmi=True, area="lower")
+    except (IndexError, AssertionError):                         # 다 쓴 뒤의 두 번째 물음은 여기서 안 봄
+        pass
+    assert "5개로 남은 칸 8개보다 3개 부족" in said[0]
+
+
 def test_plan_applied_before_node_is_ready(monkeypatch):
     """노드가 준비되기 전에 HMI 에서 기본값(위쪽)과 다른 인도로 계획을 적용해도 죽지 않음 (2026-12-24 실기)."""
     w = World()

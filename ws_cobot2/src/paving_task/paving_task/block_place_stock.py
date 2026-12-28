@@ -2695,10 +2695,20 @@ def main(args=None):
         """남은 칸 전체 개수 (12-14: 적재대 4칸 x 6 = 24개라 양쪽 인도도 한 번에 들어감. HMI 필요 개수와 같음)."""
         return prog["done"].count(False)
 
+    def count_placed(areas):
+        """재고가 모자라 보일 때 묻기 전에: 인도를 찍어 이미 놓인 블록을 끝난 칸으로 셈 (12-28 실제: 4장 놓고 노드를 다시 켜니 4개 부족하다고 물음).
+        평탄화가 남았으면 땅 높이가 바뀌므로 미리 재지 않음."""
+        if prog["flat_done"] or not (use_flat and link.step_on(1)):
+            for a in areas:
+                look_bed(a)
+
     def next_area_stock(area):
         """다음 인도로 넘어가기 전: 적재대 남은 개수가 그 인도에 놓을 개수보다 적으면 보충을 물어봄."""
         while True:
             have, need = usable(), area_need()
+            if have < need:
+                count_placed([area])
+                need = area_need()
             if have >= need:
                 return
             log.warn(f"{AREA_KO[area]}로 넘어감: 적재대 {have}개 < 필요 {need}개 -> HMI 에 물어봄")
@@ -2751,6 +2761,9 @@ def main(args=None):
                 count_stock()
                 prog["measured"] = True
                 have, need = usable(), area_need()
+                if have < need:
+                    count_placed(dict.fromkeys(j["area"] for j in jobs))
+                    need = area_need()
                 if have >= need:
                     break
                 # 12-13: 부족하면 경고 로그만 남기고 진행하던 것을 HMI 팝업으로 물어보게 바꿈
