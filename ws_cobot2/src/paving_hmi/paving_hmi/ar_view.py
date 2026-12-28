@@ -7,6 +7,8 @@
   설치·검사: 지금 작업할 자리 하나만 반짝임 + "포설 위치 N번 / X Y 각도", "단차 측정 N번 / X Y / 단차" (작업 노드 plan.layout 실제 좌표).
   TCP 는 AR 이 보일 때만 guard 가 10 Hz 로 읽음 (want_tcp). 이동 중에도 그대로 그림 (사용자 "흐리게 하지 마").
 뎁스는 아직 안 씀 (컬러만, 높이 색 겹치기는 나중).
+12-28 chan (사용자 "단차검사 … 2D 3D ar에 반영", "깜빡이게 해"): 검사 탭은 깊이 단차 결과가 있으면 칸 윤곽(얇은 흰 선)과
+  줄눈 선(합격 초록 · 넘음 빨강 · 애매 노랑, 넘음·애매는 깜빡임) + 단차 글자 "2.9 H5 T" 를 겹침 (depth_view.ar_items, 검사와 같은 BASE 좌표).
 """
 import time
 
@@ -233,6 +235,8 @@ class ArView(QWidget):
         T_bc = (c["tcp_T"] if c.get("tcp_T") is not None else zyz_T(tcp)) @ self.g2c     # 12-28 chan: 관절값 순기구학 우선
         items = overlay_items(self.kind, c.get("status"), self.blocks, self.cell_color, self.judge_color)
         tf = lambda q: QPointF(ox + q[0] * sc, oy + q[1] * sc)       # noqa: E731
+        if self.kind == "inspect" and c.get("depth"):
+            self.paint_depth(p, c["depth"], K, T_bc, tf, now)
         for it in items:
             if it[0] == "poly":
                 pts = project(it[1], K, T_bc)
@@ -265,6 +269,38 @@ class ArView(QWidget):
                 p.setPen(QColor("white"))
                 p.setFont(QFont(FONT, 9, QFont.Bold))
                 p.drawText(QRectF(pt.x() - 40, pt.y() + r, 80, 18), Qt.AlignCenter, it[4])
+
+    def paint_depth(self, p, depth, K, T_bc, tf, now):
+        """12-28 chan: 깊이 단차 칸 윤곽·줄눈. 문제 줄눈(넘음·애매)은 굵게 깜빡이고 글자를 크게, 합격은 얇게."""
+        from paving_hmi.depth_view import ar_items, blink_on
+        res, per = depth
+        segs, boxes = ar_items(res, per, TOP_Z)
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor(255, 255, 255, 150), 1))
+        for b in boxes:
+            pts = project(b, K, T_bc)
+            if all(q is not None for q in pts):
+                p.drawPolygon(QPolygonF([tf(q) for q in pts]))
+        on = blink_on(now)
+        for _, a, b, col, txt, blink, mid in sorted(segs, key=lambda s_: s_[5]):     # 문제 줄눈을 위에
+            q = project([a, b, mid], K, T_bc)
+            if any(x is None for x in q):
+                continue
+            c = QColor(col)
+            if blink and not on:
+                c.setAlpha(50)
+            p.setPen(QPen(c, 5 if blink else 2, Qt.SolidLine, Qt.RoundCap))
+            p.drawLine(tf(q[0]), tf(q[1]))
+            if blink:
+                p.setFont(QFont(FONT, 10, QFont.Bold))
+                w = p.fontMetrics().horizontalAdvance(txt) + 10
+                pt = tf(q[2])
+                r = QRectF(pt.x() - w / 2, pt.y() - 10, w, 20)
+                bg = QColor(col)
+                bg.setAlpha(230 if on else 120)
+                p.fillRect(r, bg)
+                p.setPen(QColor("white"))
+                p.drawText(r, Qt.AlignCenter, txt)
 
     def note(self, p, text, top=False):
         p.setPen(QColor("#f7dc6f"))

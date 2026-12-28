@@ -29,6 +29,7 @@ V2 (2026-12-14, 브랜치 chan-hmi-v2. V1 = 태그 hmi-v1)
 import html
 import json
 import math
+import os
 import signal
 import sys
 import threading
@@ -51,7 +52,7 @@ from PyQt5.QtGui import QColor, QFont, QPainter, QPen
 from PyQt5.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QGridLayout,
     QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMessageBox, QProgressBar, QPushButton, QSpinBox, QTabWidget, QTextEdit,
-    QSlider, QVBoxLayout, QWidget, QTableWidget, QTableWidgetItem, QHeaderView,
+    QSlider, QVBoxLayout, QWidget,
     QScrollArea, QFrame, QSizePolicy,
 )
 
@@ -71,7 +72,8 @@ from paving_hmi.guard import Guard, TAMP_PRESS_FORCE_STOP
 from paving_hmi import auth
 from paving_hmi.view3d import DualView, Flat3D, Inspect3D, Place3D, Stock3D      # V2: 단계별 탭 2D/3D 전환
 from paving_hmi.real3d import RealInspect3D, RealPlace3D, RealStock3D            # 12-15 V3: ①③④ 3D 도 실제 좌표 작업장
-from paving_hmi.insp_view import InspectPanel2D                                   # 12-16: ④ 롤러 단면 (평탄화처럼)
+from paving_hmi.insp_view import InspectPanel2D, InspectPanel3D                   # 12-28 chan: ④ 위 = 칸·로봇, 아래 = 깊이 높이 지도 (평탄화처럼)
+from paving_hmi.depth_view import DepthStore                                      # 12-28 chan: ④ 깊이 결과 파일 읽기
 from paving_hmi.sand_view import FlatPanel2D, FlatPanel3D, ProbeRecorder, blade_from_joints                                   # 평탄화 자갈 단면 (12-14)
 from paving_hmi import view3d                                                    # V3: 관절값 연동 (JOINT_SOURCE)
 
@@ -133,6 +135,7 @@ class HmiNode(Node):
         self.create_subscription(String, P.INSPECT_TOPIC, self.on_inspect,
                                  QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.insp_meas, self.insp_time = None, 0.0
+        self.insp_files = deque(maxlen=20)     # 12-28 chan: 깊이 결과 파일 (seq, 인도, 경로) 받은 차례
         # 평탄화 v2 높이 지도 (2026-12-14): surface_probe 가 점마다 보냄. 측정(run)마다 보관, 최근 2개 (쓸기 전·다시 잰 값)
         self.create_subscription(String, P.FLAT_SURF_TOPIC, self.on_flat_surface,
                                  QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
@@ -217,6 +220,13 @@ class HmiNode(Node):
         d = self._parse(msg, P.check_inspect, "단차 검사")
         if d is not None:
             self.insp_meas, self.insp_time = d, time.time()
+            # 12-28 chan (사용자 "위쪽 아래쪽 양쪽 전부 반영"): 깊이 결과 파일은 받는 순간 모음. 양쪽 검사면 위쪽이 끝나자마자
+            #   아래쪽이 시작해 csv 칸이 비므로, 화면 갱신(0.2 s)만 보면 위쪽 파일을 놓칠 수 있음
+            path = d.get("csv")
+            if d.get("state") == "done" and path and str(path).endswith(".json"):
+                item = (d.get("seq"), d.get("area") or "upper", str(path))
+                if not self.insp_files or self.insp_files[-1] != item:
+                    self.insp_files.append(item)
 
     def on_rosout(self, msg):
         if msg.name.endswith("paving_flat") and "닿은 z" in msg.msg:
@@ -896,7 +906,8 @@ class MainWindow(QMainWindow):
         self.insp_pending = None  # {"area", "t", "seq0"} 검사 요청을 보냈고 검사 노드가 아직 시작 안 함
         self.insp_manual = False
         self.insp_local = None
-        self.insp_hist, self.insp_rounds, self.insp_seen = {}, {}, set()
+        self.depth = DepthStore()   # 12-28 chan: ④ 깊이 결과 (인도마다 마지막 파일)
+        self.depth_res = ([], 0)    # AR 용 (결과들, 인도 칸 수)
         self.insp_ignore = None   # 새 계획 직전의 검사 결과 (seq, area) → 새 계획에 안 섞음
         self.stock_sent_t = 0.0   # 재고 측정 요청 시각 (노드가 measuring 을 보내기 전 겹침 방지)
         self.notice_seen = None   # 12-24 chan: 마지막으로 띄운 작업 노드 알림 id
@@ -1146,7 +1157,8 @@ class MainWindow(QMainWindow):
 
         # ④ 단차
         w = QWidget(); l = QVBoxLayout(w)
-        self.insp_view = DualView(InspectPanel2D(GridView("설치 후 검사합니다")), lambda: (RealInspect3D or Inspect3D)("설치 후 검사합니다"),
+        self.insp_view = DualView(InspectPanel2D(GridView("설치 후 검사합니다")),
+                                  lambda: InspectPanel3D((RealInspect3D or Inspect3D)("설치 후 검사합니다")),
                                   lambda: self.make_ar("inspect"))
         l.addWidget(self.insp_view, 1)
         l.addWidget(self.legend([(GRAY, "미검사"), (GREEN, "합격"), (RED, "불합격"), (ACCEPT_C, "통과(작업자)"),
@@ -1163,15 +1175,8 @@ class MainWindow(QMainWindow):
         for w_ in (self.btn_reinsp_fail, self.ed_reinsp, self.btn_reinsp_sel):
             hl.addWidget(w_)
         l.addLayout(hl)
-        # 12-23 chan (노션 H-4 검사와 보수 전후 비교): 칸별 회차 이력과 최종 판정
-        self.tbl_hist = QTableWidget(0, 2)
-        self.tbl_hist.setHorizontalHeaderLabels(["칸", "최종"])
-        self.tbl_hist.verticalHeader().setVisible(False)
-        self.tbl_hist.setEditTriggers(QTableWidget.NoEditTriggers)
-        self.tbl_hist.setMaximumHeight(170)
-        self.tbl_hist.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
-        l.addWidget(QLabel("검사 회차별 이력 (전후 비교)"))
-        l.addWidget(self.tbl_hist)
+        # 12-28 chan (사용자 "검사 회차별 이력은 DB열람으로 가야하지 않냐?"): ④ 탭의 "검사 회차별 이력" 표(12-23, H-4)는 지움.
+        #   같은 값을 db_logger 가 inspect_rounds 에 남기고 [DB 열람] → "검사 회차" 에서 봄. 그 자리는 높이 지도에 줌.
         self.tabs.addTab(w, "④ 단차 검사")
         return self.tabs
 
@@ -1459,7 +1464,6 @@ class MainWindow(QMainWindow):
         """양쪽 인도: 앞 인도 검사가 끝나면(done) 다음 인도 요청.
         12-23 chan (리뷰 10): 요청 → 시작 확인(같은 인도, 요청 때와 다른 seq 또는 measuring) → 끝(done) 순서로.
         요청 뒤 시작 소식이 없거나 검사 노드가 끊기면 대기열을 버리고 알림."""
-        self.record_inspect_history()
         m = self.node.insp_meas or {}
         pend = self.insp_pending
         if pend:
@@ -1835,9 +1839,8 @@ class MainWindow(QMainWindow):
     def reset_inspect_data(self):
         m = self.node.insp_meas or {}
         self.insp_local = None
-        self.insp_hist, self.insp_rounds, self.insp_seen = {}, {}, set()
+        self.depth.clear()                                      # 12-28 chan: 깊이 높이 지도도 새로
         self.insp_ignore = (m.get("seq"), m.get("area"))       # 지금 남아 있는(retained) 결과는 새 계획에 안 섞음
-        self.refresh_hist_table()
 
     def start_clicked(self):
         """[시작]. 12-14: 설치 구역 콤보만 바꾸고 [계획 적용]을 안 누르면 작업 노드는 예전 구역으로 했음
@@ -2263,9 +2266,9 @@ class MainWindow(QMainWindow):
             T = tcp_T_from_joints(q)
             if T is not None:
                 return {"status": n.status if ok else None, "tcp_T": T, "tcp": True, "tcp_t": qt, "jpeg": n.ar_jpeg,
-                        "jpeg_t": n.ar_jpeg_t, "K": n.ar_K, "node": n}
+                        "jpeg_t": n.ar_jpeg_t, "K": n.ar_K, "node": n, "depth": self.depth_res}
         return {"status": n.status if ok else None, "tcp": g.tcp, "tcp_t": g.t_tcp, "jpeg": n.ar_jpeg,
-                "jpeg_t": n.ar_jpeg_t, "K": n.ar_K, "node": n}
+                "jpeg_t": n.ar_jpeg_t, "K": n.ar_K, "node": n, "depth": self.depth_res}      # 12-28 chan: ④ 깊이 줄눈
 
     def update_eta(self, s):
         """12-24 chan: 설치 남은 시간 (eta.py). 계획·속도가 바뀌면 시뮬을 다시 돌림 (1초 안)."""
@@ -2446,7 +2449,7 @@ class MainWindow(QMainWindow):
             areas, shift = [P.AREAS[a] for a in P.plan_areas(plan)], plan["pattern"] == "running"
         else:
             self.insp_view.set_data(0, 0, [])
-            self.insp_view.view2d.set_roller(None, 0, 0, [])
+            self.update_depth(None)
             self.lbl_insp.setText("단차 검사 노드·작업 노드 없음" if not self.inspect_alive() else "-")
             self.lbl_insp.setStyleSheet("color: #7f8c8d;")
             return
@@ -2462,14 +2465,10 @@ class MainWindow(QMainWindow):
                 cells.append((ACCEPT_C, f"{head}\n통과" + (f" {dz:+.2f}" if dz is not None else "")))
             else:
                 cells.append((JUDGE_COLOR.get(j, GRAY), f"{head}\n" + ("-" if dz is None else f"{dz:+.2f}")))
-        # 12-16: 롤러 굴린 높이 선·기준 (검사 노드 roller, ref_z) → 3D 블록 위 선, 2D 아래 롤러 단면
-        self.insp_view.set_extra(dz=dzs, judges=judges, tol=tol, skip=skip,
-                                 roller=(m or {}).get("roller"), ref_z=(m or {}).get("ref_z"),    # 3D: 단차 막대 높이·색 (V2)
+        self.insp_view.set_extra(dz=dzs, judges=judges, tol=tol, skip=skip,      # 3D: 단차 막대 높이·색 (V2)
                                  blocks=P.plan_blocks(plan))                 # 12-23 chan: 칸마다 블록 방향
         self.insp_view.set_data(rows, cols, cells, cur, shift, areas)
-        self.insp_view.view2d.set_roller(dict(m, tol=tol) if m else None, rows, cols,
-                                         [t for _, t in (cells[i0:i0 + rows * cols] if m else cells)],      # 단면은 지금 인도만
-                                         (m or {}).get("area") or "upper", shift)
+        self.update_depth(plan, m)                   # 12-28 chan: 아래 칸 깊이 높이 지도 (예전 롤러 단면 자리)
         vals = [abs(d) for d in dzs if d is not None]
         judged = [j for j in judges if j != P.J_NONE]
         src = ""
@@ -2571,58 +2570,6 @@ class MainWindow(QMainWindow):
         self.lbl_problem.setText(" / ".join(parts) if parts else "없음")
         self.lbl_problem.setStyleSheet("color: #c0392b;" if parts else "")
 
-    def record_inspect_history(self):
-        """H-4: 검사 노드가 한 인도를 끝낼 때마다(seq 새로) 칸별 결과를 회차로 모음."""
-        m = self.node.insp_meas or {}
-        if m.get("state") != "done" or not m.get("seq") or self.insp_is_old(m):
-            return
-        # 12-23 chan (리뷰 13): seq 만으로는 검사 노드가 재시작하면 겹침 → (실행 id, 인도, seq, 받은 시각대) 로
-        key = (m.get("run") or m.get("session") or m.get("stamp"), m.get("area") or "upper", m["seq"],
-               json.dumps([m.get("dz"), m.get("judge")]))
-        if key in self.insp_seen:
-            return
-        self.insp_seen.add(key)
-        area = m.get("area") or "upper"
-        rnd = self.insp_rounds.get(area, 0) + 1
-        self.insp_rounds[area] = rnd
-        got = 0
-        for idx, (dz, j) in enumerate(zip(m.get("dz") or [], m.get("judge") or [])):
-            if j != P.J_NONE:
-                self.insp_hist.setdefault((area, idx), []).append((rnd, dz, j))
-                got += 1
-        if got:
-            self.log("INFO", f"단차 검사 {P.AREAS.get(area, area)} {rnd}회차 결과 {got}칸 기록 (④ 탭 이력)")
-        self.refresh_hist_table()
-
-    def refresh_hist_table(self):
-        hist = getattr(self, "insp_hist", {})
-        g = self.plan_geom()
-        areas = g[2] if g else ["upper", "lower"]
-        rows_ = []
-        for (area, idx), recs in hist.items():
-            m = self.node.insp_meas or {}
-            r, c = m.get("rows") or (g[0] if g else 4), m.get("cols") or (g[1] if g else 3)
-            order = P.install_order(r, c)
-            no = (order.index(idx) + 1 if idx in order else idx + 1) + (areas.index(area) * r * c if area in areas else 0)
-            rows_.append((no, recs))
-        rows_.sort()
-        nr = max((rec[0] for _, recs in rows_ for rec in recs), default=0)
-        self.tbl_hist.setColumnCount(nr + 2)
-        self.tbl_hist.setHorizontalHeaderLabels(["칸"] + [f"{k}회" for k in range(1, nr + 1)] + ["최종"])
-        self.tbl_hist.clearContents()                     # 예전 회차 칸이 남지 않게
-        self.tbl_hist.setRowCount(len(rows_))
-        txt = lambda dz, j: (("-" if dz is None else f"{dz:+.2f}") + " " + P.JUDGE_TEXT.get(j, ""))  # noqa: E731
-        for row, (no, recs) in enumerate(rows_):
-            self.tbl_hist.setItem(row, 0, QTableWidgetItem(f"{no}번"))
-            for rnd, dz, j in recs:
-                it = QTableWidgetItem(txt(dz, j))
-                it.setBackground(QColor(JUDGE_COLOR.get(j, GRAY)))
-                self.tbl_hist.setItem(row, rnd, it)
-            _, dz, j = recs[-1]
-            it = QTableWidgetItem(txt(dz, j))
-            it.setBackground(QColor(JUDGE_COLOR.get(j, GRAY)))
-            self.tbl_hist.setItem(row, nr + 1, it)
-
     def offer_reinspect(self):
         """P-2 재측정·보수·완료 분기: 검사가 끝났을 때 불합격·측정 실패 칸이 있으면 다음 조치를 묻는다.
         (부분 보수 07 은 아직 로봇이 안 함 → 작업자가 고친 뒤 그 칸만 재검사)"""
@@ -2680,6 +2627,34 @@ class MainWindow(QMainWindow):
         self.send_next_inspect(None)
         self.tabs.setCurrentIndex(3)
         self.log("INFO", f"[사용자] 재검사 요청: {', '.join(f'{n}번' for n in nos)}")
+
+    def update_depth(self, plan, m=None):
+        """12-28 chan: 작업 노드가 깊이로 잰 결과 파일(inspect_result 의 csv = …/depth_시각.json)을 읽어 ④ 2D·3D 아래 칸과 AR 에.
+        파일은 같은 PC 에 있어야 함 (사용자 "a": 팀원 코드 안 고침). 다 읽기 전·없으면 안내 글자만."""
+        q = self.node.insp_files
+        while q:
+            seq, area, path = q.popleft()
+            if not self.insp_is_old({"seq": seq, "area": area}) and self.depth.want(path):
+                self.log("INFO", f"단차 높이 지도 읽는 중 ({P.AREAS.get(area, area)}): {os.path.basename(path)}")
+        if not plan:
+            res, names, per, note = [], [], 0, ""
+        else:
+            m = m or {}
+            path = m.get("csv")
+            areas = P.plan_areas(plan)
+            res, per = self.depth.results(areas), plan["rows"] * plan["cols"]
+            names = [P.AREAS.get(a, a) for a in areas]
+            err = self.depth.err.get(path) if path else None
+            note = (f"깊이 결과 파일을 못 읽음: {err}" if err else
+                    "깊이 단차 높이 지도: 검사가 끝나면 보입니다" + ("" if not path or str(path).endswith(".json")
+                                                              else " (이번 결과는 깊이 검사가 아님)"))
+            if err and getattr(self, "depth_err_logged", None) != path:
+                self.depth_err_logged = path
+                self.log("WARN", f"단차 높이 지도: {err}")
+        self.depth_res = (res, per)
+        self.insp_view.view2d.set_depth(res, names, per, note)
+        if self.insp_view.view3d is not None:
+            self.insp_view.view3d.set_depth(res, names, per, note)
 
     def insp_is_old(self, m):
         """12-23 chan (리뷰 12·13): 새 계획을 승인하기 전에 이미 있던(retained) 검사 결과인가."""
