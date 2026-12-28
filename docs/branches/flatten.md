@@ -1,5 +1,14 @@
 # flatten · 포인트클라우드 평탄화
 
+### 2026-12-28 · 브랜치 이름을 `flatten-v1`로 바꿈
+
+사용자 결정: v2와 구분하려고 원격 브랜치 `flatten`을 `flatten-v1`로 바꿨다. 코드는 `b6c1f50`과 같다. 이 날짜 전의 기록에 나오는 브랜치 `flatten`은 지금의 `flatten-v1`이다. 실행 이름 `flatten`, 패키지 `paving_flatten`, 문서 경로 `docs/parts/flatten/`과 이 파일 이름은 그대로다.
+
+| 위치 | 이전 | 변경 |
+| --- | --- | --- |
+| 원격 브랜치 | `flatten` | `flatten-v1` |
+| `docs/parts/flatten/lower-test.md`의 받기 명령 | `git pull --ff-only origin flatten` | `git pull --ff-only origin flatten-v1` |
+
 ### 2026-12-28 · `codex/flatten-tolerance`를 `flatten`에 합침
 
 사용자 결정: v1 평탄화는 `flatten` 하나로 이어 간다. `flatten`의 `93d9fc8` 뒤 커밋을 순서대로 이어 붙였고(fast-forward) 코드는 `922e528`과 같다. 따로 고친 충돌은 없다.

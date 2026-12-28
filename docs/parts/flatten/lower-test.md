@@ -111,10 +111,10 @@ F8-9에서 자리마다 나온 값입니다. 저장된 인도 자리(길이 2.0,
 
 **3. 코드와 켜기**
 
-로봇 PC의 저장소에서 `flatten` 브랜치를 받아 빌드합니다. 그 PC에 고쳐 둔 파일이 있으면 받기 전에 확인합니다. 이어서 [한 번 쓸기의 1, 3, 4번](one-stroke.md#실제-로봇에서-실행하기-f5-9)을 그대로 해서 로봇을 찍는 자리에 둡니다.
+로봇 PC의 저장소에서 `flatten-v1` 브랜치를 받아 빌드합니다. 그 PC에 고쳐 둔 파일이 있으면 받기 전에 확인합니다. 이어서 [한 번 쓸기의 1, 3, 4번](one-stroke.md#실제-로봇에서-실행하기-f5-9)을 그대로 해서 로봇을 찍는 자리에 둡니다.
 
 ```bash
-git status --short && git pull --ff-only origin flatten
+git status --short && git pull --ff-only origin flatten-v1
 cd ws_cobot2 && colcon build --packages-select paving_flatten && source install/setup.bash
 ```
 
