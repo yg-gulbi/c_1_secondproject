@@ -165,7 +165,8 @@ PLACE_CLEAR_DZ = 27.5       # 놓는 높이보다 이만큼 위에서 누름 하
 # 경계석 높이 구간에서만 민감하게 (12-16 사용자 "판단하는걸 좀더 민감하게"): 이 구간엔 바닥이 없으므로 조금만 닿아도 경계석으로 봄
 PLACE_EDGE_DZ = 10.5        # 기준 + 이 값보다 위에 있는 동안 [mm] (평소 바닥은 +5.8~+8.4, 걸림 판정 PLACE_HIGH_DZ 9 + 멈출 때 더 내려가는 1.5)
 PLACE_EDGE_FZ = 2.0         # 위로 받치는 힘 변화 [N] (적재대 윗면 측정에서 쓰는 값과 같음. 바닥은 PLACE_CONTACT_FORCE 3 그대로)
-PLACE_EDGE_FXY = 2.0        # 옆으로 미는 힘 변화 [N] (블록 옆면이 경계석 모서리에 비스듬히 닿는 경우)
+PLACE_EDGE_FXY = 5.0        # 옆으로 미는 힘 변화 [N] (블록 옆면이 경계석 모서리에 비스듬히 닿는 경우)
+#   12-28 사용자 확인: 2 -> 5. 위쪽 11번이 아무것도 안 닿았는데 2.1~3.4 N 이 나와 계속 들어 올림 (놓인 1~10번은 0.2~1.0 N)
 PLACE_MAX_SINK = 15.0       # 놓는 높이보다 이만큼 더 내려가도 안 닿으면 그 자리에서 놓음 [mm]
 PLACE_VEL = 15.0            # 누름 하강 속도 [mm/s] (12-16 사용자 "내려찍는 속도가 너무 느린데": 10 -> 15)
 #   빨라진 만큼 처음 판정 안 하는 구간도 약 5 mm 로 늘어 시작을 25 -> 27.5 로 (옆 블록에 얹히는 높이 +21 보다 위에서 판정 시작)
@@ -323,6 +324,7 @@ SLIDE_FORCE, SLIDE_STIFFNESS = 8.0, 1000    # 쥔 채 붙이기: 멈추는 힘 [
 # 패턴 2 (가로 12장, 남는 틈 0.1~0.3 mm): 누른 뒤 뒤에서 밀어 붙임. 미는 높이는 1차 1~3줄과 같은 TCP Z 34
 PACK_DZ, PACK_UP = 10.8, 25.0       # 미는 TCP Z = 자갈 + PACK_DZ, 그 위로 드는 거리 [mm]
 PACK_LOW_TOL = 3.0         # 밀려고 내려간 손끝이 목표보다 이보다 높으면 블록 위로 지나갈 수 있어 밀지 않음 [mm]
+SIDE_BELOW_TOP, SIDE_LOW_TOL = 3.0, 1.5     # 옆(Y)에서 밀 때 손끝: 누를 때 잰 윗면보다 이만큼 아래 (12-28 사용자 "위쪽을 밀게". 전에는 약 7.5), 이보다 더 높게 서면 안 밂 [mm]
 PACK_CLEAR, PACK_DIST = 5.0, 20.0   # 블록 뒷면에서 떨어져 내려가는 거리, 최대로 미는 거리 [mm] (6 N 이 나오는 거리 6 포함)
 TOP_DZ, TOP_HIGH = 15.8, 3.0        # 다 들어갔을 때 윗면 = 자갈 + TOP_DZ. 이보다 TOP_HIGH 넘게 높으면 덜 들어간 것
                                     # 가운데만 누르므로 (사용자 결정) 5 -> 3: 한쪽 끝만 6 mm 들려도 가운데는 3 mm 만 높음
@@ -679,6 +681,7 @@ def main(args=None):
             f0 = sum(f0) / len(f0)
             amovel(posx(x, y, min_z, *(ori or (RX, RY, rz))), vel=vel, acc=vel * 4, ref=DR_BASE, mod=DR_MV_MOD_ABS)
             t0, hits, df, moving = time.monotonic(), 0, 0.0, []
+            trace = []                                          # 내려가는 동안의 (Z, dFx, dFy, dFz). 진짜 닿은 것과 헛느낌을 가르려고 남김 (12-28)
             side0, side, peak, in_edge = [], None, (0.0, 0.0, 0.0, 0.0), edge_z is not None     # 옆 힘 기준 / (크기, dFx, dFy, Z)
             while True:
                 f = tool_fz()
@@ -711,6 +714,8 @@ def main(args=None):
                         dxy = (dx * dx + dy * dy) ** 0.5
                         if in_edge and dxy > peak[0]:
                             peak = (dxy, dx, dy, z_now)
+                        if f is not None and (not trace or trace[-1][0] - z_now >= 1.0):
+                            trace.append((z_now, dx, dy, f - f0))
                     if in_edge:
                         th = min(force_th, PLACE_EDGE_FZ)
                 if f is not None:
@@ -743,6 +748,7 @@ def main(args=None):
             set_ref_coord(DR_BASE)
         if edge_z is not None:                                  # 민감도(PLACE_EDGE_FXY) 조정용
             log.info(f"  {what}: 경계석 높이 구간 옆 힘 최대 {peak[0]:.2f} N (Fx {peak[1]:+.2f}, Fy {peak[2]:+.2f}, Z {peak[3]:.2f})")
+            log.info(f"  {what}: 높이별 힘 변화 Z:Fx/Fy/Fz " + " ".join(f"{t[0]:.0f}:{t[1]:+.1f}/{t[2]:+.1f}/{t[3]:+.1f}" for t in trace))
         return z, why
 
     def descend_checked(x, y, start_z, min_z, rz, vel, stiff_z, force_th, timeout, what, edge_z=None, ori=None):
@@ -1188,6 +1194,7 @@ def main(args=None):
 
                 time.sleep(0.01)
         finally:
+            prog["felt"] = loaded                               # 민 동안 블록이 느껴졌는지 (off_curb)
             wait(0.3)
             release_compliance_ctrl()
             set_ref_coord(DR_BASE)
@@ -1295,7 +1302,7 @@ def main(args=None):
                 hit, why = descend_contact(x, y, z + DROP_CLEAR_DZ, z + prog["droop"], RZ, PLACE_VEL, STIFF_Z, PLACE_CONTACT_FORCE, PLACE_TIMEOUT,
                                            "놓기", on_contact=lambda: touch.update(ft=base_ft()), on_base=lambda: touch.update(base=base_ft()),
                                            on_end=lambda: end.update(z=get_current_posx(ref=DR_BASE)[0][2]),
-                                           edge_z=z + DROP_Z_TOL)       # 옆 블록을 살짝 밟아도 (위 2 N, 옆 2 N) 멈춤. 3 N 만 봤더니 10번을 넘어뜨림
+                                           edge_z=z + DROP_Z_TOL)       # 옆 블록을 살짝 밟아도 (위 2 N, 옆 5 N) 멈춤. 3 N 만 봤더니 10번을 넘어뜨림
                 if hit is None and "z" not in end:              # 힘 값을 못 읽음, 시간 초과
                     move(x, y, z + DROP_CLEAR_DZ, DOWN_VEL, DOWN_ACC)
                     stop_with("ROBOT_ERROR", f"놓으러 내려가다 멈춤: {why}")
@@ -1740,7 +1747,7 @@ def main(args=None):
         if w > 5:
             stop_with("GRIP_FAIL", f"그리퍼가 다물어지지 않음 ({w:.1f} mm). 블록이 딸려 올라왔는지 확인하세요")
 
-    def push_down(x, y, z, what):
+    def push_down(x, y, z, what, tol=PACK_LOW_TOL):
         """밀기 전에 다문 손끝을 블록 옆 z 까지 내림. 정말 내려갔을 때만 True.
         move_down 은 실제 로봇에서 하강이 끝나기 전에 높이를 읽어 허공을 '접촉'으로 봤고, 손끝이 블록 윗면 위로 지나감 (2026-12-24)."""
         move(x, y, z + COMPLY_DZ, DOWN_VEL, DOWN_ACC)
@@ -1751,7 +1758,7 @@ def main(args=None):
             stop_with("ROBOT_ERROR", f"{what} 하강이 멈춤: {why}")
         at = get_current_posx(ref=DR_BASE)[0][2]
         log.info(f"  {what} 하강: 목표보다 {at - z:+.1f} mm")
-        if at - z > PACK_LOW_TOL:
+        if at - z > tol:
             move(x, y, z + PACK_UP, DOWN_VEL, DOWN_ACC)
             return False
         return True
@@ -1946,6 +1953,7 @@ def main(args=None):
         if snug:
             job["at"] = (x, job["fy"] + (x - job["fx"]) * math.tan(math.radians(PL.YAW)))
             return
+        job["curb_felt"] = prog["felt"]
         press_in(job, x, y, resume=True)
 
     def look_placed(area, job=None, near=None):
@@ -1967,9 +1975,15 @@ def main(args=None):
                 fixes += 1
                 fix_tilted(ks[bad[0][0]], push=fixes == 2)
                 continue
-            if fixes < CURB_TRIES and all(kind in ("걸침+Y", "걸침-Y") for _, kind in bad):
+            untouched = all(not jobs[ks[i]].get("curb_felt", True) for i, _ in bad)
+            if fixes < CURB_TRIES + untouched and all(kind in ("걸침+Y", "걸침-Y") for _, kind in bad):
                 for i, kind in bad:
-                    off_curb(ks[i], kind[2:], more=CURB_MORE * fixes)
+                    # 경계석 안쪽 5.7 mm 까지 밀어도 손끝이 블록에 안 닿으면 걸친 것이 아님: 사람을 부르기 전에 옆 블록에 닿을 때까지 밂
+                    # (12-28 실제 위쪽 6번: 0.6~0.8 N 으로 허공만 세 번씩 밀고 옆 밀기는 안 함)
+                    snug = fixes >= CURB_TRIES
+                    if snug:
+                        log.warn(f"  {jobs[ks[i]]['tag']}: 경계석 쪽에서 밀어도 블록에 안 닿음 -> 걸친 것이 아니라 보고 옆 블록에 닿을 때까지 밂")
+                    off_curb(ks[i], kind[2:], more=CURB_MORE * fixes, snug=snug)
                     jobs[ks[i]]["loose"] = True
                 fixes += 1
                 continue
@@ -1994,10 +2008,13 @@ def main(args=None):
         if room < 1.0:
             log.warn(f"  {job['tag']}: 옆에 손끝이 들어갈 자리가 없어 못 밂")
             return
-        z = job["gravel"] + PACK_DZ
+        z, tol = job["gravel"] + PACK_DZ, PACK_LOW_TOL
+        if job.get("top_z"):                                    # 누를 때 윗면을 쟀으면 위쪽을 밂. 못 쟀으면(다시 켠 뒤) 블록 위로 지나가지 않게 예전 높이
+            z, tol = max(z, job["top_z"] - SIDE_BELOW_TOP), SIDE_LOW_TOL
+            log.info(f"  {job['tag']}: 옆에서 밀 높이 = 윗면보다 {job['top_z'] - z:.1f} mm 아래")
         close_above(job, x, y, True)
         move(x, by, z + PACK_UP)
-        if not push_down(x, by, z, "옆에서 밀기"):
+        if not push_down(x, by, z, "옆에서 밀기", tol):
             log.warn(f"  {job['tag']}: 옆에서 밀 높이까지 못 내려가 밀지 않음")
             return
         hit = push_until_wall(axis=1, sign=s, label=f"{job['tag']} 옆에서 붙이기 {'+' if s > 0 else '-'}Y", max_dist=PACK_DIST, contact_force=ROW_PUSH_FORCE,
@@ -2422,7 +2439,7 @@ def main(args=None):
 
         def judge(z):
             got = [LV.check(z, ar, j) for j in group]
-            text = ", ".join(f"{j['tag']} {c['off']:+.1f} mm (양 끝 차이 {c['tilt']:.1f}, 자국 {c['hole']:.1f})" for j, c in zip(group, got))
+            text = ", ".join(f"{j['tag']} {c['off']:+.1f} mm (양 끝 차이 {c['tilt']:.1f}, 자국 {c['hole']:.1f}, 경계석 옆 {c['rim']:.1f})" for j, c in zip(group, got))
             log.info(f"  땅 확인: {text}")
             return got, text
 
@@ -2447,6 +2464,10 @@ def main(args=None):
             return got
 
         z, rounds = eyes.ground(ar) if done else see(), 0       # 놓은 블록이 있으면 look_front 가 방금 찍었음
+        more = LV.ahead(z, ar, [jobs[k] for k in order[order.index(n) + len(ks):]]) if z is not None and not started else []
+        if more:
+            log.warn(f"  땅 확인: 마지막 줄 ({', '.join(j['tag'] for j in more)})의 자갈이 솟아 있음 -> 앞쪽이 비어 있는 지금 함께 폄")
+            group.extend(more)
         while True:
             why = ""
             got, text = judge(z) if z is not None else ([], "땅 높이를 못 잼")
@@ -2501,6 +2522,8 @@ def main(args=None):
                     log.info(f"  아직 고르지 않음 -> 쓸기와 다지기를 한 번 더 ({rounds + 1}/{LV.ROUNDS})")
                     continue
             mL = LV.amount(z, ar, group) if z is not None else 0.0
+            if not why and got and max(c["rim"] for c in got) > LV.RIM_MAX:
+                why = f"경계석 쪽에 돌이 {max(c['rim'] for c in got):.1f} mm 쌓임"
             why = f"{why or '땅이 고르지 않음'}: {text}. 자갈이 {abs(mL):.0f} mL " + ("모자람" if mL > 0 else "남음")
             if started:
                 why += ". 줄에 이미 놓인 블록이 있어 스크래퍼가 안 들어감"
@@ -2695,10 +2718,20 @@ def main(args=None):
         """남은 칸 전체 개수 (12-14: 적재대 4칸 x 6 = 24개라 양쪽 인도도 한 번에 들어감. HMI 필요 개수와 같음)."""
         return prog["done"].count(False)
 
+    def count_placed(areas):
+        """재고가 모자라 보일 때 묻기 전에: 인도를 찍어 이미 놓인 블록을 끝난 칸으로 셈 (12-28 실제: 4장 놓고 노드를 다시 켜니 4개 부족하다고 물음).
+        평탄화가 남았으면 땅 높이가 바뀌므로 미리 재지 않음."""
+        if prog["flat_done"] or not (use_flat and link.step_on(1)):
+            for a in areas:
+                look_bed(a)
+
     def next_area_stock(area):
         """다음 인도로 넘어가기 전: 적재대 남은 개수가 그 인도에 놓을 개수보다 적으면 보충을 물어봄."""
         while True:
             have, need = usable(), area_need()
+            if have < need:
+                count_placed([area])
+                need = area_need()
             if have >= need:
                 return
             log.warn(f"{AREA_KO[area]}로 넘어감: 적재대 {have}개 < 필요 {need}개 -> HMI 에 물어봄")
@@ -2751,6 +2784,9 @@ def main(args=None):
                 count_stock()
                 prog["measured"] = True
                 have, need = usable(), area_need()
+                if have < need:
+                    count_placed(dict.fromkeys(j["area"] for j in jobs))
+                    need = area_need()
                 if have >= need:
                     break
                 # 12-13: 부족하면 경고 로그만 남기고 진행하던 것을 HMI 팝업으로 물어보게 바꿈
@@ -2798,9 +2834,12 @@ def main(args=None):
         # ④ 단차 검사: 검사 노드(paving_inspect)가 홈으로 간 뒤 칸마다 눌러서 잼. 작업자 선택은 HMI 에서
         go_travel(*get_current_posx(ref=DR_BASE)[0][:2])        # 이동 높이로 올라간 뒤 넘김
         if not prog["inspected"] and not (use_inspect and link.step_on(3)):         # launch inspect:=false -> 건너뜀
-            link.stage(3, "④ 단차 검사")
             prog["inspected"] = True
-            link.stage_done(3, "④ 단차 검사: inspect:=false -> 건너뜀")
+            if depth_inspect and link.step_on(3):               # 완료로 표시하지 않음: HMI 가 이어서 요청하면 depth_step 이 잼 (12-28 "하기도 전에 끝났다고 나옴")
+                link.action("④ 단차 검사: 블록 설치 뒤에 이어서 잽니다 (안 시작하면 [④ 단차 검사])")
+            else:
+                link.stage(3, "④ 단차 검사")
+                link.stage_done(3, "④ 단차 검사: 꺼져 있어 건너뜀")
         if not prog["inspected"]:
             link.stage(3, "④ 단차 검사")
             summary = link.run_inspect()
@@ -2824,7 +2863,7 @@ def main(args=None):
     HOME_J = [0.0, 0.0, 90.0, 0.0, 90.0, 0.0]      # 수동 [홈] (검사 노드 home_j 와 같음)
 
     def depth_step(area, code, tol, off):
-        """HMI [④ 단차 검사]: 위로 → 홈 → 인도 위 → 깊이 촬영·판정 → 홈. 블록에 닿지 않고 그리퍼는 안 씀.
+        """HMI [④ 단차 검사]: 위로 → 홈 → 인도 위(전체) → 블록 3개씩 4자리 → 판정 → 홈. 블록에 닿지 않고 그리퍼는 안 씀.
         paving_inspect 의 depth_step 을 따로 켜지 않아도 되고, 두 프로그램이 로봇을 같이 움직일 일이 없음 (12-28)."""
         try:
             from paving_inspect.depth_hmi import DepthInspect
@@ -2840,11 +2879,25 @@ def main(args=None):
             movej(HOME_J, vel=60, acc=60)
             move(*pose[:3], vel, acc, ori=pose[3:])
             wait(settle)
-            before = list(get_current_posx(ref=DR_BASE)[0])[:6]
-            depths, K = eyes.depth_shots(*di.frames)
-            after = list(get_current_posx(ref=DR_BASE)[0])[:6]
-            link.checkpoint()
-            out = di.measure(area, code, tol, depths, K, before, after, link.inspect_placed(off) or ())
+
+            def shots():
+                before = list(get_current_posx(ref=DR_BASE)[0])[:6]
+                depths, K = eyes.depth_shots(*di.frames)
+                after = list(get_current_posx(ref=DR_BASE)[0])[:6]
+                link.checkpoint()
+                return depths, K, before, after
+            depths, K, before, after = shots()
+            placed = link.inspect_placed(off) or ()
+            if di.per_cell:
+                for n, p in di.start(area, code, tol, depths, K, before, after):
+                    link.inspect_at(n)
+                    move(*p[:3], vel, acc, ori=p[3:])           # 전체 사진과 같은 높이로 옆으로만
+                    wait(di.cfg["cells"]["settle_s"])
+                    d, _, b, a = shots()
+                    di.add(n, d, b, a)
+                out = di.finish(placed)
+            else:
+                out = di.measure(area, code, tol, depths, K, before, after, placed)
             for line in out["lines"]:
                 log.info(f"[단차] {line}")
             link.inspect_result(out, off)

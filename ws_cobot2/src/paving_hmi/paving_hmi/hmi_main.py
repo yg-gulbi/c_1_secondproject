@@ -2062,7 +2062,7 @@ class MainWindow(QMainWindow):
         if self.changed("state", state):
             self.log("ERROR" if state == P.ESTOP else "INFO", f"상태: {P.STATE_TEXT.get(state, state)}")
             # 12-14: HMI 를 켰을 때 이미 완료 상태면 팝업 안 띄움 (작업 중 → 완료로 바뀔 때만)
-            if state == P.DONE and prev_state is not None:
+            if state == P.DONE and prev_state is not None and not self.insp_follows(s):   # 12-28 jhk: ④ 를 이어서 재면 그 뒤에 띄움 (update_stages)
                 self.popup_done(s)
         if self.changed("action", s["action"]) and s["action"]:
             self.log("WARN" if s["action"].startswith("[E") else "INFO", s["action"])
@@ -2110,12 +2110,21 @@ class MainWindow(QMainWindow):
             for i in range(4):
                 if s["stage_st"][i] == P.S_DOING and prev[0][i] != P.S_DOING:     # 12-28 chan: 공정 시작
                     self.tts.say(TTS.stage_start_text(i, again=prev[0][i] == P.S_ALARM))
-                elif s["stage_st"][i] == P.S_DONE and prev[0][i] != P.S_DONE:
+                elif s["stage_st"][i] == P.S_DONE and prev[0][i] in (P.S_DOING, P.S_ALARM):   # 12-28 jhk: 건너뛴 공정(대기 → 완료)은 끝났다고 안 함
                     self.tts.say(TTS.stage_done_text(i, s))
+                    if i == 3 and getattr(self, "tts_all_wait", False) and not getattr(self, "insp_queue", None):
+                        self.tts_all_wait = False
+                        self.tts.say("모든 공정이 끝났습니다.")
+                        self.popup_done(s)
                 elif s["stage_st"][i] == P.S_ALARM and prev[0][i] != P.S_ALARM:
                     self.tts.say(f"{P.STAGES[i]} 중 알람입니다. 화면을 확인해 주세요.")
             if s["state"] == P.DONE and prev[1] != P.DONE:
-                self.tts.say("모든 공정이 끝났습니다.")
+                # 12-28 jhk: ④ 를 이어서 잴 거면 그것까지 끝난 뒤에 말함
+                self.tts_all_wait = self.insp_follows(s)
+                if not self.tts_all_wait:
+                    self.tts.say("모든 공정이 끝났습니다.")
+            elif s["state"] == P.RUNNING:
+                self.tts_all_wait = False
         for i, l in enumerate(self.stage_lbls[:4]):
             bg, fg = STAGE_STYLE[s["stage_st"][i]]
             l.setStyleSheet(f"background: {bg}; color: {fg}; border-radius: 8px;")
@@ -2321,6 +2330,11 @@ class MainWindow(QMainWindow):
         dz = ((s or {}).get("inspect") or {}).get("dz") or []
         return any(v is not None for v in dz)
 
+    def insp_follows(self, s):
+        """설치가 막 끝났을 때: 자동 ④ 가 이어지는지 (그러면 '모든 공정 끝' 음성과 시공 완료 창은 ④ 뒤에)."""
+        return bool(getattr(self, "run_full", False) and ((s.get("plan") or {}).get("steps") or [True] * 4)[3]
+                    and self.inspect_alive() and not self.insp_done_in_run(s))
+
     def insp_will_auto(self, s, plan):
         steps = (plan or {}).get("steps") or [True] * 4
         return bool(plan) and steps[3] and self.inspect_alive() and not getattr(self, "auto_insp_sent", False) \
@@ -2347,6 +2361,8 @@ class MainWindow(QMainWindow):
             self.log("INFO", f"④ 단차 검사 걸린 시간 {ETA.fmt(took)}" + (f" → 인도당 예상 {ETA.fmt(self.ieta.sec)}" if ok else " (학습 안 함)")
                      + (" 저장" if saved else ""))
         if not (st == P.DONE and prev not in (None, P.DONE) and getattr(self, "run_full", False)):
+            return
+        if getattr(self, "auto_insp_sent", False):       # 12-28 jhk: [시작] 한 번에 자동 ④ 는 한 번만 (완료가 다시 와도 로봇이 또 안 움직이게)
             return
         steps = plan.get("steps") or [True] * 4
         if not steps[3] or self.insp_done_in_run(s):
@@ -2472,6 +2488,7 @@ class MainWindow(QMainWindow):
         # 12-28 chan (사용자 "윗 단차검사 숫자랑 아랫 단차검사 숫자 통일, 기준면 숫자로"): 칸 숫자 = 아래 높이 지도와 같은
         #   기준면 대비 높이(dev_mm). 깊이 결과 파일을 아직 못 읽었으면 예전처럼 옆 칸과의 단차(dz, 소수 둘째 자리)
         dev_of = self.depth_devs(plan, n_areas, m)
+        near = {k + (i0 if m else 0) for k, x in enumerate((m or {}).get("near") or []) if x}   # 12-28: 허용값에서 측정 오차 안 (깊이 단차)
         cells = []
         for i, (dz, j) in enumerate(zip(dzs, judges)):
             head = f"{no.get(i, '?')}번"
@@ -2484,7 +2501,8 @@ class MainWindow(QMainWindow):
             elif j == P.J_ACCEPT:
                 cells.append((ACCEPT_C, f"{head}\n통과" + (f" {self.dz_txt(dz, dv)}" if dz is not None else "")))
             else:
-                cells.append((JUDGE_COLOR.get(j, GRAY), f"{head}\n" + ("-" if dz is None else self.dz_txt(dz, dv))))
+                cells.append((JUDGE_COLOR.get(j, GRAY), f"{head}\n" + ("-" if dz is None else self.dz_txt(dz, dv))
+                               + (" 경계" if i in near else "")))   # merge jhk: 기준면 숫자(chan) + 경계 표시(jhk)
         self.insp_view.set_extra(dz=dzs, judges=judges, tol=tol, skip=skip,      # 3D: 단차 막대 높이·색 (V2)
                                  blocks=P.plan_blocks(plan))                 # 12-23 chan: 칸마다 블록 방향
         self.insp_view.set_data(rows, cols, cells, cur, shift, areas)
@@ -2501,7 +2519,8 @@ class MainWindow(QMainWindow):
             cnt = {k: sum(1 for j in judged if j == k) for k in P.JUDGE_TEXT}
             self.lbl_insp.setText(f"{src}합격 {cnt[P.J_PASS]} · 불합격 {cnt[P.J_FAIL]} · 통과(작업자) {cnt[P.J_ACCEPT]}"
                                   f" · 측정 실패 {cnt[P.J_MEAS_FAIL]} · 미설치 {cnt[P.J_NOT_INST]}"
-                                  + (f" · 최대 단차 {max(vals):.2f} mm ({tol_txt})" if vals else ""))
+                                  + (f" · 경계 {len(near)}" if near else "")
+                                  + (f" · 기준면에서 최대 {max(vals):.2f} mm ({tol_txt})" if vals else ""))
         else:
             self.lbl_insp.setText(f"{src}단차 {tol_txt} (설치한 블록 윗면을 눌러 높이 측정)")
         bad = bool(m) and (m.get("state") == "deciding" or not self.inspect_alive())
@@ -3281,7 +3300,7 @@ class MainWindow(QMainWindow):
         text = (f"<b>시공 완료</b><br><br>설치 {s['ok']}개 · 건너뜀 {s['skip']}개 · 실패 시도 {s['fail']}회<br>"
                 f"단차: 합격 {cnt[P.J_PASS]} · 통과(작업자) {cnt[P.J_ACCEPT]} · 측정 실패 {cnt[P.J_MEAS_FAIL]}"
                 f" · 미설치 {cnt[P.J_NOT_INST]}"
-                + (f"<br>최대 단차 {max(dz):.2f} mm" if dz else "")
+                + (f"<br>기준면에서 최대 {max(dz):.2f} mm" if dz else "")
                 + "<br><br>결과는 웹 대시보드에서 CSV 로 받을 수 있습니다")
         bad = self.problem_cells() if hasattr(self, "lbl_problem") else {}
         btns = [("④ 단차 결과 보기", lambda: self.tabs.setCurrentIndex(3))]

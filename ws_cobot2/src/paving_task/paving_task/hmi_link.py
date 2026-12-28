@@ -267,7 +267,7 @@ class HmiLink:
                    "이 인도의 시공 계획을 먼저 적용하세요" if not code else None)
             # 고른 칸만 (cells) 요청해도 전체를 잼: 단차는 이웃 칸과의 차이이고, 한 번 찍으면 모두 나옴
             self.insp.start(range(1, self.cells_per_area + 1), tol, off)
-            self.insp.s.update(area=area, seq=max(self.insp.s["seq"], int(time.time())))      # 노드를 다시 켜도 지난 번호와 안 겹치게
+            self.insp.s.update(area=area, near=[False] * self.cells_per_area, seq=max(self.insp.s["seq"], int(time.time())))      # 노드를 다시 켜도 지난 번호와 안 겹치게
             self.insp_cancel = False
             if not why:
                 self.controls.append(("inspect", area, code, tol, off))
@@ -283,6 +283,12 @@ class HmiLink:
             c = self.st["place"]["cells"]
             return {k + 1 for k in range(self.cells_per_area) if off + k < len(self.order) and c[self.order[off + k]] == CELL_DONE}
 
+    def inspect_at(self, n):
+        """지금 재는 칸 (1부터) 을 HMI 에 보임."""
+        with self.lock:
+            self.insp.measuring(n)
+        self._pub_inspect()
+
     def inspect_result(self, out, off):
         """잰 값을 HMI 에 보임. 로봇이 홈에 돌아갈 때까지는 아직 '측정 중'."""
         with self.lock:
@@ -290,9 +296,10 @@ class HmiLink:
             for n, r in out["cells"].items():
                 i = self.insp.idx(n)
                 s["dz"][i], s["judge"][i], s["reasons"][i] = r["dz"], r["judge"], r["reason"]
+                s["near"][i] = bool(r.get("near"))
                 if off + self.cells_per_area <= len(mine["dz"]):
                     mine["dz"][off + i], mine["judge"][off + i] = r["dz"], r["judge"]
-            s.update(summary=out["summary"], csv=out["file"], msg="홈으로 돌아가는 중")
+            s.update(current=-1, summary=out["summary"], csv=out["file"], msg="홈으로 돌아가는 중")
         self._pub_inspect()
 
     def inspect_done(self, error=None):

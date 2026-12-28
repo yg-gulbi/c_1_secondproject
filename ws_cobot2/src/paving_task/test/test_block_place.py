@@ -39,6 +39,7 @@ class World:
         self.sand, self.strokes, self.tool, self.press = {}, [], False, 0.0     # sand: 인도마다 땅 높이 지도 / press: 쓸 때 걸리는 힘
         self.shows = []                         # 스크래퍼를 든 채 찍은 사진 때마다 그때까지 쓴 횟수
         self.picks = 0
+        self.ghost = 0.0
         self.taps, self.sink, self.plate_err, self.hard, self.no_plate, self.plates = 0, 0.0, 0.0, 1.0, False, 0
         self.no_tool = 0                        # 받침에 스크래퍼가 없는 횟수
         self.heals = []                         # 쓸 때마다 차례로 쓰는 값 (다 쓰면 heal)
@@ -47,7 +48,7 @@ class World:
         self.slides = []                    # 가로 블록을 놓는 순간 Y 로 미끄러진 거리
         self.wedge = 0.0                    # 한번 걸친 블록은 벽 안쪽으로 이만큼 더 밀어야 떨어짐
         self.stud = 1.2                     # 경계석 윗면보다 이만큼은 떠야 옆으로 밀 때 안 걸림
-        self.lag, self.grips_v, self.curb_note = None, [], ""
+        self.lag, self.grips_v, self.curb_note, self.false_curb = None, [], "", None
         self.end_seen = True
         self.end_stuck = 0                                      # 마지막 줄 블록이 끝 벽에 걸친 것으로 보이는 사진 수
         self.toppled, self.kind, self.fixes = None, "섬", 0     # grips: 블록마다 Y 로 치우쳐 잡힌 정도
@@ -448,6 +449,8 @@ class World:
                 bad.append((i, ("걸침+Y" if b["v"] > 0 else "걸침-Y") + self.curb_note))
             else:
                 b["stuck"] = False                              # 떨어졌으면 벽에 다시 붙여도 걸침이 아님
+            if self.false_curb and self.false_curb in j["tag"] and not any("닿을 때까지 밂" in m for m in self.out):     # 바르게 놓였는데 걸침으로 잘못 봄
+                bad.append((i, "걸침-Y" if area == "upper" else "걸침+Y"))
             if self.end_stuck and b["u"] == max(q["u"] for q in self.blocks if q["a"] == area) and j["last"]:      # 끝 벽에 걸친 마지막 줄
                 self.end_stuck -= 1
                 bad.append((i, "걸침+X"))
@@ -523,7 +526,8 @@ def run(monkeypatch, world, link=None, **params):
     def force(ref=0):
         W.sleep(.005)
         s = -1 if ref == 1 else 1
-        return [s * v for v in W.f] + [0.0] * 3
+        g = W.ghost if W.stx and W.held is not None and W.p[0] > 600 and W.p[2] < 40 else 0.0      # 내려가는 도중부터 안 닿았는데 느끼는 옆 힘
+        return [s * v for v in (W.f[0] + g, W.f[1] + g / 4, W.f[2])] + [0.0] * 3
     D.get_tool_force = force
     plain = D.get_tool_force
 
@@ -812,6 +816,17 @@ def test_horizontal_block_stuck_on_curb_is_pushed_further_each_time(monkeypatch,
     assert w.max_force < 25 and all(abs(b["v"]) + b["hv"] <= PL.HALF_WIDTH + .05 for b in w.blocks)
 
 
+@pytest.mark.parametrize("area", ["upper", "lower"])
+def test_flat_block_taken_for_stuck_is_pushed_to_its_neighbour(monkeypatch, area):
+    """12-28 실제 위쪽 6번: 걸침으로 봤지만 경계석 쪽에서 밀어도 안 닿음 -> 사람을 부르기 전에 옆 블록까지 밀어 붙이고 이어서 함."""
+    w = World(droop=10.56)
+    w.false_curb, w.slides = "6번", [(1 if area == "upper" else -1) * -3.0]
+    no_hmi(monkeypatch, w, pattern="1", area=area)
+    assert sum("경계석에 걸침 -> 바깥에서" in m for m in w.out) == 3 and sum("닿을 때까지 밂" in m for m in w.out) == 1
+    check(w, area, PL.CODES["1"], 2.0)
+    assert w.max_force < 25
+
+
 def test_block_on_curb_with_equipment_outside_calls_person(monkeypatch):
     w = World()
     w.grips_v, w.held_err, w.curb_note = [0.0, -2.5], None, " (바깥이 막힘)"
@@ -847,6 +862,17 @@ def test_only_blocks_with_a_gap_are_pushed(monkeypatch):
         n[name] = sum("옆에서 붙이기" in m and "밀기 시작" in m or "경계석에서 붙이기" in m and "밀기 시작" in m for m in w.out)
         assert sum("안 밂" in m or "밀어 붙임" in m for m in w.out if "빈틈" in m) == 12        # 한 장에 한 번씩 판단
     assert n["늘 붙어 보임"] <= 2 and n["못 잼"] >= 12 and n["늘 붙어 보임"] < n["보통"] < n["못 잼"], n      # 옆 블록이 자리로 들어와 있으면 그래도 밂
+
+
+@pytest.mark.parametrize("area", ["upper", "lower"])
+def test_side_push_is_near_the_top(monkeypatch, area):
+    """가로 블록을 옆에서 밀 때 손끝은 누를 때 잰 윗면 3 mm 아래 (2026-12-28 사용자: 너무 내려서 밂. 전에는 약 7.5)."""
+    w = World(droop=10.56)
+    w.gap_seen = w.end_seen = False                             # 빈틈을 못 재면 모두 밂
+    no_hmi(monkeypatch, w, pattern="1", area=area)
+    deep = [float(m.split("윗면보다 ")[1].split(" mm")[0]) for m in w.out if "옆에서 밀 높이" in m]
+    assert len(w.blocks) == 12 and w.max_force < 25 and deep and all(abs(d - 3.0) < .06 for d in deep), deep
+    assert any("옆에서 붙이기" in m and "밀기 시작" in m for m in w.out) and not any("옆에서 밀 높이까지 못" in m for m in w.out)
 
 
 def gap_photo(gap, wall):
@@ -1232,6 +1258,48 @@ def test_defect_without_plate_asks_to_remove_top_only(monkeypatch):
     assert [a[0] for a in k.asked] == ["STOCK_SHORT"] and not w.junk
 
 
+@pytest.mark.parametrize("ghost, jam", [(3.3, False), (7.0, True)])
+def test_small_side_force_without_contact_does_not_stop_the_drop(monkeypatch, ghost, jam):
+    """12-28 실제: 위쪽 11번이 아무것도 안 닿았는데 옆 힘 2.1~3.4 N 으로 계속 들어 올림. 큰 옆 힘에는 그대로 멈춤."""
+    w = World()
+    w.ghost = ghost
+    k = Answers(*["stop"] * 3)
+    run(monkeypatch, w, link=k, hmi=True, wait_hmi=True, area="lower")
+    assert any("위에서 걸림" in m for m in w.out) == jam and any("높이별 힘 변화" in m for m in w.out)
+    if not jam:
+        assert not k.asked
+        check(w, "lower", PL.CODES["3"], 1.6)
+
+
+def restarted(monkeypatch, n, counts):
+    """n장 놓은 뒤 노드를 다시 켠 상태."""
+    w = World()
+    run(monkeypatch, w, link=Answers(), hmi=True, wait_hmi=True, area="lower")
+    v = World(counts=counts)
+    v.blocks, v.beds = w.blocks[:n], w.beds
+    return v
+
+
+def test_restart_counts_placed_blocks_before_asking_for_stock(monkeypatch):
+    """12-28 실제: 4장 놓고 다시 켜니 남은 8개가 있는데도 4개 부족하다고 물음."""
+    w, k = restarted(monkeypatch, 4, (6, 2, 0, 0)), Answers()
+    run(monkeypatch, w, link=k, hmi=True, wait_hmi=True, area="lower")
+    assert not k.asked and len(w.blocks) == 12
+    check(w, "lower", PL.CODES["3"], 1.6)
+
+
+def test_restart_still_asks_when_stock_is_really_short(monkeypatch):
+    w, k = restarted(monkeypatch, 4, (5, 0, 0, 0)), Answers("partial")
+    said = []
+    ask = k.ask
+    k.ask = lambda code, msg, actions: (said.append(msg), ask(code, msg, actions))[1]
+    try:
+        run(monkeypatch, w, link=k, hmi=True, wait_hmi=True, area="lower")
+    except (IndexError, AssertionError):                         # 다 쓴 뒤의 두 번째 물음은 여기서 안 봄
+        pass
+    assert "5개로 남은 칸 8개보다 3개 부족" in said[0]
+
+
 def test_plan_applied_before_node_is_ready(monkeypatch):
     """노드가 준비되기 전에 HMI 에서 기본값(위쪽)과 다른 인도로 계획을 적용해도 죽지 않음 (2026-12-24 실기)."""
     w = World()
@@ -1360,6 +1428,106 @@ def test_ground_height_comes_from_placed_blocks(monkeypatch, ground, ok):
     else:
         with pytest.raises(E.EyeError, match="4.3 mm 높음"):
             read()
+
+
+def bed_photo(tall):
+    """위쪽 인도 깊이 사진. tall: 놓는 순서 -> 그 자리의 높이 (수 또는 칸 안 x, y 의 함수). 나머지는 자갈 22.2."""
+    x, y = np.meshgrid(np.arange(340, 680, .5), np.arange(90, 215, .5))
+    P = np.stack([x, y, np.full(x.shape, 22.2)], -1)
+    g = CL.cells(PL.CODES["1"], CL.bed("upper"))
+    for i, k in enumerate(CL.put_order(g)):
+        if i in tall:
+            hx, hy = (12.3, 37.5) if g[k]["dir"] == "V" else (37.5, 12.3)
+            m = (abs(x - g[k]["fx"]) < hx) & (abs(y - g[k]["fy"]) < hy)
+            P[m, 2] = 22.2 + (tall[i]((x - g[k]["fx"])[m], (y - g[k]["fy"])[m]) if callable(tall[i]) else tall[i])
+    return P
+
+
+def read_photo(monkeypatch, tall, relevel=True):
+    from paving_task import eyes as E
+    monkeypatch.setattr(PL, "measure_bed_x", lambda *a: None)
+    P, said = bed_photo(tall), []
+    return E.read_bed("upper", PL.CODES["1"], None, P, np.ones(P.shape[:2], bool), None, None, relevel, said.append)[1], said
+
+
+PILE = lambda x, y: 4.5 + x / 37.5 * 6.5                         # 12-28 실제와 비슷하게: 가운데 4, 높은 곳 9 mm
+
+
+@pytest.mark.parametrize("at", [4, 11])
+def test_gravel_heap_is_not_a_block(monkeypatch, at):
+    """솟은 자갈은 놓인 블록 바로 다음 칸이든 떨어진 칸이든 블록으로 세지 않음 (2026-12-28 실제: 10번 자리)."""
+    done, said = read_photo(monkeypatch, {**{i: 15.8 for i in range(4)}, at: PILE})
+    assert done == 4 and len(said) == 1 and "솟은" in said[0]
+
+
+@pytest.mark.parametrize("what,relevel,msg", [(15.8, True, "앞이 비어"), (9.5, True, "알 수 없음"), (PILE, False, "솟아 있음"),
+                                              (lambda x, y: np.where(x > 5, 15.8, 0.0), True, "알 수 없음")])
+def test_block_or_unsure_still_stops(monkeypatch, what, relevel, msg):
+    """떨어져 놓인 진짜 블록, 애매한 높이, 비켜 놓인 블록은 쓸지 않고 사람에게 알림. 스크래퍼를 안 쓰면 솟은 자갈도."""
+    from paving_task import eyes as E
+    with pytest.raises(E.EyeError, match=msg):
+        read_photo(monkeypatch, {**{i: 15.8 for i in range(4)}, 11: what}, relevel)
+
+
+@pytest.mark.parametrize("k", [9, 10, 11])
+def test_heap_in_last_row_is_spread_early(monkeypatch, k):
+    """마지막 줄에 솟은 자갈은 그 앞 줄을 놓기 전(6장 놓았을 때)에 함께 폄."""
+    w = World()
+    w.dent("lower", "1", k, 5)
+    no_hmi(monkeypatch, w, area="lower")
+    assert w.strokes and all(s[3] == 6 for s in w.strokes) and len(w.blocks) == 12 and not w.tool, (w.strokes, w.out[-4:])
+
+
+def curb_pile(w, area, k, side, h, code="1"):
+    """k번(0부터) 칸 옆 경계석을 따라 폭 12 mm 로 돌이 h 만큼 쌓임. 칸 안쪽은 평평."""
+    bed = w.beds[area]
+    ar = LV.area_of(bed)
+    j = CL.cells(CL.CODES[code], bed)[k]
+    u, half = LV.spot(ar, j)[0], LV.HALF[j["dir"]][0]
+    w.sand[area] = np.full(sim.SHAPE, GRAVEL)
+    v = (-1, 12) if side < 0 else (LV.N[1] - 12, LV.N[1] + 1)
+    w.sand[area][LV.box(u - half, u + half, *v)] += h
+    return ar, j
+
+
+@pytest.mark.parametrize("k,side,sees", [(1, -1, True), (1, 1, True), (3, 1, True), (3, -1, False), (4, 1, False), (5, -1, True), (8, -1, True)])
+def test_pile_beside_the_curb_is_seen_where_it_is(k, side, sees):
+    """경계석 옆에만 쌓인 돌을 그 옆 칸에서만 봄 (2026-12-28 사용자: 경계석 쪽에 돌이 쌓였는데 합격으로 넘어감)."""
+    w = World()
+    ar, j = curb_pile(w, "upper", k, side, 4)
+    c = LV.check(w.sand["upper"], ar, j)
+    assert (abs(c["rim"] - 4) < .5 and c["bad"]) if sees else c["rim"] < .5, c
+    far = CL.cells(CL.CODES["1"], w.beds["upper"])[7 if k < 6 else 1]
+    assert LV.check(w.sand["upper"], ar, far)["rim"] < .5
+
+
+@pytest.mark.parametrize("area,k", [("upper", 1), ("lower", 5), ("lower", 8)])
+def test_curb_pile_is_swept(monkeypatch, area, k):
+    w = World()
+    curb_pile(w, area, k, -1, 4)
+    no_hmi(monkeypatch, w, area=area)
+    assert w.strokes and len(w.blocks) == 12 and not w.tool
+
+
+def test_curb_pile_that_stays_calls_person(monkeypatch):
+    """쓸어도 남으면 놓지 않고 멈춤."""
+    w = World()
+    w.heal = 1.0
+    curb_pile(w, "upper", 1, -1, 4)
+    no_hmi(monkeypatch, w, area="upper")
+    assert not w.blocks and not w.tool and any("경계석 옆 4.0" in o for o in w.out) and any("작업 멈춤" in o for o in w.out)
+
+
+def test_plan_moves_the_pile_away_from_the_curb():
+    """쓸기 계산이 날을 경계석과 나란히 두고 쌓인 돌을 실제로 걷어 냄."""
+    w = World()
+    ar, _ = curb_pile(w, "upper", 1, -1, 4)
+    js, z, rng = CL.cells(CL.CODES["1"], w.beds["upper"])[:3], w.sand["upper"], np.random.default_rng(0)
+    for n in range(3):
+        act, out = LV.plan(z, ar, js, 0.0, rng)
+        assert n or abs(act[4] - 90) < 15 and act[3] > act[1], act      # 첫 쓸기: 나란히, -Y 쪽 경계석에서 안으로
+        z = z if act is None else out
+    assert max(LV.rim(z, ar, j) for j in js) < 2.5
 
 
 # ---- 05-8: 놓을 자리만 다시 평탄화
@@ -1674,11 +1842,12 @@ def test_inspect_button_is_queued_and_finishes():
     k.send(cmd="run_stage", stage=2)                            # 재는 중 [시작]
     assert len(k.controls) == 1 and not k.started.is_set()
     from paving_inspect.hmi_state import J_FAIL, J_PASS
-    cells = {n: {"dz": 0.1 * n, "judge": J_FAIL if n == 5 else J_PASS, "reason": None} for n in range(1, 13)}
+    cells = {n: {"dz": 0.1 * n, "judge": J_FAIL if n == 5 else J_PASS, "reason": None, "near": n == 5} for n in range(1, 13)}
     k.serve_controls(lambda what: (k.inspect_result({"cells": cells, "summary": "끝", "file": None}, 12), k.inspect_done()))
     m = k.sent[-1]
     assert k.sent[-2]["state"] == "measuring" and m["state"] == "done" and not m["error"]
     assert m["judge"][k.order[4]] == J_FAIL and m["judge"].count(J_PASS) == 11
+    assert m["near"][k.order[4]] and sum(m["near"]) == 1
     assert k.st["inspect"]["judge"][k.order[12 + 4]] == J_FAIL and not any(k.st["inspect"]["judge"][:12])
 
 
@@ -1756,7 +1925,15 @@ def inspect_world(monkeypatch):
         w.at.append(list(w.p))
         return [np.zeros((4, 4), np.uint16)] * n, np.eye(3)
     w.depth_shots = shots
-    monkeypatch.setattr(depth_hmi.DepthInspect, "measure", lambda s, *a, **k: {"cells": {}, "lines": [], "summary": "끝", "file": None, "arg": a})
+    D = depth_hmi.DepthInspect
+
+    def start(self, area, code, *a):
+        self.arg, self.n = (area, code, a[0]), []
+        cells, frame, _ = depth_hmi.scene(self.insp, area, [], code, self.cfg["layout"])
+        return self.cell_poses(cells, frame)
+    monkeypatch.setattr(D, "start", start)
+    monkeypatch.setattr(D, "add", lambda s, n, *a: s.n.append(n))
+    monkeypatch.setattr(D, "finish", lambda s, placed: {"cells": {}, "lines": [], "summary": "끝", "file": None, "arg": s.arg, "n": s.n})
     return w
 
 
@@ -1764,7 +1941,9 @@ def test_inspect_goes_to_the_view_and_touches_nothing(monkeypatch):
     w, k = inspect_world(monkeypatch), Inspecting()
     run(monkeypatch, w, link=k, hmi=True, wait_hmi=True, area="lower")
     assert k.error is None and k.done is None and k.got["arg"][:3] == ("lower", PL.CODES["1"], 2.0)
-    assert np.allclose(w.at[-1], [542.8, -202.7, 170.2, 0, 180, 0], atol=1.0), w.at      # 12-28 실제로 간 자리
+    assert np.allclose(w.at[1], [542.8, -202.7, 170.2, 0, 180, 0], atol=1.0), w.at       # 12-28 실제로 간 자리 (전체 사진)
+    assert k.got["n"] == [2, 5, 8, 11] and len(w.at) == 6                                # 카메라 확인, 전체, 3개씩 4자리
+    assert all(abs(p[2] - 170.2) < 0.5 and math.hypot(*p[:2]) < 650.5 for p in w.at[1:])  # 높이는 그대로, 팔이 다 펴지지 않음
     assert w.w == 95.0 and not w.bad and w.max_force == 0
 
 
@@ -1786,3 +1965,30 @@ def test_cell_numbers_match_the_inspection():
             for c, m in zip(CL.cells(code, CL.bed(area)), cells, strict=True):
                 x, y = frame.to_base(*m.center_uv)
                 assert math.hypot(c["x"] - x, c["y"] - y) < 11, (area, code, m.cell_id, c["x"] - x, c["y"] - y)
+
+
+def curb_photo(sand, curb=(31.0, 31.0), tall={}, edge=0.0):
+    """bed_photo 에 경계석 윗면을 넣은 것. curb: (+Y, -Y) 높이, sand: 자갈 높이, edge: 경계석 안쪽 모서리 6 mm 가 뭉개져 틀리는 양."""
+    P = bed_photo(tall)
+    off = P[..., 1] - PL.BEDS["upper"]["mid"][1] - (P[..., 0] - PL.BEDS["upper"]["mid"][0]) * np.tan(np.radians(PL.YAW))
+    P[..., 2] += sand - 22.2
+    for s, h in zip((1, -1), curb):
+        P[s * off > PL.HALF_WIDTH, 2] = h
+        P[(s * off > PL.HALF_WIDTH) & (s * off < PL.HALF_WIDTH + 5), 2] = h + edge
+    return P
+
+
+@pytest.mark.parametrize("sand,curb,tall,relevel,want", [
+    (23.0, (31.0, 31.0), {}, True, 23.0),                       # 비슷하면 자갈 높이 그대로
+    (26.0, (31.0, 31.0), {}, True, 22.1),                       # 자갈이 통째로 높음 -> 경계석 기준
+    (19.0, (31.0, 31.0), {}, True, 22.1),                       # 통째로 낮음
+    (26.0, (31.0, 31.0), {}, False, 26.0),                      # 고를 수 없으면 (스크래퍼 끔) 전처럼
+    (26.0, (31.0, 34.0), {}, True, 26.0),                       # 양쪽 경계석이 서로 다르면 못 믿음
+    (26.0, (31.0, 31.0), {0: 15.8, 1: 15.8}, True, 26.0)])      # 블록이 놓여 있으면 블록에 맞춤
+def test_ground_target_from_the_curb(monkeypatch, sand, curb, tall, relevel, want):
+    from paving_task import eyes as E
+    P = curb_photo(sand, curb, tall, edge=2.5)
+    monkeypatch.setattr(PL, "measure_bed_x", lambda *a: PL.BEDS["upper"]["x"])
+    monkeypatch.setattr(CL, "side_shift", lambda *a: 0.0)
+    bed, _ = E.read_bed("upper", PL.CODES["1"], None, P, np.ones(P.shape[:2], bool), None, None, relevel)
+    assert bed["gravel"] == pytest.approx(want, abs=.15)

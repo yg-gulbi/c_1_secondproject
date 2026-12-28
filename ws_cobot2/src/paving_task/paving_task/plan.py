@@ -92,13 +92,28 @@ def filled(occ):
     return None if any(occ[n:]) else n
 
 
-def occupied(P, valid, b, gravel):
-    """그 자리에 이미 블록이 있으면 True, 깊이가 모자라면 None. P: 화소마다 BASE 좌표 (H, W, 3)."""
+def _inside(P, valid, b):
+    """그 자리 안쪽 점들의 높이."""
     dx, dy = P[..., 0] - b["x"], P[..., 1] - b["y"]
     a = math.radians(b["angle"])
     u, v = dx * math.cos(a) + dy * math.sin(a), -dx * math.sin(a) + dy * math.cos(a)
-    z = P[..., 2][valid & (abs(u) < L / 2 - 6) & (abs(v) < W / 2 - 5)]
+    return P[..., 2][valid & (abs(u) < L / 2 - 6) & (abs(v) < W / 2 - 5)]
+
+
+def occupied(P, valid, b, gravel):
+    """그 자리에 이미 블록이 있으면 True, 깊이가 모자라면 None. P: 화소마다 BASE 좌표 (H, W, 3)."""
+    z = _inside(P, valid, b)
     return None if len(z) < 100 else bool((z > gravel + 8).mean() > 0.15)
+
+
+# 자갈보다 높은 양 [mm]: 가운데값, 높은 쪽(95 %). 실제 놓인 블록은 12.6 이상, 13.6 이상. 12-28 솟은 자갈은 4.1, 9.1
+HEAP_MID, HEAP_TOP, BLOCK_MID = 7.0, 11.0, 10.5
+
+
+def heap(P, valid, b, gravel):
+    """occupied 인 자리가 블록인지 솟은 자갈인지: ("block" | "gravel" | "unsure", 가운데값, 높은 쪽)."""
+    mid, top_ = (float(q) for q in np.percentile(_inside(P, valid, b) - gravel, [50, 95]))
+    return "gravel" if mid < HEAP_MID and top_ < HEAP_TOP else "block" if mid >= BLOCK_MID else "unsure", mid, top_
 
 
 def top(P, valid, b):

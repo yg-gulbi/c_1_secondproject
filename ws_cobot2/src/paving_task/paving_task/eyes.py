@@ -2,6 +2,8 @@
 
 두산 함수(DSR_ROBOT2)와 섞이지 않게 별도 노드·별도 스레드에서 돈다. 로봇은 움직이지 않는다 (찍을 때의 TCP 는 부르는 쪽이 줌).
 """
+import json
+import os
 import threading
 import time
 
@@ -178,7 +180,7 @@ class Eyes:
         depth, K, T = median_depth(frames), self.K, posx_to_T(tcp) @ self.g2c
         P = points_in_base(depth, (K[0, 0], K[1, 1], K[0, 2], K[1, 2]), T)
         self.last_ground = (P, depth > 0)
-        return read_bed(area, code, bgr, P, depth > 0, K, T, self.relevel)
+        return read_bed(area, code, bgr, P, depth > 0, K, T, self.relevel, self.log.warn)
 
     def look(self, job, placed, tcp, near=None):
         """작업면 한 장: (놓을 칸 바로 앞 블록의 뒷면 X, 제대로 누워 있지 않은 블록들, 옆 블록 near 의 다음 칸 쪽 옆면 Y).
@@ -191,6 +193,14 @@ class Eyes:
         self.last_ground = (P, depth > 0)
         placed = [PL.seen(P, depth > 0, b) for b in placed]          # 계산한 자리가 아니라 깊이 속 블록에서 잼 (12-28)
         bad = PL.upset(P, depth > 0, placed, placed[0]["gravel"]) if placed else []
+        if bad:                                                 # 잘못 본 것인지 나중에 확인하게 남김 (12-28 위쪽 6번: 사진이 없어 이유를 못 밝힘)
+            try:
+                d = os.path.expanduser("~/c1_logs/upset")
+                os.makedirs(d, exist_ok=True)
+                np.savez_compressed(os.path.join(d, time.strftime("%Y%m%d_%H%M%S.npz")), depth=np.asarray(depth, np.float32), bgr=bgr, K=K, T=T,
+                                    bad=[f"{placed[i]['tag']} {kind}" for i, kind in bad], placed=json.dumps(placed, default=float))
+            except Exception as e:  # noqa: BLE001              기록 때문에 멈추지 않음
+                self.log.warn(f"이상 사진 저장 실패: {e}")
         for n, (i, kind) in enumerate(bad):
             if kind.startswith("걸침") and not PL.outside_clear(P, depth > 0, placed[i], kind[2:], CL.wall_at(placed[i], kind[2:]), placed[i]["gravel"]):
                 bad[n] = (i, kind + " (바깥이 막힘)")
@@ -243,10 +253,11 @@ def trusted_ends(area, ends, done):
     return (PL.BEDS[area]["x"][0], ends[1]) if done else tuple(ends)
 
 
+CURB_FAR = 2.5      # 놓인 블록이 없을 때, 자갈이 경계석 기준보다 이만큼 넘게 다르면 경계석 기준을 씀 [mm] (level.OFF_MAX 와 같아 모든 칸을 고르게 됨)
 HUMP_MAX = 2.5      # 빈 자리 자갈이 놓인 블록 밑보다 이만큼 넘게 높으면 고르라고 함 [mm]
 
 
-def read_bed(area, code, bgr, P, valid, K, T, relevel=False):
+def read_bed(area, code, bgr, P, valid, K, T, relevel=False, note=None):
     name = PL.NAMES[area]
     gravel = CL.gravel_z(P, valid, area)
     if gravel is not None and not 18 <= gravel <= 29:
@@ -258,6 +269,20 @@ def read_bed(area, code, bgr, P, valid, K, T, relevel=False):
     occ = [PL.occupied(P, valid, {"x": guess[k]["fx"], "y": guess[k]["fy"], "angle": guess[k]["angle"]}, g) for k in order]
     if None in occ:
         raise EyeError(f"{name}의 {order[occ.index(None)] + 1}번 자리가 카메라에 안 보임")
+    heaps = []
+    for i, k in enumerate(order):                       # 높은 자리가 블록인지 솟은 자갈인지 (12-28 실제: 솟은 자갈을 블록으로 보고 멈춤)
+        if occ[i]:
+            # 자갈이 많이 솟으면 g 도 높게 나와 블록이 낮아 보이므로 설계 높이보다 높게는 안 봄
+            kind, mid, high = PL.heap(P, valid, {"x": guess[k]["fx"], "y": guess[k]["fy"], "angle": guess[k]["angle"]}, min(g, CL.GRAVEL))
+            if kind == "gravel" and relevel:
+                occ[i] = False
+                heaps.append(f"{k + 1}번 (가운데 {mid:+.1f}, 높은 곳 {high:+.1f} mm)")
+            elif kind != "block":
+                what = "자갈이 솟아 있음" if kind == "gravel" else "블록인지 솟은 자갈인지 알 수 없음"
+                raise EyeError(f"{name}의 {k + 1}번 자리: {what} (자갈보다 가운데 {mid:.1f}, 높은 곳 {high:.1f} mm 높음. 블록은 약 15). "
+                               "자갈이면 고르게 펴고, 블록이면 바르게 놓거나 치운 뒤 다시 시작하세요")
+    if heaps and note:
+        note(f"{name}: 자갈이 솟은 자리 {', '.join(heaps)} -> 블록이 아니므로 놓기 전에 스크래퍼로 고름")
     done = PL.filled(occ)
     if done is None:
         k = max(i for i, o in enumerate(occ) if o)
@@ -267,6 +292,13 @@ def read_bed(area, code, bgr, P, valid, K, T, relevel=False):
         if gravel is not None and gravel - under > HUMP_MAX and not relevel:
             raise EyeError(f"{name}의 빈 자리 자갈이 놓인 블록 밑보다 {gravel - under:.1f} mm 높음. 자갈을 고르게 편 뒤 다시 시작하세요")
         g = under
+    s = CL.side_shift(P, valid, area)
+    curb = CL.curb_ground(P, valid, area, s if s is not None and abs(s) <= 4 else 0.0)
+    if curb is not None:                                # 자갈이 통째로 높거나 낮으면 그 높이를 따라가지 않고 경계석에 맞춤 (12-28 flatten-v2 계획)
+        far = done < 2 and relevel and abs(g - curb) > CURB_FAR
+        if note:
+            note(f"{name}: 경계석 기준 자갈 높이 {curb:.1f}, 지금 쓰는 높이 {g:.1f} mm" + (f" -> {abs(g - curb):.1f} mm 달라 경계석 기준으로 고름" if far else ""))
+        g = curb if far else g
     if area == "lower":
         ends, hi, lo = PL.measure_lower(bgr, K, T, g) or (None, None, None)
         shift = None
