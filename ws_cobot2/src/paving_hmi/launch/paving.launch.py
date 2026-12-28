@@ -6,6 +6,8 @@
   ros2 launch paving_hmi paving.launch.py                  # 모의 (paving_task 의 모의 로봇. 실제 로봇에 명령 안 보냄)
   ros2 launch paving_hmi paving.launch.py real_robot:=true # 실제 로봇 (block_place_stock). bringup 을 camera:=true 로 먼저 켤 것
 
+실제 로봇이면 07 부분 보수 요청 노드(paving_inspect repair_serve)도 같이 켬 (12-28 chan, 사용자 "실제로 돌릴거야"):
+  HMI [부분 보수 (로봇)] → repair 실행. 창을 닫으면 보수 중이던 repair 에도 Ctrl+C 가 가서 로봇을 세움.
 block_place_stock 에는 모의 모드가 없어서 모의일 때만 paving_task 를 씀 (12-24 jhk). 둘은 같은 HMI 명령을 받으므로 하나만 켠다.
 """
 from launch import LaunchDescription
@@ -23,12 +25,15 @@ def generate_launch_description():
     place = Node(package="paving_task", executable="block_place_stock", output="screen", condition=IfCondition(real))
     mock = Node(package="paving_task", executable="paving_task", name="paving_task", output="screen",
                 parameters=[{"real_robot": False}], condition=UnlessCondition(real))
+    repair = Node(package="paving_inspect", executable="repair_serve", name="paving_repair_serve", output="screen",
+                  condition=IfCondition(real))                     # 12-28 chan: 07 부분 보수 (실제 로봇만)
     hmi = Node(package="paving_hmi", executable="paving_hmi", name="paving_hmi", output="screen")
     db = Node(package="paving_hmi", executable="paving_db_logger", name="paving_db_logger", output="screen")  # DB 기록 (HMI [DB 열람])
     return LaunchDescription([
         DeclareLaunchArgument("real_robot", default_value="false", description="true = 실제 로봇 (block_place_stock), false = 모의 (paving_task)"),
         place,
         mock,
+        repair,
         hmi,
         db,
         RegisterEventHandler(OnProcessExit(target_action=hmi,                  # HMI 창 닫힘 → 전부 종료
