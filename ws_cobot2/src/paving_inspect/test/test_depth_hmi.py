@@ -36,10 +36,18 @@ def test_high_block_fails_and_limit_comes_from_the_plan(di):
     assert values(di, tol=4.0, dz={5: 3.0})['cells'][5]['judge'] == J_PASS
 
 
-def test_low_block_is_negative_and_near_limit_is_remeasured(di):
+def test_low_block_is_negative(di):
     assert values(di, dz={5: -3.0})['cells'][5]['dz'] == pytest.approx(-3.0, abs=0.1)
-    c = values(di, dz={5: 1.95})['cells'][5]
-    assert c['judge'] == J_MEAS_FAIL and c['dz'] == pytest.approx(1.95, abs=0.1)
+
+
+@pytest.mark.parametrize('dz, limit, judge, near', [(1.9, 2.0, J_PASS, True), (2.1, 2.0, J_FAIL, True), (0.9, 1.0, J_PASS, True), (1.1, 1.0, J_FAIL, True),
+                                                    (1.5, 1.0, J_FAIL, False), (0.5, 1.0, J_PASS, False), (0.6, 0.5, J_FAIL, True), (-1.1, 1.0, J_FAIL, True)])
+def test_any_limit_gives_a_verdict_and_marks_near_ones(di, dz, limit, judge, near):
+    """작업자가 고른 허용값으로 늘 합격·불합격을 내고, 오차(합성은 0.2) 안이면 경계로 알림."""
+    out = values(di, tol=limit, dz={5: dz})
+    c = out['cells'][5]
+    assert (c['judge'], c['near']) == (judge, near) and c['dz'] == pytest.approx(dz, abs=0.05)
+    assert ('경계 5번' in out['summary']) == near and '측정 실패' not in out['summary']
 
 
 def test_missing_block_depends_on_whether_it_was_placed(di):

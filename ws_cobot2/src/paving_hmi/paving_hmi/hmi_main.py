@@ -2345,6 +2345,7 @@ class MainWindow(QMainWindow):
             self.lbl_insp.setStyleSheet("color: #7f8c8d;")
             return
         no = {idx: k + 1 for k, idx in enumerate(P.install_order(rows, cols, n_areas))}   # 칸 번호 = 설치 번호
+        near = {k + (i0 if m else 0) for k, x in enumerate((m or {}).get("near") or []) if x}   # 12-28: 허용값에서 측정 오차 안 (깊이 단차)
         cells = []
         for i, (dz, j) in enumerate(zip(dzs, judges)):
             head = f"{no.get(i, '?')}번"
@@ -2355,7 +2356,7 @@ class MainWindow(QMainWindow):
             elif j == P.J_ACCEPT:
                 cells.append((ACCEPT_C, f"{head}\n통과" + (f" {dz:+.2f}" if dz is not None else "")))
             else:
-                cells.append((JUDGE_COLOR.get(j, GRAY), f"{head}\n" + ("-" if dz is None else f"{dz:+.2f}")))
+                cells.append((JUDGE_COLOR.get(j, GRAY), f"{head}\n" + ("-" if dz is None else f"{dz:+.2f}") + (" 경계" if i in near else "")))
         # 12-16: 롤러 굴린 높이 선·기준 (검사 노드 roller, ref_z) → 3D 블록 위 선, 2D 아래 롤러 단면
         self.insp_view.set_extra(dz=dzs, judges=judges, tol=tol, skip=skip,
                                  roller=(m or {}).get("roller"), ref_z=(m or {}).get("ref_z"),    # 3D: 단차 막대 높이·색 (V2)
@@ -2376,6 +2377,7 @@ class MainWindow(QMainWindow):
             cnt = {k: sum(1 for j in judged if j == k) for k in P.JUDGE_TEXT}
             self.lbl_insp.setText(f"{src}합격 {cnt[P.J_PASS]} · 불합격 {cnt[P.J_FAIL]} · 통과(작업자) {cnt[P.J_ACCEPT]}"
                                   f" · 측정 실패 {cnt[P.J_MEAS_FAIL]} · 미설치 {cnt[P.J_NOT_INST]}"
+                                  + (f" · 경계 {len(near)}" if near else "")
                                   + (f" · 최대 단차 {max(vals):.2f} mm ({tol_txt})" if vals else ""))
         else:
             self.lbl_insp.setText(f"{src}단차 {tol_txt} (설치한 블록 윗면을 눌러 높이 측정)")

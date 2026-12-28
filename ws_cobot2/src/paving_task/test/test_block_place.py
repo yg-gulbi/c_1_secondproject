@@ -1674,11 +1674,12 @@ def test_inspect_button_is_queued_and_finishes():
     k.send(cmd="run_stage", stage=2)                            # 재는 중 [시작]
     assert len(k.controls) == 1 and not k.started.is_set()
     from paving_inspect.hmi_state import J_FAIL, J_PASS
-    cells = {n: {"dz": 0.1 * n, "judge": J_FAIL if n == 5 else J_PASS, "reason": None} for n in range(1, 13)}
+    cells = {n: {"dz": 0.1 * n, "judge": J_FAIL if n == 5 else J_PASS, "reason": None, "near": n == 5} for n in range(1, 13)}
     k.serve_controls(lambda what: (k.inspect_result({"cells": cells, "summary": "끝", "file": None}, 12), k.inspect_done()))
     m = k.sent[-1]
     assert k.sent[-2]["state"] == "measuring" and m["state"] == "done" and not m["error"]
     assert m["judge"][k.order[4]] == J_FAIL and m["judge"].count(J_PASS) == 11
+    assert m["near"][k.order[4]] and sum(m["near"]) == 1
     assert k.st["inspect"]["judge"][k.order[12 + 4]] == J_FAIL and not any(k.st["inspect"]["judge"][:12])
 
 

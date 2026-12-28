@@ -2,6 +2,8 @@
 
 HMI [④ 단차 검사] → 블록 노드가 촬영 자세로 가서 깊이를 받음 → measure() → HMI 칸 값.
 설정은 depth_step 과 같은 depth_step.yaml·inspect.yaml 을 쓴다. 허용값만 HMI 계획의 값(tol)으로 바꾼다.
+허용값은 작업자가 고른다. 그래서 depth_step 과 달리 허용값 근처라고 판정을 미루지 않고, 잰 값이 허용값을 넘는지로 합격·불합격을 정한 뒤
+오차 안에 있는 칸은 near(경계)로 알린다 (12-28: 허용 1.0 이면 재측정이 3~4칸씩 나왔고, 50장을 합쳐도 줄눈 6곳은 정해지지 않았음).
 """
 import json
 import os
@@ -11,17 +13,20 @@ import cv2
 import numpy as np
 import yaml
 
-from .depth_judge import DEFECT_KO, VERDICT_KO, judge_depth, judge_lines
+from .depth_judge import DEFECT_KO, judge_depth
 from .depth_step import OK, camera_pose, measure_aligned, moved, result_lines
 from .depth_step_node import area_level, plan_view, scene
 from .depth_step_view import render
 from .hmi_state import J_FAIL, J_MEAS_FAIL, J_NOT_INST, J_PASS
-from .repair_judge import MISSING, RECHECK, REPAIR
+from .repair_judge import MISSING, REPAIR
 from .step_eval import PASS
 
 
-def cell_values(res, verdict, placed=()):
-    """칸 번호 → {'dz', 'judge', 'reason'}. dz 는 이웃 칸과의 단차 중 가장 큰 것 (+ 면 이 칸이 높음), 문제 칸이면 판정 근거가 된 단차."""
+JUDGE_KO = {J_PASS: '합격', J_FAIL: '불합격', J_MEAS_FAIL: '측정 실패', J_NOT_INST: '미설치'}
+
+
+def cell_values(res, verdict, limit, placed=()):
+    """칸 번호 → {'dz', 'judge', 'reason', 'near'}. near: 잰 값이 허용값에서 오차 안이라 다시 재면 판정이 바뀔 수 있음. dz 는 이웃 칸과의 단차 중 가장 큰 것 (+ 면 이 칸이 높음), 문제 칸이면 판정 근거가 된 단차."""
     steps = {c['cell_id']: [] for c in res['cells']}
     for j in res['joints']:
         if j['status'] == OK and j['worst_mm'] is not None:
@@ -33,16 +38,31 @@ def cell_values(res, verdict, placed=()):
         ev = [e['value'] for e in c['evidence'] if 'neighbor' in e and e['value'] is not None]
         vals = ev if v != PASS and ev else steps[n] if v == PASS else []
         dz = max(vals, key=abs) if vals else None
+        why = ' '.join(DEFECT_KO[d] for d in c['defects']) or None
+        near = v not in (PASS, REPAIR) and bool(ev) and all(e['rule'] == 'joint' for e in c['evidence'])
         if v == PASS:
             judge = J_PASS
+        elif near:
+            judge = J_FAIL if abs(dz) > limit else J_PASS
+            why = None if judge == J_PASS else DEFECT_KO['STEP_HIGH' if dz > 0 else 'STEP_LOW']
         elif v == REPAIR:
             judge = J_NOT_INST if MISSING in c['defects'] and n not in placed else J_FAIL
         else:
-            judge = J_MEAS_FAIL                          # 재측정 (허용값 근처이거나 못 잼)
-        why = ' '.join(DEFECT_KO[d] for d in c['defects']) or None
-        out[n] = {'dz': None if dz is None else round(float(dz), 2), 'judge': judge,
-                  'reason': why if v == REPAIR else None if v == PASS else VERDICT_KO[RECHECK]}
+            judge, why = J_MEAS_FAIL, '못 잼'
+        out[n] = {'dz': None if dz is None else round(float(dz), 2), 'judge': judge, 'reason': why, 'near': near}
     return out
+
+
+def value_lines(cells):
+    """터미널에 보일 칸별 판정. 여유 있게 합격한 칸은 안 적는다."""
+    return [f"  {n}번 → {JUDGE_KO[c['judge']]}" + (f" ({c['reason']})" if c['reason'] else '') + (f" {c['dz']:+.2f} mm" if c['dz'] is not None else '')
+            + (', 경계' if c['near'] else '') for n, c in sorted(cells.items()) if c['judge'] != J_PASS or c['near']]
+
+
+def summary(cells, limit):
+    n = {k: sum(c['judge'] == k for c in cells.values()) for k in JUDGE_KO}
+    near = [str(k) for k, c in sorted(cells.items()) if c['near']]
+    return f'허용 {limit:.1f} mm, ' + ', '.join(f'{JUDGE_KO[k]} {q}칸' for k, q in n.items() if q) + (f" (경계 {', '.join(near)}번)" if near else '')
 
 
 class DepthInspect:
@@ -77,25 +97,26 @@ class DepthInspect:
         res, at = measure_aligned(depths, K, T, cells, frame, block, self.cfg['surface'], joint, area_level(self.cfg['level'], area),
                                   self.cfg['align'], cells)
         verdict = judge_depth(res, joint['limit_mm'], 99)        # 재측정 횟수는 HMI 가 셈
-        out = {'cells': cell_values(res, verdict, placed), 'lines': result_lines(res) + judge_lines(verdict), 'file': None}
+        values = cell_values(res, verdict, joint['limit_mm'], placed)
+        out = {'cells': values, 'lines': result_lines(res) + value_lines(values), 'file': None}
         if res['level']['status'] != OK:
-            out['summary'] = f"블록 면을 찾지 못함 ({res['level']['reason']}) → 모두 재측정"
+            out['summary'] = f"블록 면을 찾지 못함 ({res['level']['reason']}) → 모두 측정 실패"
         else:
-            out['summary'] = f"허용 {tol:.1f} mm, " + ', '.join(f'{VERDICT_KO[v]} {n}칸' for v, n in verdict['counts'].items() if n)
+            out['summary'] = summary(values, joint['limit_mm'])
         if save:
             try:                                                 # 기록이 실패해도 결과는 보여 준다
-                out['file'] = self._save(area, code, depths, K, T, at, frame, block, res, verdict, joint)
+                out['file'] = self._save(area, code, depths, K, T, at, frame, block, res, verdict, joint, values)
             except Exception as e:  # noqa: BLE001
                 out['lines'].append(f'기록 실패: {e}')
         return out
 
-    def _save(self, area, code, depths, K, T, at, frame, block, res, verdict, joint):
+    def _save(self, area, code, depths, K, T, at, frame, block, res, verdict, joint, values):
         d = os.path.expanduser(self.cfg['log_dir'])
         os.makedirs(d, exist_ok=True)
         base = os.path.join(d, time.strftime('depth_%Y%m%d_%H%M%S'))
         np.savez_compressed(base + '.npz', depths=np.stack(depths), K=K, T=T, pattern=code)
         with open(base + '.json', 'w', encoding='utf-8') as f:
-            json.dump({'area': area, 'pattern': code, **res, 'judge': verdict, 'surface': self.cfg['surface'], 'joint': joint}, f,
+            json.dump({'area': area, 'pattern': code, **res, 'judge': verdict, 'hmi': values, 'surface': self.cfg['surface'], 'joint': joint}, f,
                       ensure_ascii=False, indent=1)
         cv2.imwrite(base + '.png', render(depths, K, T, at, frame, block, res, self.cfg['surface']['edge_mm']))
         return base + '.json'
