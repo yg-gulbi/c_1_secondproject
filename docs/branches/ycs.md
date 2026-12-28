@@ -52,7 +52,7 @@
 | 07-2 스크래퍼 각도와 경로 | `repair_scrap.py`, `gravel.py`, `config/repair_scrap.yaml` 의 `calc` | 계산만 구현. 로봇을 움직이지 않음. 실물 빈자리 영상 1개로 계산해 봄(줄 끝 띠가 남아 불합격 예상). 실제로 밀어 보기 전이고 노드·HMI 미연결. [설명과 검증](../parts/inspect/repair-scrap.md) |
 | 07-2 스크래퍼로 뺀 자리 고르기 시험 | `repair_scrap.py`, `repair_next.py`, `repair_scrap_node.py`, `config/repair_scrap.yaml` | 스크래퍼를 집어 뺀 자리를 X축과 나란히 왕복하며 고르고 전후를 계산과 비교. 실물에서 비스듬히 한 번 밀었더니 자갈이 한쪽으로 몰려(12-24) 이 방식으로 바꿈. 바꾼 뒤 실물에서 솟은 곳 7.0 → 3.3 mm, 기준 2.5에는 아직 못 미침. 찍을 때마다 밀기·다짐판·자갈 보충·멈춤 중 무엇을 할지 스스로 정하고 반복하는 것은 저장한 실물 영상과 가짜 로봇으로만 확인. [설명과 실행](../parts/inspect/repair-scrap.md) |
 | 07-2 다짐판으로 뺀 자리 다지기 시험 | `repair_tamp.py`, `repair_tamp_node.py`, `config/repair_tamp.yaml` | 빈 자리를 다짐판으로 두드리고 전후를 카메라와 판으로 잼. 실물 두드리기 5번과 판 반납 성공(12-28, 판 0.9 mm 내려감). 그 전 세 번은 첫 타격에서 로봇 정지, 원인 미확인. [설명](../parts/inspect/repair-tamp.md) |
-| 07 부분 보수 한 번에 | `repair_node.py`, `config/repair.yaml` | 블록 빼서 도로에 놓기 → 판정·밀기 반복 → 다지기 → 다시 찍어 비교 → 도로의 블록을 다시 집어 빈 자리에 깔기(jhk 놓기 방식) → 단차 판정을 노드 하나로 이음. 가짜 로봇과 저장한 실물 영상으로 끝까지 확인. 실물 로봇은 미확인. 같은 날 `repair_push`와 `repair_scrape`를 `repair_scrap` 하나로 합침. 12-28: 손가락 자리가 안 보이면 옮겨 찍기, 단계 사이 홈 생략, 접촉 측정을 카메라 예상 + 8 mm·20 mm/s로. 세로 칸은 이웃 묶음까지 빼서 스크래퍼·다짐판이 들어가게(가짜 로봇만 확인). [설명](../parts/inspect/repair-node.md) |
+| 07 부분 보수 한 번에 | `repair_node.py`, `config/repair.yaml` | 블록 빼서 도로에 놓기 → 판정·밀기 반복 → 다지기 → 다시 찍어 비교 → 도로의 블록을 다시 집어 빈 자리에 깔기(jhk 놓기 방식) → 단차 판정을 노드 하나로 이음. 가짜 로봇과 저장한 실물 영상으로 끝까지 확인. 실물 로봇: 12-28 12:44 위쪽 인도 12번(가로 10~12번) 처음부터 끝까지 1회 합격(285 s). 같은 날 `repair_push`와 `repair_scrape`를 `repair_scrap` 하나로 합침. 12-28: 손가락 자리가 안 보이면 옮겨 찍기, 단계 사이 홈 생략, 접촉 측정을 카메라 예상 + 8 mm·20 mm/s로. 세로 칸은 이웃 묶음까지 빼서 스크래퍼·다짐판이 들어가게(가짜 로봇만 확인). [설명](../parts/inspect/repair-node.md) |
 
 ## 검증 범위
 
