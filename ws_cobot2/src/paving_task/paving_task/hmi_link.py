@@ -283,6 +283,12 @@ class HmiLink:
             c = self.st["place"]["cells"]
             return {k + 1 for k in range(self.cells_per_area) if off + k < len(self.order) and c[self.order[off + k]] == CELL_DONE}
 
+    def inspect_at(self, n):
+        """지금 재는 칸 (1부터) 을 HMI 에 보임."""
+        with self.lock:
+            self.insp.measuring(n)
+        self._pub_inspect()
+
     def inspect_result(self, out, off):
         """잰 값을 HMI 에 보임. 로봇이 홈에 돌아갈 때까지는 아직 '측정 중'."""
         with self.lock:
@@ -293,7 +299,7 @@ class HmiLink:
                 s["near"][i] = bool(r.get("near"))
                 if off + self.cells_per_area <= len(mine["dz"]):
                     mine["dz"][off + i], mine["judge"][off + i] = r["dz"], r["judge"]
-            s.update(summary=out["summary"], csv=out["file"], msg="홈으로 돌아가는 중")
+            s.update(current=-1, summary=out["summary"], csv=out["file"], msg="홈으로 돌아가는 중")
         self._pub_inspect()
 
     def inspect_done(self, error=None):

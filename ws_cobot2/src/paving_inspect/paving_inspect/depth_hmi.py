@@ -7,14 +7,16 @@ HMI [④ 단차 검사] → 블록 노드가 촬영 자세로 가서 깊이를 �
 """
 import json
 import os
+import threading
 import time
 
 import cv2
 import numpy as np
 import yaml
 
+from .depth_cells import measure_cells, reachable
 from .depth_judge import DEFECT_KO
-from .depth_step import OK, camera_pose, measure_aligned, moved, result_lines
+from .depth_step import OK, camera_pose, measure_aligned, moved, result_lines, view_pose
 from .depth_step_node import area_level, plan_view, scene
 from .depth_step_view import render
 from .hmi_state import J_FAIL, J_MEAS_FAIL, J_NOT_INST, J_PASS
@@ -105,7 +107,59 @@ class DepthInspect:
 
     @property
     def frames(self):
-        return self.cfg['camera']['hmi_frames'], self.cfg['camera']['frame_gap_s']
+        return self.cfg['cells']['frames'] if self.per_cell else self.cfg['camera']['hmi_frames'], self.cfg['camera']['frame_gap_s']
+
+    @property
+    def per_cell(self):
+        return bool(self.cfg['cells']['per_cell'])
+
+    def _pose(self, before, after):
+        mm, deg = moved(before, after)
+        if mm > self.cfg['camera']['still_mm'] or deg > self.cfg['camera']['still_deg']:
+            raise RuntimeError(f'촬영 중 로봇이 움직임: {mm:.2f} mm, {deg:.2f}°')
+        return camera_pose(before, 0.0, self.hand_eye)
+
+    # ---- 칸마다 가서 재기: start → (자리마다 add) → finish
+    def start(self, area, code, tol, depths, K, before, after):
+        """전체 사진으로 기준면과 자리를 찾고, 갈 자리 [(칸, TCP posx)] 를 돌려준다. 블록 면을 못 찾으면 빈 목록."""
+        cells, frame, block = scene(self.insp, area, [], code, self.cfg['layout'])
+        T, joint = self._pose(before, after), dict(self.cfg['joint'], limit_mm=float(tol))
+        base, at = measure_aligned(depths, K, T, cells, frame, block, self.cfg['surface'], joint, area_level(self.cfg['level'], area), self.cfg['align'], cells)
+        self.job = dict(area=area, code=code, joint=joint, depths=depths, K=K, T=T, base=base, at=at, frame=frame, block=block, views={})
+        return self.cell_poses(at, frame) if base['level']['status'] == OK else []
+
+    def cell_poses(self, cells, frame):
+        v = self.cfg['view']
+        return [(c.cell_id, reachable(view_pose([*frame.to_base(*c.center_uv), self.cfg['surface']['expected_top_z']], v['distance_mm'], v['tool_orient'],
+                                                self.hand_eye), self.cfg['cells']['max_xy'])) for c in cells]
+
+    def add(self, cell, depths, before, after):
+        self.job['views'][cell] = (depths, self._pose(before, after))
+
+    def finish(self, placed=(), save=True):
+        j = self.job
+        res = j['base']
+        if j['views']:
+            res = measure_cells(j['base'], j['T'], j['at'], j['views'], j['K'], j['frame'], j['block'], self.cfg['surface'], j['joint'])
+        self.last = res
+        out = self._out(res, j['joint'], placed)
+        if j['views']:
+            gaps = [q['view_gap_mm'] for q in res['joints'] if q['view_gap_mm'] is not None]
+            out['lines'].append(f"칸 위 {len(j['views'])}곳에서 잼. 같은 줄눈을 두 자리에서 잰 값의 차이: 평균 {np.mean(gaps):.2f}, 최대 {max(gaps):.2f} mm" if gaps
+                                else f"칸 위 {len(j['views'])}곳에서 잼")
+        if save:
+            try:
+                out['file'] = self._save(j['area'], j['code'], j['depths'], j['K'], j['T'], j['at'], j['frame'], j['block'], res, j['joint'], out['cells'],
+                                         j['views'], j['base'])
+            except Exception as e:  # noqa: BLE001
+                out['lines'].append(f'기록 실패: {e}')
+        return out
+
+    def _out(self, res, joint, placed):
+        values = cell_values(res, joint['limit_mm'], placed)
+        return {'cells': values, 'lines': result_lines(res) + value_lines(values), 'file': None,
+                'summary': summary(values, joint['limit_mm']) if res['level']['status'] == OK else
+                f"블록 면을 찾지 못함 ({res['level']['reason']}) → 모두 측정 실패"}
 
     def view(self, area, code):
         """촬영 자세 (TCP posx), 속도, 가속도, 멈춘 뒤 기다릴 시간. 작업 범위 밖이면 ValueError."""
@@ -115,35 +169,31 @@ class DepthInspect:
 
     def measure(self, area, code, tol, depths, K, before, after, placed=(), save=True):
         """before, after: 촬영 앞뒤 TCP posx. 반환 {'cells', 'summary', 'lines', 'file'}."""
-        cam = self.cfg['camera']
-        mm, deg = moved(before, after)
-        if mm > cam['still_mm'] or deg > cam['still_deg']:
-            raise RuntimeError(f'촬영 중 로봇이 움직임: {mm:.2f} mm, {deg:.2f}°')
         cells, frame, block = scene(self.insp, area, [], code, self.cfg['layout'])
-        T = camera_pose(before, 0.0, self.hand_eye)
+        T = self._pose(before, after)
         joint = dict(self.cfg['joint'], limit_mm=float(tol))
         res, at = measure_aligned(depths, K, T, cells, frame, block, self.cfg['surface'], joint, area_level(self.cfg['level'], area),
                                   self.cfg['align'], cells)
-        values = cell_values(res, joint['limit_mm'], placed)
-        out = {'cells': values, 'lines': result_lines(res) + value_lines(values), 'file': None}
-        if res['level']['status'] != OK:
-            out['summary'] = f"블록 면을 찾지 못함 ({res['level']['reason']}) → 모두 측정 실패"
-        else:
-            out['summary'] = summary(values, joint['limit_mm'])
+        out = self._out(res, joint, placed)
         if save:
             try:                                                 # 기록이 실패해도 결과는 보여 준다
-                out['file'] = self._save(area, code, depths, K, T, at, frame, block, res, joint, values)
+                out['file'] = self._save(area, code, depths, K, T, at, frame, block, res, joint, out['cells'])
             except Exception as e:  # noqa: BLE001
                 out['lines'].append(f'기록 실패: {e}')
         return out
 
-    def _save(self, area, code, depths, K, T, at, frame, block, res, joint, values):
+    def _save(self, area, code, depths, K, T, at, frame, block, res, joint, values, views=None, base_res=None):
         d = os.path.expanduser(self.cfg['log_dir'])
         os.makedirs(d, exist_ok=True)
         base = os.path.join(d, time.strftime('depth_%Y%m%d_%H%M%S'))
         np.savez_compressed(base + '.npz', depths=np.stack(depths), K=K, T=T, pattern=code)
+        extra = {}
+        if views:                                                # 칸마다 찍은 원본은 커서 뒤에서 저장
+            extra = {'overview': {'cells': base_res['cells'], 'joints': base_res['joints']}, 'views': {n: T_.tolist() for n, (_, T_) in views.items()}}
+            threading.Thread(target=np.savez_compressed, args=(base + '_cells.npz',), daemon=False, kwargs=dict(
+                ids=list(views), depths=np.stack([np.stack(d_) for d_, _ in views.values()]), T=np.stack([t for _, t in views.values()]), K=K)).start()
         with open(base + '.json', 'w', encoding='utf-8') as f:
-            json.dump({'area': area, 'pattern': code, **res, 'hmi': values, 'surface': self.cfg['surface'], 'joint': joint}, f,
+            json.dump({'area': area, 'pattern': code, **res, **extra, 'hmi': values, 'surface': self.cfg['surface'], 'joint': joint}, f,
                       ensure_ascii=False, indent=1)
         cv2.imwrite(base + '.png', render(depths, K, T, at, frame, block, res, self.cfg['surface']['edge_mm']))
         return base + '.json'

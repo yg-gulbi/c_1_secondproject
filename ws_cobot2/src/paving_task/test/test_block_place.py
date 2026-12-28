@@ -1757,7 +1757,15 @@ def inspect_world(monkeypatch):
         w.at.append(list(w.p))
         return [np.zeros((4, 4), np.uint16)] * n, np.eye(3)
     w.depth_shots = shots
-    monkeypatch.setattr(depth_hmi.DepthInspect, "measure", lambda s, *a, **k: {"cells": {}, "lines": [], "summary": "끝", "file": None, "arg": a})
+    D = depth_hmi.DepthInspect
+
+    def start(self, area, code, *a):
+        self.arg, self.n = (area, code, a[0]), []
+        cells, frame, _ = depth_hmi.scene(self.insp, area, [], code, self.cfg["layout"])
+        return self.cell_poses(cells, frame)
+    monkeypatch.setattr(D, "start", start)
+    monkeypatch.setattr(D, "add", lambda s, n, *a: s.n.append(n))
+    monkeypatch.setattr(D, "finish", lambda s, placed: {"cells": {}, "lines": [], "summary": "끝", "file": None, "arg": s.arg, "n": s.n})
     return w
 
 
@@ -1765,7 +1773,9 @@ def test_inspect_goes_to_the_view_and_touches_nothing(monkeypatch):
     w, k = inspect_world(monkeypatch), Inspecting()
     run(monkeypatch, w, link=k, hmi=True, wait_hmi=True, area="lower")
     assert k.error is None and k.done is None and k.got["arg"][:3] == ("lower", PL.CODES["1"], 2.0)
-    assert np.allclose(w.at[-1], [542.8, -202.7, 170.2, 0, 180, 0], atol=1.0), w.at      # 12-28 실제로 간 자리
+    assert np.allclose(w.at[1], [542.8, -202.7, 170.2, 0, 180, 0], atol=1.0), w.at       # 12-28 실제로 간 자리 (전체 사진)
+    assert k.got["n"] == list(range(1, 13)) and len(w.at) == 14                          # 카메라 확인, 전체, 칸 12곳
+    assert all(abs(p[2] - 170.2) < 0.5 and math.hypot(*p[:2]) < 650.5 for p in w.at[1:])  # 높이는 그대로, 팔이 다 펴지지 않음
     assert w.w == 95.0 and not w.bad and w.max_force == 0
 
 
