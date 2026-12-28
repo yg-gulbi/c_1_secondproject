@@ -16,7 +16,7 @@ from .choose import gentle
 from .planner import LIMIT, STOP
 from .region import AROUND, LENGTH, WIDTH, apart
 
-LAST, FULL = 25, 304 * 80                                              # 넓이 FULL mm² 까지 쓸기 횟수의 한도. 더 넓은 구역은 넓이에 비례해 늘린다
+LAST = 5                                                               # 영역 보수 요청 하나의 전체 쓸기 한도
 WIDE = (11, 21)                                                        # 점수에서 둘레 평균을 보는 크기 22, 42 mm (칸)
 AGAIN = 3                                                              # 좋은 후보 둘레를 다시 뽑는 횟수
 OVER = 6.0                                                             # 후보를 뽑을 때 날 앞 더미가 연석이나 블록 윗면보다 높아도 되는 양 (mm). 실제로 넘치는 양은 정밀 계산에서 SPILL 로 센다
@@ -239,11 +239,14 @@ def choose(bed, task, plan, rng, avoid=(), ahead=True, **how):
 class Job:
     """요청 하나를 끝까지 끌고 가는 순서: 계획, 구역마다 되풀이, 마지막 점검. 찍은 지도를 줄 때마다 다음 쓸기를 낸다. 로봇과 시뮬레이션이 같이 쓴다."""
 
-    def __init__(self, task, z, top, rng, **how):
+    def __init__(self, task, z, top, rng, *, used=0, **how):
         """z: 처음 찍은 지도, top: 연석 윗면, how: search 에 넘기는 값."""
         self.task, self.top, self.rng, self.how, self.u = task, top, rng, how, (np.arange(z.shape[0]) + 0.5) * sim.CELL
         self.plan, self.zones, self.done, self.last, self.fixed, self.bad, self.why = flow.plan(z, task), [], None, False, 0, "limit", None
-        if task.flat(z, STOP):
+        self.used = used
+        if used >= LAST:
+            self.finish(z)
+        elif task.flat(z, STOP):
             self.why = "flat"
         elif abs(self.plan.level - task.target) > LIMIT:               # 다 옮겨도 평균이 합격 기준 밖
             self.why = "short" if self.plan.short > self.plan.extra else "extra"
@@ -260,13 +263,19 @@ class Job:
             over = (self.u >= self.done[0]) & (self.u < self.done[1])
         room = self.long and ((a + b - self.long) / 2, (a + b + self.long) / 2)
         self.part = self.task.part((here | over & (self.u >= a - AROUND) & (self.u < b + AROUND))[:, None], done=self.done, room=room)
-        self.left, self.used = self.task.part(~over[:, None]), 0
-        self.most = int(np.ceil(LAST * max(self.part.region[here].sum() * sim.CELL ** 2 / FULL, 1)))
+        self.left, self.zone_start = self.task.part(~over[:, None]), self.used
+
+    def finish(self, z):
+        """한도에 도달하면 마지막 관측으로 요청 영역 전체의 합격 여부를 확정한다."""
+        self.why = "flat" if self.task.flat(z) else "limit"
 
     def leave(self, z, why):
         """구역을 끝냄. 구역이 여럿이면 다 끝난 뒤 불합격 자리와 둘레만 한 번씩 고친다."""
         self.bad, (a, b) = self.bad if why == "flat" else why, self.now
-        self.fixed += self.last and self.used > 0
+        self.fixed += self.last and self.used > self.zone_start
+        if why == "limit":
+            self.finish(z)
+            return
         self.done = None if self.last else (min(a, self.done[0]), max(b, self.done[1])) if self.done else (a, b)
         if not self.rest and len(self.zones) > 1 and not self.last:
             self.last, self.done, spots = True, None, self.task.judge(z, STOP)["spots"]
@@ -282,7 +291,7 @@ class Job:
         if len(avoid) and self.why is None:                            # 앞에서 준 쓸기를 하지 못했으므로 횟수에서 뺀다
             self.used -= 1
         while self.why is None:
-            why = "flat" if self.part.flat(z, STOP) else "limit" if self.used == self.most else None
+            why = "limit" if self.used >= LAST else "flat" if self.part.flat(z, STOP) else None
             if not why:
                 self.plan, bed = flow.plan(z, self.left), lambda z, p: ground(z, self.task, self.top, p)
                 act, note = choose(bed(z, p), self.part, self.plan, self.rng, avoid, **self.how)

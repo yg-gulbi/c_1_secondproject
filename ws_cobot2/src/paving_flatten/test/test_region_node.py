@@ -70,6 +70,24 @@ def test_region_with_a_block(tmp_path, monkeypatch):
         assert min(a[0], a[2]) - half > 74 + flatten_node.NEAR - 0.6 and max(a[0], a[2]) < 220 + 80 + 1
 
 
+def test_region_five_strokes(tmp_path, monkeypatch):
+    """V2-19. 지형이 그대로면 다섯 번째 재측정 후 실패를 알리고 반납한다."""
+    look = region_node.FlattenRegion.look
+    frames = []
+
+    def unchanged(self, name, last=None):
+        area, z, info, got, folder = look(self, name, last)
+        frames.append(name)
+        assert len(frames) <= 6
+        return area, Z.copy(), info, got, folder
+
+    monkeypatch.setattr(region_node.FlattenRegion, "look", unchanged)
+    code, w, got, log = run(tmp_path, monkeypatch, dict(kind="fix", region=at(150, 40, 140, 80)), last=repair.LAST)
+    assert code == 0 and got["state"] == "failed" and got["reason"] == region_node.SAID["limit"], log
+    assert not got["pass"] and got["strokes"] == len(plans(tmp_path)) == 5
+    assert frames == [f"map_{i}" for i in range(6)] and grips(w) == ["450", "c", "450"]
+
+
 def test_region_check_only_looks(tmp_path, monkeypatch):
     code, w, got, log = run(tmp_path, monkeypatch, dict(kind="check", region=at(150, 40, 140, 80)))
     assert code == 0 and got["state"] == "done" and not got["pass"] and got["d"] == 7.5 and got["spots"], log

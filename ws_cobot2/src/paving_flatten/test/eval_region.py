@@ -1,7 +1,7 @@
 """V2-8, V2-17, V2-18: 지정한 영역을 고르는 성적을 잰다. docs/parts/flatten/design-v2.md
 
-python3 test/eval_region.py --out 폴더 [--kinds whole half narrow crater real long] [--maps real.npz] [--first 3000] [--n 100] [--no-rules] [--last 25]
---last 는 구역마다의 쓸기 한도 (repair.LAST). 구역이 하나면 처음 15번은 한도와 상관없이 같으므로, 크게 주고 15번 안 합격 수도 함께 센다.
+python3 test/eval_region.py --out 폴더 [--kinds whole half narrow crater real long] [--maps real.npz] [--first 3000] [--n 100] [--no-rules] [--last 5]
+--last 는 영역 보수 요청 전체의 쓸기 한도 (1~5회).
 자갈 성질은 계획이 모르게 바꾸고, 찍은 지도에는 칸마다 0.3 mm 잡음을 넣는다.
 """
 import argparse
@@ -109,7 +109,7 @@ def main():
     ap.add_argument("--n", type=int, default=100)
     ap.add_argument("--jobs", type=int, default=14)
     ap.add_argument("--no-rules", action="store_true", help="규칙 후보를 뺀다")
-    ap.add_argument("--last", type=int, default=repair.LAST, help="구역마다의 쓸기 한도")
+    ap.add_argument("--last", type=int, choices=range(1, repair.LAST + 1), default=repair.LAST, help="요청 전체의 쓸기 한도")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     with open(os.path.join(a.out, "run.log"), "a", buffering=1) as log:

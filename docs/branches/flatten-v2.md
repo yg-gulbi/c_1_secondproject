@@ -183,3 +183,21 @@ v1은 도면 크기의 인도 한 칸 전체를 자갈 평균 높이로 평평�
 - 변경 구간의 속도 10 → 30 mm/s, 기존 두 배 계산식으로 가속도 20 → 60 mm/s². 회전 없는 150 mm 이동의 제한시간은 35 → 15초입니다. 자갈 진입 2 mm/s, 상승 50 mm/s, 힘 변화 정지 기준(단일 30 N, 연속·영역 20 N)은 유지했습니다.
 - 두 노드의 변경 및 [one-stroke.md](../parts/flatten/one-stroke.md)를 함께 옮기고 `paving_flatten`을 다시 빌드합니다.
 - SWEEP-30 소스·설치본 비교 통과. ROS 2 시험용 서비스에서 F5-2·3, F15-1·4, 블록이 있는 영역 쓸기 5건 통과. 실기 접촉력·정지 거리·파고든 깊이는 미확인입니다. 로컬 기록 `C_1_flatten_repair/log/sweep_all_20261228_135430/C_1_flatten_v2/`의 `before.log`, `after.log`, `build.log`, `installed.log`, `ros_test.log`.
+
+## 2026-12-28 · 영역 보수 요청당 최대 5회
+
+기준 `flatten-v2`의 `a8a87fcf79b5`. 사용자가 지정한 5회 한도를 로봇과 시뮬레이션에 똑같이 적용합니다. 아래 코드 경로는 `ws_cobot2/src/paving_flatten/` 기준입니다.
+
+| 위치 | 변경 전 | 변경 후와 이유 |
+| --- | --- | --- |
+| `paving_flatten/repair.py`의 `LAST`, `Job` | 구역마다 25회, 304 × 80 mm보다 넓으면 면적 비례 증가 | 요청 전체 5회. 구역 전환과 마지막 보완 때도 `used`를 유지합니다. `zone_start`로 실제 보완한 구역만 셉니다. 거절한 후보는 빼고 5회째 재측정에서 전체가 ±1.5 mm 안이면 `flat`, 초과하면 `limit`으로 끝냅니다. |
+| `paving_flatten/region_node.py`의 `loop`, `begin` | 구역이 있는 경우에만 새 작업 생성 후 횟수 복사 | 인도 위치 변경 시 완료 횟수 `n`을 생성 시점에 넘겨 마지막 관측에서도 누적 한도를 지킵니다. |
+| `test/eval_region.py`의 `--last` | 기본 25, 임의 정수 | 기본 5, 1~5만 허용해 평가에서도 같은 상한을 적용합니다. |
+| `test/test_repair.py`, `test/test_region_node.py` | 요청 누적 한도 시험 없음 | V2-19에 두 구역, 거절 후 대체, 재계획, 경계값, 다섯 번째 재측정과 반납 시험 추가 |
+| `docs/parts/flatten/design-v2.md`, `docs/branches/flatten-v2.md` | 25회 기준 | 현행 한도와 V2-10, V2-19, 변경 근거 및 시험 결과 기록. 기존 성적은 과거 설정으로 구분 |
+
+위 7개 파일을 함께 옮기고 `paving_flatten`을 다시 빌드합니다. 일반 `flatten` 15회, 쓸기 속도 30 mm/s, 영역 바깥 80 mm까지의 자갈 활용, 요청과 응답 형식은 유지합니다.
+
+V2-19의 단위 29건과 ROS 2 모의 11건이 통과했습니다. 미달 지형을 그대로 다시 입력하면 25회에서 5회로 줄고, 여섯 번째 경로는 생성하지 않습니다. 동일한 블록 옆 파임 6건의 합격 수는 6건에서 4건으로 줄었습니다. [설계 문서의 검증 결과](../parts/flatten/design-v2.md#v2-19-요청당-5회-검증-2026-12-28)에 수치와 한계를 기록했습니다.
+
+로컬 근거는 `log/region5_20261228_1504/`의 `checks.md`, `before.log`, `final_probe.log`, `cli_bad.log`, `final_unit.log`, `final_ros.log`, `final_ros_runs/`, `final_build.log`, `final_install.log`, `compare.log`, `final_sim_results/`, `long_results/`입니다. 5회 설정의 전체 지형 평가와 두산 가상 로봇·실기·인수 검증은 남았습니다.

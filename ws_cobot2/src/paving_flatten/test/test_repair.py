@@ -133,6 +133,36 @@ def test_pile_stays_below_the_curb(monkeypatch):
     assert (old > 0.5).sum() >= 10 and (new > 0.5).sum() <= 0.2 * (old > 0.5).sum()
 
 
+@pytest.mark.parametrize("offset, why", [(1.49, "flat"), (1.51, "limit")])
+def test_five_strokes_per_request(monkeypatch, offset, why):
+    """V2-19. 구역을 바꾸거나 거절된 쓸기를 다시 골라도 다섯 번째 관측에서 끝난다."""
+    t = region.task(BED, BED, target=22.5)
+    z = 22.5 + 3 * np.sin(U / 12)
+    p = t.robot.params()
+    monkeypatch.setattr(flow, "zones", lambda *_: [(0, 152), (152, 304)])
+    monkeypatch.setattr(repair, "choose", lambda *_a, **_k: (np.zeros(8), {}))
+    monkeypatch.setattr(repair, "gentle", lambda _z, act, *_: act)
+    job = repair.Job(t, z, TOP, np.random.default_rng(0))
+    for _ in range(2):
+        assert job.next(z, p)[0] is not None
+    z[U < 152] = 22.5
+    for _ in range(3):
+        assert job.next(z, p)[0] is not None
+    assert job.now == (152, 304)
+    assert job.next(z, p, avoid=[np.zeros(8)])[0] is not None
+    z[:] = 22.5 + offset
+    assert job.next(z, p)[0] is None and job.why == why and job.used == 5
+
+
+def test_replan_keeps_request_limit():
+    """V2-19. 인도 위치를 다시 잡아도 마지막 관측으로 종료하고 부족량은 보존한다."""
+    t = region.task(BED, BED, target=22.5)
+    z = np.full(SHAPE, 19.5)
+    job = repair.Job(t, z, TOP, np.random.default_rng(0), used=5)
+    assert job.next(z, t.robot.params())[0] is None
+    assert job.why == "limit" and job.result(z)["short_mL"] > 0
+
+
 def test_zones_of_a_moving_robot():
     """옮겨 다니는 로봇: 지금 자리에서 닿는 곳만 쓸고, 끝난 구역 안에서 끝내지 않는다."""
     bed = Area(304.79, 80.21, (508.19, -120.36), 0.0)

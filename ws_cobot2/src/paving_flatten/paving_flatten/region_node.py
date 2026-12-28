@@ -52,12 +52,10 @@ class FlattenRegion(flatten_node.Flatten):
         points = np.load(os.path.join(self.out, folder, "raw.npz"))["points"].astype(float)
         return region.curb_top(area.to_local(transform(points, np.array(info["T_base_cloud"]))), area)
 
-    def begin(self, area, z):
+    def begin(self, area, z, used=0):
         """이 지도에서 할 일을 정한다. 인도가 옮겨져 찍혔으면 다시 불러 지금까지 쓴 횟수를 잇는다."""
-        used = self.job.used if self.job and self.job.zones else 0
-        self.area, self.job = area, repair.Job(region.task(area, self.want, self.blocks, self.top - self.depth, self.limits), z, self.top, np.random.default_rng(0))
-        if self.job.zones:
-            self.job.used = used
+        task = region.task(area, self.want, self.blocks, self.top - self.depth, self.limits)
+        self.area, self.job = area, repair.Job(task, z, self.top, np.random.default_rng(0), used=used)
 
     def last_check(self, act, area):
         """벽을 피해 옮긴 뒤에도 블록과 NEAR 넘게 떨어져 있는지."""
@@ -97,7 +95,6 @@ class FlattenRegion(flatten_node.Flatten):
         except (OSError, ValueError) as e:
             return self.answer("rejected", str(e))
         area, z, info, got, self.first = self.look("map_0")
-        self.job = None
         try:
             self.top = self.curb(self.first, area, info)
             self.begin(area, z)
@@ -127,7 +124,7 @@ class FlattenRegion(flatten_node.Flatten):
             self.note(self.compare, f"result_{n}", before, z, expect, act, area, used)
             self.note(self.spilled, name, area)
             if area != self.area:
-                self.begin(area, z)
+                self.begin(area, z, used=n)
 
     def plan_picture(self, z):
         """목표와의 차이, 옮길 양, 쓸지 않는 곳을 그린다."""
