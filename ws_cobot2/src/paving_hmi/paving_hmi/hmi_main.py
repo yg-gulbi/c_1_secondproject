@@ -2231,7 +2231,8 @@ class MainWindow(QMainWindow):
         r = self.eta.update(s, time.monotonic())
         self.lbl_eta.setText(ETA.text(r))
         self.lbl_eta_top.setText(ETA.top_text(r))     # 12-24 chan: 시작 · 남은 (1초 단위) · 종료 예정
-        real = not str(s.get("action", "")).startswith("[모의]")
+        # 12-28 chan: task_sim 은 "[모의]" 가 없어 실기로 저장되던 것 → status.sim 도 봄
+        real = not str(s.get("action", "")).startswith("[모의]") and not s.get("sim")
         if r and r["mode"] == "done" and self.eta.learned and not self.eta_saved:
             self.eta_saved = True
             saved = bool(real and self.eta.save())      # 실기 실행만 다음 초기값으로 저장

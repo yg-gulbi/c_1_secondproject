@@ -927,6 +927,7 @@ class PavingTaskSim(Node):
                 self.state, "MOVING" if self.manual else "STANDBY"),
             "speed_pct": self.speed_pct, "gripper_closed": self.gripper_closed,
             "resume": self.resume_point(), "config_error": self.config_error,
+            "sim": True,     # 12-28 chan: 가상 작업 노드 표시 (HMI 가 ETA 모델을 실기 값으로 저장하지 않게)
         }, ensure_ascii=False)
         self.pub.publish(msg)
 

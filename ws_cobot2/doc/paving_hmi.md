@@ -172,6 +172,11 @@ ros2 run paving_hmi paving_hmi
 - 확인 (가상, 도메인 81, 임시 DB): 시작→일시정지→재개→정지 → stock_counts 4칸, announcements 8, resume_points 2.
   정밀 모드 끝까지 → flat_maps 전·후 2줄(30점 중 29점), eta_results 1, runs 완료. inspect_rounds 는 검사 노드가 이 저장소에 없어 가짜 결과 1건으로 2칸 확인.
 - 아직 안 남는 것: 재고 측정 사진 (사진 찍는 측정 노드가 이 저장소에 없음).
+- 늦게 온 기록: 안내는 다 말한 뒤 기록돼서 실행이 끝난 뒤 올 수 있음 → 끝나고 120초 안이면 그 실행 번호로 붙임.
+
+## 2026-12-28 task_sim 실행은 설치 시간 모델을 저장하지 않음 (chan)
+- task_sim 은 action 에 "[모의]" 가 없어 HMI 가 실기로 보고 `~/c1_logs/eta/model.json` 을 저장했음 → task_sim 상태에 `"sim": true`, HMI 는 그때 저장 안 함.
+- 관제 웹 2차: `doc/paving_web.md`.
 
 ## 2026-12-24 Ctrl+C·종료 신호에 HMI 가 안 꺼지던 것 (chan)
 - 신호가 ROS 처리(spin_once) 도중에 오면 종료 처리 안에서 다시 spin → `Executor is already spinning` 으로 창이 남았음 (가상 실행에서 확인).
