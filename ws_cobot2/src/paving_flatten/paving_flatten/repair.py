@@ -1,6 +1,8 @@
 """지정한 영역을 목표 높이로 고르는 쓸기를 하나씩 고른다. 길이 방향과 폭 방향으로만 민다. 로봇 명령은 만들지 않는다. docs/parts/flatten/design-v2.md
+목표 높이는 처음 찍은 지도에서 영역의 평균이다. 요청에 d 가 있으면 연석 윗면 - d 를 쓴다.
 
-2차원 옮길 양(flow)을 따르는 규칙 후보와 무작위 표본 후보를 함께 시뮬레이션해 가장 좋은 하나를 고르고, 한 번 쓸 때마다 다시 찍어 처음부터 다시 고른다.
+2차원 옮길 양(flow)을 따르는 규칙 후보와 무작위 표본 후보를 함께 시뮬레이션해 고른다 (search). Job 은 지도 한 장으로 경로 전체를 고르고 (route.plan),
+다시 찍지 않고 끝까지 쓴 뒤 찍는다. 불합격이면 남은 횟수로 다시 고른다.
 찍어 둔 지도로 미리 해 보기: python3 -m paving_flatten.repair --request 요청.json --map 높이지도폴더 --out 폴더 [--robot robot.json] [--top 연석윗면] [--seed 0]
 """
 import argparse
@@ -16,7 +18,7 @@ from .choose import gentle
 from .planner import LIMIT, STOP
 from .region import AROUND, LENGTH, WIDTH, apart
 
-LAST = 5                                                               # 영역 보수 요청 하나의 전체 쓸기 한도
+LAST = 15                                                              # 영역 보수 요청 하나의 전체 쓸기 한도
 WIDE = (11, 21)                                                        # 점수에서 둘레 평균을 보는 크기 22, 42 mm (칸)
 AGAIN = 3                                                              # 좋은 후보 둘레를 다시 뽑는 횟수
 OVER = 6.0                                                             # 후보를 뽑을 때 날 앞 더미가 연석이나 블록 윗면보다 높아도 되는 양 (mm). 실제로 넘치는 양은 정밀 계산에서 SPILL 로 센다
@@ -239,8 +241,10 @@ def choose(bed, task, plan, rng, avoid=(), ahead=True, **how):
 class Job:
     """요청 하나를 끝까지 끌고 가는 순서: 계획, 구역마다 되풀이, 마지막 점검. 찍은 지도를 줄 때마다 다음 쓸기를 낸다. 로봇과 시뮬레이션이 같이 쓴다."""
 
-    def __init__(self, task, z, top, rng, *, used=0, **how):
-        """z: 처음 찍은 지도, top: 연석 윗면, how: search 에 넘기는 값."""
+    def __init__(self, task, z, top, rng, *, used=0, method="anneal", workers=1, seconds=None, device="auto", **how):
+        """z: 처음 찍은 지도, top: 연석 윗면, method: 경로를 고르는 방법 (route.plan), workers: 계산을 나눌 프로세스 수, seconds: 담금질 시간, device: 담금질 계산 장치 (fast.pick), how: search 에 넘기는 값."""
+        self.way = dict(method=method, workers=workers, seconds=seconds, device=device)
+        self.queue = []                                                # 고른 경로에서 아직 쓰지 않은 [(쓸기, 그 앞의 예상 지형)]
         self.task, self.top, self.rng, self.how, self.u = task, top, rng, how, (np.arange(z.shape[0]) + 0.5) * sim.CELL
         self.plan, self.zones, self.done, self.last, self.fixed, self.bad, self.why = flow.plan(z, task), [], None, False, 0, "limit", None
         self.used = used
@@ -257,7 +261,8 @@ class Job:
 
     def enter(self):
         """다음 구역 (길이 a~b mm) 으로. 옆의 끝난 구역도 점수에 넣어 망치지 않게 하고, 옮길 양은 안 끝난 곳만으로 다시 계산한다."""
-        self.now = a, b = self.rest.pop(0)
+        self.now, self.queue = self.rest.pop(0), []                    # 다른 구역의 경로는 이어 쓰지 않는다
+        a, b = self.now
         here, over = (self.u >= a) & (self.u < b), np.zeros(len(self.u), bool)
         if self.done:
             over = (self.u >= self.done[0]) & (self.u < self.done[1])
@@ -286,18 +291,37 @@ class Job:
         else:
             self.why = "flat" if self.task.flat(z, STOP) else self.bad
 
+    @property
+    def waiting(self):
+        """고른 경로가 남아 있어 다시 찍지 않고 이어 쓸 차례인지."""
+        return bool(self.queue) and self.why is None
+
     def next(self, z, p, avoid=()):
-        """다음 쓸기와 설명. 다 끝났으면 (None, {}) 이고 이유는 self.why. avoid: 이 지도에서 로봇이 할 수 없던 쓸기들."""
-        if len(avoid) and self.why is None:                            # 앞에서 준 쓸기를 하지 못했으므로 횟수에서 뺀다
+        """다음 쓸기와 설명. 다 끝났으면 (None, {}) 이고 이유는 self.why. avoid: 이 지도에서 로봇이 할 수 없던 쓸기들.
+
+        경로가 남아 있으면 z 는 보지 않고 다음 쓸기를 낸다. 경로를 다 쓰면 다시 찍은 지도로 판정하고, 남은 횟수로 다시 고른다.
+        """
+        bed = lambda z, p: ground(z, self.task, self.top, p)
+        if len(avoid) and self.why is None:                            # 앞에서 준 쓸기를 하지 못했으므로 횟수에서 빼고, 그 지형에서 다시 고른다
             self.used -= 1
+            self.queue = []
+        if self.waiting and self.used < LAST:
+            (act, zp), self.queue = self.queue[0], self.queue[1:]
+            self.used += 1
+            self.note = dict(self.note, kind=f"{self.note['kind']} 경로 {self.k + 2}/{self.n}")
+            self.k += 1
+            return gentle(zp, act, p, bed), self.note
+        self.queue = []
         while self.why is None:
             why = "limit" if self.used >= LAST else "flat" if self.part.flat(z, STOP) else None
             if not why:
-                self.plan, bed = flow.plan(z, self.left), lambda z, p: ground(z, self.task, self.top, p)
-                act, note = choose(bed(z, p), self.part, self.plan, self.rng, avoid, **self.how)
-                if act is not None:
+                from . import route
+                self.plan = flow.plan(z, self.left)
+                acts, note, zs = route.plan(bed(z, p), self.part, self.plan, self.rng, avoid, LAST - self.used, **self.way, **self.how)
+                if acts:
+                    self.queue, self.note, self.k, self.n = list(zip(acts[1:], zs[1:])), note, 0, len(acts)
                     self.used += 1
-                    return gentle(z, act, p, bed), note
+                    return gentle(z, acts[0], p, bed), dict(note, kind=f"{note['kind']} 경로 1/{len(acts)}")
                 why = note["why"]
             self.leave(z, why)
         return None, {}
@@ -309,20 +333,26 @@ class Job:
 
 
 def run(world, see, task, top, rng, **how):
-    """시뮬레이션: 한 번 쓸고 다시 찍기를 되풀이한다. 반환 (쓸기 목록, 끝난 world, 결과).
+    """시뮬레이션: 경로를 고르고 다시 찍지 않고 끝까지 쓴 뒤 찍기를 되풀이한다. 로봇(region_node)과 같다. 반환 (쓸기 목록, 끝난 world, 결과).
 
     world.push(쓸기) 는 쓸고 난 뒤의 world, see(world) 는 찍은 높이 지도다. 자갈 성질은 모르는 채 시작한다. top: 연석 윗면.
+    파임은 한 번만 쓰고 찍었을 때만 고친다. 여러 번 쓴 뒤의 지도로는 한 쓸기의 파임을 가를 수 없다.
     """
     p, z, acts, steps, err = task.robot.params(), see(world), [], [], 0.0
     job, first = Job(task, z, top, rng, **how), z
+    before, since = z, 0
     while (got := job.next(z, p))[0] is not None:
         act, note = got
-        world = world.push(act)
-        before, z = z, see(world)
-        err = err + planner.dig_error(before, z, act, p)
-        p = replace(p, dig=float(planner.DIGS[np.argmin(err)]))
+        world, since = world.push(act), since + 1
         acts.append(act)
-        steps.append(dict(note, act=np.round(act, 2).tolist(), worst=round(float(task.worst(z)), 2), dig=round(p.dig, 1)))
+        looked = not job.waiting
+        if looked:
+            z = see(world)
+            if since == 1:
+                err = err + planner.dig_error(before, z, act, p)
+                p = replace(p, dig=float(planner.DIGS[np.argmin(err)]))
+            before, since = z, 0
+        steps.append(dict(note, act=np.round(act, 2).tolist(), worst=round(float(task.worst(world.z)), 2), looked=looked, dig=round(p.dig, 1)))
     return acts, world, dict(job.result(z), strokes=len(acts), steps=steps, before=float(task.worst(first)), after=float(task.worst(z)))
 
 
@@ -368,6 +398,7 @@ def main():
     ap.add_argument("--robot", help="로봇 설정 JSON. 비우면 기본값")
     ap.add_argument("--top", type=float, help="연석 윗면 (mm). 비우면 raw.npz 에서 잰다")
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--greedy", action="store_true", help="경로를 담금질하지 않고 한 번씩 골라 만든다")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     with open(os.path.join(a.out, "run.log"), "a", buffering=1) as log:
@@ -384,9 +415,10 @@ def main():
                 with open(os.path.join(a.map, "result.json")) as f:
                     T = np.array(json.load(f)["T_base_cloud"])
                 top = region.curb_top(area.to_local(transform(np.load(os.path.join(a.map, "raw.npz"))["points"].astype(float), T)), area)
-            task, rng = region.task(area, want, blocks, top - depth, robot), np.random.default_rng(a.seed)
-            say(f"{robot} 연석 윗면 {top:.2f} mm, d {depth:g} mm, 목표 {task.target:.2f} mm, 닿지 않는 넓이 {int(task.lost.sum() * sim.CELL ** 2)} mm²")
-            acts, end, r = run(ground(z, task, top, robot.params()), lambda b: b.z + rng.normal(0, NOISE, z.shape), task, top, rng)
+            task, rng = region.task(area, want, blocks, 0.0, robot), np.random.default_rng(a.seed)
+            task.target = region.goal(task, z, top, depth)
+            say(f"{robot} 연석 윗면 {top:.2f} mm, d {'없음 (영역 평균)' if depth is None else f'{depth:g} mm'}, 목표 {task.target:.2f} mm, 닿지 않는 넓이 {int(task.lost.sum() * sim.CELL ** 2)} mm²")
+            acts, end, r = run(ground(z, task, top, robot.params()), lambda b: b.z + rng.normal(0, NOISE, z.shape), task, top, rng, method="greedy" if a.greedy else "anneal")
             for i, (s, note) in enumerate(zip(acts, r["steps"])):
                 say(f"{i + 1}번 {'길이' if s[4] == LENGTH else '폭'} 방향 ({s[0]:.0f}, {s[1]:.0f}) → ({s[2]:.0f}, {s[3]:.0f}) mm, 날끝 높이 {s[5]:.1f} → {s[6]:.1f} mm, {note['kind']}, 점수 {note['score'][0]} → {note['score'][1]}, 뒤의 최대 차이 {note['worst']} mm")
             say(f"결과 { {k: v for k, v in r.items() if k != 'steps'} }")

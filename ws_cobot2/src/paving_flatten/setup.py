@@ -6,6 +6,7 @@ setup(
     name=package_name,
     version='0.0.1',
     packages=find_packages(exclude=['test']),
+    package_data={package_name: ['*.c']},   # 담금질의 빠른 계산 (fast.py 가 처음 쓸 때 컴파일)
     data_files=[
         ('share/ament_index/resource_index/packages', ['resource/' + package_name]),
         ('share/' + package_name, ['package.xml']),

@@ -7,6 +7,13 @@ from paving_flatten.evaluate import WALLS
 from paving_flatten.site import Area
 from test_region import BED, SHAPE, U, V, at
 
+
+@pytest.fixture(autouse=True)
+def short_anneal(monkeypatch):
+    """담금질 시간을 줄인다. 60초 담금질은 test_route, test_fast 에서 본다."""
+    from paving_flatten import route
+    monkeypatch.setattr(route, "SECONDS", 2.0)
+
 TOP = float(WALLS.mean())
 
 
@@ -134,31 +141,32 @@ def test_pile_stays_below_the_curb(monkeypatch):
 
 
 @pytest.mark.parametrize("offset, why", [(1.49, "flat"), (1.51, "limit")])
-def test_five_strokes_per_request(monkeypatch, offset, why):
-    """V2-19. 구역을 바꾸거나 거절된 쓸기를 다시 골라도 다섯 번째 관측에서 끝난다."""
+def test_stroke_limit_per_request(monkeypatch, offset, why):
+    """V2-19. 구역을 바꾸거나 거절된 쓸기를 다시 골라도 한도째 쓸기 뒤의 관측에서 끝난다."""
     t = region.task(BED, BED, target=22.5)
     z = 22.5 + 3 * np.sin(U / 12)
     p = t.robot.params()
     monkeypatch.setattr(flow, "zones", lambda *_: [(0, 152), (152, 304)])
-    monkeypatch.setattr(repair, "choose", lambda *_a, **_k: (np.zeros(8), {}))
+    from paving_flatten import route
+    monkeypatch.setattr(route, "plan", lambda *_a, **_k: ([np.zeros(8)], dict(kind="시험", score=[0, 0]), [z]))
     monkeypatch.setattr(repair, "gentle", lambda _z, act, *_: act)
     job = repair.Job(t, z, TOP, np.random.default_rng(0))
     for _ in range(2):
         assert job.next(z, p)[0] is not None
     z[U < 152] = 22.5
-    for _ in range(3):
+    for _ in range(repair.LAST - 2):
         assert job.next(z, p)[0] is not None
     assert job.now == (152, 304)
     assert job.next(z, p, avoid=[np.zeros(8)])[0] is not None
     z[:] = 22.5 + offset
-    assert job.next(z, p)[0] is None and job.why == why and job.used == 5
+    assert job.next(z, p)[0] is None and job.why == why and job.used == repair.LAST == 15
 
 
 def test_replan_keeps_request_limit():
     """V2-19. 인도 위치를 다시 잡아도 마지막 관측으로 종료하고 부족량은 보존한다."""
     t = region.task(BED, BED, target=22.5)
     z = np.full(SHAPE, 19.5)
-    job = repair.Job(t, z, TOP, np.random.default_rng(0), used=5)
+    job = repair.Job(t, z, TOP, np.random.default_rng(0), used=repair.LAST)
     assert job.next(z, t.robot.params())[0] is None
     assert job.why == "limit" and job.result(z)["short_mL"] > 0
 
