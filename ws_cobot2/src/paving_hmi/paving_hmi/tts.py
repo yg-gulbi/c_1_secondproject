@@ -133,3 +133,24 @@ def stage_done_text(i, s):
     if i == 3:
         return "단차 검사가 끝났습니다. 결과를 화면에서 확인해 주세요."
     return None
+
+
+STAGE_OBJ = ["적재대 확인을", "바닥 평탄화를", "블록 설치를", "단차 검사를"]   # 12-28 chan: 조사 붙인 공정 이름
+
+
+def stage_start_text(i, again=False):
+    """12-28 chan (사용자 "시작 정지도 넣어"): 공정 i 가 시작될 때. 알람 뒤 다시 시작이면 again."""
+    return f"{STAGE_OBJ[i]} {'다시 ' if again else ''}시작합니다."
+
+
+def state_text(state, prev):
+    """12-28 chan: 작업 상태가 바뀔 때 (정지·일시정지·재개·비상정지). 말할 것 없으면 None."""
+    if state == "PAUSED":
+        return "일시정지했습니다."
+    if state == "RUNNING" and prev == "PAUSED":
+        return "작업을 다시 진행합니다."
+    if state == "STOPPED":
+        return "작업을 정지했습니다."
+    if state == "ESTOP":
+        return "비상정지되었습니다. 주변을 확인해 주세요."
+    return None

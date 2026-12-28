@@ -2031,8 +2031,14 @@ class MainWindow(QMainWindow):
         pct = P.stage_progress(s, self.node.insp_meas)
         prev, self.tts_prev = self.tts_prev, (list(s["stage_st"]), s["state"])
         if prev is not None:                       # 12-23 chan H-5: 바뀐 순간에만 안내
+            if s["state"] != prev[1]:              # 12-28 chan: 정지·일시정지·재개·비상정지도 말함
+                t = TTS.state_text(s["state"], prev[1])
+                if t:
+                    self.tts.say(t)
             for i in range(4):
-                if s["stage_st"][i] == P.S_DONE and prev[0][i] != P.S_DONE:
+                if s["stage_st"][i] == P.S_DOING and prev[0][i] != P.S_DOING:     # 12-28 chan: 공정 시작
+                    self.tts.say(TTS.stage_start_text(i, again=prev[0][i] == P.S_ALARM))
+                elif s["stage_st"][i] == P.S_DONE and prev[0][i] != P.S_DONE:
                     self.tts.say(TTS.stage_done_text(i, s))
                 elif s["stage_st"][i] == P.S_ALARM and prev[0][i] != P.S_ALARM:
                     self.tts.say(f"{P.STAGES[i]} 중 알람입니다. 화면을 확인해 주세요.")

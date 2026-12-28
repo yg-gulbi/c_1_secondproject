@@ -81,6 +81,7 @@ ros2 run paving_hmi paving_hmi
 
 - 12-24: 엔진을 **edge-tts**(키 없음, 한국어 `ko-KR-SunHiNeural`)로 바꿨습니다. OpenAI gpt-4o-mini-tts는 이 키의 프로젝트에 모델 권한이 없어 403이 났습니다(whisper-1 STT는 같은 키로 됨). 설치: `python3 -m venv ~/.venvs/edge-tts && ~/.venvs/edge-tts/bin/pip install edge-tts` (mp3 → `ffmpeg` → wav). 문장이 인터넷으로 나갑니다. 예전 방식은 `PAVING_TTS_ENGINE=openai`.
 - 12-24: 실패 기록의 OpenAI 프로젝트 ID는 `proj_***`로 가립니다.
+- 12-28: 공정 시작("블록 설치를 시작합니다.", 알람 뒤면 "다시 시작")과 일시정지·재개·정지·비상정지도 말합니다. 상태가 바뀌는 순간 한 번만.
 - 12-24: 마이크 녹음이 무음(최대 크기 < 300)이면 인식에 보내지 않습니다. whisper가 무음에 힌트 문장을 지어내 시공 계획 창이 바뀌고 닫힌 일이 있었습니다(모의).
 
 오른쪽 아래 **마이크 아이콘 버튼**을 누르고 말한 뒤 다시 누르면(최대 6초) 이 PC 엔진(faster-whisper/vosk)이 있으면 이 PC 안에서, 없으면 OpenAI whisper-1(키 `ws_cobot2/.env`)로 글자로 바꾸고 명령을 찾습니다.
