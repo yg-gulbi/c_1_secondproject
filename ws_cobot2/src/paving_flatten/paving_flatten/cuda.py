@@ -57,6 +57,9 @@ def cubin(sizes, lanes, arch):
     except OSError as e:
         raise Unusable(f"NVRTC 를 불러오지 못함: {e}") from None
     prog, n = ct.c_void_p(), ct.c_size_t()
+    libc = ct.CDLL(None)
+    libc.uselocale.argtypes, libc.uselocale.restype = [ct.c_void_p], ct.c_void_p
+    words = libc.uselocale(None)                                       # NVRTC 가 컴파일하며 이 스레드의 로캘을 C 로 바꿔 놓는다. 그대로 두면 뒤에 한글 파일을 쓰다가 죽는다
     made = lib.nvrtcCreateProgram(ct.byref(prog), source(), os.path.basename(SOURCE).encode(), 0, None, None)
     if made:
         raise Unusable(f"NVRTC 오류 {made} ({where})")
@@ -72,6 +75,7 @@ def cubin(sizes, lanes, arch):
         lib.nvrtcGetCUBIN(prog, out)
     finally:
         lib.nvrtcDestroyProgram(ct.byref(prog))
+        libc.uselocale(words)
     tmp = f"{path}.{os.getpid()}"
     with open(tmp, "wb") as f:
         f.write(out.raw)
@@ -191,7 +195,7 @@ def anneal(planner_, rule, starts, rng, seconds, steps=0, count=0, **how):
             t = time.monotonic()
             turn = min(turn, steps - tried) if steps else turn
             last = min((tried + turn) / steps if steps else done + turn * took / seconds, 1.0)
-            gpu.run(f, count, nt, there, ct.c_uint64(at), ct.c_uint64(maps), ct.c_size_t(each), ct.c_int(turn), ct.c_float(done), ct.c_float(last))
+            gpu.run(f, count, nt, there, ct.c_uint64(at), ct.c_uint64(maps), ct.c_size_t(each), ct.c_int(turn), ct.c_float(done), ct.c_float(last), ct.c_int(tried), ct.c_int(steps))
             tried, longest = tried + turn, max(longest, time.monotonic() - t)
             took = (time.monotonic() - t) / turn                       # 한 번 바꿔 보는 시간. 첫 번에는 처음 지형 계산이 들어 있어 길다
             turn = max(1, min(int(ONCE / took), 4 * turn))

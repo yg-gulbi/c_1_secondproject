@@ -794,6 +794,8 @@ FN void trial(const Setup *s, Chain *c, real *maps, Work *w, u64 *r, real f)
             c->taken++;
             c->worse += cost > had;
             for (int t = i + 1; t <= w->next.n; t++) c->flip[t] = !c->flip[t];
+            for (int t = w->next.n; t < MAXN; t++)                     /* 안 쓰는 칸을 비운다. GPU 의 공유 메모리에는 앞 커널이 남긴 값이 있다 */
+                for (int k = 0; k < 8; k++) w->next.raw[t][k] = w->next.act[t][k] = 0;
             c->now = w->next;
             if (cost < c->best.cost) c->best = w->next;
         }
@@ -825,8 +827,8 @@ FN void begin(const Setup *s, Chain *c, real *maps, Work *w)
 
 /* ---- 밖에서 부르는 것 */
 #ifdef __CUDACC__
-/* 블록마다 담금질 하나를 steps 번 이어 간다. 온도는 f0 ~ f1 에 맞춘다 */
-extern "C" __global__ void anneal(Setup s, Chain *chains, real *maps, size_t each, int steps, float f0, float f1)
+/* 블록마다 담금질 하나를 steps 번 이어 간다. 온도는 f0 ~ f1 에 맞춘다. whole 이 있으면 모두 whole 번 가운데 first 번째부터다 (나눠 부른 방식이 달라도 f 가 비트까지 같다) */
+extern "C" __global__ void anneal(Setup s, Chain *chains, real *maps, size_t each, int steps, float f0, float f1, int first, int whole)
 {
     __shared__ Work w;
     Chain *c = chains + blockIdx.x;
@@ -834,7 +836,7 @@ extern "C" __global__ void anneal(Setup s, Chain *chains, real *maps, size_t eac
     if (!c->ready) begin(&s, c, m, &w);
     u64 r = c->seed;
     BAR();
-    for (int i = 0; i < steps; i++) trial(&s, c, m, &w, &r, f0 + (f1 - f0) * i / steps);
+    for (int i = 0; i < steps; i++) trial(&s, c, m, &w, &r, whole ? (float)(first + i) / whole : f0 + (f1 - f0) * i / steps);
     LANE(0) c->seed = r;
 }
 #else
@@ -858,7 +860,8 @@ void anneal(const Setup *s, Chain *c, real *maps, int steps, double seconds, con
     char *stack = malloc(room * NT);
     (void)seconds; (void)stop;
     memset(&team, 0, sizeof team);
-    team.s = s, team.c = c, team.maps = maps, team.steps = steps, team.w = calloc(1, sizeof(Work)), team_bad = 0;
+    team.s = s, team.c = c, team.maps = maps, team.steps = steps, team.w = malloc(sizeof(Work)), team_bad = 0;
+    memset(team.w, 0x4b, sizeof(Work));                                /* GPU 의 공유 메모리처럼 아무 값이나 들어 있게 (실수로 1.3e7) */
     for (int i = 0; i < NT; i++) {
         getcontext(&team_lane[i]);
         team_lane[i].uc_stack.ss_sp = stack + room * i, team_lane[i].uc_stack.ss_size = room, team_lane[i].uc_link = &team_main;

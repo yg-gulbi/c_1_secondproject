@@ -1,5 +1,6 @@
 """GP-1 ~ GP-7 C 와 GPU 로 하는 담금질: docs/parts/flatten/fast-anneal.md"""
 import ctypes as ct
+import locale
 
 import numpy as np
 import pytest
@@ -144,6 +145,7 @@ def test_gp_5_gpu_code_without_a_gpu(world, found, lanes, monkeypatch):
     assert not any(bad for *_, bad in runs) and runs[0][0].tried == 4
     assert all(bytes(c) == bytes(runs[0][0]) and np.array_equal(m, runs[0][1]) for c, m, _ in runs[1:])
     c = runs[0][0]
+    assert not any(any(row) for r in (c.now, c.best) for row in [*r.raw[r.n:], *r.act[r.n:]])       # 공유 메모리에 남은 값이 답에 섞이지 않는다
     now = [np.array(c.now.raw[i][:], float) for i in range(c.now.n)]
     check = rf.cpu(rf.problem(q, rule, pick=rf.FEW), [now], np.random.default_rng(0), 0.0, 0, 1)[0]
     assert check.now.cost == pytest.approx(c.now.cost, abs=5e-3)
@@ -179,7 +181,7 @@ class Fake:
     def kernel(self, code, name):
         assert name == "anneal"
 
-    def run(self, _, blocks, lanes, s, chains, maps, each, steps, f0, f1):
+    def run(self, _, blocks, lanes, s, chains, maps, each, steps, f0, f1, first, whole):
         lib = rf.library(self.sizes, False, lanes)
         assert each.value == lib.sizes(2)
         for b in range(blocks):
@@ -210,15 +212,17 @@ def test_gp_5_python_side_of_the_gpu(world, found, monkeypatch):
     assert all(0 <= a <= 1 and 0 <= b <= 1 for _, a, b in gpu.calls)
 
 
-def test_gp_5_gpu_code_compiles(world):
-    """NVRTC 가 있으면 GPU 의 기계어까지 만들어진다."""
+def test_gp_5_gpu_code_compiles(world, tmp_path, monkeypatch):
+    """NVRTC 가 있으면 GPU 의 기계어까지 만들어지고, 새로 컴파일한 뒤에도 파일의 글자 인코딩이 그대로다."""
     _, bed, q, rule = world
     try:
         cuda.find()
     except rf.Unusable as e:
         pytest.skip(str(e))
     sizes = rf.problem(q, rule, pick=rf.FEW).sizes
-    assert cuda.cubin(sizes, cuda.lanes(sizes), "89")[:4] == b"\x7fELF"
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))                # 저장해 둔 것을 쓰지 않고 꼭 컴파일한다
+    before = locale.getencoding()
+    assert cuda.cubin(sizes, cuda.lanes(sizes), "89")[:4] == b"\x7fELF" and locale.getencoding() == before
 
 
 def test_gp_6_falls_back_and_says_why(world, monkeypatch):
