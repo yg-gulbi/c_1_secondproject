@@ -1,4 +1,4 @@
-"""F15-1 ~ F15-14: docs/branches/flatten.md 의 flatten_node.py 줄. 정책 대신 정해 둔 쓸기를 준다."""
+"""F15, F17-2, F19-1, F20: docs/branches/flatten.md 의 flatten_node.py 줄. 정책 대신 정해 둔 쓸기를 준다."""
 import json
 import threading
 import time
@@ -15,7 +15,7 @@ from rclpy.executors import SingleThreadedExecutor
 from sensor_msgs.msg import CameraInfo, Image
 
 import scene
-from paving_flatten import choose, flatten_node, gripper, planner, rim, sand_sim as sim, stroke_node
+from paving_flatten import blade, choose, flatten_node, gripper, planner, rim, sand_sim as sim, stroke_node
 from paving_flatten.evaluate import WALLS
 from paving_flatten.height_map import posx_to_matrix
 from test_height_map import PKG
@@ -83,37 +83,45 @@ grips = lambda w: [c[1] for c in w.calls if c[0] == "grip"]
 low = lambda w: min(c[1][2] for c in w.calls if c[0] == "line" and c[1][1] > -190)              # 인도 위에서 가장 낮게 간 높이 (받침은 Y -223)
 
 
+def sent(w):
+    """인도 위에서 날을 내린 뒤 보낸 자세."""
+    return [c[1] for c in w.calls if c[0] == "line" and c[1][1] > -190 and c[1][2] < 80]
+
+
 def test_f15_1_holds_until_the_end(tmp_path, monkeypatch):
-    """스크래퍼를 한 번 집어 두 번 쓸고 한 번 놓는다. 끝 벽에 붙은 쓸기는 거부하지 않고 안쪽으로 옮겨 쓴다."""
+    """스크래퍼를 한 번 집어 두 번 쓸고 한 번 놓는다. 색 영상으로 중심을 구하지 못해도 깊이 지도로 이어서 쓴다."""
     code, w, log = run(tmp_path, monkeypatch)
     assert code == 0, log
     assert grips(w) == ["450", "c", "450"] and log.count("번째 쓸기") == 2 and "이 쓸기는" not in log and "2번 쓸어도" in log
-    assert low(w) < 70 and np.allclose(w.pose, VIEW, atol=0.01)
+    assert log.count("깊이 지도의 벽 자리를 씀") == 3 and np.allclose(w.pose, VIEW, atol=0.01)
     assert max(reach(c[1]) for c in w.calls if c[0] == "line") < stroke_node.REACH + 0.1            # 먼 쪽 끝에서도 팔을 더 펴지 않는다
-    assert 6.5 <= w.act[0] <= 8.5 and abs(w.act[2] - 240) < 0.6                                  # 실제로 지나간 둘째 쓸기. 시작만 벽에서 떨어졌다
+    folder = next((tmp_path / "out").glob("*/robot.csv")).parent
+    assert sent(w) == [q for i in (1, 2) for q in json.loads((folder / f"plan_{i}.json").read_text())["gripper_poses"]]
+
+
+def refuse(monkeypatch, times):
+    real, seen = flatten_node.Flatten.checked, []
+
+    def checked(self, *a):
+        seen.append(1)
+        if len(seen) <= times:
+            raise flatten_node.Refused("시험")
+        return real(self, *a)
+    monkeypatch.setattr(flatten_node.Flatten, "checked", checked)
 
 
 def test_f15_2_takes_another_stroke(tmp_path, monkeypatch):
-    """간격을 재지 못하면 날을 내리지 않고 다른 쓸기로 이어서 한다."""
-    real, seen = flatten_node.Flatten.measure, []
-
-    def measure(self):
-        seen.append(1)
-        if len(seen) <= 1:
-            raise flatten_node.WallNotFound("시험")
-        return real(self)
-    monkeypatch.setattr(flatten_node.Flatten, "measure", measure)
+    """계산에서 거절된 쓸기는 날을 내리지 않고 다른 쓸기로 이어서 한다."""
+    refuse(monkeypatch, 1)
     code, w, log = run(tmp_path, monkeypatch, last=1)
-    assert code == 0 and "이 쓸기는 하지 않음: 간격을 재지 못함: 시험" in log and grips(w) == ["450", "c", "450"] and abs(w.act[2] - 244) < 1.0      # 길이 방향으로 뒤집은 쓸기
+    assert code == 0 and "이 쓸기는 하지 않음: 시험" in log and grips(w) == ["450", "c", "450"] and abs(w.act[2] - 244) < 1.0      # 길이 방향으로 뒤집은 쓸기
 
 
 def test_f15_3_gives_up_safely(tmp_path, monkeypatch):
-    """네 쓸기를 모두 할 수 없으면 한 번도 내리지 않고 스크래퍼를 반납하고 끝낸다."""
-    def measure(self):
-        raise flatten_node.WallNotFound("시험")
-    monkeypatch.setattr(flatten_node.Flatten, "measure", measure)
+    """네 쓸기가 모두 거절되면 스크래퍼를 집지도 않고 끝낸다."""
+    refuse(monkeypatch, 99)
     code, w, log = run(tmp_path, monkeypatch)
-    assert code == 1 and log.count("이 쓸기는 하지 않음") == 4 and grips(w) == ["450", "c", "450"] and low(w) > 80 and np.allclose(w.pose, VIEW, atol=0.01)
+    assert code == 1 and log.count("이 쓸기는 하지 않음") == 4 and not w.calls, log
 
 
 def mock_overview(monkeypatch):
@@ -128,54 +136,9 @@ def mock_overview(monkeypatch):
     monkeypatch.setattr(flatten_node.Flatten, "see", photo)
 
 
-@pytest.mark.parametrize("visible", [True, False])
-def test_f17_2_measures_without_studs_or_turning(tmp_path, monkeypatch, visible):
-    """한쪽 벽을 못 찾으면 같은 지도로 다시 돌리지 않는다. 모든 원본은 남긴다."""
-    from paving_flatten import walkway
-    mock_overview(monkeypatch)
-    monkeypatch.setattr(walkway, "find", lambda *a, **kw: pytest.fail("돌기 검출 호출"))
-    if not visible:
-        def missing(*a, **kw):
-            raise ValueError("한쪽 경계가 보이지 않음")
-        monkeypatch.setattr(rim, "find", missing)
-    code, w, log = run(tmp_path, monkeypatch, last=1, more=dict(wall_edges="true", frames=5))
-    shots = list((tmp_path / "out").glob("*/capture.json"))
-    assert shots and grips(w) == ["450", "c", "450"] and np.allclose(w.pose, VIEW, atol=.01), log
-    for record in shots:
-        capture = json.loads(record.read_text())
-        assert capture["wall_edges"] and len(capture["stamp_ns"]) == 5
-        assert len(list(record.parent.glob("color_*.png"))) == 5
-    if visible:
-        assert code == 0 and low(w) < 70 and "이 쓸기는" not in log, log
-        for record in shots:
-            result = json.loads(record.with_name("gap.json").read_text())
-            assert len(result["measurements"]) == 5 and "studs" not in result
-    else:
-        assert code == 1 and low(w) > 80 and len(shots) == 1
-        assert "하강과 방향 재시도 중단" in log and log.count("번째 쓸기") == 1, log
-
-
-def test_f17_2_images_must_follow_depth(monkeypatch):
-    camera = SimpleNamespace(frames=5, run=lambda **kw: {}, destroy_node=lambda: None,
-                             K=scene.K.copy(), images=[np.empty((4, 5, 3))] * 5,
-                             tips=np.zeros((5, 6)), areas=[AREA] * 5, stamps=list(range(10**9, 10**9 + 5)))
-    monkeypatch.setattr(flatten_node, "GapNode", lambda: camera)
-    node = SimpleNamespace(last_stamp=0, wall_edges=True, reference=AREA, camera=(scene.K, (4, 5)),
-                           observation=(1, Z, None, dict(stamp=[.9, 1.])))
-    with pytest.raises(ValueError, match="시각"):
-        flatten_node.Flatten.measure(node)
-    assert node.last_stamp == 0
-    camera.stamps = [t + 1 for t in camera.stamps]
-    flatten_node.Flatten.measure(node)
-    assert node.last_stamp == camera.stamps[-1]
-    camera.K[0, 0] += 1
-    with pytest.raises(ValueError, match="카메라 보정"):
-        flatten_node.Flatten.measure(node)
-
-
 def test_f17_2_view_only_does_not_pick(tmp_path, monkeypatch):
     mock_overview(monkeypatch)
-    code, w, log = run(tmp_path, monkeypatch, more=dict(wall_edges="true", frames=5, go="false"))
+    code, w, log = run(tmp_path, monkeypatch, more=dict(frames=5, go="false"))
     assert code == 0 and not w.calls and "정지 지도 양옆 경계" in log, log
     folder = next((tmp_path / "out").glob("*/map_0"))
     assert (folder / "walls.json").is_file() and (folder / "wall_view.npz").is_file()
@@ -187,7 +150,7 @@ STRAIGHT = np.array([35., 40., 263., 40., 7., 26., 26., 0.])
 def test_f19_1_section_is_used_before_prediction():
     p = sim.Params(clear=flatten_node.CLEAR)
     action = sim.limit([0., 40., 276., 40., 4., 26., 26., 0.], p=p)[0]
-    node = SimpleNamespace(absolute=True, options={}, side=[0., 0.], choose=lambda *args: action)
+    node = SimpleNamespace(options={}, side=[0., 0.], choose=lambda *args: action)
     node.allow = lambda *args: stroke_node.OneStroke.allow(node, *args)
     chosen, _, _, predicted = flatten_node.Flatten.checked(node, Z, 0, p, 0)
     assert chosen[0] - action[0] == pytest.approx(.9 * np.cos(np.deg2rad(4.)))
@@ -205,140 +168,58 @@ def test_f19_1_centered_policy_grid(tmp_path):
     xy = grid.to_base((indices + .5) * sim.CELL)
     heights = (indices[:, 0] + 2 * indices[:, 1]) % 17 + 10.
     np.savez(tmp_path / "raw.npz", points=np.repeat(np.column_stack((xy, heights)), 3, axis=0))
-    stub = SimpleNamespace(absolute=True, out=str(tmp_path), reference=reference, set_reference=lambda *_: None)
+    stub = SimpleNamespace(out=str(tmp_path), set_reference=lambda *_: setattr(stub, "reference", reference))
     area, z = flatten_node.Flatten.follow(stub, ".", AREA, None, dict(T_base_cloud=np.eye(4), z_max=45.))
     assert area == grid and stub.reference == reference
     inner = heights.reshape(sim.SHAPE)[2:-2, 2:-2]
     np.testing.assert_array_equal(z, np.pad(inner, 2, mode="edge"))
 
 
-def test_f19_1_does_not_retry_a_bad_centerline(monkeypatch):
-    calls = []
-    def follow(*args):
-        calls.append(args)
-        raise ValueError("중심선")
-    monkeypatch.setattr(flatten_node.time, "sleep", lambda _: None)
-    stub = SimpleNamespace(absolute=True, see=lambda _: (AREA, Z, {}, 0.), follow=follow)
-    with pytest.raises(ValueError, match="중심선"):
-        flatten_node.Flatten.shoot(stub, "first", None)
-    assert len(calls) == 1
+def test_f20_2_bad_centerline_uses_depth():
+    """색 영상에서 벽을 못 찾아도 멈추지 않는다. 벽이 제자리면 깊이 지도를 그대로 쓴다."""
+    def missing(*_):
+        raise ValueError("전체 사진에서 양옆 벽이 충분히 보이지 않음")
+    logs = []
+    stub = SimpleNamespace(set_reference=missing, shift=np.zeros(2), log=logs.append)
+    area, z = flatten_node.Flatten.follow(stub, ".", AREA, Z, dict(bed_faces=[[.65, .65]] * 3))
+    assert area is AREA and z is Z and stub.reference is None and "깊이 지도의 벽 자리를 씀" in logs[0]
 
 
-def test_f19_1_base_views():
-    side = (-.3, -2.5)
-    plan = gripper.from_stroke(STRAIGHT, AREA, side=side)
-    camera = scene.K, (720, 1280)
-    def views(reference=AREA):
-        return flatten_node.base_views(STRAIGHT, AREA, plan, side, reference, camera, HANDEYE)
-    poses, gaps = views()
-    assert np.min(gaps) > 1
-    assert len(poses) == 1 and np.allclose(poses[0][3:], plan[0][3:])
-    assert np.isclose(np.linalg.norm(np.subtract(poses[0][:2], plan[0][:2])), 15.)
-    assert np.allclose(np.array(poses)[:, 2], stroke_node.UP + gripper.BLADE - gripper.CAMERA_HIGH)
-    with pytest.raises(flatten_node.Refused, match="예상 간격"):
-        views(replace(AREA, center=np.add(AREA.center, [0., 3.])))
-    plan[1][0] = np.nan
-    with pytest.raises(RuntimeError, match="자세"):
-        views()
-
-
-@pytest.mark.parametrize("bad", [None, "끝", "시작", "누락", "오류", "전체 폭", "먼 끝"])
-def test_f19_1_local_clearance_only(monkeypatch, bad):
-    """사진에서 날끝이 움직여 보이더라도 재정렬하지 않는다. 한 장의 간격 미달도 거절한다."""
-    plan = gripper.from_stroke(STRAIGHT, AREA)
-    views, _ = flatten_node.base_views(STRAIGHT, AREA, plan, (0., 0.), AREA, (scene.K, (720, 1280)), HANDEYE)
-    poses, moves = [], []
-    node = SimpleNamespace(go=poses.append, move=lambda q, *a: moves.append(q), log=lambda _: None, side_inset=0., reference=AREA,
-                           execute_stroke=lambda *args: args)
-    def grasp():
-        wall = rim.Boundary(**vars(AREA), inset=(0.,) * 4, anchors=(0., 0.))
-        tip = np.array([.2, -1., gripper.BLADE, -3., 0., 0.])
-        node.samples = [(tip, wall)] * 5
-        if bad == "먼 끝":
-            # 전체 사진의 방향이 어긋나면 시작 쪽에서 확인한 폭만으로 먼 끝을 허용하지 않는다.
-            node.reference = replace(AREA, yaw=AREA.yaw + .5)
-        if bad in ("끝", "시작"):
-            index = int(bad == "끝")
-            margins = flatten_node.minimum_gaps(plan[index], node.samples, guard=False)
-            inset = np.zeros(4)
-            inset[index] = margins[index] - .99
-            node.samples[-1] = (tip, replace(wall, inset=tuple(inset)))
-        if bad == "누락":
-            node.samples.pop()
-        if bad == "오류":
-            node.samples[-1] = (tip, replace(wall, yaw=np.nan))
-        if bad in (None, "전체 폭"):
-            # 1.076 mm는 그대로 허용하되, 전체 사진에서 통로가 더 좁게 보이면 그 폭도 반영한다.
-            measured = flatten_node.minimum_gaps(plan[1], node.samples, guard=False)
-            inset = measured.min() - 1.076
-            node.samples[-1] = (tip, replace(wall, inset=(0., 0., inset, inset)))
-            if bad:
-                node.side_inset = inset + .2
-        return tip, wall.center, wall.yaw
-    node.grasp = grasp
-    monkeypatch.setattr(flatten_node.time, "sleep", lambda _: None)
-    def sweep():
-        return flatten_node.Flatten.sweep_base(node, STRAIGHT, AREA, plan, views)
-    if bad:
-        with pytest.raises(RuntimeError, match=f"BASE {bad} 최소 간격" if bad in ("끝", "시작") else "간격|측정 부족"):
-            sweep()
-        assert not moves and poses == [views[0]]
-    else:
-        ends, area, act = sweep()
-        assert ends is plan and area is AREA and act is STRAIGHT
-        assert poses == [views[0]] and len(moves) == 1
-        assert moves[0][:2] == plan[0][:2] and moves[0][3:] == plan[0][3:]
-
-
-@pytest.mark.parametrize("mode", ["plan", "clear", "narrow", "force"])
-def test_f19_4_absolute_robot(tmp_path, monkeypatch, mode):
+@pytest.mark.parametrize("mode", ["plan", "clear", "force"])
+def test_f20_1_sends_the_plan_as_it_is(tmp_path, monkeypatch, mode):
+    """내리기 전에 사진을 찍거나 옮겨 맞추지 않고 계획한 BASE 두 자세를 그대로 보낸다."""
     class AbsoluteRobot(Robot):
         def on_line(self, q, r):
             self.calls.append(("frame", q.ref, q.mode))
             super().on_line(q, r)
     mock_overview(monkeypatch)
-    monkeypatch.setattr(flatten_node, "inward", lambda *_: pytest.fail("확정 뒤 재정렬"))
-    if mode == "narrow":
-        measure = flatten_node.Flatten.measure
-        def narrow(self):
-            got = measure(self)
-            got["areas"][-1] = replace(got["areas"][-1], inset=(0., 40., 0., 0.))
-            return got
-        monkeypatch.setattr(flatten_node.Flatten, "measure", narrow)
-    more = dict(absolute="true", frames=5, go="false" if mode == "plan" else "true")
+    monkeypatch.setattr(blade, "find", lambda *_: pytest.fail("날 측정"))
+    monkeypatch.setattr(rim, "find", lambda *_, **__: pytest.fail("벽 간격 측정"))
+    more = dict(frames=5, blade_side="[-0.3, -2.5]", go="false" if mode == "plan" else "true")
     code, w, log = run(tmp_path, monkeypatch, acts=[STRAIGHT], last=1, kind=AbsoluteRobot, more=more,
                        hit=21. if mode == "force" else 0.)
-    assert log.count("BASE 절대좌표 확정") == 1, log
     folder = next((tmp_path / "out").glob("*/robot.csv")).parent
     plan = json.loads((folder / "plan_1.json").read_text())
-    assert plan["absolute"] and np.min(plan["view_gaps_mm"]) >= 1.
-    assert len(plan["check_poses"]) == 1
     walls = json.loads((folder / "map_0/walls.json").read_text())
-    assert "center_offset_mm" in walls and "side_inset_mm" in walls
     area = replace(AREA, **plan["plan_area"])
     assert (area.length, area.width) == (304., 80.)
     assert area.center == walls["area"]["center"] and area.yaw == walls["area"]["yaw"]
+    assert plan["blade_side"] == [-.3, -2.5]
     assert plan["gripper_poses"] == gripper.from_stroke(plan["act"], area, side=plan["blade_side"])
-    shots = list((tmp_path / "out").glob("*/capture.json"))
+    assert not list(tmp_path.glob("**/capture.json"))
     if mode == "plan":
-        assert code == 0 and not w.calls and not shots, log
+        assert code == 0 and not w.calls, log
         return
     assert all(c == ("frame", 0, 0) for c in w.calls if c[0] == "frame")
-    assert len(shots) == 1 and len(json.loads(shots[0].read_text())["stamp_ns"]) == 5, log
-    moves = [c[1] for c in w.calls if c[0] == "line"]
-    check = moves.index(plan["check_poses"][0])
-    assert not any(np.allclose(q[:2], plan["gripper_poses"][1][:2]) for q in moves[:check])
     if mode == "force":
-        assert code == 1 and w.calls[-1] == ("stop", 1) and grips(w) == ["450", "c"], log
-        assert "힘이 21.0 N" in log
+        assert code == 1 and w.calls[-1] == ("stop", 1) and grips(w) == ["450", "c"] and "힘이 21.0 N" in log, log
         return
-    assert grips(w) == ["450", "c", "450"] and np.allclose(w.pose, VIEW, atol=.01), log
-    if mode == "narrow":
-        assert code == 1 and low(w) > 80 and len(shots) == 1 and "BASE 끝 최소 간격" in log, log
-        return
-    assert code == 0, log
-    sent = [c[1] for c in w.calls if c[0] == "line" and c[1][1] > -190 and c[1][2] < 80]
-    assert sent == plan["gripper_poses"]
+    assert code == 0 and grips(w) == ["450", "c", "450"] and np.allclose(w.pose, VIEW, atol=.01), log
+    assert sent(w) == plan["gripper_poses"]
+    # 시작 자리 위로 간 뒤 옆으로 옮기지 않고 곧게 내린다.
+    moves = [c[1] for c in w.calls if c[0] == "line"]
+    first = moves.index(plan["gripper_poses"][0])
+    assert moves[first - 1][:2] == plan["gripper_poses"][0][:2] and moves[first - 1][3:] == plan["gripper_poses"][0][3:]
     assert json.loads((folder / "result_1.json").read_text())["act"] == plan["act"]
 
 
@@ -383,7 +264,7 @@ def test_f15_8_late_in_the_air(tmp_path, monkeypatch):
     monkeypatch.setattr(stroke_node, "REACH", 800.0)
     monkeypatch.setattr(stroke_node, "AIR", 1.0)
     code, w, log = run(tmp_path, monkeypatch, last=1)
-    assert code == 0 and "이 쓸기는 하지 않음: 간격 재기: 목표까지" in log and grips(w) == ["450", "c", "450"] and w.act[0] < 20, log
+    assert code == 0 and "이 쓸기는 하지 않음: 시작 자리 위로: 목표까지" in log and grips(w) == ["450", "c", "450"] and w.act[0] < 20, log
 
 
 @pytest.mark.parametrize("blocked, code", [(2, 0), (99, 1)])
@@ -474,98 +355,10 @@ def test_f15_11_starts_like_training_and_no_lower_bound(monkeypatch):
                            one=lambda n, z, area, p: planned.append(p.dig) or EDGE[0],
                            compare=lambda *args: compared.append(args[-1].dig),
                            note=lambda fun, *args: fun(*args), log=lambda text: None,
-                           spilled=lambda *args: None, go=lambda view: None)
+                           spilled=lambda *args: None, go=lambda view: None, reference=None)
     flatten_node.Flatten.loop(node)
     assert planned == pytest.approx([2.9, 2.9, .6, .6, .8, 3.8])      # 재기 전에는 학습과 같은 2.9 mm
     assert compared == planned                             # 예측 검증에는 쓸기 전 값을 쓴다
-
-
-def shot(tilts, x=0.):
-    return dict(tip=[0, 0, 40, float(np.median(tilts)), 0, 0], tips=[[0, 0, 40, a, 0, 0] for a in tilts],
-                areas=[AREA] * len(tilts), center=[1, 2], yaw=0, tcp=[x, 0, 80, 0, 0, 0], picture="시험")
-
-
-def trial(got, now=(0, 0, 80, 0, 0, 0), width=18.3):
-    states = iter([[0, 0, 80, 0, 0, 0], list(now)])
-    def measure():
-        if isinstance(got, Exception):
-            raise got
-        return got
-    return SimpleNamespace(fault=False, width=width, samples=[], log=lambda s: None, measure=measure, state=lambda: (next(states), None))
-
-
-SHAKY = ([8.06, -7.79, 7.71, -8.02, 3.72], [-5.97, -12.56, -15.58, -3.3, -12.3])   # 12월 27일 14시 12분, 14시 41분에 멈춘 촬영
-
-
-@pytest.mark.parametrize("tilts", [[-1.] * 5, *SHAKY])
-def test_f15_12_shaky_tilt_goes_on(tilts):
-    """기울기가 사진마다 달라도 멈추지 않고, 모든 사진의 날끝을 간격 검사에 남긴다. 0.46 mm 자리 잡는 것도 움직인 것이 아니다."""
-    node = trial(shot(tilts), now=[.46, 0, 80, 0, 0, 0])
-    tip, center, yaw = flatten_node.Flatten.grasp(node)
-    assert not node.fault and tip[3] == np.median(tilts) and len(node.samples) == 5 and center == (1, 2) and yaw == 0
-
-
-def test_f15_12_unseen_takes_another_stroke():
-    for e in (flatten_node.WallNotFound("벽"), ValueError("날"), flatten_node.ImageUnavailable("카메라")):
-        node = trial(e)
-        with pytest.raises(flatten_node.Refused, match="간격을 재지 못함"):
-            flatten_node.Flatten.grasp(node)
-        assert not node.fault
-
-
-@pytest.mark.parametrize("got,now,width", [
-    (shot([-1.] * 5), [0, 0, 80, 0, .8, 0], 18.3), (shot([-1.] * 5, 1.3), [0, 0, 80, 0, 0, 0], 18.3), (ValueError("날"), [1.3, 0, 80, 0, 0, 0], 18.3),
-    (shot([-1.] * 5), [0, 0, 80, 0, 0, 0], 5.), (ValueError("날"), [0, 0, 80, 0, 0, 0], 54.6)])
-def test_f15_12_moved_or_dropped_stops(got, now, width):
-    """팔이 움직였거나 스크래퍼를 놓쳤으면 반납하러 움직이지 않는다."""
-    node = trial(got, now, width)
-    with pytest.raises(RuntimeError) as e:
-        flatten_node.Flatten.grasp(node)
-    assert node.fault and not isinstance(e.value, flatten_node.Refused)
-
-
-def test_f15_12_frames_must_be_new(monkeypatch):
-    camera = SimpleNamespace(frames=2, run=lambda: {}, destroy_node=lambda: None, tips=np.zeros((5, 6)), areas=[AREA] * 5, stamps=[1, 2, 3, 4, 5])
-    monkeypatch.setattr(flatten_node, "GapNode", lambda: camera)
-    node = SimpleNamespace(last_stamp=0)
-    flatten_node.Flatten.measure(node)
-    assert camera.frames == 5 and node.last_stamp == 5
-    for stamps in ([5, 6, 7, 8, 9], [6, 7, 7, 8, 9], [7, 6, 8, 9, 10], [6, 7, 8]):
-        camera.stamps = stamps
-        with pytest.raises(ValueError, match="시각"):
-            flatten_node.Flatten.measure(node)
-
-
-def shaken(monkeypatch, offsets):
-    """진짜 측정에 사진마다 앞뒤로 흔들린 날끝을 섞는다."""
-    real = flatten_node.Flatten.measure
-
-    def measure(self):
-        got = real(self)
-        return got | {"tips": np.array([np.add(got["tip"], [0, y, 0, a, 0, 0]) for y, a in offsets])}
-    monkeypatch.setattr(flatten_node.Flatten, "measure", measure)
-
-
-def test_f15_13_shaky_shots_still_finish(tmp_path, monkeypatch):
-    """12월 27일 14시 41분처럼 흔들려 읽혀도 끝까지 쓰고 반납한다."""
-    shaken(monkeypatch, [(-.5, 0.), (0., -7.), (.3, -10.), (-.7, 2.), (0., -6.)])
-    code, w, log = run(tmp_path, monkeypatch)
-    assert code == 0 and "이 쓸기는" not in log and grips(w) == ["450", "c", "450"] and low(w) < 70, log
-
-
-def test_f15_13_narrowest_shot_guards_walls(tmp_path, monkeypatch):
-    """한 장이라도 벽에 닿는다고 읽히고 옮겨도 안 되면 날을 내리지 않고, 다른 쓸기도 안 되면 반납한다."""
-    shaken(monkeypatch, [(0., 0.), (200., 0.), (-200., 0.), (0., 0.), (0., 0.)])
-    code, w, log = run(tmp_path, monkeypatch)
-    assert code == 1 and log.count("이 쓸기는 하지 않음") == 4 and grips(w) == ["450", "c", "450"] and low(w) > 80, log
-
-
-@pytest.mark.parametrize("reason", ["찍는 동안 그리퍼가 0.20 mm 움직임", "로봇 자세를 읽지 못함"])
-def test_f15_14_pose_fault_is_not_a_missing_image(reason):
-    node = trial(RuntimeError(reason))
-    with pytest.raises(RuntimeError, match=reason) as error:
-        flatten_node.Flatten.grasp(node)
-    assert node.fault and not isinstance(error.value, flatten_node.Refused)
 
 
 def test_f15_14_no_motion_when_planning_held(tmp_path, monkeypatch):
@@ -573,42 +366,7 @@ def test_f15_14_no_motion_when_planning_held(tmp_path, monkeypatch):
     assert code == 1 and "held" in log and not w.calls, log
 
 
-def test_f15_14_use_wall_from_same_frame():
-    """대표 사진은 충분히 넓다. 다른 사진에 날과 벽이 함께 옮겨져 있으면 두 변화를 같이 본다."""
-    pose = [*AREA.center, 80., 0., 180., 90.]
-    tip = np.array([0., 0., 40., 0., 0., 0.])
-    origin = flatten_node.minimum_gaps(pose, [(tip, AREA)])
-    assert origin.min() > 2.
-    # 두 번째 사진에서 폭 방향으로 벽만 2 mm 옮겨져 있으면 1 mm 미만이다.
-    shifted = replace(AREA, center=AREA.to_base([AREA.length / 2, AREA.width / 2 + 2]))
-    assert flatten_node.minimum_gaps(pose, [(tip, AREA), (tip, shifted)]).min() < 1.
-    with pytest.raises(flatten_node.Refused):
-        flatten_node.minimum_gaps(pose, [(tip, AREA), (tip, replace(AREA, yaw=np.nan))])
-
-
-def test_f15_14_cut_path_uses_commanded_ends(monkeypatch):
-    """두 번째 사진에서 1.2 mm 달리 읽혀 추가 이동을 생략했다. 파임 계산에는 실제 보낸 경로를 넘긴다."""
-    act = np.array([100., 40., 200., 40., 0., 25., 25., 0.])
-    tips = iter([np.array([0., y, 40., 0., 0., 0.]) for y in (1.6, 2.8)])
-    commands = []
-    def grasp():
-        node.tip = next(tips)
-        node.samples = [(node.tip, AREA)] * 5
-        return node.tip, AREA.center, AREA.yaw
-    node = SimpleNamespace(side=[0., 0.], go=lambda pose: None, grasp=grasp, log=lambda s: None,
-                           move=lambda pose, *args: commands.append(pose), state=lambda: (None, np.zeros(3)))
-    node.execute_stroke = lambda *args: flatten_node.Flatten.execute_stroke(node, *args)
-    monkeypatch.setattr(flatten_node.time, "sleep", lambda _: None)
-    got = flatten_node.Flatten.sweep(node, act, AREA)
-    assert len(commands) == 5
-    path = np.array([(posx_to_matrix(q) @ [*node.tip[:3], 1])[:3] for q in commands[-3:-1]])
-    assert np.allclose(got[:4], AREA.to_local(path)[:, :2].ravel())
-    assert np.allclose(got[4:], act[4:])
-
-
-def test_f15_6_inward_and_flipped():
-    assert np.allclose(flatten_node.inward([1.0, 292.0, 2.4, 2.6]), [1.0, 0.0])                   # 로봇 쪽 벽에서 2 mm 로
-    assert np.allclose(flatten_node.inward([290.0, 0.5, 1.0, 1.6]), [-1.5, 0.3])                  # 폭은 양쪽이 다 좁아 가운데로
+def test_f15_6_flipped():
     p = sim.Params(clear=1.0)
     for flip in (1, 2, 3):                                                                       # 뒤집은 지도에서 쓴 결과와, 답을 되돌려 원래 지도에서 쓴 결과가 같다
         act, z, walls = np.array([60.0, 25.0, 200.0, 45.0, -40.0, 23.0, 23.5, 0.8]), Z, WALLS

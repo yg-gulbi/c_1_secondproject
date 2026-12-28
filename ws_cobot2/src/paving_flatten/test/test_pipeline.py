@@ -56,22 +56,15 @@ def test_f16_5_two_strokes_and_recording(tmp_path, monkeypatch):
                 time.sleep(.025)
             super().on_check(q, r)
 
-    # 모의 카메라는 모든 위치에서 인도 전체를 본다. 첫 촬영만 전 구역과 벽을 확인시킨다.
     see = node.Flatten.see
     def photo(self, name):
         area, z, info, got = see(self, name)
         info.update(T_color_cloud_from="카메라 공장 보정값")
-        if name == "map_1_end":
-            info.update(bed_faces=[[.5, .5]] * 3, bed_shift=[0.] * 3)
-        if name == "map_2_end":
-            info.update(missing=.01)
         return area, z, info, got
     monkeypatch.setattr(node.Flatten, "see", photo)
-    monkeypatch.setattr(lookahead, "covers", lambda *args: True)
     monkeypatch.setattr(lookahead, "match", lambda *args: True)
     code, robot, log, calls = pipeline(tmp_path, monkeypatch, kind=MovingRobot)
     assert code == 0 and grips(robot) == ["450", "c", "450"], log
-    assert "VIEW 이동 생략" in log and "VIEW에서 측정" in log
     assert "map" in calls and calls.count("preview") == 2 and "verify" in calls and calls.count("pick") == 1
     assert np.allclose(robot.pose, VIEW, atol=.01)
     folder = next((tmp_path / "out").glob("*/robot.csv")).parent
@@ -92,10 +85,9 @@ def test_f16_5_interrupted_during_sweep(tmp_path, monkeypatch):
 def test_f18_2_absolute_pipeline(tmp_path, monkeypatch):
     """선계획·비동기 저장을 켠 경우도 VIEW로 돌아가 실측하고, 계획과 같은 명령 경로를 기록한다."""
     mock_overview(monkeypatch)
-    monkeypatch.setattr(lookahead, "covers", lambda *_: pytest.fail("VIEW 복귀 생략 시도"))
     monkeypatch.setattr(Worker, "call", lambda self, op, *a, **kw: STRAIGHT.copy() if op == "pick" else Z.copy())
-    code, robot, log, _ = pipeline(tmp_path, monkeypatch, last=1, more=dict(absolute="true", frames=5))
-    assert code == 0 and "BASE 계획 실행 후 VIEW" in log, log
+    code, robot, log, _ = pipeline(tmp_path, monkeypatch, last=1, more=dict(frames=5))
+    assert code == 0, log
     folder = next((tmp_path / "out").glob("*/robot.csv")).parent
     plan = json.loads((folder / "plan_1.json").read_text())
     assert json.loads((folder / "result_1.json").read_text())["act"] == plan["act"]
@@ -144,15 +136,6 @@ def test_f16_3_camera_receives_cloud_on_separate_executor(tmp_path):
     with np.load(live.folder / "cloud_0001.npz") as d:
         assert np.allclose(d["T_base_cloud"], lookahead.posx_to_matrix(VIEW) @ HANDEYE)
         assert len(d["points"]) > 100
-
-
-def test_f16_5_incomplete_view_falls_back_without_waiting(monkeypatch):
-    def missing(name):
-        raise stroke.PartialMap("모서리 결측")
-    stroke = node.stroke_node
-    stub = SimpleNamespace(see=missing)
-    monkeypatch.setattr(node.time, "sleep", lambda seconds: None)
-    assert node.Flatten.shoot(stub, "edge", None, at_end=True) is None
 
 
 def test_f16_5_new_pose_during_warmup_never_starts():

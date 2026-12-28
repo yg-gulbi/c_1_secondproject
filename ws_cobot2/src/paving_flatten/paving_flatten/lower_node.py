@@ -14,7 +14,6 @@ from dsr_msgs2 import srv
 
 from . import blade, gripper, stroke_node, walkway
 from .camera_pick import TOUCH
-from .flatten_node import back
 from .gap_node import WALLS, GapNode
 from .height_map import posx_to_matrix
 from .stroke_node import FAST, NEAR, UP, OneStroke, Touch, gap
@@ -26,8 +25,19 @@ CORNER, THICK = blade.EDGE[-1]   # 날끝에서 폭이 줄기 시작하는 모�
 LIMIT = 1.0                      # 계산한 값과 잰 값의 차이가 이보다 작아야 한다 (mm)
 OFF = 1.4, 1.4, 0.5              # 일부러 틀리게 가는 양 (u, v mm, 도). 저장된 자리가 틀려도 고치는지 본다
 FAR = 5.0                        # 이보다 많이 옮겨야 하면 잘못 찾았을 수 있으므로 다시 묻는다 (mm)
+LOOK = 50.0                      # 카메라가 보는 쪽 끝 벽이 시작 자리에서 이보다 가까우면 그만큼 물러나서 간격을 잰다 (mm)
 SPOTS = {1: ("-Y 쪽 긴 벽 옆", 90, -1, 5.0), 2: ("-Y 쪽 긴 벽 옆", 90, -1, 1.0), 3: ("+Y 쪽 긴 벽 옆", 90, 1, 1.0),       # 날 각도(90 은 인도 길이와 나란히), 다가갈 벽, 간격
          4: ("가운데", 0, 0, 0.0), 5: ("로봇 쪽 끝", 0, -1, 1.0), 6: ("먼 쪽 끝", 180, 1, 1.0)}                           # 0 은 카메라가 로봇 쪽을, 180 은 먼 쪽을 본다
+
+
+def back(act, length):
+    """간격을 재려고 시작 자리에서 물러날 양 (길이 방향 mm). 날 각도가 0 이상이면 카메라가 로봇 쪽을, 음수면 먼 쪽을 본다 (gripper.from_stroke).
+
+    그쪽 끝 벽이 가까우면 벽이 쥔 스크래퍼에 가려 보이지 않는다. 같은 자세로 옆으로만 옮기므로 거기서 잰 벽의 자리를 그대로 쓸 수 있다.
+    """
+    if abs(act[4]) > 45:                                                 # 폭 방향을 볼 때는 긴 벽이 늘 보인다
+        return 0.0
+    return max(LOOK - act[0], 0.0) if act[4] >= 0 else -max(LOOK - (length - act[0]), 0.0)
 
 
 def spot(area, n):

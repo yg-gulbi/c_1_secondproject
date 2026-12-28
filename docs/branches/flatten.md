@@ -1,5 +1,27 @@
 # flatten · 포인트클라우드 평탄화
 
+### 쓸기 전 벽 간격·날 측정 제거
+
+2026-12-28 · `codex/flatten-tolerance` · 기준 `027e7f2` · [설계](../parts/flatten/design.md#2026-12-28-정책이-고른-쓸기를-바로-실행) · [F20 시험](../parts/flatten/verification.md#2026-12-28-쓸기-전-측정-제거)
+
+사용자 결정: 날과 벽을 재서 막거나 옮기는 단계를 없애고, 강화학습 정책이 고른 쓸기를 BASE 절대좌표로 바로 실행한다. 아래 2026-12-27 절의 `wall_edges`, `absolute`, 근접 촬영, 간격 1 mm 기준은 더 이상 `flatten`에 적용되지 않는다.
+
+| 함께 옮길 파일 (`ws_cobot2/src/paving_flatten/` 아래) | 이전 | 변경 |
+| --- | --- | --- |
+| `paving_flatten/flatten_node.py`의 `measure`, `grasp`, `sweep_base`, `minimum_gaps`, `overview_walls`, `base_views`, `inward`, `back` | 내리기 전 5장을 찍어 날끝·벽 간격을 재고, 1 mm 미만이거나 못 재면 거절 또는 종료 | 삭제. 상수 `NEAR`, `ROOM`, `FAR`, `SAME`, `ALIGN`, `FRAMES`, `LOOSE`, `DRIFT`, `LOOK`도 삭제 |
+| 같은 파일의 `sweep` | 재면서 최대 5번 옮겨 맞춤 | 시작 자리 위로 가서 곧게 내리고, 계획한 두 자세를 그대로 보냄 |
+| 같은 파일의 파라미터 `absolute`, `wall_edges` | 기본 false인 선택 모드 | 삭제. 절대좌표가 유일한 방식. 예전 명령에 남아 있어도 무시됨 |
+| 같은 파일의 `follow`, `stroke_node.py`의 `see` | 색 영상으로 인도 중심을 못 구하면 종료 | 기록만 하고 깊이 지도의 벽 자리로 계속함 |
+| 같은 파일의 `after_sweep`, `shoot`의 `at_end` | `pipeline`에서 전 구역이 보이면 VIEW 복귀 생략 | 삭제. 늘 VIEW로 돌아와 찍음 (기존 `absolute`와 같음) |
+| 같은 파일의 `checked` | 날 반두께 3.4 mm 제한은 `absolute`에서만 | 늘 적용 |
+| `paving_flatten/lower_node.py`의 `back`, `LOOK` | `flatten_node.py`에서 가져다 씀 | 같은 함수와 값을 이 파일로 옮김. 동작 같음 |
+| 계획 파일 `plan_N.json` | `absolute`, `check_poses`, `view_gaps_mm` | 세 항목 삭제. `plan_area`는 늘 기록 |
+| `test/test_flatten_node.py`, `test/test_pipeline.py`, `test/test_camera_pick.py` | 간격 측정과 재정렬 시험 | 해당 시험 삭제, F20-1·F20-2 추가 |
+
+그대로 둔 것: 정책과 `gentle`, 밀림 15 mL·날끝 17 mm·넘침 계산, 힘 20 N 정지, 그리퍼 폭 확인, 쓸기 뒤 재촬영. `measure_gap`과 `lower_test`는 따로 쓰는 도구라 남겼다. `lookahead.covers`와 `full_measurement`는 이제 `flatten`에서 부르지 않는다.
+
+**실행할 때:** 카메라로 날끝을 맞추지 않으므로 `blade_side`를 꼭 준다. 기본값은 [0, 0]이고 2026-12-26 실기 값은 [-0.3, -2.5] mm다. 실기 PC의 로컬 실행 도구는 저장소에 없어 이 값이 들어 있는지 확인하지 못했다.
+
 ### BASE 계획 기준 통일과 촬영 한 번
 
 2026-12-27 · `codex/flatten-tolerance` · 기준 `ce4d4d7` · [설계](../parts/flatten/design.md#2026-12-27-base-계획용-중심선과-시작-쪽-촬영) · [F19 시험](../parts/flatten/verification.md#2026-12-27-base-한-곳에서-확인)

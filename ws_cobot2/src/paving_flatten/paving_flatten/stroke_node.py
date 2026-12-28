@@ -265,9 +265,13 @@ class OneStroke(Node):
                 view = WallView(node)
             area, z, info = node.run()
             if view is not None and z is not None:
-                self.wall_photo = view.get(info)
-                image, K, stamp = self.wall_photo
-                np.savez_compressed(os.path.join(node.out, "wall_view.npz"), image=image, K=K, stamp_ns=stamp)
+                try:
+                    self.wall_photo = view.get(info)
+                    image, K, stamp = self.wall_photo
+                    np.savez_compressed(os.path.join(node.out, "wall_view.npz"), image=image, K=K, stamp_ns=stamp)
+                except ValueError as e:                      # 높이 지도는 쓸 수 있으므로 버리지 않는다
+                    self.wall_photo = None
+                    self.log(f"색 영상을 쓰지 않음: {e}")
         finally:
             node.destroy_node()
         if z is None:
