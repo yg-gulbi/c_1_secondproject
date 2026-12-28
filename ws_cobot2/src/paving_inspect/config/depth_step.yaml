@@ -10,6 +10,7 @@ camera:
   hand_eye: "~/c1_logs/T_gripper2camera.npy"              # TCP → 카메라 4x4 (mm). jhk 브랜치 paving_vision/config 의 파일
   tcp_len_mm: 228.0               # hand_eye 를 만든 TCP 길이 (플랜지 기준). 지금 켜진 TCP 와 상관없이 플랜지 좌표에 더한다
   frames: 10
+  hmi_frames: 30                  # HMI ④ 버튼(블록 노드)이 찍는 장수. 12-28 실물 9회: 10장 → 30장이면 다시 잴 때 흔들림(표준편차) 0.15 → 0.07 mm
   min_frames: 5                   # frames_timeout_s 안에 이만큼은 모여야 계산함
   frames_timeout_s: 60.0          # 12-23 실물: Wi-Fi 로 15 s 에 4장만 들어옴
   timeout_s: 15.0                 # 서비스 응답, 첫 영상 기다림

@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 from test_depth_step import K, P1, cam, posx_to_matrix, render
 
-from paving_inspect.depth_hmi import DepthInspect
+from paving_inspect.depth_hmi import DepthInspect, culprit
 from paving_inspect.hmi_state import J_FAIL, J_MEAS_FAIL, J_NOT_INST, J_PASS
 
 CODE = 'VVVHHHVVVHHH'
@@ -48,6 +48,16 @@ def test_any_limit_gives_a_verdict_and_marks_near_ones(di, dz, limit, judge, nea
     c = out['cells'][5]
     assert (c['judge'], c['near']) == (judge, near) and c['dz'] == pytest.approx(dz, abs=0.05)
     assert ('경계 5번' in out['summary']) == near and '측정 실패' not in out['summary']
+
+
+def test_same_cell_is_named_when_two_are_alike():
+    """12-28 실물: 1-2번 줄눈은 늘 1.0 을 넘는데 문제 칸이 1번과 2번을 오갔음."""
+    def j(da, db, a=1, b=2):
+        return {'cell_a': a, 'cell_b': b, 'worst_dev_mm': [da, db]}
+    dev = {1: 0.84, 2: 0.42, 3: 0.0, 4: -0.03}
+    assert culprit(j(0.62, -0.55), dev) == culprit(j(0.50, -0.61), dev) == (1, 2)
+    assert culprit(j(0.6, -0.55, 3, 4), dev) == culprit(j(0.5, -0.65, 3, 4), dev) == (3, 4)
+    assert culprit(j(0.1, -1.0), dev) == (2, 1)                  # 뚜렷하면 많이 벗어난 쪽
 
 
 def test_missing_block_depends_on_whether_it_was_placed(di):
