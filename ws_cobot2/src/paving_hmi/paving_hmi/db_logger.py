@@ -159,6 +159,7 @@ class DbLogger(Node):
         self.insp, self.flat_state = None, None
         self.cyc = {}                                 # 진행 중인 걸린 시간 줄: kind → (row id, 시작 monotonic)
         self.stock_meas, self.flat_key, self.resume_key, self.insp_round = 0, None, None, 0   # 12-28 chan
+        self.last_run, self.last_end = None, 0.0     # 12-28 chan: 끝난 직후 늦게 온 기록(안내·ETA)도 그 실행에 붙임
 
         self.create_subscription(String, P.STATUS_TOPIC, self.on_status, 10)
         self.create_subscription(String, P.MONITOR_TOPIC, self.on_monitor, 10)
@@ -182,6 +183,14 @@ class DbLogger(Node):
         self.db.execute("INSERT INTO events (ts, run_id, level, kind, message) VALUES (?,?,?,?,?)",
                         (now(), self.run_id, level, kind, msg))
 
+    LATE_S = 120.0
+
+    def run_or_last(self):
+        """12-28 chan: 안내는 다 말한 뒤에 기록이 와서 실행이 이미 끝났을 수 있음 → 끝난 지 LATE_S 안이면 그 실행."""
+        if self.run_id is not None:
+            return self.run_id
+        return self.last_run if time.time() - self.last_end < self.LATE_S else None
+
     def start_run(self, s):
         self.db.execute("INSERT INTO runs (started_at, plan, calib) VALUES (?,?,?)",
                         (now(), json.dumps(s.get("plan"), ensure_ascii=False),
@@ -202,6 +211,7 @@ class DbLogger(Node):
                          round(time.time() - self.run_t0, 1), self.run_id))
         self.event("INFO", "run", f"시공 #{self.run_id} 종료: {result} (완료 {s.get('ok')}, 건너뜀 {s.get('skip')})")
         self.db.commit()
+        self.last_run, self.last_end = self.run_id, time.time()
         self.run_id = None
 
     # ------------------------------------------------------------------ 구독
@@ -226,12 +236,12 @@ class DbLogger(Node):
         kind = m.get("kind")
         if kind == "tts":                            # 12-28 chan: HMI 음성 안내
             self.db.execute("INSERT INTO announcements (ts, run_id, text, played, why) VALUES (?,?,?,?,?)",
-                            (now(), self.run_id, m.get("text", ""), int(bool(m.get("played"))), m.get("why", "")))
+                            (now(), self.run_or_last(), m.get("text", ""), int(bool(m.get("played"))), m.get("why", "")))
             return
         if kind == "eta":                            # 12-28 chan: 설치 남은 시간 결과 (설치 끝)
             self.db.execute("INSERT INTO eta_results (ts, run_id, first_s, took_s, mae_s, learned, saved, msg) "
                             "VALUES (?,?,?,?,?,?,?,?)",
-                            (now(), self.run_id, m.get("first"), m.get("took"), m.get("mae"), m.get("learned"),
+                            (now(), self.run_or_last(), m.get("first"), m.get("took"), m.get("mae"), m.get("learned"),
                              int(bool(m.get("saved"))), m.get("text", "")))
             return
         who = f"[{m['user']}] " if m.get("user") else ""
