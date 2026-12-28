@@ -131,6 +131,8 @@ class HmiNode(Node):
         self.stock_meas, self.stock_time = None, 0.0
         # 단차 검사 노드 (paving_inspect) 와 직접 주고받음
         self.insp_req_pub = self.create_publisher(String, P.INSPECT_REQ_TOPIC, 10)
+        self.depth_pub = self.create_publisher(String, P.DEPTH_VIEW_TOPIC,
+                                               QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))   # 12-28 chan: ④ 깊이 그림 → 웹
         self.insp_dec_pub = self.create_publisher(String, P.INSPECT_DECISION_TOPIC, 10)
         self.create_subscription(String, P.INSPECT_TOPIC, self.on_inspect,
                                  QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
@@ -2652,6 +2654,15 @@ class MainWindow(QMainWindow):
                 self.depth_err_logged = path
                 self.log("WARN", f"단차 높이 지도: {err}")
         self.depth_res = (res, per)
+        sig = (tuple(d["path"] if d else None for d in res), tuple(names), per)
+        if sig != getattr(self, "depth_sig", None):           # 12-28 chan: 바뀔 때만 웹으로 (사용자 "웹UI에도 반영")
+            self.depth_sig = sig
+            self.depth_seq = getattr(self, "depth_seq", 0) + 1
+            try:
+                from paving_hmi.depth_view import encode
+                self.node.depth_pub.publish(String(data=json.dumps(encode(res, names, per, self.depth_seq))))
+            except Exception as e:                  # noqa: BLE001  웹으로 못 보내도 HMI 는 계속
+                self.log("WARN", f"단차 높이 지도 웹 전송 실패: {e!r}")
         self.insp_view.view2d.set_depth(res, names, per, note)
         if self.insp_view.view3d is not None:
             self.insp_view.view3d.set_depth(res, names, per, note)
