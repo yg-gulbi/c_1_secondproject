@@ -2469,17 +2469,22 @@ class MainWindow(QMainWindow):
             self.lbl_insp.setStyleSheet("color: #7f8c8d;")
             return
         no = {idx: k + 1 for k, idx in enumerate(P.install_order(rows, cols, n_areas))}   # 칸 번호 = 설치 번호
+        # 12-28 chan (사용자 "윗 단차검사 숫자랑 아랫 단차검사 숫자 통일, 기준면 숫자로"): 칸 숫자 = 아래 높이 지도와 같은
+        #   기준면 대비 높이(dev_mm). 깊이 결과 파일을 아직 못 읽었으면 예전처럼 옆 칸과의 단차(dz, 소수 둘째 자리)
+        dev_of = self.depth_devs(plan, n_areas, m)
         cells = []
         for i, (dz, j) in enumerate(zip(dzs, judges)):
             head = f"{no.get(i, '?')}번"
+            dv = dev_of.get(no.get(i))
+            dz = dz if dv is None else dv
             if j == P.J_NOT_INST or (j == P.J_NONE and skip[i]):
                 cells.append((DARK, f"{head}\n미설치"))
             elif j == P.J_MEAS_FAIL:
-                cells.append((MEASFAIL_C, f"{head}\n" + ("측정 실패" if dz is None else f"재측정 {dz:+.2f}")))      # 12-28: 허용값 근처라 판정을 미룬 칸은 값도 보임
+                cells.append((MEASFAIL_C, f"{head}\n" + ("측정 실패" if dz is None else f"재측정 {self.dz_txt(dz, dv)}")))      # 12-28: 허용값 근처라 판정을 미룬 칸은 값도 보임
             elif j == P.J_ACCEPT:
-                cells.append((ACCEPT_C, f"{head}\n통과" + (f" {dz:+.2f}" if dz is not None else "")))
+                cells.append((ACCEPT_C, f"{head}\n통과" + (f" {self.dz_txt(dz, dv)}" if dz is not None else "")))
             else:
-                cells.append((JUDGE_COLOR.get(j, GRAY), f"{head}\n" + ("-" if dz is None else f"{dz:+.2f}")))
+                cells.append((JUDGE_COLOR.get(j, GRAY), f"{head}\n" + ("-" if dz is None else self.dz_txt(dz, dv))))
         self.insp_view.set_extra(dz=dzs, judges=judges, tol=tol, skip=skip,      # 3D: 단차 막대 높이·색 (V2)
                                  blocks=P.plan_blocks(plan))                 # 12-23 chan: 칸마다 블록 방향
         self.insp_view.set_data(rows, cols, cells, cur, shift, areas)
@@ -2679,6 +2684,30 @@ class MainWindow(QMainWindow):
         self.insp_view.view2d.set_depth(res, names, per, note)
         if self.insp_view.view3d is not None:
             self.insp_view.view3d.set_depth(res, names, per, note)
+
+    @staticmethod
+    def dz_txt(dz, dv):
+        """12-28 chan: 위 칸 격자 숫자. 기준면 대비 높이면 아래 높이 지도와 같이 소수 첫째 자리."""
+        return f"{dz:+.1f}" if dv is not None else f"{dz:+.2f}"
+
+    def depth_devs(self, plan, n_areas, m=None):
+        """12-28 chan: HMI 칸 번호(1부터) → 깊이 결과의 기준면 대비 높이 dev_mm (잰 칸만). 위 칸 격자 숫자용."""
+        if not plan:
+            return {}
+        from paving_hmi.depth_view import J_OK, hmi_no
+        areas = P.plan_areas(plan)
+        per = plan["rows"] * plan["cols"]
+        if n_areas != len(areas):                    # 검사 노드 결과 한 인도만 보이는 경우: 번호 1부터
+            side = (m or {}).get("area") or areas[0]
+            pairs = [(0, self.depth.results([side])[0])]
+        else:
+            pairs = list(enumerate(self.depth.results(areas)))
+        out = {}
+        for k, d in pairs:
+            for cid, c in ((d or {}).get("cells") or {}).items():
+                if c.get("status") == J_OK and c.get("dev_mm") is not None:
+                    out[hmi_no(k, cid, per)] = float(c["dev_mm"])
+        return out
 
     def insp_is_old(self, m):
         """12-23 chan (리뷰 12·13): 새 계획을 승인하기 전에 이미 있던(retained) 검사 결과인가."""
