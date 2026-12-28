@@ -14,6 +14,10 @@ from pathlib import Path
 
 RATE = 16000
 MAX_SEC = 6.0
+AUTO_MAX_SEC = 12.0    # 12-28 chan 대화 버튼: 저절로 듣기 (말이 끝나고 END_QUIET_S 조용하면 멈춤)
+SPEECH_PEAK = 1500     #   0.1초 조각 최대 크기가 이보다 크면 말소리로 봄
+END_QUIET_S = 1.2
+NO_SPEECH_S = 6.0      #   이만큼 말이 없으면 멈춤 (빈 글 → 대화 끝)
 SILENT_PEAK = 300      # 12-24 chan: 녹음 최대 크기(int16)가 이보다 작으면 무음으로 봄 (말소리는 보통 수천)
 STT_MODEL = os.environ.get("PAVING_STT_MODEL", "small")
 VOSK_DIR = Path.home() / "c1_logs" / "stt" / "vosk-ko"
@@ -75,6 +79,10 @@ def engine_name():
             return "vosk"
     except ImportError:
         pass
+    # 12-28 chan (사용자 "stt모델도 제미나이 무료 api로", "STT 부터 반영하자"): 이 PC 엔진이 없으면 Gemini 먼저 (소리가 외부로 나감)
+    from paving_hmi import gemini as G
+    if G.api_key():
+        return "gemini"
     # 12-23 chan: 이 PC 엔진이 없으면 수업 예시처럼 OpenAI whisper-1 (키는 tts.api_key 와 같은 .env). 소리가 외부로 나감
     from paving_hmi.tts import api_key
     if api_key():
@@ -95,8 +103,11 @@ class Listener:
         self.busy = False
         self._model = None
         self._stop = threading.Event()
+        self._gem = None
+        self.last_engine = ""          # 12-28 chan: 이번에 글자로 바꾼 엔진 (화면·로그 표시)
 
-    def toggle(self):
+    def toggle(self, auto=False):
+        """auto (12-28 chan): 다시 누르지 않아도 말이 끝나면 멈춤. 말이 없으면 on_text('')."""
         if self.rec:
             self._stop.set()
             return False
@@ -108,20 +119,26 @@ class Listener:
             return False
         self._stop.clear()
         self.rec = self.busy = True
-        threading.Thread(target=self._run, args=(eng,), daemon=True).start()
+        threading.Thread(target=self._run, args=(eng, auto), daemon=True).start()
         return True
 
-    def _run(self, eng):
+    def _run(self, eng, auto=False):
         try:
             import numpy as np
             import sounddevice as sd
             chunks = []
             with sd.InputStream(samplerate=RATE, channels=1, dtype="int16") as st:
-                n = 0
-                while not self._stop.is_set() and n < MAX_SEC * RATE:
+                n, spoke, quiet = 0, False, 0.0
+                while not self._stop.is_set() and n < (AUTO_MAX_SEC if auto else MAX_SEC) * RATE:
                     buf, _ = st.read(RATE // 10)
                     chunks.append(buf.copy())
                     n += len(buf)
+                    if auto:
+                        loud = int(np.abs(buf.astype(np.int32)).max()) >= SPEECH_PEAK
+                        spoke = spoke or loud
+                        quiet = 0.0 if loud else quiet + 0.1
+                        if (spoke and quiet >= END_QUIET_S) or (not spoke and n >= NO_SPEECH_S * RATE):
+                            break
             self.rec = False
             audio = np.concatenate(chunks)[:, 0] if chunks else np.zeros(0, np.int16)
             if len(audio) < RATE * 0.3:
@@ -129,7 +146,10 @@ class Listener:
                 return
             # 12-24 chan: 무음이면 인식에 안 보냄. whisper 가 무음에 힌트 문장("양쪽 ... 적용 취소")을 지어내
             #   시공 계획 창이 바뀌고 닫혔음 (모의 HMI 17:55, 마이크 입력 0)
-            peak = int(np.abs(audio.astype(np.int32)).max())
+            peak = int(np.abs(audio.astype(np.int32)).max()) if len(audio) else 0
+            if auto and SILENT_PEAK <= peak < SPEECH_PEAK:   # 마이크는 되는데 말이 없었음
+                self.on_text("")
+                return
             if peak < SILENT_PEAK:
                 self.on_error(f"마이크 소리가 안 들어옵니다 (최대 {peak}). 마이크 연결·음소거를 확인하세요")
                 return
@@ -140,6 +160,19 @@ class Listener:
             self.rec = self.busy = False
 
     def _transcribe(self, eng, audio):
+        if eng == "gemini":                  # 12-28 chan: 실패하면 OpenAI 키가 있을 때 whisper-1 로
+            from paving_hmi import gemini as G
+            try:
+                if self._gem is None:
+                    self._gem = G.Gemini(G.api_key())
+                self.last_engine = f"gemini ({G.FAST})"
+                return G.transcribe(self._gem, audio, RATE)
+            except Exception as e:       # noqa: BLE001
+                from paving_hmi.tts import api_key
+                if not api_key():
+                    raise RuntimeError(f"Gemini 실패: {G.mask(e)[:120]}") from None
+                eng = "openai"
+        self.last_engine = eng
         if eng == "openai":
             import io
             import wave

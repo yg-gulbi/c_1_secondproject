@@ -51,7 +51,7 @@ from PyQt5.QtCore import QPointF, QRectF, Qt, QTimer
 from PyQt5.QtGui import QColor, QFont, QPainter, QPen
 from PyQt5.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QGridLayout,
-    QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMessageBox, QProgressBar, QPushButton, QSpinBox, QTabWidget, QTextEdit,
+    QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMainWindow, QMessageBox, QProgressBar, QPushButton, QSpinBox, QTabWidget, QTextEdit,
     QSlider, QVBoxLayout, QWidget,
     QScrollArea, QFrame, QSizePolicy,
 )
@@ -65,6 +65,9 @@ except Exception:                               # noqa: BLE001  작업 노드 �
 from paving_hmi import stt as STT
 from paving_hmi import tts as TTS
 from paving_hmi import plan_voice as PV
+from paving_hmi import gemini as G                     # 12-28 chan
+from paving_hmi import dialog as DL                     # 12-28 chan: 대화창 (계획 대화·일반 대화)
+from paving_hmi import voice_agent as VA          # 12-28 chan: 음성 명령 이해·상태 질문 대답
 from paving_hmi.plan_editor import PlanEditor, set_mic_button
 FLAT_FORCE_FIXED = 20.0   # 평탄화 힘 (화면에서 없앰, 작업 노드 plan 형식 호환용)
 NOTICE_CLOSE_MS = 5000    # 12-24 chan: 작업 노드 알림(불량 버리기) 팝업이 저절로 닫히는 시간
@@ -98,6 +101,7 @@ FONT = "NanumSquare"
 GRAY, ORANGE, GREEN, RED, DARK = "#d5d8dc", "#f5b041", "#58d68d", "#ec7063", "#85929e"
 CELL_COLOR = {P.CELL_WAIT: GRAY, P.CELL_DOING: ORANGE, P.CELL_DONE: GREEN, P.CELL_FAIL: RED, P.CELL_SKIP: DARK}
 ACCEPT_C, MEASFAIL_C = "#d2b4de", "#f5cba7"
+REPAIR_C = "#f39c12"                     # 12-28 chan: 부분 보수 중인 칸
 JUDGE_COLOR = {P.J_NONE: GRAY, P.J_PASS: GREEN, P.J_FAIL: RED, P.J_ACCEPT: ACCEPT_C,
                P.J_MEAS_FAIL: MEASFAIL_C, P.J_NOT_INST: DARK}
 STATE_COLOR = {
@@ -137,6 +141,11 @@ class HmiNode(Node):
         self.create_subscription(String, P.INSPECT_TOPIC, self.on_inspect,
                                  QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.insp_meas, self.insp_time = None, 0.0
+        # 12-28 chan: 07 부분 보수 상태·요청 (paving_inspect repair_serve)
+        self.create_subscription(String, P.REPAIR_TOPIC, self.on_repair,
+                                 QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+        self.repair_req_pub = self.create_publisher(String, P.REPAIR_REQ_TOPIC, 10)
+        self.repair_msgs, self.repair_time = deque(maxlen=50), 0.0
         self.insp_files = deque(maxlen=20)     # 12-28 chan: 깊이 결과 파일 (seq, 인도, 경로) 받은 차례
         # 평탄화 v2 높이 지도 (2026-12-14): surface_probe 가 점마다 보냄. 측정(run)마다 보관, 최근 2개 (쓸기 전·다시 잰 값)
         self.create_subscription(String, P.FLAT_SURF_TOPIC, self.on_flat_surface,
@@ -217,6 +226,15 @@ class HmiNode(Node):
         d = json.dumps({"cancel": True, "estop": bool(estop)})
         self.insp_req_pub.publish(String(data=d))
         self.stock_req_pub.publish(String(data=d))
+
+    def on_repair(self, msg):
+        try:
+            d = json.loads(msg.data)
+        except ValueError:
+            return
+        if isinstance(d, dict):
+            self.repair_msgs.append(d)
+            self.repair_time = time.time()
 
     def on_inspect(self, msg):
         d = self._parse(msg, P.check_inspect, "단차 검사")
@@ -1164,7 +1182,7 @@ class MainWindow(QMainWindow):
                                   lambda: self.make_ar("inspect"))
         l.addWidget(self.insp_view, 1)
         l.addWidget(self.legend([(GRAY, "미검사"), (GREEN, "합격"), (RED, "불합격"), (ACCEPT_C, "통과(작업자)"),
-                                 (MEASFAIL_C, "측정 실패"), (DARK, "미설치")]))
+                                 (MEASFAIL_C, "측정 실패"), (DARK, "미설치"), (REPAIR_C, "부분 보수 중")]))
         self.lbl_insp = QLabel("-"); self.lbl_insp.setFont(QFont(FONT, 12, QFont.Bold))
         l.addWidget(self.lbl_insp)
         # 12-23 chan (노션 H-3 작업자 요청 전달 / P-2 재측정 분기): 고른 칸만 다시 검사
@@ -1174,7 +1192,11 @@ class MainWindow(QMainWindow):
         self.ed_reinsp = QLineEdit(); self.ed_reinsp.setPlaceholderText("칸 번호 (예: 3, 7, 15)")
         self.btn_reinsp_sel = QPushButton("입력한 칸 재검사")
         self.btn_reinsp_sel.clicked.connect(lambda: self.request_reinspect(self.ed_reinsp.text()))
-        for w_ in (self.btn_reinsp_fail, self.ed_reinsp, self.btn_reinsp_sel):
+        self.btn_repair = QPushButton("부분 보수 (로봇)")         # 12-28 chan: 07 부분 보수
+        self.btn_repair.clicked.connect(lambda: self.ask_repair(None))
+        self.btn_repair_stop = QPushButton("보수 멈춤")
+        self.btn_repair_stop.clicked.connect(self.stop_repair)
+        for w_ in (self.btn_reinsp_fail, self.ed_reinsp, self.btn_reinsp_sel, self.btn_repair, self.btn_repair_stop):
             hl.addWidget(w_)
         l.addLayout(hl)
         # 12-28 chan (사용자 "검사 회차별 이력은 DB열람으로 가야하지 않냐?"): ④ 탭의 "검사 회차별 이력" 표(12-23, H-4)는 지움.
@@ -1421,8 +1443,9 @@ class MainWindow(QMainWindow):
             return
         self.cmd("run_stage", "INFO", f"{'①②③④'[i]} {P.STAGES[i]}만 실행", stage=i)
 
-    def request_inspect(self):
-        """[단차 검사]. 12-18: 설치 구역 콤보의 인도를 검사 (예전엔 area 를 안 보내 항상 위쪽 인도).
+    def request_inspect(self, only=None):
+        """only (12-28 chan, 음성 "위쪽 인도만 단차 봐줘"): 'upper' / 'lower' 면 계획 인도 중 그것만. 버튼 clicked 의 bool 은 무시.
+        [단차 검사]. 12-18: 설치 구역 콤보의 인도를 검사 (예전엔 area 를 안 보내 항상 위쪽 인도).
         양쪽이면 위쪽 → 아래쪽 순서로, 위쪽이 끝난 뒤 아래쪽 요청을 보냄 (검사 노드는 검사 중 요청을 무시)."""
         if not self.require("단차 검사"):
             return
@@ -1441,7 +1464,14 @@ class MainWindow(QMainWindow):
         area = plan.get("area") or self.plan_draft.get("area") or "upper"
         areas = P.plan_areas({"area": area})
         rc = plan["rows"] * plan["cols"] if plan.get("rows") and plan.get("cols") else 12
-        self.insp_queue = [(a, k * rc, k < len(areas) - 1, None) for k, a in enumerate(areas)]
+        sel = [a for a in areas if a == only] if only in ("upper", "lower") else []
+        if only in ("upper", "lower") and not sel:
+            self.log("WARN", f"단차 검사: 계획에 {P.AREAS.get(only, only)}이(가) 없습니다")
+            return
+        sel = sel or areas
+        if len(sel) < len(areas):
+            area = sel[0]
+        self.insp_queue = [(a, areas.index(a) * rc, k < len(sel) - 1, None) for k, a in enumerate(sel)]
         self.insp_started = False
         self.insp_manual = True                              # 12-23 chan (P-2): 끝나면 불합격 칸 조치를 물음
         self.insp_local = None                               # 12-23 chan (A5): 새 검사 → 화면용 결과 모음도 새로
@@ -1635,7 +1665,7 @@ class MainWindow(QMainWindow):
         from collections import deque as _dq
         self.stt_q = _dq()
         self.stt = STT.Listener(lambda t: self.stt_q.append(("text", t)), lambda m: self.stt_q.append(("error", m)))
-        self.lbl_stt = QLabel("음성 명령: 마이크를 누르고 말한 뒤 다시 누르세요 (예: 시작, 일시정지, 정지, 위쪽 패턴 3)")
+        self.lbl_stt = QLabel("대화: 말풍선 버튼을 누르면 대화창이 뜹니다 (예: 시작, 몇 장 남았어?, 보고서 써줘, 시공 계획 짜자)")
         self.lbl_stt.setStyleSheet("color:#5d6d7e;")
         self.btn_mic = QPushButton()
         set_mic_button(self.btn_mic)
@@ -1655,7 +1685,10 @@ class MainWindow(QMainWindow):
         self.chk_tts.toggled.connect(lambda on: setattr(self.tts, "enabled", on))
         self.statusBar().addPermanentWidget(self.chk_tts)
         self.tts_prev = None
-        self.plan_kw = PV.PlanKeyword(TTS.api_key())     # 12-23 chan: 시공 계획 창 음성 → 키워드 (수업 예시 방식)
+        self.gem = G.Gemini(G.api_key())                  # 12-28 chan: Gemini 먼저 (사용자 "STT 부터 반영하자"), 없거나 실패하면 OpenAI → 낱말
+        self.plan_kw = PV.PlanKeyword(TTS.api_key(), gemini=self.gem)   # 12-23 chan: 시공 계획 창 음성 → 키워드 (수업 예시 방식)
+        self.agent = VA.Agent(TTS.api_key(), gemini=self.gem)           # 12-28 chan: HMI 마이크 → 명령 이해·상태 질문
+        self.chat, self.talk, self.talk_id = None, None, 0    # 12-28 chan: 대화창
         self.stt_timer = QTimer(self)
         self.stt_timer.timeout.connect(self.stt_poll)
         self.stt_timer.start(100)
@@ -1664,10 +1697,15 @@ class MainWindow(QMainWindow):
         if self.stt.rec:
             self.stt.toggle()
             self.lbl_stt.setText("글자로 바꾸는 중...")
-        elif self.stt.toggle():
-            # 12-23 chan (리뷰 17): 녹음 시작 때의 사용자·역할·창·요청 번호 → 인식이 끝났을 때 같을 때만 실행
-            self.stt_ctx = (self.node.user, self.role, self.plan_dlg, self.stt_token)
-            self.lbl_stt.setText(f"듣는 중... (최대 {STT.MAX_SEC:.0f}초, 다 말하면 다시 누르기)")
+            if self.chat is not None:
+                self.chat.status("글자로 바꾸는 중...")
+            return
+        # 12-28 chan (사용자 "대화상자 누르면 팝업으로 대화창 띄워", "b로 해"): 대화창이 없으면 띄우고 HMI 가 먼저 말한 뒤 듣기.
+        #   창이 떠 있으면 누를 때마다 한 번 듣기 (말이 끝나고 조용하면 저절로 멈춤, 다시 눌러도 멈춤)
+        if self.chat is None:
+            self.talk_open()
+        elif not self.stt.busy:
+            self.talk_listen(self.talk_id)
 
     def stt_poll(self):
         rec = self.stt.rec
@@ -1677,6 +1715,8 @@ class MainWindow(QMainWindow):
             set_mic_button(self.btn_mic, rec, busy)
             if self.plan_dlg is not None:
                 self.plan_dlg.set_mic_state(rec, busy)
+            if self.chat is not None:
+                self.chat.set_mic_state(rec, busy)
         while self.stt_q:
             kind, val = self.stt_q.popleft()
             if kind == "plan":                          # 12-23 chan: 키워드 뽑기 끝 (뒤 스레드) → 창에 반영
@@ -1687,18 +1727,171 @@ class MainWindow(QMainWindow):
                 res = self.plan_dlg.voice_plan(kw) if kw else "알아들은 키워드 없음"
                 self.lbl_stt.setText(f"'{text}' → {res}")
                 self.log("INFO", f"[음성 계획] '{text}' → {kw} ({how}) → {res}")
+            elif kind == "agent":                       # 12-28 chan: 명령·질문 고르기 끝 (뒤 스레드)
+                text, it, how, tok = val
+                if tok != self.stt_token or not self.voice_ctx_ok() or (self.plan_dlg is not None and self.plan_dlg.isVisible()):
+                    self.log("INFO", f"[음성] '{text}' → 화면·사용자가 바뀌어 실행 안 함")
+                    continue
+                self.voice_run(text, it, how)
+            elif kind == "listen":                      # 12-28 chan: 첫 인사를 다 말함 → 듣기
+                self.talk_listen(val)
+            elif kind == "talk":                        # 12-28 chan: 대화 한 번 알아듣기 끝 (뒤 스레드)
+                self.talk_reply(*val)
             elif kind == "error":
                 self.lbl_stt.setText(val.splitlines()[0])
                 self.log("WARN", f"[음성] {val}")
+                if self.chat is not None:
+                    self.chat.status(val.splitlines()[0])
             else:
+                self.log("INFO", f"[음성 인식] {self.stt.last_engine or '-'}: '{val}'")   # 12-28 chan: 어느 엔진이 받아썼는지
+                if self.chat is not None:
+                    self.talk_heard(val)
+                    continue
+                if not (val or "").strip():
+                    self.lbl_stt.setText("알아들은 말이 없습니다. 대화 버튼을 누르고 다시 말해 주세요")
+                    continue
                 self.handle_voice(val)
+
+    # ---------------------------------------------------------------- 대화창 (12-28 chan, dialog.py · chat_window.py)
+    def talk_open(self):
+        from paving_hmi.chat_window import ChatWindow
+        plan = self.plan_dlg is not None and self.plan_dlg.isVisible()
+        self.talk_id += 1
+        self.talk = DL.PlanTalk(self.gem) if plan else DL.MainTalk(self.gem, self.agent)
+        self.chat = ChatWindow(self.plan_dlg if plan else self, "대화 · 시공 계획" if plan else "대화",
+                               self.mic_clicked, self.talk_closed)
+        self.chat.show()
+        self.log("INFO", "[대화] 시작" + (" (시공 계획)" if plan else ""))
+        first = self.talk.OPEN
+        if plan:
+            v = self.plan_dlg.values()
+            first += " " + self.talk.question(self.talk.slot(v), v)
+        self.talk_say(first, listen=True)
+
+    def talk_closed(self):
+        if self.stt.rec:
+            self.stt.toggle()
+        self.chat, self.talk = None, None
+        self.talk_id += 1                           # 늦게 온 결과는 버림
+        self.log("INFO", "[대화] 끝")
+
+    def talk_end(self):
+        if self.chat is not None:
+            self.chat.close()
+
+    def talk_say(self, text, listen=False):
+        """HMI 가 말함: 대화창 + 상태줄 + TTS. listen 이면 다 말한 뒤 한 번 듣기 (첫 인사만, 그 뒤는 작업자가 버튼)."""
+        if self.chat is None:
+            return
+        self.chat.add("HMI", text)
+        self.talk.heard("HMI", text)
+        self.lbl_stt.setText(text)
+        tid = self.talk_id
+        self.chat.status("말하는 중..." if listen else "말풍선을 누르고 말씀하세요")
+        self.tts.say(text, then=(lambda: self.stt_q.append(("listen", tid))) if listen else None)
+
+    def talk_listen(self, tid):
+        if self.chat is None or tid != self.talk_id or self.stt.rec or self.stt.busy:
+            return
+        if self.stt.toggle(auto=True):
+            self.stt_ctx = (self.node.user, self.role, self.plan_dlg, self.stt_token)
+            self.chat.status("듣는 중... 말씀이 끝나면 저절로 멈춥니다 (말풍선을 다시 눌러도 멈춤)")
+            self.lbl_stt.setText("듣는 중...")
+
+    def talk_heard(self, text):
+        text = (text or "").strip()
+        self.log("INFO", f"[음성 인식] {self.stt.last_engine or '-'}: '{text}'")
+        if not text:
+            self.chat.status("알아들은 말이 없어요. 말풍선을 누르고 다시 말씀하세요")
+            return
+        self.chat.add("me", text)
+        self.talk.heard("작업자", text)
+        self.chat.status("알아듣는 중...")
+        tid, talk = self.talk_id, self.talk
+        if isinstance(talk, DL.PlanTalk):
+            if self.plan_dlg is None:
+                self.talk_say("시공 계획 창이 닫혀 있어요.")
+                return
+            v = self.plan_dlg.values()
+            slot = talk.slot(v)
+            job = lambda: ("plan", text, slot, *talk.parse(text, slot, v))      # noqa: E731
+        else:
+            hint = self.voice_hint()
+            job = lambda: ("main", text, *talk.turn(text, hint))                # noqa: E731
+
+        def run():
+            try:
+                out = job()
+            except Exception as e:                   # noqa: BLE001
+                out = ("error", text, repr(e)[:160])
+            self.stt_q.append(("talk", (tid, out)))
+        threading.Thread(target=run, daemon=True).start()
+
+    def talk_reply(self, tid, out):
+        if tid != self.talk_id or self.chat is None:
+            return
+        kind, text = out[0], out[1]
+        if kind == "error":
+            self.log("WARN", f"[대화] 알아듣기 실패: {out[2]}")
+            self.talk_say("잘 못 알아들었어요. 다시 말씀해 주세요.")
+            return
+        if kind == "plan":
+            _, _, slot, r, how = out
+            dlg = self.plan_dlg
+            if dlg is None:
+                self.talk_end()
+                return
+            self.log("INFO", f"[대화 계획] '{text}' → {r} ({how})")
+            if r["cancel"]:
+                self.talk_say("계획 짜기를 그만둘게요. 창은 그대로 둡니다.")
+                self.talk_end()
+                return
+            kw = dict(r["kw"])
+            said = dlg.voice_plan(kw) if kw else ""
+            self.talk.mark(kw, r["keep"], slot)
+            if slot == "confirm" and r["yes"] and not kw:
+                bad = dlg.problem()
+                if bad:
+                    self.talk_say(f"적용할 수 없어요. {bad[0]}")
+                    return
+                self.chat.add("note", "계획을 적용했습니다")
+                self.tts.say("계획을 적용했습니다.")
+                self.talk_end()
+                dlg.voice_plan({"do": "apply"})
+                return
+            v = dlg.values()
+            nxt = self.talk.slot(v)
+            lead = (f"{said}." if said and said != "바꾼 것 없음" else
+                    "어떤 걸 바꿀까요?" if slot == "confirm" and r["no"] else
+                    "" if r["keep"] else "잘 못 알아들었어요." if nxt == slot else "")
+            self.talk_say((lead + " " if lead else "") + self.talk.question(nxt, v))
+            return
+        _, _, r, how = out
+        it = r["intent"]
+        self.log("INFO", f"[대화] '{text}' → {it} ({how})")
+        if it.get("kind") == "ask":
+            self.talk_say(self.voice_answer(it["topic"], it.get("key")))
+        elif it.get("kind") == "command":
+            if it["key"] == "plan":                   # "시공 계획 짜자" → 계획 창을 열고 계획 대화로 이어감
+                self.talk_end()
+                self.talk_after_plan = True
+                self.voice_run(text, it, how)
+                self.talk_after_plan = False
+                return
+            self.voice_run(text, it, how)
+            res = self.lbl_stt.text().split("→", 1)[-1].strip()
+            self.talk_say(r["say"] or res or "했습니다.")
+        else:
+            self.talk_say(r["say"] or "잘 못 알아들었어요. 다시 말씀해 주세요.")
+        if r.get("end"):
+            self.talk_end()
 
     def voice_buttons(self):
         return {"estop": self.btn_estop, "stop": self.btn_stop, "pause": self.btn_pause, "resume": self.btn_resume,
                 "start": self.btn_start, "reset": self.btn_reset, "plan": self.btn_plan, "stock": self.btn_stock,
                 "inspect": self.btn_insp, "home": self.btn_home, "run_flat": self.btn_run_flat,
                 "run_place": self.btn_run_place, "gripper_open": self.btn_gopen,
-                "gripper_close": self.btn_gclose}
+                "gripper_close": self.btn_gclose, "report": self.btn_db}   # 12-28 chan: report = DB 열람 창의 AI 보고서
 
     def handle_voice(self, text):
         ctx = getattr(self, "stt_ctx", None)
@@ -1714,25 +1907,67 @@ class MainWindow(QMainWindow):
             threading.Thread(target=lambda: self.stt_q.append(("plan", (text, *self.plan_kw.extract(text), tok, dlg))),
                              daemon=True).start()
             return
-        key, args = STT.parse(text)
-        if key is None:
-            self.lbl_stt.setText(f"'{text}' → 알아들은 명령 없음")
-            self.log("INFO", f"[음성] '{text}' → 명령 없음")
+        # 12-28 chan (사용자 "stt 지능화: 명령 이해랑 상태 질문 대답"): 멈추는 말은 LLM 없이 바로 (늦으면 안 됨),
+        #   나머지는 LLM 이 명령·질문을 고름 (뒤 스레드, voice_agent). 키가 없으면 낱말 방식
+        key, _ = STT.parse(text)
+        if key in STT.IMMEDIATE:
+            self.voice_run(text, {"kind": "command", "key": key, "area": None, "pct": None}, "낱말")
             return
-        self.log("INFO", f"[음성] '{text}' → {STT.LABEL[key]}")
-        if key == "pattern":
+        if self.agent.ready():
+            self.lbl_stt.setText(f"'{text}' → 알아듣는 중...")
+            tok, hint = self.stt_token, self.voice_hint()
+            threading.Thread(target=lambda: self.stt_q.append(("agent", (text, *self.agent.interpret(text, hint), tok))),
+                             daemon=True).start()
+            return
+        self.voice_run(text, VA.rule_intent(text), "낱말")
+
+    def voice_ctx_ok(self):
+        ctx = getattr(self, "stt_ctx", None)
+        return not ctx or (ctx[0] == self.node.user and ctx[1] == self.role and ctx[3] == self.stt_token)
+
+    def voice_hint(self):
+        """LLM 에 주는 짧은 화면 상태 (숫자는 대답에 안 씀: 무엇을 물었는지 고르는 데만)."""
+        s = self.node.status if time.time() - self.node.status_time < LINK_TIMEOUT else None
+        on = [k for k, b in self.voice_buttons().items() if b.isEnabled()]
+        plan = (s or {}).get("plan") or {}
+        return (f"상태 {P.STATE_TEXT.get((s or {}).get('state'), '작업 노드 없음')}, 계획 인도 {plan.get('area') or '-'}, "
+                f"지금 켜진 명령 {', '.join(on) or '없음'}")
+
+    def voice_run(self, text, it, how):
+        """의도 실행: 명령은 버튼과 같은 조건 + 확인 창, 질문은 지금 상태로 만든 대답을 글자·로그·음성으로."""
+        kind = it.get("kind")
+        if kind == "none":
+            self.lbl_stt.setText(f"'{text}' → 알아들은 명령 없음")
+            self.log("INFO", f"[음성] '{text}' → 명령 없음 ({how})")
+            return
+        if kind == "pattern":
             if self.plan_dlg is None:
                 self.lbl_stt.setText(f"'{text}' → 패턴은 시공 계획 창에서 말하세요")
                 return
-            self.lbl_stt.setText(f"'{text}' → {self.plan_dlg.voice_pattern(args.get('area'), args['id'])}")
+            self.lbl_stt.setText(f"'{text}' → {self.plan_dlg.voice_pattern(it.get('area'), it['id'])}")
             return
-        btn = self.voice_buttons()[key]
+        if kind == "ask":
+            ans = self.voice_answer(it["topic"], it.get("key"))
+            self.lbl_stt.setText(f"'{text}' → {ans}")
+            self.log("INFO", f"[음성 질문] '{text}' → {it['topic']} ({how}) → {ans}")
+            self.tts.say(ans)
+            return
+        key = it["key"]
+        if key == "report":                # 12-28 chan: 로봇을 안 움직이므로 확인 창 없이
+            self.lbl_stt.setText(f"'{text}' → {self.voice_report()}")
+            self.log("INFO", f"[음성] '{text}' → 시공 보고서 ({how})")
+            return
+        label = VA.LABEL[key] + (f" ({P.AREAS[it['area']]})" if it.get("area") in ("upper", "lower") else "") \
+            + (f" {it['pct']}%" if key == "speed" else "")
+        self.log("INFO", f"[음성] '{text}' → {label} ({how})")
+        btn = self.sl_speed if key == "speed" else self.voice_buttons()[key]
         if not btn.isEnabled():
-            self.lbl_stt.setText(f"'{text}' → {STT.LABEL[key]}: 지금은 할 수 없음 (버튼 꺼짐·권한)")
+            why = self.voice_why(key)
+            self.lbl_stt.setText(f"'{text}' → {label}: 지금은 할 수 없음 ({why})")
             return
         if key not in STT.IMMEDIATE:      # 잘못 알아들어 로봇이 움직이지 않게 확인 (멈추는 명령은 바로)
             with self.popups_hidden():
-                ans = QMessageBox.question(self, "음성 명령", f"'{text}'\n\n[{STT.LABEL[key]}] 을(를) 실행할까요?",
+                ans = QMessageBox.question(self, "음성 명령", f"'{text}'\n\n[{label}] 을(를) 실행할까요?",
                                            QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
             if ans != QMessageBox.Yes:
                 self.lbl_stt.setText(f"'{text}' → 취소")
@@ -1741,8 +1976,114 @@ class MainWindow(QMainWindow):
             if not btn.isEnabled() or self.closing:    # 12-23 chan (리뷰 17): 확인창을 보는 동안 상태가 바뀜 → 다시 확인
                 self.lbl_stt.setText(f"'{text}' → 확인하는 동안 상태가 바뀌어 실행 안 함")
                 return
-        self.lbl_stt.setText(f"'{text}' → {STT.LABEL[key]}")
-        btn.click()
+        self.lbl_stt.setText(f"'{text}' → {label}")
+        if key == "speed":
+            self.sl_speed.setValue(int(it["pct"]))
+            self.send_speed()
+        elif key == "inspect" and it.get("area") in ("upper", "lower"):
+            self.request_inspect(it["area"])
+        else:
+            btn.click()
+
+    def voice_report(self):
+        """12-28 chan (사용자 "stt 말하면 쓸 수 있게"): DB 열람 창을 열고 가장 최근 작업으로 AI 보고서. 끝나면 음성 안내."""
+        self.open_db()
+        d = self.db_dlg
+        if not d.btn_report.isEnabled():
+            return "보고서를 이미 쓰는 중입니다"
+        if d.cb_run.count() > 1:
+            d.cb_run.setCurrentIndex(1)             # 0 = 전체, 1 = 가장 최근 작업
+        if not getattr(self, "report_hooked", False):
+            d.report_done.connect(lambda path, md, how: self.tts.say(
+                "시공 보고서를 저장했습니다" if path else "보고서를 만들지 못했습니다"))
+            self.report_hooked = True
+        d.make_report()
+        msg = f"작업 {d.cb_run.currentData()} 보고서를 쓰고 있습니다" if d.cb_run.currentData() is not None \
+            else "보고서를 쓰고 있습니다"
+        self.tts.say(msg)
+        return msg
+
+    OP_KEYS = ("start", "pause", "resume", "reset")          # 작업자 이상 (update_buttons 와 같음)
+    LOCK_OF = {"start": "task", "run_flat": "task", "run_place": "task", "home": "manual", "gripper_open": "manual",
+               "gripper_close": "manual", "inspect": "inspect", "stock": "stock"}
+
+    def voice_why(self, key):
+        """12-28 chan: 그 명령이 왜 안 되는지 (update_buttons 조건 순서대로 첫 이유)."""
+        label = VA.LABEL.get(key, key)
+        btn = self.sl_speed if key == "speed" else self.voice_buttons().get(key)
+        if btn is not None and btn.isEnabled():
+            return f"[{label}] 버튼은 지금 누를 수 있습니다"
+        if key not in ("stop", "estop"):
+            if not self.role:
+                return "로그인이 필요합니다"
+            if key not in self.OP_KEYS and self.role != "admin":
+                return "관리자 로그인이 필요합니다"
+        s = self.node.status if time.time() - self.node.status_time < LINK_TIMEOUT else None
+        if s is None:
+            return "작업 노드 연결이 없습니다"
+        if s.get("config_error"):
+            return "설정 파일 오류가 있습니다"
+        st, plan = s.get("state"), s.get("plan") or {}
+        if key == "run_flat" and not P.CAPS["run_flat"]:
+            return "② 평탄화는 아직 연결되지 않았습니다"
+        if key == "start":
+            if not plan:
+                return "시공 계획을 먼저 적용하세요"
+            if st not in (P.READY, P.STOPPED):
+                return f"지금 상태가 {P.STATE_TEXT.get(st, st)}입니다"
+            if not s.get("calib"):
+                return "보정 값이 없습니다"
+            steps = plan.get("steps") or [True] * 4
+            if steps[1] and not P.CAPS["flat_in_start"]:
+                return "계획에 평탄화가 켜져 있는데 아직 [시작]에 연결되지 않았습니다"
+        if key == "pause" and st != P.RUNNING:
+            return "운전 중이 아닙니다"
+        if key == "resume" and st not in (P.PAUSED, P.STOPPED):
+            return "일시정지 상태가 아닙니다"
+        if key == "reset" and st != P.ESTOP:
+            return "비상정지 상태가 아닙니다"
+        if key == "inspect" and not self.inspect_alive():
+            return "단차 검사 노드 소식이 없습니다"
+        if key in self.LOCK_OF:
+            if st not in P.MANUAL_STATES:
+                return f"작업 노드가 일하는 중입니다 ({P.STATE_TEXT.get(st, st)})"
+            ok, why = self.interlock(self.LOCK_OF[key])
+            if not ok:
+                return why
+        return "지금 조건이 맞지 않습니다. 화면 안내를 보세요"
+
+    def voice_answer(self, topic, key=None):
+        """12-28 chan: 질문 대답. 숫자는 모두 지금 HMI 가 가진 값 (LLM 이 만들지 않음)."""
+        if topic == "why":
+            return self.voice_why(key)
+        if topic == "eta":
+            t = self.lbl_eta.text().replace("남은 시간:", "").strip()
+            return f"남은 시간은 {t}입니다" if t and t != "-" else "지금은 남은 시간을 계산할 수 없습니다"
+        if topic == "problems":
+            pc = self.problem_cells()
+            parts = [f"{k} {len(v)}칸, " + ", ".join(f"{n}번" for n, _ in v[:6]) + (" 등" if len(v) > 6 else "")
+                     for k, v in pc.items() if v]
+            return ". ".join(parts) if parts else "문제 칸이 없습니다"
+        s = self.node.status if time.time() - self.node.status_time < LINK_TIMEOUT else None
+        if s is None:
+            return "작업 노드 연결이 없습니다"
+        st = P.STATE_TEXT.get(s.get("state"), s.get("state"))
+        if topic == "progress":
+            cells = (s.get("place") or {}).get("cells") or []
+            done = sum(1 for c in cells if c == P.CELL_DONE)
+            bad = sum(1 for c in cells if c in (P.CELL_FAIL, P.CELL_SKIP))
+            i = s.get("stage", -1)
+            now = f" 지금 {P.STAGES[i]} 공정입니다" if isinstance(i, int) and 0 <= i < 4 and s.get("state") == P.RUNNING else ""
+            return (f"블록 {done}장 놓았고 {len(cells) - done - bad}장 남았습니다"
+                    + (f", 실패·건너뜀 {bad}장" if bad else "") + f". 상태는 {st}입니다.{now}")
+        if topic == "stock":
+            counts = (s.get("stock") or {}).get("counts") or []
+            if not any(c is not None for c in counts):
+                return "적재대를 아직 재지 않았습니다"
+            parts = [f"{k + 1}번 {c}장" if c is not None else f"{k + 1}번 안 잼" for k, c in enumerate(counts)]
+            return f"적재대 {', '.join(parts)}, 모두 {sum(c for c in counts if c is not None)}장입니다"
+        act = s.get("action") or ""
+        return f"상태는 {st}입니다" + (f". {act}" if act else "")
 
     def plan_values(self):
         return dict(self.plan_draft)
@@ -1780,10 +2121,14 @@ class MainWindow(QMainWindow):
         dlg = PlanEditor(self, self.plan_draft, warn, mic=self.mic_clicked)
         self.plan_dlg = dlg
         self.stt_token += 1                       # 12-23 chan (리뷰 17): 창을 열기 전 시작한 음성 결과는 이 창에 안 씀
+        if getattr(self, "talk_after_plan", False):    # 12-28 chan: 대화로 연 계획 창은 계획 대화를 바로 시작
+            QTimer.singleShot(400, lambda: self.chat is None and self.plan_dlg is dlg and self.talk_open())
         with self.popups_hidden():
             ok = dlg.exec_() == QDialog.Accepted
         self.stt_token += 1
         self.plan_dlg = None
+        if isinstance(self.talk, DL.PlanTalk):       # 12-28 chan: 계획 창이 닫히면 계획 대화도 끝
+            self.talk_end()
         if not ok:
             self.log("INFO", "[사용자] 시공 계획 창 취소 (계획 안 보냄)")
             return False
@@ -2007,6 +2352,7 @@ class MainWindow(QMainWindow):
         self.plan_ack_tick(s)
         self.update_buttons(s)
         self.update_stock(s)                 # 재고 측정 노드 결과는 작업 노드 없이도 보여 줌
+        self.repair_poll()                   # 12-28 chan: 07 부분 보수 상태 (④ 그림보다 먼저)
         self.update_inspect(s)               # 단차 검사 노드 결과도 작업 노드 없이 보여 줌
         if not s:
             self.update_alarm(None, self.inspect_ask_alarm())
@@ -2280,9 +2626,17 @@ class MainWindow(QMainWindow):
             T = tcp_T_from_joints(q)
             if T is not None:
                 return {"status": n.status if ok else None, "tcp_T": T, "tcp": True, "tcp_t": qt, "jpeg": n.ar_jpeg,
-                        "jpeg_t": n.ar_jpeg_t, "K": n.ar_K, "node": n, "depth": self.depth_res}
+                        "jpeg_t": n.ar_jpeg_t, "K": n.ar_K, "node": n, "depth": self.depth_res, "repair": self.ar_repair()}
         return {"status": n.status if ok else None, "tcp": g.tcp, "tcp_t": g.t_tcp, "jpeg": n.ar_jpeg,
-                "jpeg_t": n.ar_jpeg_t, "K": n.ar_K, "node": n, "depth": self.depth_res}      # 12-28 chan: ④ 깊이 줄눈
+                "jpeg_t": n.ar_jpeg_t, "K": n.ar_K, "node": n, "depth": self.depth_res,      # 12-28 chan: ④ 깊이 줄눈
+                "repair": self.ar_repair()}
+
+    def ar_repair(self):
+        """12-28 chan: AR 에 그릴 부분 보수 칸 {"nos": 화면 번호 set, "text"}. 없으면 None."""
+        g = self.plan_geom()
+        plan = (self.node.status or {}).get("plan")
+        nos, txt, _ = self.repair_view(g[3], plan) if g else (set(), "", False)
+        return {"nos": nos, "text": txt} if nos else None
 
     def update_eta(self, s):
         """12-24 chan: 설치 남은 시간 (eta.py). 계획·속도가 바뀌면 시뮬을 다시 돌림 (1초 안)."""
@@ -2485,18 +2839,30 @@ class MainWindow(QMainWindow):
             self.lbl_insp.setStyleSheet("color: #7f8c8d;")
             return
         no = {idx: k + 1 for k, idx in enumerate(P.install_order(rows, cols, n_areas))}   # 칸 번호 = 설치 번호
+        # 12-28 chan (사용자 "윗 단차검사 숫자랑 아랫 단차검사 숫자 통일, 기준면 숫자로"): 칸 숫자 = 아래 높이 지도와 같은
+        #   기준면 대비 높이(dev_mm). 깊이 결과 파일을 아직 못 읽었으면 예전처럼 옆 칸과의 단차(dz, 소수 둘째 자리)
+        dev_of = self.depth_devs(plan, n_areas, m)
         near = {k + (i0 if m else 0) for k, x in enumerate((m or {}).get("near") or []) if x}   # 12-28: 허용값에서 측정 오차 안 (깊이 단차)
+        rep_nos, rep_txt, rep_out = self.repair_view(rows * cols, plan)
         cells = []
         for i, (dz, j) in enumerate(zip(dzs, judges)):
             head = f"{no.get(i, '?')}번"
+            if no.get(i) in rep_nos:                  # 12-28 chan: 부분 보수 중인 칸 (2D 색·글자, 3D 는 뺀 동안 블록 없음)
+                cells.append((REPAIR_C, f"{head}\n{rep_txt}"))
+                if rep_out and i < len(skip):
+                    skip[i] = True
+                continue
+            dv = dev_of.get(no.get(i))
+            dz = dz if dv is None else dv
             if j == P.J_NOT_INST or (j == P.J_NONE and skip[i]):
                 cells.append((DARK, f"{head}\n미설치"))
             elif j == P.J_MEAS_FAIL:
-                cells.append((MEASFAIL_C, f"{head}\n" + ("측정 실패" if dz is None else f"재측정 {dz:+.2f}")))      # 12-28: 허용값 근처라 판정을 미룬 칸은 값도 보임
+                cells.append((MEASFAIL_C, f"{head}\n" + ("측정 실패" if dz is None else f"재측정 {self.dz_txt(dz, dv)}")))      # 12-28: 허용값 근처라 판정을 미룬 칸은 값도 보임
             elif j == P.J_ACCEPT:
-                cells.append((ACCEPT_C, f"{head}\n통과" + (f" {dz:+.2f}" if dz is not None else "")))
+                cells.append((ACCEPT_C, f"{head}\n통과" + (f" {self.dz_txt(dz, dv)}" if dz is not None else "")))
             else:
-                cells.append((JUDGE_COLOR.get(j, GRAY), f"{head}\n" + ("-" if dz is None else f"{dz:+.2f}") + (" 경계" if i in near else "")))
+                cells.append((JUDGE_COLOR.get(j, GRAY), f"{head}\n" + ("-" if dz is None else self.dz_txt(dz, dv))
+                               + (" 경계" if i in near else "")))   # merge jhk: 기준면 숫자(chan) + 경계 표시(jhk)
         self.insp_view.set_extra(dz=dzs, judges=judges, tol=tol, skip=skip,      # 3D: 단차 막대 높이·색 (V2)
                                  blocks=P.plan_blocks(plan))                 # 12-23 chan: 칸마다 블록 방향
         self.insp_view.set_data(rows, cols, cells, cur, shift, areas)
@@ -2615,8 +2981,160 @@ class MainWindow(QMainWindow):
         self.log("WARN", f"단차 검사 끝: 다시 볼 칸 {nos}")
         self.popup("reinsp", QMessageBox.Question, "검사 결과: 다시 볼 칸 있음 (P-2)",
                    f"<b>불합격 {len(pc['불합격'])}칸 · 측정 실패 {len(pc['측정 실패'])}칸</b><br>{nos}<br><br>"
-                   "블록을 보수(눌러 넣기·재설치)한 뒤 그 칸만 다시 검사하거나, 이대로 끝낼 수 있습니다.",
-                   [("그 칸만 재검사", lambda: self.request_reinspect(None)), ("이대로 끝", None)])
+                   "로봇이 부분 보수(블록 빼기 → 밀기 → 다지기 → 다시 깔기)를 하거나, 손으로 고친 뒤 그 칸만 다시 검사하거나, "
+                   "이대로 끝낼 수 있습니다.",
+                   [("그 칸만 재검사", lambda: self.request_reinspect(None)),
+                    ("부분 보수 (로봇)", lambda: self.ask_repair(None)),         # 12-28 chan: 07 부분 보수
+                    ("이대로 끝", None)])
+
+    # ---------------------------------------------------------------- 07 부분 보수 (12-28 chan)
+    # 사용자: "추가 보수가 단차검사쪽에 추가 되었는데 그거 로직 보고 팝업창에 추가 보수 버튼 추가하고 그 처리 공정 2D 3D ar에",
+    #   "b둘다" → 유찬 repair 노드에 상태 토픽(repair_hmi)·요청 노드(repair_serve) 를 더하고 HMI 는 토픽으로만.
+    REPAIR_RUN = ("starting", "running")
+
+    def repair_alive(self):
+        return time.time() - self.node.repair_time < 6.0
+
+    def repair_running(self):
+        r = getattr(self, "repair", None)
+        return bool(r) and r.get("state") in self.REPAIR_RUN
+
+    def repair_view(self, rc, plan):
+        """④ 그림에 쓸 (보수 칸 화면 번호 set, 칸 글자, 블록을 뺀 상태인지). 보수 중이거나 끝난 지 60초 안."""
+        r = getattr(self, "repair", None)
+        if not r or not plan or (r.get("state") not in self.REPAIR_RUN and time.time() - r.get("t_end", 0) > 60):
+            return set(), "", False
+        areas = P.plan_areas(plan)
+        k = areas.index(r["area"]) if r.get("area") in areas else 0
+        nos = {k * rc + int(g) for g in (r.get("gone") or [r.get("cell")]) if g}
+        st, stage = r.get("state"), r.get("stage")
+        if st in self.REPAIR_RUN:
+            txt = "보수: " + (P.REPAIR_STAGE.get(stage, "준비") + (f" {r.get('pushes')}번" if stage == "push" and r.get("pushes") else ""))
+        else:
+            txt = {"done": "보수 끝" + ("" if r.get("ok") else " (단차)"), "stopped": "보수 멈춤"}.get(st, "보수 실패")
+        return nos, txt, st in self.REPAIR_RUN and stage in ("push", "tamp", "back")
+
+    def ask_repair(self, screen_no=None):
+        """[부분 보수 (로봇)]: 칸 하나를 골라 확인한 뒤 repair_serve 에 요청. 로봇이 움직이므로 관리자 + 확인 창."""
+        if not self.require("부분 보수"):
+            return
+        if not self.repair_alive():
+            self.log("WARN", "부분 보수: 보수 노드 소식이 없습니다 (로봇 PC 에서 ros2 run paving_inspect repair_serve)")
+            return
+        if self.repair_running():
+            self.log("WARN", "부분 보수: 이미 보수 중입니다")
+            return
+        s, m = self.node.status, self.node.insp_meas or {}
+        if s and s.get("state") not in P.MANUAL_STATES:
+            self.log("WARN", "부분 보수는 대기·정지·완료 상태에서만 됩니다")
+            return
+        if m.get("state") in ("measuring", "deciding") or self.insp_queue:
+            self.log("WARN", "부분 보수: 단차 검사 중이라 요청하지 않음")
+            return
+        g = self.plan_geom()
+        if not g:
+            self.log("WARN", "부분 보수: 적용된 계획이 없음")
+            return
+        rows, cols, areas, rc = g
+        if screen_no is None:
+            pc = self.problem_cells()
+            bad = pc["불합격"] + pc["측정 실패"]
+            items = [f"{no}번" + (f" ({dz:+.2f})" if dz is not None else "") for no, dz in bad]
+            if not items:
+                items = [f"{n}번" for n in range(1, rc * len(areas) + 1)]
+            with self.popups_hidden():
+                it, ok = QInputDialog.getItem(self, "부분 보수", "보수할 칸 (불합격·측정 실패 칸):", items, 0, False)
+            if not ok:
+                return
+            screen_no = int(it.split("번")[0])
+        k = (screen_no - 1) // rc
+        if not 1 <= screen_no <= rc * len(areas):
+            self.log("WARN", f"부분 보수: {screen_no}번 칸이 계획에 없음")
+            return
+        area, cell = areas[k], screen_no - k * rc
+        plan = (s or {}).get("plan") or {}
+        p = (plan.get("patterns") or {}).get(area) or {}
+        pattern = p.get("code") or p.get("id") or plan.get("pattern") or ""
+        with self.popups_hidden():
+            ans = QMessageBox.question(
+                self, "부분 보수 (로봇이 움직임)",
+                f"<b>{P.AREAS.get(area, area)} {cell}번 칸 (화면 {screen_no}번)</b> 을 로봇이 보수합니다.<br>"
+                "블록 빼기 → 빈 자리 판정·스크래퍼 밀기 → 다짐판 → 다시 깔기 → 단차 판정<br><br>"
+                "확인: 그리퍼가 비어 있음 · 스크래퍼·다짐판이 받침에 있음 · 도로의 블록 놓을 곳이 비어 있음 · "
+                "비상정지를 누를 수 있음<br>(세로 칸이면 이웃 칸까지 함께 뺄 수 있습니다)",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+        if ans != QMessageBox.Yes or self.repair_running():
+            return
+        self.repair_seq = getattr(self, "repair_seq", 0) + 1
+        self.repair = {"seq": self.repair_seq, "state": "starting", "area": area, "cell": cell, "gone": [cell],
+                       "stage": None, "pushes": 0, "msg": "요청 보냄", "t_req": time.time()}
+        self.node.repair_req_pub.publish(String(data=json.dumps(
+            {"cmd": "start", "area": area, "cell": cell, "pattern": str(pattern), "seq": self.repair_seq})))
+        self.tabs.setCurrentIndex(3)
+        self.log("INFO", f"[사용자] 부분 보수 요청: {P.AREAS.get(area, area)} {cell}번 (화면 {screen_no}번)")
+
+    def stop_repair(self):
+        if not self.repair_running():
+            return
+        self.node.repair_req_pub.publish(String(data=json.dumps({"cmd": "stop"})))
+        self.log("WARN", "[사용자] 부분 보수 멈춤 요청 (로봇 정지)")
+
+    def repair_poll(self):
+        """보수 상태 메시지 → self.repair, 단계 로그·음성, 끝나면 결과 팝업 + 그 칸 재검사 제안."""
+        r = getattr(self, "repair", None)
+        q = self.node.repair_msgs
+        while q:
+            d = q.popleft()
+            if not r or d.get("seq") != r.get("seq") or d.get("state") == "idle":
+                continue
+            st = d.get("state")
+            if st == "exited":                        # repair_serve: 자식이 끝남. 끝 상태를 못 받았으면 실패로
+                if r.get("state") in self.REPAIR_RUN:
+                    d = {"state": "fail", "msg": d.get("msg") or "보수 노드가 끝남"}
+                else:
+                    continue
+            prev = (r.get("state"), r.get("stage"), r.get("pushes"))
+            r.update({k: v for k, v in d.items() if k in ("state", "area", "cell", "gone", "stage", "step", "pushes",
+                                                         "judge", "msg", "ok", "holding")})
+            now = (r.get("state"), r.get("stage"), r.get("pushes"))
+            if now != prev:
+                if r["state"] == "running" and r.get("stage"):
+                    t = P.REPAIR_STAGE.get(r["stage"], r["stage"]) + (f" {r['pushes']}번째" if r["stage"] == "push" and r.get("pushes") else "")
+                    self.log("INFO", f"부분 보수 {r.get('gone')}번: {t} · {r.get('msg', '')}")
+                    if prev[1] != r["stage"]:
+                        self.tts.say(f"부분 보수, {P.REPAIR_STAGE.get(r['stage'], '')} 단계입니다.")
+                if r["state"] not in self.REPAIR_RUN:
+                    r["t_end"] = time.time()
+                    self.repair_done(r)
+            if d.get("judge") and d.get("judge") != r.get("judge_logged"):
+                r["judge_logged"] = d["judge"]
+                self.log("INFO", f"부분 보수 판정: {d['judge']}")
+        if r and r.get("state") == "starting" and time.time() - r.get("t_req", 0) > 20 and not self.repair_alive():
+            r.update(state="fail", msg="보수 노드가 답하지 않음", t_end=time.time())
+            self.repair_done(r)
+        run = self.repair_running()
+        self.btn_repair.setEnabled(not run and self.role == "admin" and self.repair_alive())
+        self.btn_repair.setToolTip("" if self.repair_alive() else "보수 노드 없음: ros2 run paving_inspect repair_serve")
+        self.btn_repair_stop.setEnabled(run)
+
+    def repair_done(self, r):
+        st = r["state"]
+        area = P.AREAS.get(r.get("area"), r.get("area"))
+        if st == "done":
+            ok = r.get("ok")
+            self.log("INFO" if ok else "WARN", f"부분 보수 끝 ({area} {r.get('gone')}번): {r.get('msg')}")
+            self.tts.say("부분 보수가 끝났습니다." + ("" if ok else " 아직 단차가 있습니다."))
+        else:
+            self.log("ERROR" if r.get("holding") else "WARN", f"부분 보수 {'멈춤' if st == 'stopped' else '실패'}: {r.get('msg')}")
+            self.tts.say("부분 보수가 멈췄습니다. 화면을 확인해 주세요.")
+        g = self.plan_geom()
+        k = g[2].index(r["area"]) if g and r.get("area") in g[2] else 0
+        nos = [k * g[3] + int(c) for c in (r.get("gone") or [])] if g else []
+        held = "<br><b>그리퍼에 무언가 쥔 채 멈췄습니다. 펜던트 알람을 확인하세요.</b>" if r.get("holding") else ""
+        btns = [("그 칸 재검사", lambda: self.request_reinspect(", ".join(map(str, nos))))] if nos and st == "done" else []
+        self.popup("repair", QMessageBox.Information if st == "done" and r.get("ok") else QMessageBox.Warning,
+                   "부분 보수 결과", f"<b>{area} {r.get('gone')}번</b><br>{r.get('msg', '')}{held}",
+                   btns + [("닫기", None)])
 
     def request_reinspect(self, text):
         """H-3 작업자 요청: 고른 칸만 재검사. text None 이면 불합격·측정 실패 칸. 번호 = 화면 번호(양쪽이면 1~24)."""
@@ -2697,6 +3215,30 @@ class MainWindow(QMainWindow):
         self.insp_view.view2d.set_depth(res, names, per, note)
         if self.insp_view.view3d is not None:
             self.insp_view.view3d.set_depth(res, names, per, note)
+
+    @staticmethod
+    def dz_txt(dz, dv):
+        """12-28 chan: 위 칸 격자 숫자. 기준면 대비 높이면 아래 높이 지도와 같이 소수 첫째 자리."""
+        return f"{dz:+.1f}" if dv is not None else f"{dz:+.2f}"
+
+    def depth_devs(self, plan, n_areas, m=None):
+        """12-28 chan: HMI 칸 번호(1부터) → 깊이 결과의 기준면 대비 높이 dev_mm (잰 칸만). 위 칸 격자 숫자용."""
+        if not plan:
+            return {}
+        from paving_hmi.depth_view import J_OK, hmi_no
+        areas = P.plan_areas(plan)
+        per = plan["rows"] * plan["cols"]
+        if n_areas != len(areas):                    # 검사 노드 결과 한 인도만 보이는 경우: 번호 1부터
+            side = (m or {}).get("area") or areas[0]
+            pairs = [(0, self.depth.results([side])[0])]
+        else:
+            pairs = list(enumerate(self.depth.results(areas)))
+        out = {}
+        for k, d in pairs:
+            for cid, c in ((d or {}).get("cells") or {}).items():
+                if c.get("status") == J_OK and c.get("dev_mm") is not None:
+                    out[hmi_no(k, cid, per)] = float(c["dev_mm"])
+        return out
 
     def insp_is_old(self, m):
         """12-23 chan (리뷰 12·13): 새 계획을 승인하기 전에 이미 있던(retained) 검사 결과인가."""

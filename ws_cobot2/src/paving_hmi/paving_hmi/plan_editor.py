@@ -27,8 +27,9 @@ AREA_TEXT = {"upper": "위쪽 인도", "lower": "아래쪽 인도"}
 STEP_TEXT = ["① 적재대 확인", "② 바닥 평탄화 + 다지기", "③ 블록 설치", "④ 단차 검사"]
 
 
-def mic_icon(color="#2c3e50", size=64):
-    """마이크 아이콘 (12-23 chan, 사용자 "마이크라고 적지 말고 아이콘"). 글꼴·이미지 파일 없이 직접 그림."""
+def chat_icon(color="#2c3e50", size=64):
+    """대화(말풍선) 아이콘 (12-28 chan, 사용자 "마이크 버튼 그냥 대화 버튼으로 … 메세지 아이콘으로 바꿔 전부다").
+    예전 마이크 그림 대신. 글꼴·이미지 파일 없이 직접 그림: 둥근 말풍선 + 왼쪽 아래 꼬리 + 점 세 개(속이 빈 색)."""
     pm = QPixmap(size, size)
     pm.fill(Qt.transparent)
     qp = QPainter(pm)
@@ -36,25 +37,27 @@ def mic_icon(color="#2c3e50", size=64):
     c = QColor(color)
     u = size / 64.0
     qp.setPen(Qt.NoPen); qp.setBrush(c)
-    qp.drawRoundedRect(QRectF(22 * u, 6 * u, 20 * u, 32 * u), 10 * u, 10 * u)      # 머리
-    pen = QPen(c, 4.5 * u); pen.setCapStyle(Qt.RoundCap)
-    qp.setPen(pen); qp.setBrush(Qt.NoBrush)
-    path = QPainterPath()
-    path.moveTo(14 * u, 28 * u)
-    path.arcTo(QRectF(14 * u, 12 * u, 36 * u, 34 * u), 180, 180)                 # 받침 고리
-    qp.drawPath(path)
-    qp.drawLine(QPointF(32 * u, 46 * u), QPointF(32 * u, 56 * u))                 # 기둥
-    qp.drawLine(QPointF(22 * u, 57 * u), QPointF(42 * u, 57 * u))                 # 발
+    bubble = QPainterPath()
+    bubble.addRoundedRect(QRectF(5 * u, 8 * u, 54 * u, 38 * u), 14 * u, 14 * u)   # 말풍선 몸통
+    tail = QPainterPath()
+    tail.moveTo(16 * u, 40 * u); tail.lineTo(12 * u, 58 * u); tail.lineTo(30 * u, 44 * u); tail.closeSubpath()  # 꼬리
+    qp.drawPath(bubble.united(tail))
+    qp.setCompositionMode(QPainter.CompositionMode_Clear)                       # 점 세 개는 뚫어서 바탕이 보이게
+    for x in (20, 32, 44):
+        qp.drawEllipse(QPointF(x * u, 27 * u), 4.2 * u, 4.2 * u)
     qp.end()
     return QIcon(pm)
 
 
+mic_icon = chat_icon        # 예전 이름 (다른 곳에서 불러도 같은 말풍선)
+
+
 def set_mic_button(btn, rec=False, busy=False):
-    """마이크 버튼 모양: 평소 = 어두운 아이콘, 듣는 중 = 빨간 바탕 흰 아이콘, 글자로 바꾸는 중 = 회색."""
+    """대화 버튼 모양 (12-28: 마이크 → 말풍선): 평소 = 어두운 아이콘, 듣는 중 = 빨간 바탕 흰 아이콘, 알아듣는 중 = 회색."""
     btn.setText("")
-    btn.setIcon(mic_icon("white" if rec else ("#95a5a6" if busy else "#2c3e50")))
+    btn.setIcon(chat_icon("white" if rec else ("#95a5a6" if busy else "#2c3e50")))
     btn.setIconSize(QSize(24, 24))
-    btn.setToolTip("음성 명령: 누르고 말한 뒤 다시 누르기" + (" (듣는 중)" if rec else " (바꾸는 중)" if busy else ""))
+    btn.setToolTip("대화: 누르고 말한 뒤 다시 누르기 (명령·질문·보고서)" + (" (듣는 중)" if rec else " (바꾸는 중)" if busy else ""))
     btn.setStyleSheet("QPushButton { background: #e74c3c; border-radius: 6px; }" if rec else "")
 
 

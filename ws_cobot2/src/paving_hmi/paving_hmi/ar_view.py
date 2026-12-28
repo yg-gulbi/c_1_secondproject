@@ -234,6 +234,11 @@ class ArView(QWidget):
             return
         T_bc = (c["tcp_T"] if c.get("tcp_T") is not None else zyz_T(tcp)) @ self.g2c     # 12-28 chan: 관절값 순기구학 우선
         items = overlay_items(self.kind, c.get("status"), self.blocks, self.cell_color, self.judge_color)
+        if self.kind == "inspect" and c.get("repair") and self.blocks:    # 12-28 chan: 부분 보수 중인 칸 (주황, 단계 글자)
+            rp = c["repair"]
+            for b in self.blocks:
+                if b.get("no") in rp["nos"]:
+                    items.append(("poly", block_corners(b["x"], b["y"], b["angle"]), "#f39c12", 3, f"{b['no']}번 {rp['text']}"))
         tf = lambda q: QPointF(ox + q[0] * sc, oy + q[1] * sc)       # noqa: E731
         if self.kind == "inspect" and c.get("depth"):
             self.paint_depth(p, c["depth"], K, T_bc, tf, now)

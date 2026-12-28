@@ -12,9 +12,11 @@ import csv
 import os
 import sqlite3
 
-from PyQt5.QtCore import Qt
+import threading
+
+from PyQt5.QtCore import Qt, pyqtSignal
 from PyQt5.QtWidgets import (QComboBox, QDialog, QFileDialog, QHBoxLayout, QHeaderView, QLabel, QPushButton, QSpinBox,
-                             QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
+                             QTableWidget, QTableWidgetItem, QTabWidget, QTextBrowser, QVBoxLayout, QWidget)
 
 DEFAULT_DB = os.path.expanduser("~/ws_cobot_pjt/paving_logs/paving.db")
 TABLES = [("runs", "작업(run)"), ("alarms", "알람"), ("events", "이벤트·로그"), ("block_results", "블록 결과"),
@@ -353,7 +355,26 @@ def write_csv(path, cols, rows):
         w.writerows(rows)
 
 
+class ReportView(QDialog):
+    """12-28 chan: AI 보고서 보기 (Markdown). 파일은 이미 저장돼 있음."""
+
+    def __init__(self, parent, path, md, how):
+        super().__init__(parent)
+        self.setWindowTitle("시공 보고서")
+        self.resize(860, 720)
+        v = QVBoxLayout(self)
+        lb = QLabel(f"저장: {path} · {how}")
+        lb.setWordWrap(True)
+        lb.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        tb = QTextBrowser()
+        tb.setMarkdown(md)
+        v.addWidget(lb)
+        v.addWidget(tb, 1)
+
+
 class DbViewer(QDialog):
+    report_done = pyqtSignal(str, str, str)    # 12-28 chan: (경로, Markdown, how) — 뒤 스레드 → 창
+
     def __init__(self, parent=None, path=None):
         super().__init__(parent)
         self.path = path or os.environ.get("PAVING_DB", DEFAULT_DB)
@@ -374,10 +395,14 @@ class DbViewer(QDialog):
         b_reload, b_csv, b_all = QPushButton("새로고침"), QPushButton("이 표 CSV"), QPushButton("전체 CSV")
         b_csv.setToolTip("지금 보는 탭(또는 원본 표)만 CSV 로")
         b_all.setToolTip("파트별 탭 전부를 고른 폴더에 파일 하나씩 (작업 번호 거르기 적용)")
+        # 12-28 chan (사용자 "제미나이 api로 보고서 작성하게 하자 db에 저장한걸로 기반해서")
+        self.btn_report = QPushButton("AI 보고서")
+        self.btn_report.setToolTip("고른 작업 번호의 DB 기록으로 Gemini 가 시공 보고서를 씀 (~/c1_logs/reports 에 저장). "
+                                   "키(GEMINI_API_KEY)가 없으면 지표 요약만")
         for w in (QLabel("작업 번호"), self.cb_run, QLabel("최근"), self.sp_limit, self.btn_raw, self.cb_table):
             top.addWidget(w)
         top.addStretch(1)
-        for w in (b_reload, b_csv, b_all):
+        for w in (b_reload, b_csv, b_all, self.btn_report):
             top.addWidget(w)
         v.addLayout(top)
         self.lbl = QLabel("")
@@ -401,6 +426,8 @@ class DbViewer(QDialog):
         b_reload.clicked.connect(self.reload)
         b_csv.clicked.connect(self.save_csv)
         b_all.clicked.connect(self.save_all)
+        self.btn_report.clicked.connect(self.make_report)
+        self.report_done.connect(self.show_report)
         self.reload()
 
     def _conn(self):
@@ -479,6 +506,33 @@ class DbViewer(QDialog):
         if folder:
             n = export_all(self.path, folder, self.cb_run.currentData(), self.sp_limit.value())
             self.lbl.setText(f"저장함: {folder} 에 {n}개 파일")
+
+
+    # 12-28 chan: AI 보고서 — 호출이 몇 초 걸려서 뒤 스레드, 끝나면 신호로 창 띄움
+    def make_report(self):
+        if not os.path.exists(self.path):
+            self.lbl.setText(f"DB 파일 없음: {self.path}")
+            return
+        from paving_hmi import report_ai as RA
+        rid = self.cb_run.currentData()
+        self.btn_report.setEnabled(False)
+        self.lbl.setText("보고서 쓰는 중… (" + (f"작업 {rid}" if rid is not None else "전체 작업") + ")")
+
+        def job():
+            try:
+                self.report_done.emit(*RA.make_report(self.path, rid))
+            except Exception as e:      # DB 읽기·저장 실패
+                self.report_done.emit("", "", f"보고서 실패: {RA.mask(e)}")
+        threading.Thread(target=job, daemon=True).start()
+
+    def show_report(self, path, md, how):
+        self.btn_report.setEnabled(True)
+        if not path:
+            self.lbl.setText(how)
+            return
+        self.lbl.setText(f"보고서 저장: {path} · {how}")
+        self.report_dlg = ReportView(self, path, md, how)
+        self.report_dlg.show()
 
 
 def export_all(db_path, folder, rid=None, lim=20000):

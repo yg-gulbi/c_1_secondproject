@@ -9,3 +9,7 @@ INSTALL_TOPIC = '/paving/install_result'            # 설치 → 검사: {"cell_
 LEGACY_CMD_TOPIC = '/paving/cmd'                    # {"cmd": "inspect_decision", ...} (deprecated)
 LEGACY_INSTALL_TOPIC = '/paving/install/result'     # (deprecated)
 LEGACY_RESULT_TOPIC = '/paving/inspect/result'      # 칸별 이벤트 {"type": "cell"|"measured"|"need_decision"|"summary"} (기록·디버그용)
+
+# 07 부분 보수 ↔ HMI (12-28 chan, 사용자 "b": 보수 노드가 상태를 보내고 HMI 가 시작을 요청)
+REPAIR_REQ_TOPIC = '/paving/repair_request'         # HMI → repair_serve: {"cmd": "start", "area", "cell": 인도 안 설치번호, "pattern", "seq"} | {"cmd": "stop"}
+REPAIR_TOPIC = '/paving/repair_state'               # repair·repair_serve → HMI: 상태 전체 (repair_hmi.py 주석)

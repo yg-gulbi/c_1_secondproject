@@ -72,14 +72,20 @@ class Speaker:
         (LOG_DIR / "cache").mkdir(parents=True, exist_ok=True)
         threading.Thread(target=self._run, daemon=True).start()
 
-    def say(self, text, urgent=False):
-        """urgent (12-28 chan, CCTV 접근 안내): 쌓인 안내를 버리고 말하던 것도 끊고 바로. 예전엔 앞 안내가 다 끝난 뒤라 10초 늦었음."""
+    def say(self, text, urgent=False, then=None):
+        """then (12-28 chan, 대화 버튼): 다 말한 뒤 (못 말했어도) 뒤 스레드에서 부름 → HMI 가 듣기 시작.
+        urgent (12-28 chan, CCTV 접근 안내): 쌓인 안내를 버리고 말하던 것도 끊고 바로. 예전엔 앞 안내가 다 끝난 뒤라 10초 늦었음."""
         if not text:
+            if then:
+                then()
             return
         if urgent:
             while True:
                 try:
-                    self._record(self.q.get_nowait(), False, "급한 안내로 건너뜀")
+                    t, cb = self.q.get_nowait()
+                    self._record(t, False, "급한 안내로 건너뜀")
+                    if cb:
+                        cb()
                 except queue.Empty:
                     break
             with self.lock:
@@ -87,9 +93,11 @@ class Speaker:
                     self.cut = True
                     self.proc.terminate()
         try:
-            self.q.put_nowait(text)
+            self.q.put_nowait((text, then))
         except queue.Full:                       # 밀리면 버림 (안내가 공정을 막으면 안 됨)
             self._record(text, False, "밀림")
+            if then:
+                then()
 
     def warm(self, text):
         """12-28 chan: 급한 문장의 소리 파일을 미리 만들어 둠 (처음 말할 때 인터넷 지연 없게). 실패해도 그냥 넘어감."""
@@ -133,27 +141,37 @@ class Speaker:
 
     def _run(self):
         while True:
-            text = self.q.get()
-            if not self.enabled:
-                self._record(text, False, "꺼짐" if self.ready else self.why_off)
-                continue
+            text, then = self.q.get()
             try:
-                wav = str(self._wav(text))
-                with self.lock:
-                    self.cut = False
-                    self.proc = subprocess.Popen(["aplay", "-q", wav], stderr=subprocess.PIPE)
-                _, err = self.proc.communicate(timeout=60)
-                rc = self.proc.returncode
-                if self.cut:                     # 급한 안내가 끊음 (aplay 는 이때 1 또는 -15 로 끝남)
-                    self._record(text, False, "급한 안내가 끊음")
-                    continue
-                if rc != 0:
-                    raise subprocess.CalledProcessError(rc, "aplay", stderr=err)
-                self._record(text, True)
-            except Exception as e:               # noqa: BLE001  네트워크·키·스피커 무엇이든 안내만 실패
-                why = re.sub(r"proj_[A-Za-z0-9]+", "proj_***", f"{type(e).__name__}: {e}")   # 12-24 chan: 프로젝트 ID 가림
-                self._record(text, False, why[:200])
-                self.on_error(f"음성 안내 실패: {type(e).__name__}")
+                self._play(text)
+            finally:
+                if then:
+                    try:
+                        then()
+                    except Exception:            # noqa: BLE001
+                        pass
+
+    def _play(self, text):
+        if not self.enabled:
+            self._record(text, False, "꺼짐" if self.ready else self.why_off)
+            return
+        try:
+            wav = str(self._wav(text))
+            with self.lock:
+                self.cut = False
+                self.proc = subprocess.Popen(["aplay", "-q", wav], stderr=subprocess.PIPE)
+            _, err = self.proc.communicate(timeout=60)
+            rc = self.proc.returncode
+            if self.cut:                     # 급한 안내가 끊음 (aplay 는 이때 1 또는 -15 로 끝남)
+                self._record(text, False, "급한 안내가 끊음")
+                return
+            if rc != 0:
+                raise subprocess.CalledProcessError(rc, "aplay", stderr=err)
+            self._record(text, True)
+        except Exception as e:               # noqa: BLE001  네트워크·키·스피커 무엇이든 안내만 실패
+            why = re.sub(r"proj_[A-Za-z0-9]+", "proj_***", f"{type(e).__name__}: {e}")   # 12-24 chan: 프로젝트 ID 가림
+            self._record(text, False, why[:200])
+            self.on_error(f"음성 안내 실패: {type(e).__name__}")
 
 
 def stage_done_text(i, s):
