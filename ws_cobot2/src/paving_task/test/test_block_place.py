@@ -851,6 +851,17 @@ def test_only_blocks_with_a_gap_are_pushed(monkeypatch):
     assert n["늘 붙어 보임"] <= 2 and n["못 잼"] >= 12 and n["늘 붙어 보임"] < n["보통"] < n["못 잼"], n      # 옆 블록이 자리로 들어와 있으면 그래도 밂
 
 
+@pytest.mark.parametrize("area", ["upper", "lower"])
+def test_side_push_is_near_the_top(monkeypatch, area):
+    """가로 블록을 옆에서 밀 때 손끝은 누를 때 잰 윗면 3 mm 아래 (2026-12-28 사용자: 너무 내려서 밂. 전에는 약 7.5)."""
+    w = World(droop=10.56)
+    w.gap_seen = w.end_seen = False                             # 빈틈을 못 재면 모두 밂
+    no_hmi(monkeypatch, w, pattern="1", area=area)
+    deep = [float(m.split("윗면보다 ")[1].split(" mm")[0]) for m in w.out if "옆에서 밀 높이" in m]
+    assert len(w.blocks) == 12 and w.max_force < 25 and deep and all(abs(d - 3.0) < .06 for d in deep), deep
+    assert any("옆에서 붙이기" in m and "밀기 시작" in m for m in w.out) and not any("옆에서 밀 높이까지 못" in m for m in w.out)
+
+
 def gap_photo(gap, wall):
     """빈틈 gap 인 가로 블록 (벽 또는 옆 블록 앞)을 위에서 본 그림."""
     K, T = np.array([[900., 0, 640], [0, 900, 360], [0, 0, 1]]), np.eye(4)
@@ -1452,6 +1463,58 @@ def test_heap_in_last_row_is_spread_early(monkeypatch, k):
     w.dent("lower", "1", k, 5)
     no_hmi(monkeypatch, w, area="lower")
     assert w.strokes and all(s[3] == 6 for s in w.strokes) and len(w.blocks) == 12 and not w.tool, (w.strokes, w.out[-4:])
+
+
+def curb_pile(w, area, k, side, h, code="1"):
+    """k번(0부터) 칸 옆 경계석을 따라 폭 12 mm 로 돌이 h 만큼 쌓임. 칸 안쪽은 평평."""
+    bed = w.beds[area]
+    ar = LV.area_of(bed)
+    j = CL.cells(CL.CODES[code], bed)[k]
+    u, half = LV.spot(ar, j)[0], LV.HALF[j["dir"]][0]
+    w.sand[area] = np.full(sim.SHAPE, GRAVEL)
+    v = (-1, 12) if side < 0 else (LV.N[1] - 12, LV.N[1] + 1)
+    w.sand[area][LV.box(u - half, u + half, *v)] += h
+    return ar, j
+
+
+@pytest.mark.parametrize("k,side,sees", [(1, -1, True), (1, 1, True), (3, 1, True), (3, -1, False), (4, 1, False), (5, -1, True), (8, -1, True)])
+def test_pile_beside_the_curb_is_seen_where_it_is(k, side, sees):
+    """경계석 옆에만 쌓인 돌을 그 옆 칸에서만 봄 (2026-12-28 사용자: 경계석 쪽에 돌이 쌓였는데 합격으로 넘어감)."""
+    w = World()
+    ar, j = curb_pile(w, "upper", k, side, 4)
+    c = LV.check(w.sand["upper"], ar, j)
+    assert (abs(c["rim"] - 4) < .5 and c["bad"]) if sees else c["rim"] < .5, c
+    far = CL.cells(CL.CODES["1"], w.beds["upper"])[7 if k < 6 else 1]
+    assert LV.check(w.sand["upper"], ar, far)["rim"] < .5
+
+
+@pytest.mark.parametrize("area,k", [("upper", 1), ("lower", 5), ("lower", 8)])
+def test_curb_pile_is_swept(monkeypatch, area, k):
+    w = World()
+    curb_pile(w, area, k, -1, 4)
+    no_hmi(monkeypatch, w, area=area)
+    assert w.strokes and len(w.blocks) == 12 and not w.tool
+
+
+def test_curb_pile_that_stays_calls_person(monkeypatch):
+    """쓸어도 남으면 놓지 않고 멈춤."""
+    w = World()
+    w.heal = 1.0
+    curb_pile(w, "upper", 1, -1, 4)
+    no_hmi(monkeypatch, w, area="upper")
+    assert not w.blocks and not w.tool and any("경계석 옆 4.0" in o for o in w.out) and any("작업 멈춤" in o for o in w.out)
+
+
+def test_plan_moves_the_pile_away_from_the_curb():
+    """쓸기 계산이 날을 경계석과 나란히 두고 쌓인 돌을 실제로 걷어 냄."""
+    w = World()
+    ar, _ = curb_pile(w, "upper", 1, -1, 4)
+    js, z, rng = CL.cells(CL.CODES["1"], w.beds["upper"])[:3], w.sand["upper"], np.random.default_rng(0)
+    for n in range(3):
+        act, out = LV.plan(z, ar, js, 0.0, rng)
+        assert n or abs(act[4] - 90) < 15 and act[3] > act[1], act      # 첫 쓸기: 나란히, -Y 쪽 경계석에서 안으로
+        z = z if act is None else out
+    assert max(LV.rim(z, ar, j) for j in js) < 2.5
 
 
 # ---- 05-8: 놓을 자리만 다시 평탄화

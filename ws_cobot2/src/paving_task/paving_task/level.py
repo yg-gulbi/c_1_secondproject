@@ -19,6 +19,11 @@ HALF = {"V": (12.25, 37.5), "H": (37.5, 12.25)}         # 블록의 (u, v) 반 �
 OFF_MAX = 2.5           # 칸의 평균 높이가 설계보다 이만큼 넘게 높거나 낮으면 고름
 TILT_MAX = 3.5          # 칸의 양 끝 높이가 이만큼 넘게 다르면 고름 (블록이 기욺)
 HOLE_MAX = 2.5          # 칸 안에서 10 mm 크기로 이만큼 넘게 패인 자국도 메움 (12-24 사용자). 평범한 자갈은 대부분 2 안쪽, 손으로 판 곳은 4 안팎
+RIM_MAX, RIM_GOAL = 2.5, 2.0            # 경계석 옆이 가운데보다 이만큼 넘게 높으면 고름, 쓸기 시작하면 이 안에 들 때까지 (12-28 사용자: 경계석 쪽에 돌이 쌓였는데 합격).
+#                                         12-24 실제 지도: 고르게 편 뒤 0.4~2.0, 쌓인 채 4~6
+RIM = (6.0, 12.0)       # 경계석 옆으로 볼 띠: 지도 끝에서 이만큼. 더 가까우면 깊이가 번져 평평해도 2~5 mm 높게 나옴
+RIM_COST = 1.5          # 쓸기를 고를 때 띠의 무게
+RIM_GAIN = 0.3          # 나란히 둔 쓸기로 이만큼은 나아져야 그것을 씀 (아니면 다른 방향도 비교)
 CLEAR = 5.0             # 날과 벽 사이. 지도 폭 80 은 실제 안쪽 폭 77.8 보다 넓으므로 실제로는 약 4
 BLOCK_CLEAR = 6.0       # 날과 놓인 블록 사이
 DIG = 1.3               # 날이 제 높이보다 더 깊이 파는 양. 12-24 16:28 실제 마지막 줄에서 잰 값 1.2~1.5 (2.2 로는 첫 쓸기가 헛돎). 쓸 때마다 다시 맞춤 (learn)
@@ -128,8 +133,24 @@ def check(z, area, job):
     ends = [abs(np.median(q[:max(len(q) // 3, 1)]) - np.median(q[-max(len(q) // 3, 1):])) for q in (h, h.T)]
     off, tilt = float(np.median(h)) - job["gravel"], float(max(ends))
     hole = float(np.median(h) - uniform_filter(z, 5, mode="nearest")[cell_box(area, job)].min())
-    bad = abs(off) > OFF_MAX or tilt > TILT_MAX
-    return {"off": off, "tilt": tilt, "hole": hole, "bad": bad, "dent": not bad and hole > HOLE_MAX}
+    side = rim(z, area, job)
+    bad = abs(off) > OFF_MAX or tilt > TILT_MAX or side > RIM_MAX
+    return {"off": off, "tilt": tilt, "hole": hole, "rim": side, "bad": bad, "dent": not bad and hole > HOLE_MAX}
+
+
+def rim_bands(area, job):
+    """그 칸이 닿는 경계석 옆 띠 (폭 방향 칸 범위). 가로 블록 가운데 칸은 없음."""
+    v, half = spot(area, job)[1], HALF[job["dir"]][1]
+    a, b = (int(q / sim.CELL) for q in RIM)
+    return [s for s, near in ((slice(a, b), v - half < RIM[1]), (slice(sim.SHAPE[1] - b, sim.SHAPE[1] - a), v + half > N[1] - RIM[1])) if near]
+
+
+def rim(z, area, job):
+    """경계석 옆 띠가 같은 자리의 가운데보다 높은 양 [mm] (경계석을 따라 약 24 mm 씩 평균 낸 것 중 가장 높은 곳). 닿는 경계석이 없으면 0."""
+    u, half = spot(area, job)[0], HALF[job["dir"]][0]
+    rows = box(u - half, u + half, 0, N[1])[0].ravel()
+    parts = np.array_split(rows, max(round(len(rows) * sim.CELL / 24), 1))
+    return max([0.0] + [float(z[p, s].mean() - np.median(z[p, 8:-8])) for s in rim_bands(area, job) for p in parts])
 
 
 def ahead(z, area, rest):
@@ -145,7 +166,7 @@ def amount(z, area, jobs):
 
 def score(got):
     """목표에서 벗어난 정도의 합. 0 이면 만족. got: check 결과들."""
-    return sum(max(abs(c["off"]) - GOAL[0], 0) + max(c["tilt"] - GOAL[1], 0) + max(c["hole"] - GOAL[2], 0) for c in got)
+    return sum(max(abs(c["off"]) - GOAL[0], 0) + max(c["tilt"] - GOAL[1], 0) + max(c["hole"] - GOAL[2], 0) + max(c["rim"] - RIM_GOAL, 0) for c in got)
 
 
 def region(area, jobs, front):
@@ -167,11 +188,18 @@ def plan(z, area, jobs, front, rng, dig=DIG):
     반환: (act 8개 값 또는 None, 예상 지도)."""
     d, (lo, hi) = jobs[0]["dir"], region(area, jobs, front)
     tight = N[0] - hi <= 40 and hi - lo < 100                   # 앞은 블록, 뒤는 벽: 가로로는 20~30 mm 밖에 못 움직임
-    act, out, _ = search(z, area, jobs, front, rng, d + "X" if tight else "VH", dig)
+    if any(rim(z, area, j) > RIM_MAX for j in jobs):            # 경계석 옆에 쌓임: 날을 경계석과 나란히 두고 끌어내는 쓸기부터 (12-28 사용자 "곧게")
+        act, out, gain = search(z, area, jobs, front, rng, "R", dig)
+        if act is not None and gain > RIM_GAIN:
+            return act, out
+    way = d + "X" if tight else "VH"
+    act, out, _ = search(z, area, jobs, front, rng, way, dig)
+    if act is None:                                             # 높은 곳을 깎으면 경계석 옆에 조금 쌓이는 쓸기뿐일 때: 일단 깎고, 쌓인 것은 다음에 걷어 냄
+        act, out, _ = search(z, area, jobs, front, rng, way, dig, side_cost=0.0)
     return act, out
 
 
-def search(z, area, jobs, front, rng, way, dig, n=600):
+def search(z, area, jobs, front, rng, way, dig, n=600, side_cost=None):
     """jobs: 이어서 놓을 같은 방향의 칸들 (땅을 고를 자리). front: 이미 놓인 블록의 뒷면 u (없으면 0).
     way: 쓰는 방향. "H" 길이 방향, "V" 폭 방향, "X" 비스듬히 아무 쪽이나. 여러 글자면 모두. 반환: (act, 예상 지도, 나아지는 정도)."""
     g, t = jobs[0]["gravel"], target(z, area, jobs, front)
@@ -185,15 +213,30 @@ def search(z, area, jobs, front, rng, way, dig, n=600):
     rest[box(hi, N[0], 2, N[1] - 2)] = True                     # 뒤쪽 빈 자리: 너무 망가뜨리지 않게만 봄
     want_w = want / want.sum() + (0.25 * rest / rest.sum() if rest.any() else 0.0)
     boxes = [cell_box(area, j) for j in jobs]
+    r0, r1 = int(lo / sim.CELL), max(int(hi / sim.CELL), int(lo / sim.CELL) + 1)
+    sides = {(s.start, s.stop) for j in jobs for s in rim_bands(area, j)}
 
     def cost(q):
         e = uniform_filter(q - t, (1,) * (q.ndim - 2) + (5, 5), mode="nearest")      # 10 mm 폭으로 고른 높이
         dent = sum(np.maximum(b.mean((-2, -1)) - b.min((-2, -1)) - 1.0, 0) for b in (e[(..., *k)] for k in boxes))       # 작은 자국은 평균에 묻히므로 따로
-        return np.sqrt((e ** 2 * want_w).sum((-2, -1))) + 0.3 * dent
+        pile = sum(np.sqrt((np.maximum(uniform_filter(q[..., r0:r1, s0:s1].mean(-1) - t, (0,) * (q.ndim - 2) + (12,), mode="nearest") - 1.0, 0) ** 2).mean(-1))
+                   for s0, s1 in sides)                         # 경계석 옆에 쌓인 것. 폭이 좁아 평균에 묻히므로 따로
+        return np.sqrt((e ** 2 * want_w).sum((-2, -1))) + 0.3 * dent + (RIM_COST if side_cost is None else side_cost) * pile
+
+    piled = [s for s in sorted(sides) if max(before[p, s[0]:s[1]].mean() - np.median(before[p, 8:-8])
+                                             for p in np.array_split(np.arange(r0, r1), max(round((r1 - r0) * sim.CELL / 24), 1)) if len(p)) > RIM_GOAL]
 
     def tries(k, w):
         a = np.zeros((k, 8))
-        if w == "H":                                            # 날을 비스듬히 두고 길이 방향으로
+        if w == "R":                                            # 돌이 쌓인 경계석 바로 옆에서 시작해 안으로만 끌어냄. 날은 경계석과 나란히
+            if not piled:
+                return a[:0]
+            low = np.array([s[0] * sim.CELL < N[1] / 2 for s in piled])[rng.integers(len(piled), size=k)]
+            edge, pull = CLEAR + p.half_thick + 0.1 + rng.uniform(0, 1.5, k), rng.uniform(15, 60, k)
+            a[:, 4] = 90.0
+            a[:, 0] = a[:, 2] = rng.uniform(lo, min(hi + 40, N[0]), k)
+            a[:, 1], a[:, 3] = np.where(low, edge, N[1] - edge), np.where(low, edge + pull, N[1] - edge - pull)
+        elif w == "H":                                          # 날을 비스듬히 두고 길이 방향으로
             a[:, 4] = rng.choice([-1, 1], k) * rng.uniform(27, 40, k)
             a[:, 0], a[:, 2] = rng.uniform(lo, min(hi + 90, N[0]), (2, k))
             a[:, 1] = a[:, 3] = N[1] / 2 + rng.uniform(-6, 6, k)
@@ -240,6 +283,8 @@ def search(z, area, jobs, front, rng, way, dig, n=600):
     c = rate(a)
     for near in a[np.argsort(c)[:6]]:
         b = fit(around(near, 40))
+        if way == "R" and len(b):                               # 다듬으면서도 안쪽으로만
+            b = b[(np.sign(b[:, 3] - b[:, 1]) == np.sign(near[3] - near[1])) & (abs(b[:, 1] - near[1]) < 3)]
         if len(b):
             a, c = np.concatenate([a, b]), np.concatenate([c, rate(b)])
     top = [i for i in np.argsort(c)[:5] if np.isfinite(c[i])]

@@ -27,6 +27,8 @@ JUDGE_KO = {J_PASS: '합격', J_FAIL: '불합격', J_MEAS_FAIL: '측정 실패',
 
 
 TIE_MM, TIE_DEV_MM = 0.3, 0.2
+SHAKE_MAX_MM = 2.0      # 장마다 잰 값의 흔들림이 이보다 크면 재는 동안 장면이 바뀐 것 (사람 손 등). 이하면 잰 값으로 판정하고 경계로 알림
+#                         (12-28 실제: 4-5번 줄눈이 0.86, 0.88 로 기준 0.8 을 조금 넘어 값이 있는데도 측정 실패)
 
 
 def culprit(j, dev):
@@ -50,12 +52,13 @@ def cell_values(res, limit, placed=()):
         a, b, w = j['cell_a'], j['cell_b'], j['worst_mm']
         if j['status'] == MISSING or j['reason'] == 'uncertain_cell':           # 없는 칸, 못 잰 칸은 그 칸에서 판정
             continue
-        if w is None or (j['status'] != OK and j['reason'] not in (None, 'near_limit')):
+        shaky = j['reason'] == 'spread' and j['spread_mm'] <= SHAKE_MAX_MM
+        if w is None or (j['status'] != OK and not shaky and j['reason'] not in (None, 'near_limit')):
             lost[a].append(b)
             lost[b].append(a)
             continue
         c, n = culprit(j, dev)
-        near = abs(abs(w) - limit) < j['err_mm']
+        near = shaky or abs(abs(w) - limit) < j['err_mm']
         if abs(w) > limit:
             over[c].append((w if c == a else -w, n, near, abs(j['height_mm']) <= limit))
         else:

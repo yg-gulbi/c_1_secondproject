@@ -84,3 +84,20 @@ def test_reach_is_limited():
     p = reachable([650.0, -231.0, 170.2, 0, 180, 0], 650.0)
     assert math.hypot(*p[:2]) == pytest.approx(650.0) and p[1:] == [-231.0, 170.2, 0, 180, 0]
     assert reachable([500.0, -181.0, 170.2, 0, 180, 0], 650.0)[0] == 500.0
+
+
+def test_shaky_joint_is_judged_not_failed():
+    """장마다 값이 조금 더 흔들려도 잰 값이 있으면 합격·불합격을 내고 경계로 알림. 장면이 바뀐 만큼 크면 못 잼 (2026-12-28 실제 4-5번)."""
+    from paving_inspect.depth_hmi import cell_values
+    from paving_inspect.hmi_state import J_FAIL, J_MEAS_FAIL, J_PASS
+
+    def judge(worst, spread):
+        j = {'cell_a': 5, 'cell_b': 4, 'status': 'UNCERTAIN', 'reason': 'spread', 'worst_mm': worst, 'spread_mm': spread, 'err_mm': 0.4,
+             'height_mm': 0.0, 'worst_dev_mm': [-0.4, 1.3]}
+        cells = [{'cell_id': n, 'status': 'OK', 'dev_mm': d} for n, d in ((4, 0.8), (5, 0.0))]
+        return cell_values({'level': {'status': 'OK'}, 'cells': cells, 'joints': [j]}, 1.0, (4, 5))
+    c = judge(-1.88, 0.86)
+    assert c[4]['judge'] == J_FAIL and c[4]['near'] and c[5]['judge'] == J_PASS
+    c = judge(-0.57, 0.88)
+    assert c[4]['judge'] == c[5]['judge'] == J_PASS and c[4]['near']
+    assert judge(-0.57, 2.5)[4]['judge'] == J_MEAS_FAIL

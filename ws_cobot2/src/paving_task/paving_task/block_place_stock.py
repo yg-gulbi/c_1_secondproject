@@ -324,6 +324,7 @@ SLIDE_FORCE, SLIDE_STIFFNESS = 8.0, 1000    # 쥔 채 붙이기: 멈추는 힘 [
 # 패턴 2 (가로 12장, 남는 틈 0.1~0.3 mm): 누른 뒤 뒤에서 밀어 붙임. 미는 높이는 1차 1~3줄과 같은 TCP Z 34
 PACK_DZ, PACK_UP = 10.8, 25.0       # 미는 TCP Z = 자갈 + PACK_DZ, 그 위로 드는 거리 [mm]
 PACK_LOW_TOL = 3.0         # 밀려고 내려간 손끝이 목표보다 이보다 높으면 블록 위로 지나갈 수 있어 밀지 않음 [mm]
+SIDE_BELOW_TOP, SIDE_LOW_TOL = 3.0, 1.5     # 옆(Y)에서 밀 때 손끝: 누를 때 잰 윗면보다 이만큼 아래 (12-28 사용자 "위쪽을 밀게". 전에는 약 7.5), 이보다 더 높게 서면 안 밂 [mm]
 PACK_CLEAR, PACK_DIST = 5.0, 20.0   # 블록 뒷면에서 떨어져 내려가는 거리, 최대로 미는 거리 [mm] (6 N 이 나오는 거리 6 포함)
 TOP_DZ, TOP_HIGH = 15.8, 3.0        # 다 들어갔을 때 윗면 = 자갈 + TOP_DZ. 이보다 TOP_HIGH 넘게 높으면 덜 들어간 것
                                     # 가운데만 누르므로 (사용자 결정) 5 -> 3: 한쪽 끝만 6 mm 들려도 가운데는 3 mm 만 높음
@@ -1745,7 +1746,7 @@ def main(args=None):
         if w > 5:
             stop_with("GRIP_FAIL", f"그리퍼가 다물어지지 않음 ({w:.1f} mm). 블록이 딸려 올라왔는지 확인하세요")
 
-    def push_down(x, y, z, what):
+    def push_down(x, y, z, what, tol=PACK_LOW_TOL):
         """밀기 전에 다문 손끝을 블록 옆 z 까지 내림. 정말 내려갔을 때만 True.
         move_down 은 실제 로봇에서 하강이 끝나기 전에 높이를 읽어 허공을 '접촉'으로 봤고, 손끝이 블록 윗면 위로 지나감 (2026-12-24)."""
         move(x, y, z + COMPLY_DZ, DOWN_VEL, DOWN_ACC)
@@ -1756,7 +1757,7 @@ def main(args=None):
             stop_with("ROBOT_ERROR", f"{what} 하강이 멈춤: {why}")
         at = get_current_posx(ref=DR_BASE)[0][2]
         log.info(f"  {what} 하강: 목표보다 {at - z:+.1f} mm")
-        if at - z > PACK_LOW_TOL:
+        if at - z > tol:
             move(x, y, z + PACK_UP, DOWN_VEL, DOWN_ACC)
             return False
         return True
@@ -1999,10 +2000,13 @@ def main(args=None):
         if room < 1.0:
             log.warn(f"  {job['tag']}: 옆에 손끝이 들어갈 자리가 없어 못 밂")
             return
-        z = job["gravel"] + PACK_DZ
+        z, tol = job["gravel"] + PACK_DZ, PACK_LOW_TOL
+        if job.get("top_z"):                                    # 누를 때 윗면을 쟀으면 위쪽을 밂. 못 쟀으면(다시 켠 뒤) 블록 위로 지나가지 않게 예전 높이
+            z, tol = max(z, job["top_z"] - SIDE_BELOW_TOP), SIDE_LOW_TOL
+            log.info(f"  {job['tag']}: 옆에서 밀 높이 = 윗면보다 {job['top_z'] - z:.1f} mm 아래")
         close_above(job, x, y, True)
         move(x, by, z + PACK_UP)
-        if not push_down(x, by, z, "옆에서 밀기"):
+        if not push_down(x, by, z, "옆에서 밀기", tol):
             log.warn(f"  {job['tag']}: 옆에서 밀 높이까지 못 내려가 밀지 않음")
             return
         hit = push_until_wall(axis=1, sign=s, label=f"{job['tag']} 옆에서 붙이기 {'+' if s > 0 else '-'}Y", max_dist=PACK_DIST, contact_force=ROW_PUSH_FORCE,
@@ -2427,7 +2431,7 @@ def main(args=None):
 
         def judge(z):
             got = [LV.check(z, ar, j) for j in group]
-            text = ", ".join(f"{j['tag']} {c['off']:+.1f} mm (양 끝 차이 {c['tilt']:.1f}, 자국 {c['hole']:.1f})" for j, c in zip(group, got))
+            text = ", ".join(f"{j['tag']} {c['off']:+.1f} mm (양 끝 차이 {c['tilt']:.1f}, 자국 {c['hole']:.1f}, 경계석 옆 {c['rim']:.1f})" for j, c in zip(group, got))
             log.info(f"  땅 확인: {text}")
             return got, text
 
@@ -2510,6 +2514,8 @@ def main(args=None):
                     log.info(f"  아직 고르지 않음 -> 쓸기와 다지기를 한 번 더 ({rounds + 1}/{LV.ROUNDS})")
                     continue
             mL = LV.amount(z, ar, group) if z is not None else 0.0
+            if not why and got and max(c["rim"] for c in got) > LV.RIM_MAX:
+                why = f"경계석 쪽에 돌이 {max(c['rim'] for c in got):.1f} mm 쌓임"
             why = f"{why or '땅이 고르지 않음'}: {text}. 자갈이 {abs(mL):.0f} mL " + ("모자람" if mL > 0 else "남음")
             if started:
                 why += ". 줄에 이미 놓인 블록이 있어 스크래퍼가 안 들어감"
