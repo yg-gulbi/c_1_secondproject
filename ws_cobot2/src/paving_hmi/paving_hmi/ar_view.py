@@ -16,6 +16,7 @@ import numpy as np
 from PyQt5.QtCore import QPointF, QRectF, Qt, QTimer
 from PyQt5.QtGui import QColor, QFont, QImage, QPainter, QPen, QPolygonF
 from PyQt5.QtWidgets import QWidget
+from paving_hmi import protocol as P
 
 FONT = "NanumSquare"
 TOPICS = ("/camera/camera/color/image_raw/compressed", "/camera/color/image_raw/compressed")
@@ -109,6 +110,19 @@ def overlay_items(kind, s, blocks=None, cell_color=None, judge_color=None):
     # 12-24 사용자 "해당 위치만 반짝거리게 / 포설 위치 이렇게 정량적인 단어로": 지금 작업할 자리 하나만, 번호·좌표(·단차)
     pl, ins = s.get("place") or {}, s.get("inspect") or {}
     cur = (ins if kind == "inspect" else pl).get("current", -1)
+    if kind != "inspect":
+        # 12-28 chan (사용자 "3개 한번에 놓으니까 AR 에서 3개 깜빡거리게"): 작업 중인 칸 전부 (3장 한 번에 = 3칸). 글자는 가운데 한 칸에만
+        cells = pl.get("cells") or []
+        doing = [x for x in blocks if x["cell"] < len(cells) and cells[x["cell"]] == P.CELL_DOING]
+        if len(doing) > 1:
+            doing.sort(key=lambda x: x["no"])
+            mid = doing[len(doing) // 2]
+            nos = "·".join(str(x["no"]) for x in doing)
+            for x in doing:
+                txt = (f"포설 위치 {nos}번 ({len(doing)}장 한 번에)\nX {mid['x']:.1f}  Y {mid['y']:.1f}  {mid['angle']:.1f}°"
+                       if x is mid else "")
+                out.append(("poly", block_corners(x["x"], x["y"], x["angle"]), "#f5b041", 3, txt))
+            return out
     b = next((x for x in blocks if x["cell"] == cur), None)
     if b is None:
         return out
@@ -254,6 +268,8 @@ class ArView(QWidget):
                 col.setAlpha(170 if on else 40)
                 p.setBrush(col)
                 p.drawPolygon(poly)
+                if not it[4]:                              # 12-28 chan: 여러 칸이면 글자는 한 칸에만
+                    continue
                 box = poly.boundingRect()
                 p.setFont(QFont(FONT, 10, QFont.Bold))
                 r = QRectF(box.center().x() - 110, box.bottom() + 6, 220, 58)

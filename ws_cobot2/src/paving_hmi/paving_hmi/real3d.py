@@ -16,6 +16,7 @@
 import math
 import os
 
+from paving_hmi import protocol as P
 from paving_hmi import view3d as V3
 
 FONT = "NanumSquare"
@@ -114,7 +115,7 @@ if V3.HAVE_3D:
     gl = V3.gl
     import numpy as np
     from paving_hmi import robot_model
-    from PyQt5.QtGui import QFont
+    from PyQt5.QtGui import QFont, QMatrix4x4
 
     class RealCell3D(V3.Scene3D):
         """실제 좌표 작업장 + M0609 (관절값, 베이스 = 원점). 시점은 고정 (공전 안 함)."""
@@ -168,6 +169,92 @@ if V3.HAVE_3D:
             t = gl.GLTextItem(pos=(0, 0, 0), text="", color=V3.T_MAIN, font=QFont(FONT, size, QFont.Bold))
             self.addItem(t)
             return t
+
+        def put_rot(self, it, xc, yc, z0, lx, ly, lz, deg):
+            """putr 에 로봇 z 축 회전 (deg, 로봇 X 에서 Y 쪽으로). lx = 회전 전 로봇 X 길이."""
+            m = QMatrix4x4()
+            m.translate(-yc / self.U, xc / self.U, (z0 - Z_TABLE) / self.U)
+            m.rotate(deg, 0, 0, 1)
+            m.scale(ly / self.U, lx / self.U, max(lz / self.U, 1e-4))
+            it.setTransform(m)
+
+        def pile_boxes(self):
+            """12-28 chan (사용자 "3D에는 딴 좌표대로 블록 세워두고"): 사진으로 찾은 더미·꺼내 둔 블록을 그 자리·각도로.
+            [(x, y, z0, 각도, 색)]. 더미는 줄마다 층수만큼, 줄 = 가운데에서 폭 방향 (-1, 0, +1) x 블록 폭 (triple._lines)."""
+            T, Wd = BLOCK[2], BLOCK[1]
+            out, labels = [], []
+            for p in self.world_piles():
+                road = p.get("where") == "road"
+                z0 = Z_STUD if road else Z_RACK
+                ang = float(p.get("angle") or 0.0)
+                t = math.radians(ang)
+                vx, vy = -math.sin(t), math.cos(t)          # 폭 방향
+                if (p.get("layers") or 0) > 1:
+                    lines = P.pile_lines(p)
+                    tops = P.pile_tops(p)
+                    for i, n in enumerate(lines[:3]):
+                        cx, cy = p["x"] + (i - 1) * Wd * vx, p["y"] + (i - 1) * Wd * vy
+                        for k in range(n):
+                            bad = k == n - 1 and tops.get(i)
+                            col = V3.C_FAIL if bad else (V3.C_BLOCK if k % 2 == 0 else V3.rgba("#f6c99a"))
+                            out.append((cx, cy, z0 + k * T, ang, col))
+                    labels.append((p["x"], p["y"], z0 + max(lines) * T + 12,
+                                   f"적재대 {max(lines)}층 · {p.get('total') or sum(lines)}장"))
+                else:
+                    for b in p.get("blocks") or []:
+                        col = V3.C_FAIL if b.get("defect") is True else V3.rgba("#f5b041")
+                        out.append((b["x"], b["y"], z0, float(b.get("angle") if b.get("angle") is not None else ang), col))
+                    if p.get("blocks"):
+                        labels.append((p["x"], p["y"], z0 + T + 10, f"꺼내 둠 ({'도로' if road else '판'}) {len(p['blocks'])}장"))
+            return out, labels
+
+        def world_piles(self):
+            """12-28 chan: 적재대에서 찾은 더미·꺼내 둔 블록 (모든 실좌표 3D 탭에 그림). set_extra(piles) 가 먼저, 없으면 hmi_main 공급."""
+            ps = self.extra.get("piles")
+            if ps is None and V3.PILES_SOURCE:
+                ps = V3.PILES_SOURCE()
+            return ps or []
+
+        def aside_boxes(self):
+            """12-28 chan (사용자 "단차할때도 문제있으면 블록 3개 꺼내서"): 07 부분 보수가 빼 둔 블록 (repair_state aside).
+            [(x, y, z0, 각도, 색)] — 가로 3장 묶음은 폭 방향으로 나란히."""
+            out, labels = [], []
+            for a in (V3.ASIDE_SOURCE() if V3.ASIDE_SOURCE else None) or []:
+                x, y = a["xy"]
+                n = int(a.get("n") or 1)
+                ang = float(a.get("angle") if a.get("angle") is not None else 0.0)
+                t = math.radians(ang)
+                vx, vy = -math.sin(t), math.cos(t)
+                z0 = Z_STUD if a.get("where") == "도로" else Z_RACK
+                for k in range(n):
+                    off = (k - (n - 1) / 2) * BLOCK[1]
+                    out.append((x + off * vx, y + off * vy, z0, ang, V3.rgba("#f39c12")))
+                labels.append((x, y, z0 + BLOCK[2] + 10, f"보수로 뺀 블록 {', '.join(map(str, a.get('cells') or []))}번 ({a.get('where') or ''})"))
+            return out, labels
+
+        def world_tick(self):
+            """12-28 chan: 매 프레임 (Scene3D._tick). 더미·꺼내 둔 블록·보수로 뺀 블록을 찾은 좌표·각도 그대로."""
+            if not hasattr(self, "pile_items"):
+                self.pile_items, self.pile_labels = [], []
+            boxes, labels = self.pile_boxes()
+            b2, l2 = self.aside_boxes()
+            boxes, labels = boxes + b2, labels + l2
+            while len(self.pile_items) < len(boxes):
+                self.pile_items.append(self.mesh(V3.C_BLOCK))
+            while len(self.pile_labels) < len(labels):
+                self.pile_labels.append(self.textr(9))
+            L, W, T = BLOCK
+            for it, bx in zip(self.pile_items, boxes):
+                x, y, z0, ang, col = bx
+                it.show()
+                it.setColor(col)
+                self.put_rot(it, x, y, z0, L, W, T * 0.94, ang)
+            for it in self.pile_items[len(boxes):]:
+                it.hide()
+            for t, lb in zip(self.pile_labels, labels):
+                t.setData(pos=self.w(lb[0], lb[1], lb[2]), text=lb[3], color=V3.T_MAIN)
+            for t in self.pile_labels[len(labels):]:
+                t.setData(text="")
 
         BED_DX = BED_DZ = 0.0    # 판(레고판·도로·벽·모래) 옮김 mm. ③④ 는 작업 노드 설치 좌표에 맞춤 (RealGrid3D, 12-15 사용자 A)
 
@@ -280,6 +367,10 @@ if V3.HAVE_3D:
 
         def set_data(self, slots, current=-1, max_stack=3, nxt=None):
             self.slots, self.current, self.next, self.max_stack = list(slots or [])[:4], current, nxt, max_stack
+            if self.world_piles():                        # 12-28 chan: 3장씩 쌓는 적재대
+                self.set_message("")
+                self.set_hud(P.piles_text(self.world_piles()) + (" · 재는 중" if current >= 0 else ""))
+                return
             if not self.slots:
                 self.set_message(self.empty_text)
                 self.set_hud("")
@@ -291,6 +382,15 @@ if V3.HAVE_3D:
         def animate(self, dt):
             n_sl = len(self.slots)
             L, W, T = BLOCK[0], BLOCK[1], BLOCK[2]
+            if self.world_piles():                        # 12-28 chan: 3장씩이면 네 칸은 숨김 (더미는 world_tick 이 그림)
+                for c in self.cols:
+                    for it in c["blocks"] + c["posts"] + [c["pad"], c["halo"]]:
+                        it.hide()
+                    c["label"].setData(text="")
+                self.probe.hide()
+                return
+            for c in self.cols:
+                c["pad"].show()
             for i, c in enumerate(self.cols):
                 cnt, h, failed = self.slots[i] if i < n_sl else (0, None, False)
                 n = cnt or 0
@@ -428,6 +528,9 @@ if V3.HAVE_3D:
             self.states, self.prev, self.phase = [], [], ""
             self.fly = self.mesh(V3.C_BLOCK)
             self.fly.hide()
+            self.fly_more = [self.mesh(V3.C_BLOCK), self.mesh(V3.C_BLOCK)]   # 12-28 chan: 3장 한 번에 = 옆 2장도 같이
+            for it in self.fly_more:
+                it.hide()
             self.fly_pos, self.fly_cell = None, -1
 
         def update_cells(self, built):
@@ -488,11 +591,16 @@ if V3.HAVE_3D:
                 self.arm.hold_dir = b["dir"] if b else "H"          # 12-23 chan: 쥔 블록 방향 = 지금 놓는 블록
             if not self.working() or live:
                 self.fly.hide()
+                for it in self.fly_more:
+                    it.hide()
                 self.fly_cell = -1
                 return
             x, y = self.pos[self.current]
             hi = Z_STUD + WALL_H + 60
             pick = (SLOTS[0][0], SLOTS[0][1], Z_RACK + 6 * BLOCK[2] + 20)
+            m = P.main_pile(self.world_piles())               # 12-28 chan: 3장씩이면 찾은 더미 위에서 집음
+            if m:
+                pick = (m["x"], m["y"], Z_RACK + max(P.pile_lines(m)) * BLOCK[2] + 20)
             tgt = {"집기": pick, "이동": (x, y, hi), "내려놓기": (x, y, self.STOP + 10),
                    "누르기": (x, y, self.STOP + 1 * math.sin(self.t * 14))}.get(self.phase, pick)
             if self.fly_cell != self.current or self.fly_pos is None:
@@ -504,6 +612,16 @@ if V3.HAVE_3D:
             self.fly.show()
             lx, ly = self._size(self.current) if self.fly_pos[2] < hi - 20 else (BLOCK[0], BLOCK[1])
             self.putr(self.fly, self.fly_pos[0], self.fly_pos[1], self.fly_pos[2], lx, ly, BLOCK[2])
+            # 12-28 chan: 같이 작업 중인 칸 (3장 한 번에) → 지금 칸과의 간격 그대로 같이 들고 감
+            x0, y0 = self.pos[self.current]
+            mates = [k for k, st in enumerate(self.states) if st == V3.P.CELL_DOING and k != self.current][:2]
+            for it, k in zip(self.fly_more, mates + [None] * 2):
+                if k is None:
+                    it.hide()
+                    continue
+                it.show()
+                kx, ky = self.pos[k]
+                self.putr(it, self.fly_pos[0] + kx - x0, self.fly_pos[1] + ky - y0, self.fly_pos[2], lx, ly, BLOCK[2])
 
     class RealInspect3D(RealGrid3D):
         """④ 단차 (view3d.Inspect3D 와 같은 set_extra(dz, judges, tol, skip)). 블록 윗면 = 벽 윗면 + 단차 × EXAG."""

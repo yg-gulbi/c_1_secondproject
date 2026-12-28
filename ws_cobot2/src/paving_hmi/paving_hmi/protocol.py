@@ -513,3 +513,92 @@ CAPS = {
     "inspect_in_start": True,   # [시작] 전체 공정에 단차 검사 포함. 12-28 chan: 작업 노드는 ④ 를 건너뛰고 HMI 가 ③ 끝에 이어서 요청 (P-1)
                                 # → 계획에 ④ 를 켜도 [시작] 됨 (사용자 "평탄화 빼고 체크했는데 왜 시작 버튼 활성화 안 되냐")
 }
+
+
+# ---------------------------------------------------------------- 3장씩 쌓는 적재대 (12-28 chan, jhk a571eec stack:=triple)
+# 작업 노드 stock.piles = [{x, y, angle, layers, lines: [줄별 층수], total, where: rack|road, blocks: [{x, y, angle, defect}]}]
+# 사용자 "직관적이게 적재대 하나로 3개 쌓아서 층으로 표시", "3D에는 딴 좌표대로 블록 세워두고"
+def main_pile(piles):
+    """가장 높은 더미 (2층 이상, 적재대 위). 없으면 None."""
+    ps = [p for p in piles or [] if (p.get("layers") or 0) > 1 and p.get("where", "rack") == "rack"]
+    return max(ps, key=lambda p: p.get("layers") or 0, default=None)
+
+
+def pile_lines(p):
+    """더미의 줄별 층수 [a, b, c] (모르면 층수로 채움)."""
+    ln = list(p.get("lines") or [])
+    return ln if ln and all(isinstance(x, int) for x in ln) else [int(p.get("layers") or 0)] * 3
+
+
+def pile_tops(p):
+    """맨 위 블록의 줄 (0, 1, 2) → 불량 여부. 줄 = 더미 가운데에서 폭 방향 (-1, 0, +1) x 블록 폭 (paving_stock.triple._lines)."""
+    import math
+    t = math.radians(float(p.get("angle") or 0.0))
+    vx, vy = -math.sin(t), math.cos(t)
+    out = {}
+    for b in p.get("blocks") or []:
+        v = (b["x"] - p["x"]) * vx + (b["y"] - p["y"]) * vy
+        out[max(0, min(2, int(round(v / 24.5)) + 1))] = b.get("defect") is True
+    return out
+
+
+def piles_summary(piles):
+    """(층수, 줄별 [..], 더미 장수, 꺼내 둔 판 장수, 꺼내 둔 도로 장수, 불량 수, 모두)."""
+    m = main_pile(piles)
+    lines = pile_lines(m) if m else []
+    stack = int(m.get("total") or sum(lines)) if m else 0
+    aside = [p for p in piles or [] if p is not m]
+    rack = sum(int(p.get("total") or 0) for p in aside if p.get("where", "rack") == "rack")
+    road = sum(int(p.get("total") or 0) for p in aside if p.get("where") == "road")
+    bad = sum(1 for p in piles or [] for b in p.get("blocks") or [] if b.get("defect") is True)
+    return (max(lines) if lines else 0), lines, stack, rack, road, bad, stack + rack + road
+
+
+def piles_text(piles):
+    layers, lines, stack, rack, road, bad, total = piles_summary(piles)
+    parts = [f"적재대 {layers}층 (줄별 {', '.join(map(str, lines))}장)" if lines else "적재대 더미 없음"]
+    if rack or road:
+        parts.append("꺼내 둔 블록 " + " · ".join(t for t in (f"판 {rack}장" if rack else "", f"도로 {road}장" if road else "") if t))
+    if bad:
+        parts.append(f"맨 위 불량 {bad}장")
+    return ", ".join(parts) + f", 모두 {total}장"
+
+
+class ToolTrack:
+    """12-28 chan (사용자 "블록 포설할때 스크래퍼 집고 정리하고 다시 놓는 예외처리 … 3D 에 반영"):
+    작업 노드(block_place_stock)는 쥔 도구를 상태에 안 보냄 → 동작 글자 + 그리퍼 다묾으로 따라감.
+      "스크래퍼 집기"/"다짐판 집기" 뒤 그리퍼가 다물면 그 도구를 쥠, "… 돌려놓기" 뒤 그리퍼가 벌어지면 내려놓음.
+    update(action, closed) → "scraper" | "tamp" | None."""
+
+    PICK = (("스크래퍼 집기", "scraper"), ("다짐판 집기", "tamp"))
+    PUT = ("스크래퍼 돌려놓기", "다짐판 돌려놓기")
+
+    def __init__(self):
+        self.held, self.pending, self.returning, self.last = None, None, False, None
+
+    def update(self, action, closed):
+        a = str(action or "")
+        if a != self.last:
+            self.last = a
+            for key, tool in self.PICK:
+                if key in a:
+                    self.pending = tool
+            if any(k in a for k in self.PUT) and self.held:
+                self.returning = True
+        if self.pending and closed:
+            self.held, self.pending, self.returning = self.pending, None, False
+        elif self.returning and not closed:
+            self.held, self.returning = None, False
+        return self.held
+
+
+def repair_tool(r):
+    """12-28 chan: 07 부분 보수 중에 쥔 도구 (repair_state 단계로): push 밀기 n번째 → 스크래퍼, tamp → 다짐판. 아니면 None."""
+    if not r or r.get("state") != "running":
+        return None
+    st = r.get("stage")
+    if st == "push" and (r.get("pushes") or 0) >= 1:
+        return "scraper"
+    if st == "tamp":
+        return "tamp"
+    return None

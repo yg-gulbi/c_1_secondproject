@@ -146,6 +146,7 @@ class HmiNode(Node):
                                  QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.repair_req_pub = self.create_publisher(String, P.REPAIR_REQ_TOPIC, 10)
         self.repair_msgs, self.repair_time = deque(maxlen=50), 0.0
+        self.repair_aside = None                      # 12-28 chan: 07 보수가 빼 둔 블록 [{xy, n, angle, where, cells}]
         self.insp_files = deque(maxlen=20)     # 12-28 chan: 깊이 결과 파일 (seq, 인도, 경로) 받은 차례
         # 평탄화 v2 높이 지도 (2026-12-14): surface_probe 가 점마다 보냄. 측정(run)마다 보관, 최근 2개 (쓸기 전·다시 잰 값)
         self.create_subscription(String, P.FLAT_SURF_TOPIC, self.on_flat_surface,
@@ -235,6 +236,10 @@ class HmiNode(Node):
         if isinstance(d, dict):
             self.repair_msgs.append(d)
             self.repair_time = time.time()
+            if d.get("state") == "starting":          # 12-28 chan: 빼 둔 블록 (3D). 새 보수가 시작되면 비움
+                self.repair_aside = None
+            if "aside" in d:
+                self.repair_aside = d["aside"]
 
     def on_inspect(self, msg):
         d = self._parse(msg, P.check_inspect, "단차 검사")
@@ -503,7 +508,8 @@ class GridView(QWidget):
                 rc = QRectF(cx - lx * s / 2 + 1, cy - ly * s / 2 + 1, lx * s - 2, ly * s - 2)
                 color, text = self.cells[i]
                 p.setBrush(QColor(color))
-                p.setPen(QPen(QColor("#1b4f72"), 4) if i == self.current else QPen(QColor("#909497"), 1))
+                # 12-28 chan: 3장 한 번에 놓으면 작업 중(주황) 칸 모두 굵은 테두리
+                p.setPen(QPen(QColor("#1b4f72"), 4) if i == self.current or color == ORANGE else QPen(QColor("#909497"), 1))
                 p.drawRoundedRect(rc, 4, 4)
                 p.setPen(QColor("#17202a"))
                 p.setFont(QFont(FONT, max(6, min(10, int(min(rc.width(), rc.height()) / 4)))))
@@ -518,6 +524,65 @@ class StockView(QWidget):
         self.setMinimumSize(420, 300)
         self.slots = []          # [(개수 또는 None, 높이 또는 None, 측정 실패)]
         self.current, self.max_stack, self.next = -1, 3, None
+        self.piles = None        # 12-28 chan: 3장씩 쌓는 적재대 (작업 노드 stock.piles). 있으면 적재대 하나를 층으로 그림
+
+    def set_extra(self, piles=None, **_):
+        self.piles = piles or None
+        self.update()
+
+    def paint_piles(self, p):
+        """12-28 chan (사용자 "적재대 하나로 3개 쌓아서 층으로 표시"): 앞에서 본 적재대 하나. 한 층 = 3장 나란히,
+        줄마다 쌓인 만큼. 맨 위 불량은 빨강. 오른쪽에 꺼내 둔 블록 (판·도로)."""
+        layers, lines, stack, rack, road, bad, total = P.piles_summary(self.piles)
+        m = P.main_pile(self.piles)
+        tops = P.pile_tops(m) if m else {}                 # 맨 위 블록 줄 → 불량
+        side_w, left = 150, 56
+        W, H = self.width() - side_w - left - 20, self.height() - 80
+        cap = max(layers, self.max_stack, 3)
+        bw = min(W / 3 - 6, 140)
+        bh = min((H - 20) / cap, bw * 0.5)
+        x0 = left + (W - 3 * (bw + 6)) / 2
+        bottom = 40 + H
+        p.setPen(QColor("#17202a"))
+        p.setFont(QFont(FONT, 12, QFont.Bold))
+        p.drawText(QRectF(left, 8, W, 26), Qt.AlignCenter,
+                   f"적재대  {layers}층 · {stack}장" + (" · 재는 중" if self.current >= 0 else ""))
+        p.setBrush(QColor("#aab7b8"))
+        p.setPen(Qt.NoPen)
+        p.drawRect(QRectF(x0 - 10, bottom, 3 * (bw + 6) + 14, 8))
+        for i, n in enumerate(lines[:3] if lines else []):
+            x = x0 + i * (bw + 6)
+            for k in range(n):
+                top = k == n - 1
+                col = RED if top and tops.get(i) is True else (GREEN if k % 2 == 0 else "#82e0aa")
+                p.setBrush(QColor(col))
+                p.setPen(QPen(QColor("#1e8449"), 1))
+                p.drawRoundedRect(QRectF(x, bottom - (k + 1) * bh + 2, bw, bh - 4), 4, 4)
+            p.setPen(QColor("#17202a"))
+            p.setFont(QFont(FONT, 10))
+            p.drawText(QRectF(x, bottom + 10, bw, 20), Qt.AlignCenter, f"{i + 1}줄 {n}장" + (" · 불량" if tops.get(i) is True else ""))
+        for k in range(cap):                               # 왼쪽 층 번호
+            p.setPen(QColor("#7f8c8d"))
+            p.setFont(QFont(FONT, 9))
+            p.drawText(QRectF(x0 - 48, bottom - (k + 1) * bh, 34, bh), Qt.AlignRight | Qt.AlignVCenter, f"{k + 1}층")
+        sx = self.width() - side_w - 10                    # 꺼내 둔 블록
+        p.setPen(QColor("#17202a"))
+        p.setFont(QFont(FONT, 10, QFont.Bold))
+        p.drawText(QRectF(sx, 40, side_w, 20), Qt.AlignLeft, "꺼내 둔 블록")
+        p.setFont(QFont(FONT, 10))
+        y = 66
+        for name, n in (("판", rack), ("도로", road)):
+            p.setPen(QColor("#17202a"))
+            p.drawText(QRectF(sx, y, side_w, 18), Qt.AlignLeft, f"{name} {n}장")
+            for k in range(min(n, 9)):
+                p.setBrush(QColor("#f5b041"))
+                p.setPen(QPen(QColor("#b9770e"), 1))
+                p.drawRoundedRect(QRectF(sx + (k % 3) * 30, y + 22 + (k // 3) * 16, 26, 12), 3, 3)
+            y += 22 + 16 * max(1, (min(n, 9) + 2) // 3) + 14
+        p.setPen(QColor("#c0392b") if bad else QColor("#17202a"))
+        p.setFont(QFont(FONT, 10, QFont.Bold))
+        p.drawText(QRectF(sx, y, side_w, 40), Qt.AlignLeft | Qt.TextWordWrap,
+                   f"모두 {total}장" + (f"\n맨 위 불량 {bad}장" if bad else ""))
 
     def set_data(self, slots, current, max_stack, nxt=None):
         self.slots, self.current, self.max_stack, self.next = slots, current, max(max_stack, 1), nxt
@@ -527,6 +592,9 @@ class StockView(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.fillRect(self.rect(), QColor("#f4f6f7"))
+        if self.piles:                                     # 12-28 chan: 3장씩 쌓는 적재대
+            self.paint_piles(p)
+            return
         n = len(self.slots)
         if not n:
             return
@@ -900,9 +968,22 @@ class MainWindow(QMainWindow):
             if "gripper_closed" in fs and tool in ("집는 중", "집음", "사용 중", "반납 중"):
                 return bool(fs["gripper_closed"])
             return tool in ("집음", "사용 중", "반납 중")
-        view3d.SCRAPER_SOURCE = _scraper_held
+        # 12-28 chan (사용자 "블록포설이랑 단차 보수 할때 집는 장비들 … 집는 모션"): 작업 노드가 설치 중 땅을 고르려고 직접
+        #   스크래퍼·다짐판을 쥘 때(동작 글자 + 그리퍼), 07 부분 보수가 밀기·다지기 할 때도 손에 그림 (팔은 실제 관절값을 따라감)
+        place_tool = P.ToolTrack()
+
+        def _job_tool():
+            st = getattr(node, "status", None) or {}
+            t = place_tool.update(st.get("action"), st.get("gripper_closed"))
+            r = node.repair_msgs[-1] if node.repair_msgs and time.time() - node.repair_time < 6.0 else None
+            return P.repair_tool(r) or t
+        view3d.SCRAPER_SOURCE = lambda: _scraper_held() or _job_tool() == "scraper"
         # 12-16 chan: 다짐판 = 다짐판 노드가 실제로 쥐었다고 알린 동안(holding)만 손에, 아니면 거치대에
-        view3d.TAMPER_SOURCE = lambda: bool(node.tamp_st.get("holding"))
+        view3d.TAMPER_SOURCE = lambda: bool(node.tamp_st.get("holding")) or _job_tool() == "tamp"
+        # 12-28 chan: 3장씩 쌓는 적재대 더미 (찾은 자리) / 07 부분 보수가 빼 둔 블록 → 실좌표 3D 탭 모두에
+        view3d.PILES_SOURCE = lambda: ((getattr(node, "status", None) or {}).get("stock") or {}).get("piles")
+
+        view3d.ASIDE_SOURCE = lambda: node.repair_aside
         # 12-16 ④ 롤러: 검사 노드가 보내는 roller.held (준혁 inspect_node, 찬형이 상태만 더함). 검사 소식이 끊기면 받침에
         view3d.ROLLER_SOURCE = lambda: bool(((node.insp_meas or {}).get("roller") or {}).get("held")) \
             and time.time() - node.insp_time < P.INSPECT_LINK_TIMEOUT
@@ -914,6 +995,8 @@ class MainWindow(QMainWindow):
             fs = node.flat_st
             if "gripper_closed" in fs and fs.get("tool") not in (None, "보관"):
                 return bool(fs["gripper_closed"])
+            if _job_tool():                       # 12-28 chan: 작업 노드·보수가 도구를 쥔 동안은 다묾
+                return True
             return bool((getattr(node, "status", None) or {}).get("gripper_closed"))
         view3d.GRIP_SOURCE = _grip_closed
         self.role = None          # 로그인 역할 (None = 로그인 안 함)
@@ -2517,6 +2600,7 @@ class MainWindow(QMainWindow):
             self.lbl_stock.setStyleSheet("color: #7f8c8d;")
             return
         failed = st.get("failed") or [False] * len(st["counts"])
+        self.stock_view.set_extra(piles=st.get("piles"))     # 12-28 chan: 3장씩 쌓는 적재대 (없으면 예전 네 칸)
         self.stock_view.set_data(list(zip(st["counts"], st["heights"], failed)), st["current"],
                                  st.get("max_stack", 3), st.get("next"))
         measured = [c for c in st["counts"] if c is not None]
