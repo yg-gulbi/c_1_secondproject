@@ -170,6 +170,18 @@ def outside_clear(P, valid, b, side, wall, gravel):
     return bool(m.sum() and len(z) > 0.6 * m.sum() and np.percentile(z, 98) < gravel + 18)
 
 
+def lying_high(P, valid, b, gravel, up):
+    """높지만 서 있는 것이 아니라 누운 채 떠 있는지 (2026-12-24 실제: 12번이 자갈 위 20.8 mm 로 누워 있는데 "섬" 으로 봄).
+    누우면 폭 24.5, 서면 15 이므로 가운데에서 양옆 8.5~10.5 mm 가 둘 다 높으면 누운 것. 선 블록 높이(24.5)에 가까우면 아니라고 봄 (사람이 확인)."""
+    x, y = b.get("at") or (b["x"], b["y"])
+    t = math.radians(YAW + (90 if b["dir"] == "V" else 0))
+    dx, dy = P[..., 0] - x, P[..., 1] - y
+    v = dy * math.cos(t) - dx * math.sin(t)
+    m = valid & (abs(dx * math.cos(t) + dy * math.sin(t)) < L / 2 - 8)
+    sides = [P[..., 2][m & (s * v > 8.5) & (s * v < 10.5)] - gravel for s in (1, -1)]
+    return up < 23 and all(len(z) > 30 and np.median(z) > up - 7 for z in sides)
+
+
 def upset(P, valid, placed, gravel):
     """놓인 블록 중 제대로 누워 있지 않은 것 [(번호, "섬" | "빠짐" | "기욺")]. 윗면 자리의 높이가 정상(자갈 + 15.8)에서 5 mm 넘게 벗어난 점이 30 % 를 넘으면
     서 있거나(폭 24.5), 기울었거나, 없는 것. 잘 안 보이면 판단하지 않음."""
@@ -181,7 +193,7 @@ def upset(P, valid, placed, gravel):
         z = P[..., 2][m]
         if len(z) > 200 and np.mean(abs(z - gravel - 15.8) < 5) < 0.7:
             up, wide = float(np.median(z)) - gravel, float(np.percentile(z, 85) - np.percentile(z, 15))
-            kind = "빠짐" if up < 8 else "섬" if up > 20 and wide < 6 else "기욺"
+            kind = "빠짐" if up < 8 else "섬" if up > 20 and wide < 6 and not lying_high(P, valid, b, gravel, up) else "기욺"
             side = on_curb(P, valid, b, gravel) if kind == "기욺" else None
             bad.append((i, f"걸침{side}" if side else kind))
         else:
@@ -289,6 +301,26 @@ def side_points(bgr, K, T, x, y, gravel, reach, side):
 
 
 GAP_FAR = 3.2       # 사진에서 나무 끝이 벽에서 이보다 멀면 띠가 안 보여도 빈틈 [mm]
+
+
+def end_short(bgr, K, T, job):
+    """놓인 블록의 벽 쪽(pack) 끝이 벽에 붙였을 때 자리(fy)보다 모자란 거리 [mm] (음수: 더 나감). 못 재면 None.
+    2026-12-24 실제: side_gap 은 1.2~1.9 mm 떨어진 1·2번을 0.0~0.3 으로 재서 안 밀었음. 밀어 붙인 세로 블록은 이 값이 -0.1~0.2 (7번 중 6번)."""
+    import cv2
+    s, half, t = job["pack"], (37.5 if job["dir"] == "V" else 12.25), math.tan(math.radians(YAW))
+    a, C, got = np.arange(-7.0, 9.0, .1), np.linalg.inv(T), []          # 나무 끝에서: 안쪽 -, 바깥 +
+    lab = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB).astype(np.float32)
+    for dx in np.arange(-9, 9.1, 1.5) if job["dir"] == "V" else np.arange(-28, 28.1, 4):
+        c = np.stack([np.full(len(a), job["fx"] + dx), job["fy"] + s * (half + a) + dx * t, np.full(len(a), job["gravel"] + 15.8)], 1) @ C[:3, :3].T + C[:3, 3]
+        u, v = ((K[i, i] * c[:, i] / c[:, 2] + K[i, 2]).astype(np.float32)[None] for i in (0, 1))
+        if u.min() < 1 or v.min() < 1 or u.max() > bgr.shape[1] - 2 or v.max() > bgr.shape[0] - 2:
+            continue
+        m = cv2.remap(lab, u, v, 1)[0]
+        q = np.linalg.norm((m - np.median(m[:25], 0)) * [.6, 1, 1], axis=1) > 22       # 나무색에서 벗어난 첫 자리
+        k = np.nonzero(q[:-2] & q[1:-1] & q[2:])[0]
+        if len(k):
+            got.append(a[k[0]])
+    return None if len(got) < 5 else -float(np.median(got))
 
 
 def side_gap(bgr, K, T, job, wall=None):
