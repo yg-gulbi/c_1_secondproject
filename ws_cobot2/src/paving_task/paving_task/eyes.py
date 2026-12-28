@@ -173,6 +173,7 @@ class Eyes:
         self.last_bed = (bgr, K, T)
         P = points_in_base(depth, (K[0, 0], K[1, 1], K[0, 2], K[1, 2]), T)
         self.last_ground = (P, depth > 0)
+        placed = [PL.seen(P, depth > 0, b) for b in placed]          # 계산한 자리가 아니라 깊이 속 블록에서 잼 (12-28)
         bad = PL.upset(P, depth > 0, placed, placed[0]["gravel"]) if placed else []
         for n, (i, kind) in enumerate(bad):
             if kind.startswith("걸침") and not PL.outside_clear(P, depth > 0, placed[i], kind[2:], CL.wall_at(placed[i], kind[2:]), placed[i]["gravel"]):

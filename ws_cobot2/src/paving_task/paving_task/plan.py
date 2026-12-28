@@ -182,6 +182,31 @@ def lying_high(P, valid, b, gravel, up):
     return up < 23 and all(len(z) > 30 and np.median(z) > up - 7 for z in sides)
 
 
+SEEN_MAX = 8.0      # 깊이에서 찾은 블록 가운데가 계산한 자리에서 이보다 멀면 잘못 찾은 것으로 보고 안 씀 [mm]
+
+
+def seen(P, valid, b):
+    """놓인 가로 블록 b 의 가운데를 깊이에서 찾은 옆면(높이가 윗면의 절반으로 떨어지는 곳)으로 고친 것 (걸침 확인용 사본). 옆이 자갈이 아니거나 못 찾으면 b 그대로.
+    (2026-12-28 실제: 평평한 아래쪽 6번, 12번을 "걸침-Y" 로 봄. 깊이 속 블록이 계산보다 약 3 mm 벽 쪽이라 모서리까지 잼.
+    색으로 찾은 옆면은 깊이와 약 3 mm 어긋나 12번을 못 거름 -> 기울기를 재는 깊이에서 가운데도 찾음)"""
+    if b["dir"] != "H":
+        return b
+    x, y = b.get("at") or (b["x"], b["y"])
+    s, t = -b.get("pack", 1), math.radians(YAW)                 # s: 다음 블록이 놓일 쪽
+    dx, dy = P[..., 0] - x, P[..., 1] - y
+    v = s * (dy * math.cos(t) - dx * math.sin(t))
+    m = valid & (abs(dx * math.cos(t) + dy * math.sin(t)) < L / 2 - 7.5) & (v > 2) & (v < 22)
+    v, z = v[m], P[..., 2][m]
+    at = np.arange(3.0, 21.0, 0.5)
+    z = np.array([np.median(z[abs(v - a) < 0.75]) if (abs(v - a) < 0.75).sum() >= 15 else np.nan for a in at]) - b["gravel"]
+    z -= np.nanmax(np.r_[z[:10], 8.0]) / 2                       # 안쪽 윗면 높이의 절반 (기울면 안쪽이 낮아지므로 8 로 고정하면 가운데가 밀림)
+    k = next((i for i in range(1, len(at)) if z[i - 1] > 0 >= z[i]), None)
+    if k is None:
+        return b
+    off = s * (at[k - 1] + 0.5 * z[k - 1] / (z[k - 1] - z[k]) - 12.25)
+    return b if abs(off) > SEEN_MAX else dict(b, at=(x, y + off))
+
+
 def upset(P, valid, placed, gravel):
     """놓인 블록 중 제대로 누워 있지 않은 것 [(번호, "섬" | "빠짐" | "기욺")]. 윗면 자리의 높이가 정상(자갈 + 15.8)에서 5 mm 넘게 벗어난 점이 30 % 를 넘으면
     서 있거나(폭 24.5), 기울었거나, 없는 것. 잘 안 보이면 판단하지 않음."""

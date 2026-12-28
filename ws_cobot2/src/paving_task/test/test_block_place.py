@@ -1623,3 +1623,30 @@ def test_tap_low_from_sand_height():
     assert LV.tap_low(58.43, 59.9, 22.5) == 57.5
     assert LV.tap_low(62.0, 62.5, 22.5) == 59.5                 # 많이 높으면 모래 높이에서 3 mm 까지만
     assert LV.tap_low(57.6, 59.0, 22.5) is None                 # 이미 바닥
+
+
+@pytest.mark.parametrize("off", [0.0, 1.5, 3.0, 4.5])
+def test_curb_check_uses_the_block_in_the_depth(off):
+    """걸침은 계산한 자리가 아니라 깊이에서 찾은 블록 가운데에서 잼 (2026-12-28 실제: 평평한 6번, 12번이 계산보다 약 3 mm 벽 쪽에 나와 "걸침-Y" 로 봄)."""
+    X, Y = np.meshgrid(np.arange(420, 520, 1.0), np.arange(-175, -100, 1.0))
+    ok = np.ones(X.shape, bool)
+    j = next(q for q in CL.cells(PL.CODES["1"], CL.bed("lower", gravel=21.0)) if q["dir"] == "H" and q["cell"] == 3)
+
+    def depth(lean, beside=False):
+        v = Y - (j["y"] - off)
+        # 그날 깊이의 단면: 안쪽 모서리는 둥글게 떨어지고, 벽 쪽은 경계석(31)으로 이어짐
+        Z = 36.8 - v * lean / 24.5 - (0 if beside else np.interp(v, [5.9, 7.9, 9.9, 11.9, 13.9, 16], [0, 1, 4, 8, 12, 15.8]))
+        Z = np.where(v < -12.25, 31.0, np.maximum(Z, 21.0))
+        return np.stack([X, Y, np.where(abs(X - j["x"]) < 37.5, Z, 21.0)], -1)
+
+    def kinds(P, b):
+        return [k for _, k in PL.upset(P, ok, [b], 21.0)]
+    P = depth(0.0)
+    if off >= 3:
+        assert kinds(P, j) == ["걸침-Y"]                          # 계산한 자리로 재면 오판 (그날 그대로)
+    assert kinds(P, PL.seen(P, ok, j)) == []
+    assert PL.seen(P, ok, j)["at"][1] == pytest.approx(j["y"] - off, abs=1.5)
+    for lean in (8.0, 10.0):
+        P = depth(lean)
+        assert kinds(P, PL.seen(P, ok, j)) == ["걸침-Y"]          # 정말 걸친 것은 그대로 잡음
+    assert PL.seen(depth(0.0, beside=True), ok, j) is j          # 옆 블록이 붙어 있어 옆면이 없으면 계산한 자리 그대로
