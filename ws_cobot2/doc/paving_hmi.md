@@ -247,3 +247,4 @@ ros2 run paving_hmi paving_hmi
   - ④ 탭의 "검사 회차별 이력" 표(12-23). 같은 값을 db_logger가 `inspect_rounds`에 기록하므로 [DB 열람] → "검사 회차"에서 봅니다.
 - task_sim에 `depth_json:=…/depth_{area}.json`을 주면, 검사가 끝날 때 그 경로를 `csv` 칸에 실어 보냅니다(가상 시험용).
 - 가상 확인(도메인 86): 양쪽 인도 [시작] → ③ 24칸 → 자동 ④ 요청(위쪽 → 아래쪽). 실제 칸 배치로 만든 가짜 깊이 결과를 오프스크린으로 그려서 2D·3D를 확인했습니다. 시험: `test/test_depth_view.py`.
+- **웹(관제 대시보드):** HMI는 읽은 결과를 `/paving/depth_view`(transient_local)로 다시 보냅니다. 높이 격자는 2 mm 간격, int8 값(mm × 20), base64로 담아 인도 두 곳에 약 24 KB입니다. 웹 백엔드는 이 토픽을 받아 `/api/depth`로 내주고, snapshot에는 `depth_seq`만 넣습니다. 화면은 예전 "단차 단면 (롤러)" 칸을 "단차 높이 지도 (깊이)"로 바꿔 HMI 2D와 같은 그림을 그립니다. 작업 노드 연결이 없어도 보입니다. 구조는 그대로라 HMI가 작업 노드와 같은 PC에 있어야 하고, 웹 서버는 다른 PC에 있어도 됩니다. 확인 방법: 가짜 결과를 토픽으로 보내고 headless Chrome 화면 캡처로 확인했습니다.

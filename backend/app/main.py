@@ -210,6 +210,11 @@ class DashNode(Node):
         self.create_subscription(String, P.INSPECT_TOPIC, self.on_inspect,   # 단차 검사 노드 결과
                                  QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.create_subscription(String, P.INSPECT_DECISION_TOPIC, self.on_insp_decision, 10)
+        # 12-28 chan: ④ 깊이 단차 그림 (HMI 가 결과 파일을 읽어 보냄). 크기가 커서 snapshot 에는 seq 만, 값은 /api/depth
+        self.depth_json, self.depth_seq = None, 0
+        if hasattr(P, "DEPTH_VIEW_TOPIC"):
+            self.create_subscription(String, P.DEPTH_VIEW_TOPIC, self.on_depth,
+                                     QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.insp_meas, self.insp_time, self.insp_seen, self.insp_ask = None, 0.0, None, None
         self.insp_notes = set()
         # 12-28 chan: 2차 추가 기능 모니터링
@@ -258,6 +263,10 @@ class DashNode(Node):
                                      for i, (c, f) in enumerate(zip(m["counts"], m["failed"])))
                     self.add_event("WARN" if any(m["failed"]) else "INFO",
                                    f"재고 측정 결과: {txt} · 합계 {m['total']}개")
+
+    def on_depth(self, msg):
+        with self.lock:
+            self.depth_json, self.depth_seq = msg.data, self.depth_seq + 1
 
     def on_inspect(self, msg):
         try:
@@ -598,6 +607,7 @@ class DashNode(Node):
                     "stock_ok": now - self.stock_time < P.STOCK_LINK_TIMEOUT,
                     "insp_meas": self.insp_meas if self.insp_meas and self.insp_meas.get("seq", 0) > 0 else None,
                     "insp_ok": now - self.insp_time < P.INSPECT_LINK_TIMEOUT,
+                    "depth_seq": self.depth_seq,          # 12-28 chan: 바뀌면 화면이 /api/depth 를 받아 감
                     # 공정별 진행도 % (2026-12-14): HMI 와 같은 계산 (protocol.stage_progress)
                     "stage_pct": P.stage_progress(self.status, self.insp_meas) if self.status else [0, 0, 0, 0],
                     "cell2d": self.cell2d(), "extra": self.extra()}
@@ -639,6 +649,10 @@ def make_handler(node):
             elif path == "/api/snapshot":
                 self.send_body(200, "application/json; charset=utf-8",
                                json.dumps(node.snapshot(), ensure_ascii=False))
+            elif path == "/api/depth":              # 12-28 chan: ④ 깊이 단차 그림
+                with node.lock:
+                    body = node.depth_json or json.dumps({"seq": 0, "areas": []})
+                self.send_body(200, "application/json; charset=utf-8", body)
             elif path == "/api/alarms":
                 with node.lock:
                     ev = list(node.events)

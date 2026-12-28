@@ -148,6 +148,31 @@ def blink_on(t):
     return int(t / BLINK_S) % 2 == 0
 
 
+def encode(res, names, per, seq=0, step=2):
+    """웹으로 보낼 그림 값 (protocol.DEPTH_VIEW_TOPIC). 높이 격자는 step mm 로 줄이고 int8 (mm × 20)."""
+    import base64
+    out = []
+    for a, d in enumerate(res):
+        if not d:
+            out.append(None)
+            continue
+        no = lambda cid, a=a: hmi_no(a, cid, per)               # noqa: E731
+        g = d["grid"][step // 2::step, step // 2::step]
+        q = np.where(np.isfinite(g), np.clip(np.round(np.nan_to_num(g) * 20), -127, 127), -128).astype(np.int8)
+        x0, y0, x1, y1 = d["bbox"]
+        out.append({"name": names[a] if a < len(names) else d["area"], "area": d["area"], "real": d["real"],
+                    "bbox": [round(v, 1) for v in d["bbox"]],
+                    "boxes": [[no(cid), [[round(float(x), 1), round(float(y), 1)] for x, y in b],
+                               (d["cells"].get(cid) or {}).get("dev_mm") if (d["cells"].get(cid) or {}).get("status") == J_OK else None]
+                              for cid, b in d["boxes"].items()],
+                    "joints": [{"p0": [round(v, 1) for v in j["p0"]], "p1": [round(v, 1) for v in j["p1"]],
+                                "mid": [round(v, 1) for v in j["mid"]], "status": j["status"], "text": joint_text(j, no)}
+                               for j in d["joints"]],
+                    "grid": {"w": int(q.shape[1]), "h": int(q.shape[0]), "step": step, "x0": round(x0, 1), "y1": round(y1, 1),
+                             "b64": base64.b64encode(q.tobytes()).decode()}})
+    return {"seq": seq, "per": per, "areas": out}
+
+
 class DepthStore:
     """인도마다 마지막 결과. want(path) 는 바로 돌아오고 읽기는 따로 (깊이 원본 압축 풀기가 길어 화면이 멈추지 않게)."""
 

@@ -72,3 +72,17 @@ def test_heat_rgb_ends():
     c = DV.heat_rgb(np.array([-9.0, 0.0, 9.0, np.nan]))
     assert tuple(c[1]) == (245, 245, 245)
     assert c[0][2] > c[0][0] and c[2][0] > c[2][2]                        # 낮음 파랑, 높음 빨강
+
+
+def test_encode_for_web(tmp_path):
+    import base64
+    up = DV.load(write(tmp_path, "upper"), geometry=lambda a, c: GEO)
+    m = DV.encode([up, None], ["위쪽 인도", "아래쪽 인도"], 12, seq=3)
+    assert m["seq"] == 3 and m["areas"][1] is None
+    a = m["areas"][0]
+    assert a["joints"][0]["text"] == "2.9 H2 T" and a["joints"][0]["status"] == DV.J_OVER
+    assert [b[0] for b in a["boxes"]] == [1, 2] and a["boxes"][1][2] == 2.0
+    g = a["grid"]
+    q = np.frombuffer(base64.b64decode(g["b64"]), np.int8).reshape(g["h"], g["w"])
+    assert q.max() == 40 and (q == -128).any()                          # 2.0 mm × 20, 칸 밖 = 없음
+    json.dumps(m)

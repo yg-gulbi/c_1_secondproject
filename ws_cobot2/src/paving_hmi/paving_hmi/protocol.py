@@ -63,6 +63,10 @@ STOCK_LINK_TIMEOUT = 3.0                    # 이 시간 동안 소식이 없으
 INSPECT_REQ_TOPIC = "/paving/inspect_request"        # 관제 → 검사: {"cells": [설치번호...] 생략시 전체, "tol": mm}
 INSPECT_TOPIC = "/paving/inspect_result"             # 검사 → 관제: 상태 전체 (transient_local, 1초마다)
 INSPECT_DECISION_TOPIC = "/paving/inspect_decision"  # 관제 → 검사: {"id": ask id, "cell": 설치번호, "choice": ...}
+# 12-28 chan: ④ 깊이 단차 그림 (HMI → 웹, transient_local). HMI 가 작업 노드의 결과 파일(같은 PC)을 읽어 다시 보냄 → 웹 서버는 다른 PC 여도 됨
+#   {"seq", "areas": [{"name", "area", "real", "bbox", "boxes": [[번호, [[x, y]×4], 높이|null]], "joints": [{"p0", "p1", "mid", "status", "text"}],
+#    "grid": {"w", "h", "step", "x0", "y1", "b64"} (int8 = 높이 mm × 20, -128 = 없음)} | null], "per"}  번호 = HMI 칸 번호, BASE mm
+DEPTH_VIEW_TOPIC = "/paving/depth_view"
 # 평탄화 v2 높이 지도 (2026-12-14): paving_flatten surface_probe → 관제. 점 하나 잴 때마다 지금까지 잰 점 전체 (transient_local)
 #   {"run": 로그 폴더, "tag": "before"|"after"|"", "y": 측정 줄 y, "floor_z", "xs": [잴 x], "pts": [{"x", "z"|null}],
 #    "state": "measuring"|"ok"|"user_stop"|"error: ..."}   x·y·z 는 로봇 베이스 mm
@@ -502,5 +506,6 @@ CAPS = {
     "move_joint": True,       # 수동 관절 조작 (control move_joint). 12-24 chan (사용자 "관절 조작 살려라"): block_place_stock manual() 에 movej 있음
     "run_flat": False,        # ② 평탄화만 (run_stage 1)
     "flat_in_start": False,   # [시작] 전체 공정에 평탄화 포함
-    "inspect_in_start": False,  # [시작] 전체 공정에 단차 검사 포함
+    "inspect_in_start": True,   # [시작] 전체 공정에 단차 검사 포함. 12-28 chan: 작업 노드는 ④ 를 건너뛰고 HMI 가 ③ 끝에 이어서 요청 (P-1)
+                                # → 계획에 ④ 를 켜도 [시작] 됨 (사용자 "평탄화 빼고 체크했는데 왜 시작 버튼 활성화 안 되냐")
 }

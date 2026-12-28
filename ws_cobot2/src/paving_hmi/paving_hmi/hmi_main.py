@@ -131,6 +131,8 @@ class HmiNode(Node):
         self.stock_meas, self.stock_time = None, 0.0
         # 단차 검사 노드 (paving_inspect) 와 직접 주고받음
         self.insp_req_pub = self.create_publisher(String, P.INSPECT_REQ_TOPIC, 10)
+        self.depth_pub = self.create_publisher(String, P.DEPTH_VIEW_TOPIC,
+                                               QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))   # 12-28 chan: ④ 깊이 그림 → 웹
         self.insp_dec_pub = self.create_publisher(String, P.INSPECT_DECISION_TOPIC, 10)
         self.create_subscription(String, P.INSPECT_TOPIC, self.on_inspect,
                                  QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
@@ -1852,8 +1854,8 @@ class MainWindow(QMainWindow):
             return
         steps = plan.get("steps") or [True] * 4
         if plan and ((steps[1] and not P.CAPS["flat_in_start"]) or (steps[3] and not P.CAPS["inspect_in_start"])):
-            self.log("WARN", "계획에 평탄화·단차 검사가 켜져 있으면 [시작]은 아직 안 됩니다 (작업 노드 미구현). "
-                             "계획에서 끄거나 [③ 블록 설치]를 누르세요")
+            self.log("WARN", "계획에 평탄화가 켜져 있으면 [시작]은 아직 안 됩니다 (평탄화 미통합). "
+                             "계획에서 평탄화를 끄거나 [③ 블록 설치]를 누르세요")      # 12-28 chan: ④ 는 이제 됨 (CAPS inspect_in_start)
             return
         # 12-23 chan (사용자 "모든 공정에서 중단 발생하면 재개할 수 있게 하고 초기화 할건지도 물어보게"):
         #   정지(또는 작업 노드를 다시 켜서 기록을 불러온) 상태에서 [시작] → 이어서 할지 처음부터 할지 묻는다
@@ -2656,6 +2658,15 @@ class MainWindow(QMainWindow):
                 self.depth_err_logged = path
                 self.log("WARN", f"단차 높이 지도: {err}")
         self.depth_res = (res, per)
+        sig = (tuple(d["path"] if d else None for d in res), tuple(names), per)
+        if sig != getattr(self, "depth_sig", None):           # 12-28 chan: 바뀔 때만 웹으로 (사용자 "웹UI에도 반영")
+            self.depth_sig = sig
+            self.depth_seq = getattr(self, "depth_seq", 0) + 1
+            try:
+                from paving_hmi.depth_view import encode
+                self.node.depth_pub.publish(String(data=json.dumps(encode(res, names, per, self.depth_seq))))
+            except Exception as e:                  # noqa: BLE001  웹으로 못 보내도 HMI 는 계속
+                self.log("WARN", f"단차 높이 지도 웹 전송 실패: {e!r}")
         self.insp_view.view2d.set_depth(res, names, per, note)
         if self.insp_view.view3d is not None:
             self.insp_view.view3d.set_depth(res, names, per, note)
@@ -3257,10 +3268,11 @@ class MainWindow(QMainWindow):
             self.btn_gopen: state in P.MANUAL_STATES,
             self.btn_gclose: state in P.MANUAL_STATES,
             # 12-23 chan: 공정 하나만 실행 (② ③). 계획이 있고 대기·정지·완료일 때
-            self.btn_run_flat: bool(s and s.get("plan") and s.get("calib")) and state in (P.READY, P.STOPPED, P.DONE)
-                               and not s.get("manual"),
-            self.btn_run_place: bool(s and s.get("plan") and s.get("calib")) and state in (P.READY, P.STOPPED, P.DONE)
-                                and not s.get("manual"),
+            # 12-28 chan (사용자 "최초에 켤 때 공정 하나만 실행 부분 구현된 것들은 버튼 활성화 다시 해놔"): 작업 노드가 있고 수동 가능 상태
+            #   (처음 켠 IDLE 포함)면 켬. 계획이 없으면 누를 때 run_stage 가 "시공 계획을 먼저 적용하세요" 로 알려 줌. ② 는 CAPS 로 계속 끔
+            self.btn_run_flat: bool(s) and state in P.MANUAL_STATES and not s.get("manual"),
+            self.btn_run_place: bool(s) and state in P.MANUAL_STATES and not s.get("manual"),
+            # ④: 검사 노드(작업 노드 depth_inspect)가 있으면. 작업 노드 상태가 아직 없어도 (예전처럼)
             self.btn_insp: self.inspect_alive() and (self.node.insp_meas or {}).get("state") not in ("measuring", "deciding")
                            and (s is None or state in P.MANUAL_STATES),
             self.btn_stock: ((self.stock_alive() and (self.node.stock_meas or {}).get("state") != "measuring")
