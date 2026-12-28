@@ -1,4 +1,10 @@
-"""학습한 정책이 고른 쓸기를 평평해질 때까지 이어서 쓴다. 이동과 반납은 one_stroke 와 같다.
+"""평탄화 실행. 이동과 반납은 one_stroke 와 같다.
+
+mode:=robust는 정책 파일 없이 한 지도에서 여러 쓸기 순서를 비교한다. go:=false면 묶음 전체를 저장한다.
+묶음 중간에는 재측정과 손·물체 가림 판정이 없다. 묶음 끝에 재측정하고 남은 횟수 안에서만 다시 계획한다.
+pipeline은 adaptive 전용이다. 승인·파지·힘 정지는 양쪽에 적용한다.
+
+mode:=adaptive (기본값)
 
 찍기 → 평평하면 끝 → 정책이 쓸기 하나를 고름 → 많이 밀면 날끝을 올림 → BASE 절대좌표로 바로 쓸기 → 찍는 자리로 가서 다시 찍기 → 되풀이
 한 번 쓸 때마다 자갈이 날끝보다 얼마나 더 파였는지 재서 다음 쓸기의 높이에 쓴다.
@@ -7,12 +13,13 @@
 쥔 날끝이 기준점에서 벗어난 양은 고정값 blade_side 로만 고친다. 날이 벽에 닿는 것은 힘 한도로만 알 수 있다.
 ros2 run paving_flatten flatten --ros-args -p area:=lower -p bed:=bed.json -p handeye:=T_gripper2camera.npy -p policy:=ppo.pt -p python:=PyTorch가_있는_python3 [-p go:=true]
 
-go 를 주지 않으면 첫 쓸기만 골라 저장하고 로봇을 움직이지 않는다.
+adaptive에서 go 를 주지 않으면 첫 쓸기만 골라 저장하고 로봇을 움직이지 않는다.
 go:=true 여도 쓸 때마다 이 터미널에서 y 를 눌러야 움직인다. 한 번의 승인은 쓸기 하나에만 쓴다.
 go:=true each:=false 면 묻지 않고 평평해질 때까지 이어서 쓴다 (2026-12-24 사용자 결정). 비상정지에 손을 두고 실행할 것.
 find:=true 면 스크래퍼를 카메라로 찾아 잡는다 (camera_pick.py). 주지 않으면 one_stroke 처럼 정해진 자리 pick 에서 잡는다. each:=true 면 내려가기 전에 한 번 더 묻는다.
 스크래퍼를 쥔 채 멈췄으면 held:=true 를 더해 이어서 한다. 집지 않고 시작하고, 끝나면 반납한다. 카메라로 잡았으면 run.log 의 잡을 자세를 pick 에 준다.
 find:=true일 때 descent_speed는 잡기의 마지막 45 mm 하강 속도다 (실수 5.0~10.0 mm/s, 기본 10.0).
+sweep_speed는 날을 내린 뒤 시작에서 끝까지 쓰는 속도다 (실수 10.0~30.0 mm/s, 기본 30.0). 내리기 2 mm/s와 들기 50 mm/s는 그대로다.
 max_strokes는 쓸기 횟수의 상한이다 (정수 1~15, 기본 15). 마지막 쓸기 뒤에도 다시 촬영하고 반납한다.
 pipeline:=true 면 동작 전 상주 정책을 준비하고 쓸면서 다음 후보를 고른다. 다음 지도는 늘 VIEW로 돌아와 찍는다.
 인도의 중심과 방향은 지도를 찍을 때 색 영상의 양옆 벽으로 맞춘다. 색 영상으로 구하지 못하면 멈추지 않고 깊이 지도의 벽 자리를 쓴다.
@@ -20,7 +27,7 @@ view:="[관절 각도 6개]" 를 주면 go:=true 일 때 먼저 곧게 위로 �
 
 그 자리에 멈추는 때 (스크래퍼를 쥔 채): 힘이 한도를 넘음, 로봇이 도착하지 못함, 스크래퍼를 찾거나 잡지 못함, 로봇이나 그리퍼가 대답하지 않음.
 스크래퍼를 반납하고 끝내는 때: 평평함, 15번을 다 씀, 60초 동안 지도를 쓸 수 없음, 고른 쓸기 네 개를 모두 할 수 없음.
-인도 위에 손이나 물건이 있으면 치워질 때까지 기다리고, 치워진 뒤 5초 동안 그대로면 이어서 한다.
+지도를 촬영할 때 인도 위에 손이나 물건이 있으면 치워질 때까지 기다리고, 치워진 뒤 5초 동안 그대로면 이어서 한다.
 나머지(벽이 옮겨져 찍힘, 벽 위에 자갈이 쌓임, 나아지지 않음, 그림이나 비교를 저장하지 못함)는 기록만 하고 이어서 쓴다 (2026-12-24 사용자 결정).
 """
 import json
@@ -36,7 +43,7 @@ from scipy.stats import binned_statistic_2d
 
 from dsr_msgs2 import srv
 
-from . import bed_reference, blade, gripper, height_map as hmap, lookahead, planner, rim, sand_sim as sim, stroke_node
+from . import bed_reference, blade, gripper, height_map as hmap, lookahead, planner, rim, robust, sand_sim as sim, stroke_node
 from .accelerator import Accelerator
 from .camera_pick import CameraPick, check_speed
 from .choose import cut_depth, gentle
@@ -94,6 +101,7 @@ class Refused(RuntimeError):
 class Flatten(CameraPick):
     wall_edges = True            # 지도를 찍을 때 색 영상도 받는다 (stroke_node.see)
     force = 20.0                 # 힘이 이만큼 넘게 변하면 멈춘다 (N)
+    sweep_speed = 30.0           # 쓰는 속도 (mm/s). 1차의 마지막 실기 설정과 같음 (2026-12-28 사용자 요청. 이전 10)
 
     def __init__(self):
         super().__init__("flatten")
@@ -377,7 +385,7 @@ class Flatten(CameraPick):
                     self.log(f"이동 지도 시작 실패, 정지 촬영 후 재계획: {e}")
         try:
             self.move(ends[0], 2, rest)
-            self.move(ends[1], 10, rest)
+            self.move(ends[1], self.sweep_speed, rest)
             self.move([*ends[1][:2], stroke_node.top(ends[1]), *ends[1][3:]], 50, rest)
         finally:
             if getattr(self, "live", None) is not None:
@@ -439,17 +447,92 @@ class Flatten(CameraPick):
                     return self.log("로봇은 움직이지 않음. 그림을 확인한 뒤 움직이려면 -p go:=true")
                 if self.each and not self.approved(text + f"\n{'' if self.holding else '스크래퍼를 집어 '}벽 간격을 재지 않고 바로 한 번 쓸고, 쥔 채로 찍는 자리에서 다시 찍습니다."):
                     return self.log(f"작업자가 끝냄. 쓸기 {n}번")
-                if not self.holding:
-                    self.pick()
-                    if not self.holding:
-                        return None
-                if self.width is None or not np.isfinite(self.width) or abs(self.width - stroke_node.HELD) > 2:
-                    self.fault = True
-                    raise RuntimeError(f"스크래퍼를 놓침: 그리퍼 폭 {self.width:.1f} mm")
+                if not self.grasp_ready():
+                    return None
                 return self.sweep(act, area, plan)
             except Refused as e:
                 self.log(f"이 쓸기는 하지 않음: {e}. {'다른 쓸기를 고름' if flip < 3 else ''}")
         raise RuntimeError("고른 쓸기 네 개를 모두 할 수 없음")
+
+    def robust_loop(self):
+        """촬영 한 번당 한 묶음. 실제 결과를 확인한 뒤에만 다음 묶음을 계획한다."""
+        p = sim.Params(clear=self.clear, half_thick=blade.EDGE[-1][1])
+
+        def allowed(before, act, case):
+            try:
+                low, push = self.allow(before, lookahead.validated_action(act), case)
+            except (ValueError, RuntimeError):
+                return False
+            return np.isfinite([low, push]).all()
+
+        area, z, info, got, self.first = self.look("map_0")
+        n = 0
+        while True:
+            if z.shape != sim.SHAPE or not np.isfinite(z).all():
+                raise ValueError("실측 지도 오류")
+            worst = float(planner.score(z)[1])
+            self.log(f"robust 실측 {n}회 후 최대 편차 {worst:.3f} mm")
+            if planner.flat(z, planner.LIMIT):
+                return self.log(f"평평함. 쓸기 {n}번 실측 합격")
+            if n == self.max_strokes:
+                return self.log(f"쓸기 {n}번 상한 도달. 실측 미달")
+
+            self.stage = "일괄 계획"
+            started = time.monotonic()
+            path, candidates = robust.plan(z, p, self.max_strokes - n, allowed, seed=n)
+            poses = [gripper.from_stroke(a, area, side=self.side) for a in path.actions]
+            for (start, end), act in zip(poses, path.actions):
+                if (not np.isfinite([start, end]).all() or stroke_node.top(start) < start[2] + stroke_node.UP - act[5]
+                        or stroke_node.top(end) < end[2] + stroke_node.UP - act[6]):
+                    raise RuntimeError("쓸기 경로의 공중 이동 높이 부족 또는 자세 오류")
+            name = os.path.join(self.out, f"robust_{n}")
+            summary = dict(seed=n, measured_mm=worst, plan_area=vars(area), clear=p.clear, blade_side=self.side,
+                           actions=[a.tolist() for a in path.actions], gripper_poses=poses, cases=path.metrics(),
+                           travel_mm=path.travel, score=path.rank()[1], seconds=time.monotonic() - started, candidates=candidates)
+            with open(name + ".json", "w") as f:
+                json.dump(summary, f, allow_nan=False)
+            np.savez_compressed(name + ".npz", before=z, predictions=np.stack([b.z for b in path.beds]))
+            prediction = max(r["worst_mm"] for r in summary["cases"])
+            self.log(f"robust {len(candidates)}개 후보 중 {len(poses)}회 쓸기, 최악 예상 {prediction:.2f} mm, "
+                     f"계산 {summary['seconds']:.2f}초, 계획 {name}.json")
+            if not poses:
+                raise RuntimeError("개선 가능한 일괄 경로 없음. 실측 미달")
+            if not self.start:
+                return self.log("계획 전용. 일괄 경로만 저장하고 로봇은 움직이지 않음")
+
+            expected = self.view
+            for i, (act, plan) in enumerate(zip(path.actions, poses)):
+                self.fault = True
+                actual = self.check(self.holding, high=i == 0)
+                if not np.isfinite(actual).all() or max(stroke_node.gap(actual, expected)) > 1:
+                    raise RuntimeError("일괄 쓸기 전 로봇 자세가 달라짐")
+                self.fault = False
+                text = f"{n + 1}번째 쓸기 (묶음 {i + 1}/{len(poses)}) BASE {np.round(plan, 2).tolist()}"
+                self.log(text)
+                if self.each and not self.approved(text + "\n중간 촬영 없이 진행합니다. 작업 구역을 확인하세요.", high=i == 0):
+                    return self.log(f"작업자가 끝냄. 쓸기 {n}번")
+                if not self.grasp_ready():
+                    return
+                self.sweep(act, area, plan)
+                n += 1
+                self.log(f"robust 쓸기 {n}번 완료")
+                end = plan[1]
+                expected = [*end[:2], stroke_node.top(end), *end[3:]]
+
+            self.stage = "복귀"
+            self.go(self.view)
+            area, z, info, got, folder = self.look(f"map_{n}", (info, got))
+            self.note(self.spilled, folder, self.reference or area)
+
+    def grasp_ready(self):
+        if not self.holding:
+            self.pick()
+            if not self.holding:
+                return False
+        if self.width is None or not np.isfinite(self.width) or abs(self.width - stroke_node.HELD) > 2:
+            self.fault = True
+            raise RuntimeError(f"스크래퍼를 놓침: 그리퍼 폭 {self.width} mm")
+        return True
 
     # ---- 순서
     def loop(self):
@@ -491,15 +574,29 @@ class Flatten(CameraPick):
     def run(self):
         if self.holding and not self.start:
             raise ValueError("계획 전용 모드에서 held:=true를 사용할 수 없음")
+        mode = self.declare_parameter("mode", "adaptive").value
+        if mode not in ("adaptive", "robust") or (mode == "robust" and self.pipeline):
+            raise ValueError("mode는 adaptive 또는 robust. pipeline은 adaptive 전용")
+        if mode == "robust":
+            if len(self.side) != 2 or not np.isfinite(self.side).all() or max(map(abs, self.side)) > 10:
+                raise ValueError("blade_side는 ±10 mm 안의 두 값이어야 함")
+            if not np.isfinite(self.clear) or self.clear < 0:
+                raise ValueError("clear는 유한한 0 이상의 간격이어야 함")
         self.max_strokes = self.declare_parameter("max_strokes", LAST).value
         self.descent_speed = check_speed(self.declare_parameter("descent_speed", 10.0).value)
         if not 1 <= self.max_strokes <= LAST:
             raise ValueError(f"max_strokes는 1~{LAST} 범위의 정수여야 함")
+        self.sweep_speed = self.declare_parameter("sweep_speed", Flatten.sweep_speed).value
+        if not 10.0 <= self.sweep_speed <= 30.0:
+            raise ValueError("sweep_speed는 10.0~30.0 mm/s 범위의 실수여야 함")
         if not self.find and self.descent_speed != 10.0:
             raise ValueError("descent_speed 변경은 카메라 잡기 find=true에서만 가능")
-        self.log("정책이 고른 쓸기를 BASE 절대좌표로 바로 실행. 내리기 전 벽 간격·날 측정과 재정렬 없음")
+        if mode == "robust":
+            self.log("mode=robust BASE 절대좌표. 묶음 중간에는 촬영과 손·물체 가림 판정이 없음. 작업 구역을 계속 확인할 것")
+        else:
+            self.log("정책이 고른 쓸기를 BASE 절대좌표로 바로 실행. 내리기 전 벽 간격·날 측정과 재정렬 없음")
         self.log(f"go={self.start} find={self.find} each={self.each} max_strokes={self.max_strokes} "
-                 f"descent_speed={self.descent_speed} mm/s")
+                 f"descent_speed={self.descent_speed} mm/s sweep_speed={self.sweep_speed} mm/s")
         ready = self.start and self.joints.any()
         if self.pipeline:
             before = self.check(self.holding, high=not ready)
@@ -511,7 +608,10 @@ class Flatten(CameraPick):
             self.ready()
             self.view = self.check(self.holding)
         try:
-            self.loop()
+            if mode == "robust":
+                self.robust_loop()
+            else:
+                self.loop()
         except Exception as e:                       # Ctrl+C 는 여기로 오지 않고 바로 멈춘다
             if not self.holding or self.fault:
                 raise

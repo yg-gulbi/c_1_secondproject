@@ -223,6 +223,32 @@ def test_f20_1_sends_the_plan_as_it_is(tmp_path, monkeypatch, mode):
     assert json.loads((folder / "result_1.json").read_text())["act"] == plan["act"]
 
 
+@pytest.mark.parametrize("speed", [None, 10.0, 30.0])
+def test_f21_1_sweep_speed(tmp_path, monkeypatch, speed):
+    """쓰는 이동만 sweep_speed 로 가고 내리기 2, 들기 50 mm/s 는 그대로다."""
+    class SpeedRobot(Robot):
+        def on_line(self, q, r):
+            self.calls.append(("speed", list(q.pos), q.vel[0], q.acc[0]))
+            super().on_line(q, r)
+    code, w, log = run(tmp_path, monkeypatch, acts=[STRAIGHT], last=1, kind=SpeedRobot,
+                       more={} if speed is None else dict(sweep_speed=speed))
+    assert code == 0, log
+    folder = next((tmp_path / "out").glob("*/robot.csv")).parent
+    start, end = json.loads((folder / "plan_1.json").read_text())["gripper_poses"]
+    moves = [c[1:] for c in w.calls if c[0] == "speed"]
+    i = next(k for k, m in enumerate(moves) if m[0] == start)
+    want = speed or 30.0
+    assert moves[i + 1][0] == end and [m[1] for m in moves[i:i + 3]] == [2.0, want, 50.0]
+    assert moves[i + 1][2] == 2 * want and f"sweep_speed={want} mm/s" in log
+
+
+@pytest.mark.parametrize("speed", [9.9, 30.1, float("nan")])
+def test_f21_2_sweep_speed_guard(tmp_path, monkeypatch, speed):
+    """범위 밖 속도는 움직이기 전에 끝낸다."""
+    code, w, log = run(tmp_path, monkeypatch, more=dict(sweep_speed=".nan" if np.isnan(speed) else speed))
+    assert code == 1 and not w.calls and "sweep_speed" in log, log
+
+
 def test_f15_4_force_stops_in_place(tmp_path, monkeypatch):
     """힘이 20 N 넘게 변하면 그 자리에 멈춘다. 스크래퍼를 반납하러 움직이지 않는다."""
     code, w, log = run(tmp_path, monkeypatch, hit=21.0)

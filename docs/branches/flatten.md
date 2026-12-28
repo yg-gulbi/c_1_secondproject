@@ -1,5 +1,20 @@
 # flatten · 포인트클라우드 평탄화
 
+### 2026-12-28 · F22 초기 지도 기반 강건 일괄 계획
+
+`codex/flatten-tolerance` 기준 `d3fed8d8095e`와 기존 미커밋 쓸기 속도 변경 위에 추가했다. 매 쓸기 뒤 VIEW로 복귀하는 시간을 줄이는 것이 목적이다. [설계와 검증](../parts/flatten/robust.md)
+
+| 위치 (`ws_cobot2/src/paving_flatten/` 기준) | 이전 | 이번 변경과 이유 |
+| --- | --- | --- |
+| `paving_flatten/flatten_node.py`의 `Flatten.run` | PPO 및 매회 실측 | `mode:=adaptive` 기본값으로 보존. `mode:=robust` 선택 시 정책 파일 없이 묶음 계획. 알 수 없는 모드, robust와 pipeline 동시 지정, 잘못된 날 보정·간격을 첫 이동 전에 거절 |
+| 같은 파일의 `robust_loop`, `grasp_ready` | 매회 1개 계획, 실행, 재촬영과 파임 추정 | 한 지도에서 BASE 자세 전체 저장 후 순서대로 실행. 묶음 사이만 실측. 마지막 실측 미달 시 전체 1~15회 한도에서 남은 만큼만 재계획. 중간 실측과 파임 갱신 없음. 승인·파지 폭 확인·힘 정지·반납을 기존 실행과 공유 |
+| 같은 파일의 `sweep_speed` | 기존 작업의 기본값 30.0, 허용 10.0~30.0 mm/s | 수치와 사용 구간 유지. `run`이 기본값을 클래스에서 읽도록 해 인스턴스 속성이 없는 F16 모의 시험에서도 같은 기본값 사용 |
+| 신규 `paving_flatten/robust.py` | 경로 묶음끼리 비교하는 실기 모드 없음 | 기준 2.9 mm·32°, 얕은 2.5 mm·26°, 깊은 3.3 mm·38°로 같은 동작열을 누적 계산. 묶음당 외부 유실 예측 상한 0.1 mL. 최악 편차·거칠기·벽 위 잔량·유실·횟수·이동 거리 반영 |
+| 실행 폴더 | adaptive의 `plan_N`, `result_N` | adaptive 그대로. robust는 묶음 시작까지 완료한 횟수를 N으로 `robust_N.json`과 `robust_N.npz` 저장. `map_N`은 실제 촬영한 때만 생성 |
+| 신규 `test/test_robust.py`, `test/test_robust_node.py` | 관련 시험 없음 | F22 단위·모의 ROS 시험. 최악 조건 선택과 누적 유실, 촬영 생략, 순서, 재계획 상한, 승인과 정지를 검증 |
+
+두 구현 파일과 두 시험, `docs/parts/flatten/robust.md`, 이 문서를 함께 옮긴다. 기존 30 mm/s 변경과 F21 시험은 보존한다. ROS 공용 인터페이스와 HMI는 그대로다. 실제 간섭, 중간 가림, 시간과 합격률은 실기로 검증해야 한다.
+
 ### 쓸기 전 벽 간격·날 측정 제거
 
 2026-12-28 · `codex/flatten-tolerance` · 기준 `027e7f2` · [설계](../parts/flatten/design.md#2026-12-28-정책이-고른-쓸기를-바로-실행) · [F20 시험](../parts/flatten/verification.md#2026-12-28-쓸기-전-측정-제거)
@@ -569,3 +584,13 @@
 - `sweep_real/20261226_145419_980443`과 `sweep_real/20261226_153214_831791`에 전후 지도, 계획, 비교, 로봇 상태와 손목 영상이 있습니다. 두 실행의 높이 변화는 두 번째 폴더의 `comparison/both_runs.png`에 있습니다. 쓸기 본 실험에 HD 웹캠은 쓰지 않았습니다. `wall_review/20261226_151858_7k69DLqF`에 벽 인식 비교를 보존했습니다.
 - F7-7 복귀 변경 때 모의 시험 285건, F15-11 변경 때 CPU·GPU 포함 295건, F15-12 최종 관련 시험 113건이 각각 통과했습니다. 시험 집합이 겹칩니다. 시험이 첫 출력 폴더를 실기 폴더로 간주해 실패한 기록을 보존하고 `robot.csv`가 있는 폴더로 고친 뒤 재시험했습니다. 최종 패키지 빌드와 설치본 대조를 통과했습니다.
 - 잡기 때 힘 변화 5 N, 폭 검사, 벽 간격, 밀림량과 넘침 기준을 유지했습니다. 재파지 하강 중 힘 변화와 벽 위치 편차의 원인, 파임 가정별 밀림량을 추가 확인해야 합니다. F7-3 변형 10회 미완료. F8-4 틈새 게이지 실측, 최종 판정 변경 뒤 실기, F11-2 동일 코드 세 지형, v1 태그와 `find` 기본값 변경은 안 함.
+
+## 2026-12-28 · 쓸기 기본 속도 30 mm/s
+
+브랜치 `codex/flatten-tolerance` · 기준 `d3fed8d8095e` · 사용자 요청에 따라 단일·연속 쓸기의 기본 속도를 맞췄습니다.
+
+- `ws_cobot2/src/paving_flatten/paving_flatten/stroke_node.py`의 `OneStroke.sweep`에서 `self.move(b, 10, rest)`의 10을 `self.sweep_speed`로 바꾸고 `OneStroke.sweep_speed = 30.0`을 추가했습니다. 기존 미커밋 변경인 `flatten_node.py`의 `Flatten.execute_stroke`는 이미 기본 30 mm/s였습니다. `sweep_speed`(10.0~30.0 mm/s)와 `test/test_flatten_node.py`의 F21 검증을 유지했습니다.
+- 변경 구간의 속도 10 → 30 mm/s, 기존 두 배 계산식으로 가속도 20 → 60 mm/s². 회전 없는 150 mm 이동의 제한시간은 35 → 15초입니다. 자갈 진입 2 mm/s, 상승 50 mm/s, 힘 변화 정지 기준(단일 30 N, 연속 20 N)은 유지했습니다.
+- 위 단일 쓸기 변경과 기존 연속 쓸기 파라미터·F21 시험 및 [one-stroke.md](../parts/flatten/one-stroke.md)와 [design.md](../parts/flatten/design.md)의 연속 쓸기 설명을 함께 옮기고 `paving_flatten`을 다시 빌드합니다.
+- SWEEP-30 소스·설치본 비교 통과. ROS 2 시험용 서비스에서 F5-2·3, F15-1·4, F21-1·2 10건 통과. 실기 접촉력·정지 거리·파고든 깊이는 미확인입니다. 로컬 기록 `C_1_flatten_repair/log/sweep_all_20261228_135430/C_1_flatten_tolerance/`의 `before.log`, `after.log`, `build.log`, `installed.log`, `ros_test.log`.
+- 빌드 뒤 작업 트리에 추가된 `robust_loop`도 같은 `sweep`으로 보냅니다. 이 변경은 빌드와 위 ROS 시험에 포함되지 않았습니다. 현재 소스에서 SWEEP-30을 다시 실행해 설치본과 두 쓸기 요청이 동일함을 확인했습니다(`current.log`).
