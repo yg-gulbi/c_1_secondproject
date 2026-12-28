@@ -31,3 +31,25 @@ python3 ../backend/app/main.py --ros-args -p port:=8077 -p host:=127.0.0.1 -p db
 ## 한계
 - 음성 명령은 HMI 로그 글(`[음성]` 로 시작)로 받음. 전용 토픽이 아님.
 - 웹이 늦게 켜지면 그 전의 안내·불량은 실시간 칸에 없음 (작업 이력 DB 에는 있음).
+
+## 2026-12-28 CCTV 접근 감시 (chan)
+사용자: "웹페이지는 CCTV 도. LOGI 카메라로 사람이 로봇 근처를 지나가면 HMI 에 전송하고 일시정지, TTS 로 '접근 제한 구역입니다',
+HMI 에는 알람창으로 '민간인이 작업구역 근처로 들어왔습니다'" / "CCTV 는 HMI 가 아니라 UI(웹)에, 거기서 발견되면 알려 주게" / 재개는 작업자 [재개].
+
+| 어디 | 하는 일 |
+|---|---|
+| 웹 (`backend/app/main.py` + `paving_hmi/cctv.py` CctvWorker) | Logi C270(`/dev/video0`) → YOLOv8n COCO 공식 모델(사람, 이 PC 에서만) → 접근 제한 구역 판정 → `/paving/cctv` 보냄, 화면 `/cctv.mjpg` |
+| HMI (`hmi_main.cctv_tick`) | 침입 시작: 자동 운전 중이면 일시정지(권한과 관계없이) + 알람창 + TTS "접근 제한 구역입니다."(급한 안내: 쌓인 안내 건너뛰고 말하던 것 끊음, 10초마다 다시). 사람이 있는 동안 [시작]·[재개] 막음. 나가면 로그, 작업자가 [재개] |
+| DB (`db_logger.py`) | `cctv_events` (들어옴·나감, 사람 수, 작업 상태). HMI [DB 열람] 「CCTV 접근」 탭, 웹 작업 이력 |
+
+- 판정: 사람 박스의 발 위치(아래 가운데)가 구역 안이거나 박스의 절반 이상이 구역과 겹치면 안 (가까이 앉아 발이 화면 밖으로 잘린 사람도 잡힘).
+  떨림 거름: 2프레임 연속이면 시작, 1.5초 동안 없으면 끝.
+- 화면 색: 초록 박스 = 사람·구역 밖, 빨간 박스 = 구역 안, 주황 테두리 = 구역 (침입 중 빨강).
+- 구역: `-p cctv_zone:="[x1,y1,x2,y2,...]"` (화면 0~1). 기본은 화면 가장자리 5% 뺀 전체 → 카메라 자리가 정해지면 로봇 둘레로 맞춰야 함.
+- 카메라·모델이 없어도 작업은 계속 (CCTV 는 보조 감시): 웹은 "영상 없음" 표시·5초마다 다시 연결, HMI 는 "[CCTV] 감시 안 됨" 로그.
+- 설치 (12-28): `~/.venvs/yolo` (--system-site-packages, CPU torch + ultralytics), 모델 `~/c1_logs/yolo/yolov8n_coco.pt`
+  (github ultralytics/assets v8.3.0, md5 95a2449609c73cd69a072b09daaff0cc, 80종 중 0 = person 확인).
+  실행: `~/.venvs/yolo/bin/python backend/app/main.py --ros-args -p cctv_device:=0`
+- 확인 (가상, 도메인 84, task_sim + HMI + 웹, 사람 사진으로 만든 시험 영상): 침입 → HMI 일시정지·알람창, 사람 있을 때 [재개] 막힘,
+  나간 뒤 [재개] → 진행, cctv_events 들어옴·나감 2줄. C270 실영상에서 앉은 사람 감지·판정 확인. 시험 test_cctv.py.
+- 급한 안내 확인: 안내 3개가 쌓인 상태에서 CCTV 안내 → 쌓인 것 건너뜀·말하던 것 끊고 바로 재생 (스피커 음소거라 재생 기록으로 확인).

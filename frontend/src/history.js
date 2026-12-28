@@ -71,7 +71,8 @@ function extrasHtml(x){
   tbl("단차 검사 회차 (재검사 전후)",["회차","칸","단차 mm","판정","사유"],x.rounds,r=>[r.round,r.install_no??r.cell,n(r.dz_mm,2),r.judge,r.reason])+
   tbl("남은 시간 결과",["시각","처음 예측 s","실제 s","칸 오차 s","배운 단계","모델 저장"],x.eta,r=>[dt(r.ts).slice(11),n(r.first_s,0),n(r.took_s,0),n(r.mae_s),r.learned,yn(r.saved)])+
   tbl("중단 지점",["시각","상태","공정","칸"],x.resume,r=>[dt(r.ts).slice(11),r.state,r.stage,r.cell])+
-  tbl("음성 안내",["시각","문장","재생","못 한 이유"],x.tts,r=>[dt(r.ts).slice(11),r.text,yn(r.played),r.why]);
+  tbl("음성 안내",["시각","문장","재생","못 한 이유"],x.tts,r=>[dt(r.ts).slice(11),r.text,yn(r.played),r.why])+
+  tbl("CCTV 접근 (12-28)",["시각","사건","사람 수","작업 상태"],x.cctv,r=>[dt(r.ts).slice(11),r.event=="in"?"들어옴":"나감",r.n,r.state]);
 }
 
 $("reload").onclick=e=>{e.preventDefault();loadRuns();if(cur!=null)show(cur);};

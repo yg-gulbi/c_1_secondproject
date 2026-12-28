@@ -159,6 +159,8 @@ class HmiNode(Node):
         self.ar_views, self.ar_subs = set(), []             # 12-24 chan: AR 화면이 보일 때만 카메라 구독·TCP 읽기
         self.ar_jpeg, self.ar_jpeg_t, self.ar_K = None, 0.0, None
         self.create_subscription(String, P.DEFECT_TOPIC, self.on_defect, 50)
+        self.cctv, self.cctv_time = None, 0.0     # 12-28 chan: CCTV 접근 감시 (관제 웹 → /paving/cctv)
+        self.create_subscription(String, P.CCTV_TOPIC, self.on_cctv, 10)
         if HAVE_DSR_MSG:
             self.create_subscription(RobotError, DSR_ERROR_TOPIC, lambda m: self.dsr_events.append(("error", m)), 100)
             self.create_subscription(RobotDisconnection, DSR_DISCONN_TOPIC,
@@ -289,6 +291,11 @@ class HmiNode(Node):
     def on_ar_info(self, msg):
         k = msg.k
         self.ar_K = (k[0], k[4], k[2], k[5])
+
+    def on_cctv(self, msg):
+        d = self._parse(msg, P.check_cctv, "CCTV")
+        if d is not None:
+            self.cctv, self.cctv_time = d, time.time()
 
     def on_defect(self, msg):
         d = self._parse(msg, P.check_defect, "블록 불량")
@@ -1555,6 +1562,11 @@ class MainWindow(QMainWindow):
             return
         # 12-23 chan (리뷰 6): 예전엔 시작·재개·알람 선택이 사전 정지를 저절로 재무장했음 → 재무장은 [재무장]으로만.
         #   시작·재개는 두산 안전 정지·사전 정지·로봇 상태 응답 없음이면 안 보냄
+        if cmd in ("start", "resume", "run_stage") and getattr(self, "cctv_on", False):   # 12-28 chan: CCTV 침입 중
+            self.log("WARN", f"[CCTV] 작업구역 근처에 아직 사람이 있어 {text} 안 함")
+            self.popup("cctv", QMessageBox.Warning, "접근 경고 (CCTV)",
+                       f"<b>{P.CCTV_ALARM}</b><br><br>사람이 작업구역 밖으로 나간 뒤 다시 누르세요.")
+            return
         if cmd in ("start", "resume", "run_stage") or (cmd == "action" and kw.get("name") != "stop"):
             if g.tripped:
                 self.log("WARN", "사전 정지 상태입니다. 원인을 확인한 뒤 [재무장]부터 하세요")
@@ -1588,6 +1600,7 @@ class MainWindow(QMainWindow):
         # 12-23 chan H-5: 공정 끝·완료·알람을 음성 안내 (tts.py). 키 없으면 꺼진 채로 기록만
         self.tts = TTS.Speaker(on_error=lambda m: self.stt_q.append(("error", m)),
                                on_record=self.db_tts)    # 12-28 chan: 안내도 DB(announcements)에
+        self.tts.warm(P.CCTV_TTS)                        # 12-28 chan: CCTV 안내는 미리 만들어 둠
         self.chk_tts = QCheckBox("음성 안내")
         self.chk_tts.setChecked(self.tts.enabled)
         self.chk_tts.setEnabled(self.tts.ready)    # 12-24 chan: edge-tts 로 바꿈 (키 대신 엔진 준비 여부)
@@ -1922,6 +1935,7 @@ class MainWindow(QMainWindow):
     def refresh(self):
         self.inspect_queue_tick()
         self.defect_tick()
+        self.cctv_tick()                         # 12-28 chan
         now = time.time()
         task_ok = now - self.node.status_time < LINK_TIMEOUT
         robot_ok = now - self.node.joint_time < LINK_TIMEOUT
@@ -2248,6 +2262,49 @@ class MainWindow(QMainWindow):
         while self.node.defects:
             d = self.node.defects.pop(0)
             self.log("WARN" if d["judge"] == "defect" else "INFO", P.defect_text(d))
+
+    CCTV_ACTIVE = (P.RUNNING, P.CALIB, P.PAUSED, P.ALARM)    # 작업이 진행 중인 상태 (이때만 알람창·안내)
+    CCTV_REPEAT_S = 10.0                                     # 사람이 계속 있으면 안내를 이 간격으로 다시
+
+    def cctv_tick(self):
+        """12-28 chan (사용자 "사람이 로봇 근처를 지나가면 HMI 에 전송하고 일시정지, TTS '접근 제한 구역입니다',
+        HMI 에는 알람창으로 '민간인이 작업구역 근처로 들어왔습니다'", 재개는 작업자가 [재개]).
+        침입 시작 → 자동 운전 중이면 일시정지 + 알람창 + 안내. 사람이 있는 동안 [재개]·[시작]은 막음 (cmd).
+        CCTV(웹)가 끊기면 로그만 (멈추지 않음: CCTV 는 보조 감시)."""
+        now = time.time()
+        d = self.node.cctv if now - self.node.cctv_time < P.CCTV_LINK_TIMEOUT else None
+        link = d is not None and d.get("ok", False)
+        if not hasattr(self, "cctv_on"):
+            self.cctv_on, self.cctv_link, self.cctv_said = False, None, 0.0
+        if link != self.cctv_link and (self.cctv_link is not None or link):
+            self.log("INFO" if link else "WARN", "[CCTV] 연결됨" if link else
+                     f"[CCTV] 감시 안 됨 ({(d or {}).get('msg') or '관제 웹 CCTV 소식 없음'})")
+        self.cctv_link = link
+        hit = bool(link and d.get("intrude"))
+        s = self.node.status if now - self.node.status_time < LINK_TIMEOUT else None
+        st = s.get("state") if s else None
+        if hit and not self.cctv_on:
+            self.cctv_on = True
+            n = d.get("n_zone", 0)
+            if st in (P.RUNNING, P.CALIB):
+                self.node.send("pause", reason="cctv")        # 안전 정지는 권한과 관계없이 보냄
+                self.log("WARN", f"[CCTV] {P.CCTV_ALARM} ({n}명) → 일시정지")
+            else:
+                self.log("WARN", f"[CCTV] {P.CCTV_ALARM} ({n}명)")
+            if st in self.CCTV_ACTIVE:
+                self.popup("cctv", QMessageBox.Warning, "접근 경고 (CCTV)",
+                           f"<b>{P.CCTV_ALARM}</b><br><br>작업을 일시정지했습니다."
+                           "<br>사람이 작업구역 밖으로 나간 것을 확인한 뒤 [재개]를 누르세요.")
+                self.tts.say(P.CCTV_TTS, urgent=True)
+                self.cctv_said = now
+            self.db_pub("cctv", level="WARN", text=P.CCTV_ALARM, event="in", n=n, state=st)
+        elif hit and st in self.CCTV_ACTIVE and now - self.cctv_said > self.CCTV_REPEAT_S:
+            self.tts.say(P.CCTV_TTS, urgent=True)             # 계속 있으면 다시 안내
+            self.cctv_said = now
+        elif not hit and self.cctv_on:
+            self.cctv_on = False
+            self.log("INFO", "[CCTV] 작업구역 근처에 사람 없음 → 확인 후 [재개]")
+            self.db_pub("cctv", level="INFO", text="사람 나감", event="out", n=0, state=st)
 
     INSP_STATE = {"idle": "요청 대기", "measuring": "측정 중", "deciding": "작업자 선택 대기", "done": "검사 끝"}
 

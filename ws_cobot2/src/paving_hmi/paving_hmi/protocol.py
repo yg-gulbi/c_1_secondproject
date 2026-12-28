@@ -96,6 +96,14 @@ ROLLER_WHEEL_FROM_TCP = 35.3
 DEFECT_TOPIC = "/paving/block_defect"
 DEFECT_JUDGE = {"defect": "불량", "ok": "정상", "unknown": "재확인"}
 DEFECT_ACTION = {"discard": "버림", "skip": "건너뜀", "use": "사용", "": ""}
+# 12-28 chan (사용자 "웹페이지 CCTV, LOGI 카메라로 사람이 로봇 근처를 지나가면 HMI 에 전송하고 일시정지, TTS 로 '접근 제한 구역입니다',
+#   HMI 에는 알람창으로 '민간인이 작업구역 근처로 들어왔습니다'"): 관제 웹(backend, paving_hmi/cctv.py CctvWorker, YOLOv8n COCO 사람) → HMI(일시정지·알람창·TTS)·DB
+CCTV_TOPIC = "/paving/cctv"             # 웹이 처리한 프레임마다 (최대 5 Hz): {"t", "ok": 카메라 됨, "intrude": 구역 안 사람 있음(떨림 걸러짐),
+#   "n_zone", "n_all", "persons": [{"box": [x1,y1,x2,y2] 0~1, "conf", "in"}], "zone": [[x,y] 0~1], "fps", "msg"}
+# (화면은 토픽이 아니라 관제 웹이 /cctv.mjpg 로 직접 보여 줌)
+CCTV_LINK_TIMEOUT = 2.0
+CCTV_TTS = "접근 제한 구역입니다."
+CCTV_ALARM = "민간인이 작업구역 근처로 들어왔습니다"
 INSTALL_TOPIC = "/paving/install_result"             # 설치 → 검사: {"cell_id": 설치번호, "status": PLACED|FAILED|SKIPPED}
 INSPECT_LINK_TIMEOUT = 30.0                 # 이 시간 동안 소식이 없으면 검사 노드 없음
 #   12-13: 3 s → 30 s. 접촉 측정 이동 중에는 검사 노드가 10 s 가까이 상태를 못 보내 '연결 끊김'이 잘못 떴다
@@ -447,6 +455,13 @@ def check_inspect(d):
     a = d.get("ask")
     if a is not None and not (isinstance(a, dict) and "id" in a and isinstance(a.get("code"), str)):
         return "ask 모양 틀림"
+    return None
+
+
+def check_cctv(d):
+    """12-28 chan: 관제 웹 CCTV 결과. 틀리면 이유 문자열."""
+    if not isinstance(d, dict) or not isinstance(d.get("intrude", False), bool):
+        return "dict 아님 또는 intrude 가 bool 아님"
     return None
 
 

@@ -6,6 +6,10 @@
   중단 지점 · 로그인 사용자. 받는 곳: /paving/hmi_log (kind=tts·eta, [음성] 로그), /paving/block_defect, /paving/cmd.
   /api/runs/<번호> 에 2차 DB 표(재고 측정·평탄화 높이 지도·검사 회차·음성 안내·남은 시간 결과·중단 지점·블록 불량) 추가.
   실행: ws_cobot2 를 빌드·source 한 뒤 python3 backend/app/main.py (명령 경로는 여전히 없음).
+  CCTV (12-28 chan, 사용자 "CCTV 는 UI 에, 거기서 사람이 발견되면 HMI 에 알려 줌"): Logi 카메라 + YOLOv8n(COCO 사람)을
+  웹이 직접 돌려 화면은 GET /cctv.mjpg (·/cctv.jpg), 결과는 /paving/cctv 로 보냄 → HMI 가 일시정지·알람창·TTS.
+  ultralytics 가 있는 ~/.venvs/yolo/bin/python 으로 켜야 감지됨 (없으면 화면만). -p cctv:=false 로 끔, -p cctv_device:=0,
+  -p cctv_zone:="[x1,y1,x2,y2,...]" (0~1, 접근 제한 구역). 웹이 HMI 에 보내는 건 이 알림 하나뿐 (로봇 명령은 여전히 없음).
 
 ROS 2 노드로 /paving/status, /paving/cmd, /dsr01/joint_states 를 받아 브라우저에 전달한다.
 화면 파일은 frontend/src 에 있고, 이 서버가 그대로 내려 준다. 명령을 보내는 경로는 없다.
@@ -151,6 +155,7 @@ class History:
         "eta": "SELECT ts, first_s, took_s, mae_s, learned, saved FROM eta_results WHERE run_id = ? ORDER BY id",
         "resume": "SELECT ts, state, stage, cell FROM resume_points WHERE run_id = ? ORDER BY id",
         "defects": "SELECT ts, slot, layer, judge, method, score, action FROM block_defects WHERE run_id = ? ORDER BY id",
+        "cctv": "SELECT ts, event, n, state FROM cctv_events WHERE run_id = ? ORDER BY id",
     }
 
     def _extras(self, rid):
@@ -213,6 +218,17 @@ class DashNode(Node):
         self.tts, self.voice, self.defects = deque(maxlen=20), deque(maxlen=20), deque(maxlen=30)
         self.defect_n = {"defect": 0, "ok": 0, "unknown": 0}
         self.user, self.eta, self.eta_key, self.eta_r, self.eta_last = None, None, None, None, None
+        # 12-28 chan: CCTV (카메라·사람 감지는 별도 스레드, 결과는 /paving/cctv)
+        self.cctv_pub = self.create_publisher(String, P.CCTV_TOPIC, 10)
+        self.cctv_d, self.cctv_jpg, self.cctv_seq, self.cctv_hist = None, None, 0, deque(maxlen=20)
+        self.cctv_cond = threading.Condition()
+        if bool(self.declare_parameter("cctv", True).value):
+            zone = list(self.declare_parameter("cctv_zone", [0.05, 0.05, 0.95, 0.05, 0.95, 0.95, 0.05, 0.95]).value)
+            from rcl_interfaces.msg import ParameterDescriptor
+            dev = self.declare_parameter("cctv_device", 0, ParameterDescriptor(dynamic_typing=True)).value   # 번호 또는 영상 경로
+            threading.Thread(target=self.cctv_loop, args=(dev, zone,
+                                                          float(self.declare_parameter("cctv_hz", 5.0).value)),
+                             daemon=True).start()
         self.lock = threading.Lock()
         self.status, self.status_time, self.joint_time = None, 0.0, 0.0
         self.events = deque(maxlen=300)      # 알람·상태·사용자 선택 이력
@@ -300,6 +316,40 @@ class DashNode(Node):
             self.defects.append({"t": time.strftime("%H:%M:%S"), "judge": j, "text": text})
             self.add_event("WARN" if j == "defect" else "INFO", text)
 
+    def cctv_loop(self, device, zone, hz):
+        """12-28 chan: CCTV 스레드. 프레임마다 결과를 /paving/cctv 로 보내고(HMI 가 받음) 화면은 /cctv.mjpg 로."""
+        try:
+            from paving_hmi.cctv import CctvWorker
+            w = CctvWorker(device=device, zone=zone)
+        except Exception as e:                       # noqa: BLE001  cv2 없음 등 → CCTV 만 없이 웹은 뜸
+            self.cctv_d = {"ok": False, "intrude": False, "msg": f"CCTV 못 켬: {type(e).__name__}: {e}"[:200]}
+            self.get_logger().error(self.cctv_d["msg"])
+            return
+        if w.msg:
+            self.get_logger().warn(f"CCTV: {w.msg}")
+        self.get_logger().info(f"CCTV 켜짐: 카메라 {w.dev}, 모델 {w.model_path}, 구역 {w.zone}")
+        period, prev = 1.0 / max(hz, 0.5), False
+        while rclpy.ok():
+            t0 = time.monotonic()
+            try:
+                d, jpg = w.step()
+            except Exception as e:                   # noqa: BLE001
+                d, jpg = {"t": time.time(), "ok": False, "intrude": False, "msg": f"CCTV 오류: {e!r}"[:200]}, None
+            self.cctv_pub.publish(String(data=json.dumps(d, ensure_ascii=False)))
+            with self.lock:
+                self.cctv_d = d
+                if d["intrude"] != prev:
+                    prev = d["intrude"]
+                    txt = f"[CCTV] {P.CCTV_ALARM} ({d.get('n_zone', 0)}명) → HMI 에 알림" if prev else "[CCTV] 작업구역 근처에 사람 없음"
+                    self.add_event("WARN" if prev else "INFO", txt)
+                    self.cctv_hist.append({"t": time.strftime("%H:%M:%S"), "in": prev, "n": d.get("n_zone", 0)})
+            if jpg is not None:
+                with self.cctv_cond:
+                    self.cctv_jpg, self.cctv_seq = jpg, self.cctv_seq + 1
+                    self.cctv_cond.notify_all()
+            time.sleep(max(0.0, period - (time.monotonic() - t0)))
+        w.close()
+
     def eta_update(self, s):
         """HMI update_eta 와 같은 계산 (eta.py + paving_task.eta_sim). 못 하면 이유 문구."""
         try:
@@ -333,7 +383,9 @@ class DashNode(Node):
                 "voice": list(self.voice)[-6:][::-1], "user": self.user,
                 "defects": {"n": dict(n), "rate": round(100.0 * n["defect"] / judged, 1) if judged else None,
                             "last": list(self.defects)[-6:][::-1]},
-                "resume": s.get("resume"), "stock": s.get("stock")}
+                "resume": s.get("resume"), "stock": s.get("stock"),
+                "cctv": ({k: self.cctv_d.get(k) for k in ("ok", "intrude", "n_zone", "n_all", "fps", "msg")}
+                         | {"hist": list(self.cctv_hist)[-5:][::-1]}) if self.cctv_d else None}
 
     def on_insp_decision(self, msg):
         try:
@@ -606,6 +658,31 @@ def make_handler(node):
                 name = "paving_result_" + (t or "live").replace(" ", "_").replace(":", "") + ".csv"
                 self.send_body(200, "text/csv; charset=utf-8", "﻿" + buf.getvalue(),
                                {"Content-Disposition": f'attachment; filename="{name}"'})
+            elif path == "/cctv.jpg":               # 12-28 chan: CCTV 한 장
+                jpg = node.cctv_jpg
+                if jpg is None:
+                    self.send_body(503, "text/plain; charset=utf-8", "CCTV 화면 없음")
+                else:
+                    self.send_body(200, "image/jpeg", jpg)
+            elif path == "/cctv.mjpg":              # 12-28 chan: CCTV 실시간 (MJPEG)
+                self.send_response(200)
+                self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                seq = -1
+                try:
+                    while rclpy.ok():
+                        with node.cctv_cond:
+                            node.cctv_cond.wait_for(lambda: node.cctv_seq != seq, timeout=2.0)
+                            jpg, seq = node.cctv_jpg, node.cctv_seq
+                        if jpg is None:
+                            continue
+                        self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
+                                         + str(len(jpg)).encode() + b"\r\n\r\n" + jpg + b"\r\n")
+                        self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    pass
+                self.close_connection = True
             elif path == "/api/runs" or RUN_PATH.match(path):
                 self.send_history(path)
             elif path == "/events":

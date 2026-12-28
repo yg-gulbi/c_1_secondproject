@@ -38,8 +38,20 @@ function render(d){
  else{$("map").innerHTML='<p class="hint">시공 계획 없음</p>';$("legend").innerHTML="";}
  stock(d,s);
  extra(d.extra||{},s);                 // 12-28 chan
+ cctv((d.extra||{}).cctv);
  if(d.cell2d)draw_sec(d.cell2d,s);   // 2026-12-15: 위에서 본 2D 는 뺌 (사용자 "단면도만")
  draw_insp(im,p);                     // 2026-12-16: ④ 롤러 단면 (HMI insp_view 와 같음)
+}
+// ---------------------------------------------------------------- CCTV (12-28 chan)
+let cctvRetry=0;
+function cctv(c){
+ const sec=document.querySelector("section.cctv"), st=$("cctvst");
+ if(!c){$("cctvinfo").textContent="꺼짐";st.textContent="CCTV 없음 (웹을 ~/.venvs/yolo 파이썬으로 켜야 사람 감지)";return;}
+ $("cctvinfo").textContent=c.ok?`${c.fps??0} fps · 사람 ${c.n_all??0}명`:"감지 안 됨";
+ sec.classList.toggle("alert",!!c.intrude); st.classList.toggle("alert",!!c.intrude);
+ st.textContent=c.intrude?`⚠ 민간인이 작업구역 근처로 들어왔습니다 (${c.n_zone}명) → HMI 에 알림 (일시정지·알람창·안내)`
+  :(c.ok?"작업구역 근처 사람 없음":(c.msg||"카메라 확인"))+((c.hist||[]).length?` · 최근: ${c.hist.map(h=>`${h.t} ${h.in?"들어옴":"나감"}`).join(", ")}`:"");
+ if(Date.now()-cctvRetry>5000&&$("cctv").naturalWidth===0){cctvRetry=Date.now();$("cctv").src="/cctv.mjpg?"+cctvRetry;}  // 끊기면 다시 연결
 }
 // ---------------------------------------------------------------- 2차 추가 기능 (12-28 chan)
 function extra(x,s){

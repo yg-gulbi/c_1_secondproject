@@ -100,8 +100,17 @@ def test_new_tables_1228(tmp_path):
 def test_old_db_without_1228_tables(tmp_path):
     con = sqlite3.connect(str(tmp_path / "old.db"))
     sch = schema()
-    for t in ("stock_counts", "flat_maps", "inspect_rounds", "announcements", "eta_results", "resume_points"):
+    for t in ("stock_counts", "flat_maps", "inspect_rounds", "announcements", "eta_results", "resume_points", "cctv_events"):
         sch = sch.replace(f"CREATE TABLE IF NOT EXISTS {t} ", f"CREATE TABLE IF NOT EXISTS _old_{t} ")
     con.executescript(sch)
-    for fn in (V.part_stock, V.part_flatmap, V.part_rounds, V.part_tts, V.part_eta):
+    for fn in (V.part_stock, V.part_flatmap, V.part_rounds, V.part_tts, V.part_eta, V.part_cctv):
         assert "아직 없음" in fn(con)[0]
+
+
+def test_cctv_tab_1228(tmp_path):
+    con = make_db(str(tmp_path / "p.db"))
+    con.executemany("INSERT INTO cctv_events (ts, run_id, event, n, state) VALUES (?,?,?,?,?)",
+                    [("2026-12-28T10:00:00", 1, "in", 1, "RUNNING"), ("2026-12-28T10:00:05", 1, "out", 0, "PAUSED"),
+                     ("2026-12-28T10:01:00", None, "in", 2, "IDLE")])
+    s, _, rows = V.part_cctv(con)
+    assert "접근 2번" in s and "일시정지 1번" in s and len(rows) == 3

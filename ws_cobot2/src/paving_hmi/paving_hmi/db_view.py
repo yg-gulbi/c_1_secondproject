@@ -20,7 +20,8 @@ DEFAULT_DB = os.path.expanduser("~/ws_cobot_pjt/paving_logs/paving.db")
 TABLES = [("runs", "작업(run)"), ("alarms", "알람"), ("events", "이벤트·로그"), ("block_results", "블록 결과"),
           ("cycle_times", "공정 시간"), ("block_defects", "블록 불량"), ("robot_samples", "로봇 값 (10 Hz)"),
           ("stock_counts", "재고 측정"), ("flat_maps", "평탄화 높이 지도"), ("inspect_rounds", "검사 회차"),
-          ("announcements", "음성 안내"), ("eta_results", "남은 시간 결과"), ("resume_points", "중단 지점")]   # 12-28 chan
+          ("announcements", "음성 안내"), ("eta_results", "남은 시간 결과"), ("resume_points", "중단 지점"),
+          ("cctv_events", "CCTV 접근")]   # 12-28 chan
 FLAT_NODES = ("paving_flat", "paving_scraper", "scraper_pick", "scraper_sweep")
 
 
@@ -276,10 +277,25 @@ def part_eta(con, rid=None, lim=500):
     return " · ".join(parts), cols, rows
 
 
+def part_cctv(con, rid=None, lim=500):
+    """12-28 chan: CCTV 접근 (관제 웹이 사람을 찾으면 HMI 가 일시정지·알람창·안내)."""
+    cols = ["시각", "실행", "사건", "사람 수", "작업 상태"]
+    if not has_table(con, "cctv_events"):
+        return _missing("cctv_events", cols)
+    w, a = _run(rid)
+    n_in = con.execute(f"SELECT COUNT(*) FROM cctv_events WHERE event = 'in'{w}", a).fetchone()[0]
+    n_run = con.execute(f"SELECT COUNT(*) FROM cctv_events WHERE event = 'in' AND state IN ('RUNNING', 'CALIB'){w}",
+                        a).fetchone()[0]
+    summ = f"<b>접근 {n_in}번</b> · 그중 작업 중이라 일시정지 {n_run}번"
+    rows = con.execute(f"SELECT substr(ts, 1, 19), run_id, CASE event WHEN 'in' THEN '들어옴' ELSE '나감' END, n, state "
+                       f"FROM cctv_events WHERE 1=1{w} ORDER BY id DESC LIMIT ?", a + [lim]).fetchall()
+    return summ, cols, rows
+
+
 PARTS = [("실행 요약", part_runs), ("자재·블록 불량", part_defects), ("평탄화", part_flat), ("다짐", part_tamp),
          ("설치", part_install), ("검사", part_inspect), ("알람·명령", part_alarms),
          ("재고 측정", part_stock), ("평탄화 지도", part_flatmap), ("검사 회차", part_rounds),      # 12-28 chan
-         ("음성 안내", part_tts), ("남은 시간·중단", part_eta)]
+         ("음성 안내", part_tts), ("남은 시간·중단", part_eta), ("CCTV 접근", part_cctv)]
 
 
 def raw_table(con, table, rid=None, lim=500):

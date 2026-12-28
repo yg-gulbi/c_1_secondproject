@@ -23,6 +23,7 @@ HMI·작업 노드와 독립적으로 토픽만 듣고 기록한다 → 실물/�
   announcements TTS 음성 안내 (/paving/hmi_log 의 kind=tts): 문장·재생 여부·실패 이유
   eta_results   설치 남은 시간 결과 (/paving/hmi_log 의 kind=eta): 처음 예측·실제·평균 오차·배운 단계 수
   resume_points 정지 후 이어서 할 곳 (/paving/status 의 resume 이 바뀔 때)
+  cctv_events   CCTV 접근 (12-28): HMI 가 받은 침입 시작(in)·끝(out), 사람 수, 그때 작업 상태 (/paving/hmi_log kind=cctv)
   inspect_rounds 단차 검사 회차별 칸 결과 (검사 끝날 때마다, 재검사 전후 비교용. block_results 는 최종값만)
   events 의 kind (2026-12-14 추가): hmi (HMI 로그), node (모든 노드 로그, message 앞에 [노드 이름]),
                 flat (평탄화 상태), inspect (검사 끝 결과 JSON)
@@ -106,6 +107,10 @@ CREATE TABLE IF NOT EXISTS inspect_rounds (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   ts TEXT, run_id INTEGER, seq INTEGER, round INTEGER, cell INTEGER, install_no INTEGER, dz_mm REAL, judge TEXT,
   status TEXT, reason TEXT
+);
+CREATE TABLE IF NOT EXISTS cctv_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts TEXT, run_id INTEGER, event TEXT, n INTEGER, state TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_events_run ON events(run_id);
 CREATE INDEX IF NOT EXISTS idx_samples_run ON robot_samples(run_id);
@@ -237,6 +242,11 @@ class DbLogger(Node):
         if kind == "tts":                            # 12-28 chan: HMI 음성 안내
             self.db.execute("INSERT INTO announcements (ts, run_id, text, played, why) VALUES (?,?,?,?,?)",
                             (now(), self.run_or_last(), m.get("text", ""), int(bool(m.get("played"))), m.get("why", "")))
+            return
+        if kind == "cctv":                           # 12-28 chan: CCTV 접근 (HMI 가 일시정지·알람창·안내)
+            self.db.execute("INSERT INTO cctv_events (ts, run_id, event, n, state) VALUES (?,?,?,?,?)",
+                            (now(), self.run_or_last(), m.get("event"), m.get("n"), m.get("state")))
+            self.event(m.get("level", "WARN"), "cctv", f"[CCTV] {m.get('text', '')} ({m.get('n', 0)}명, {m.get('state')})")
             return
         if kind == "eta":                            # 12-28 chan: 설치 남은 시간 결과 (설치 끝)
             self.db.execute("INSERT INTO eta_results (ts, run_id, first_s, took_s, mae_s, learned, saved, msg) "

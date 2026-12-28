@@ -18,6 +18,10 @@
   <div class="hint" id="prog">-</div>
   <div id="eta" class="eta"></div><!-- 12-28 chan: 2차 남은 시간 (HMI 와 같은 계산) -->
  </section>
+ <!-- 12-28 chan (사용자 "웹페이지는 CCTV 도, 사람이 로봇 근처면 HMI 에 알림"): Logi 카메라 + 사람 감지 -->
+ <section class="grow cctv"><h2>CCTV · 접근 감시 <span class="hint" id="cctvinfo"></span></h2>
+  <img id="cctv" src="/cctv.mjpg" alt="CCTV 화면 없음"><div id="cctvst" class="hint"></div>
+ </section>
  <section class="grow"><h2>평탄화 단면 (x–z) <span class="hint" id="secinfo"></span></h2>
   <canvas id="cv_sec" width="640" height="440"></canvas>
   <div class="lg" id="seclg"></div><div class="hint" id="secstat"></div>

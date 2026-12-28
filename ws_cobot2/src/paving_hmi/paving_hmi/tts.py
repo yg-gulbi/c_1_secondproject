@@ -67,16 +67,40 @@ class Speaker:
         self.on_error = on_error or (lambda m: None)
         self.on_record = on_record or (lambda text, played, why: None)   # 12-28 chan: DB 기록 (HMI 가 토픽으로 보냄)
         self.q = queue.Queue(maxsize=8)
+        self.proc, self.lock = None, threading.Lock()     # 12-28 chan: 지금 재생 중인 aplay (급한 안내가 끊음)
+        self.cut = False
         (LOG_DIR / "cache").mkdir(parents=True, exist_ok=True)
         threading.Thread(target=self._run, daemon=True).start()
 
-    def say(self, text):
+    def say(self, text, urgent=False):
+        """urgent (12-28 chan, CCTV 접근 안내): 쌓인 안내를 버리고 말하던 것도 끊고 바로. 예전엔 앞 안내가 다 끝난 뒤라 10초 늦었음."""
         if not text:
             return
+        if urgent:
+            while True:
+                try:
+                    self._record(self.q.get_nowait(), False, "급한 안내로 건너뜀")
+                except queue.Empty:
+                    break
+            with self.lock:
+                if self.proc is not None and self.proc.poll() is None:
+                    self.cut = True
+                    self.proc.terminate()
         try:
             self.q.put_nowait(text)
         except queue.Full:                       # 밀리면 버림 (안내가 공정을 막으면 안 됨)
             self._record(text, False, "밀림")
+
+    def warm(self, text):
+        """12-28 chan: 급한 문장의 소리 파일을 미리 만들어 둠 (처음 말할 때 인터넷 지연 없게). 실패해도 그냥 넘어감."""
+        if self.ready:
+            threading.Thread(target=lambda: self._try_wav(text), daemon=True).start()
+
+    def _try_wav(self, text):
+        try:
+            self._wav(text)
+        except Exception:                        # noqa: BLE001
+            pass
 
     def _record(self, text, played, why=""):
         with open(LOG_DIR / "announce.jsonl", "a") as f:
@@ -114,7 +138,17 @@ class Speaker:
                 self._record(text, False, "꺼짐" if self.ready else self.why_off)
                 continue
             try:
-                subprocess.run(["aplay", "-q", str(self._wav(text))], timeout=60, check=True)
+                wav = str(self._wav(text))
+                with self.lock:
+                    self.cut = False
+                    self.proc = subprocess.Popen(["aplay", "-q", wav], stderr=subprocess.PIPE)
+                _, err = self.proc.communicate(timeout=60)
+                rc = self.proc.returncode
+                if self.cut:                     # 급한 안내가 끊음 (aplay 는 이때 1 또는 -15 로 끝남)
+                    self._record(text, False, "급한 안내가 끊음")
+                    continue
+                if rc != 0:
+                    raise subprocess.CalledProcessError(rc, "aplay", stderr=err)
                 self._record(text, True)
             except Exception as e:               # noqa: BLE001  네트워크·키·스피커 무엇이든 안내만 실패
                 why = re.sub(r"proj_[A-Za-z0-9]+", "proj_***", f"{type(e).__name__}: {e}")   # 12-24 chan: 프로젝트 ID 가림
