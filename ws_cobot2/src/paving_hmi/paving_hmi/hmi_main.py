@@ -2062,7 +2062,7 @@ class MainWindow(QMainWindow):
         if self.changed("state", state):
             self.log("ERROR" if state == P.ESTOP else "INFO", f"상태: {P.STATE_TEXT.get(state, state)}")
             # 12-14: HMI 를 켰을 때 이미 완료 상태면 팝업 안 띄움 (작업 중 → 완료로 바뀔 때만)
-            if state == P.DONE and prev_state is not None:
+            if state == P.DONE and prev_state is not None and not self.insp_follows(s):   # 12-28 jhk: ④ 를 이어서 재면 그 뒤에 띄움 (update_stages)
                 self.popup_done(s)
         if self.changed("action", s["action"]) and s["action"]:
             self.log("WARN" if s["action"].startswith("[E") else "INFO", s["action"])
@@ -2115,12 +2115,12 @@ class MainWindow(QMainWindow):
                     if i == 3 and getattr(self, "tts_all_wait", False) and not getattr(self, "insp_queue", None):
                         self.tts_all_wait = False
                         self.tts.say("모든 공정이 끝났습니다.")
+                        self.popup_done(s)
                 elif s["stage_st"][i] == P.S_ALARM and prev[0][i] != P.S_ALARM:
                     self.tts.say(f"{P.STAGES[i]} 중 알람입니다. 화면을 확인해 주세요.")
             if s["state"] == P.DONE and prev[1] != P.DONE:
                 # 12-28 jhk: ④ 를 이어서 잴 거면 그것까지 끝난 뒤에 말함
-                self.tts_all_wait = bool(getattr(self, "run_full", False) and ((s.get("plan") or {}).get("steps") or [True] * 4)[3]
-                                         and self.inspect_alive() and not self.insp_done_in_run(s))
+                self.tts_all_wait = self.insp_follows(s)
                 if not self.tts_all_wait:
                     self.tts.say("모든 공정이 끝났습니다.")
             elif s["state"] == P.RUNNING:
@@ -2329,6 +2329,11 @@ class MainWindow(QMainWindow):
     def insp_done_in_run(self, s):
         dz = ((s or {}).get("inspect") or {}).get("dz") or []
         return any(v is not None for v in dz)
+
+    def insp_follows(self, s):
+        """설치가 막 끝났을 때: 자동 ④ 가 이어지는지 (그러면 '모든 공정 끝' 음성과 시공 완료 창은 ④ 뒤에)."""
+        return bool(getattr(self, "run_full", False) and ((s.get("plan") or {}).get("steps") or [True] * 4)[3]
+                    and self.inspect_alive() and not self.insp_done_in_run(s))
 
     def insp_will_auto(self, s, plan):
         steps = (plan or {}).get("steps") or [True] * 4

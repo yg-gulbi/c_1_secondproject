@@ -15,6 +15,8 @@ def said(*steps, full=True, queue=()):
     w.tts_prev, w.tts_all_wait, w.run_full, w.insp_queue, w.node.flat_st_time, w.node.insp_meas = None, False, full, list(queue), 0.0, None
     w.stage_lbls, w.changed, w.inspect_alive = [MagicMock() for _ in range(5)], lambda *a: False, lambda: True
     w.insp_done_in_run = lambda s: M.MainWindow.insp_done_in_run(w, s)
+    w.insp_follows = lambda s: M.MainWindow.insp_follows(w, s)
+    w.popup_done = lambda s: w.tts.say("[시공 완료 창]")
     for st, state in steps:
         s = {"stage_st": list(st), "state": state, "stage": -1, "ok": 12, "skip": 0, "plan": {"rows": 3, "cols": 4, "steps": [True] * 4},
              "inspect": {"dz": [None] * 12, "judge": [0] * 12}, "stock": {}, "flat": {}, "place": {}}
@@ -28,7 +30,7 @@ def said(*steps, full=True, queue=()):
 
 def test_inspection_is_announced_in_order():
     t = said(((D, D, G, W), P.RUNNING), ((D, D, D, W), P.DONE), ((D, D, D, G), P.DONE), ((D, D, D, D), P.DONE))
-    assert [q.split(".")[0] for q in t] == ["블록 설치가 끝났습니다", "단차 검사를 시작합니다", "단차 검사가 끝났습니다", "모든 공정이 끝났습니다"]
+    assert [q.split(".")[0] for q in t] == ["블록 설치가 끝났습니다", "단차 검사를 시작합니다", "단차 검사가 끝났습니다", "모든 공정이 끝났습니다", "[시공 완료 창]"]
 
 
 def test_skipped_stage_is_not_said_to_be_finished():
