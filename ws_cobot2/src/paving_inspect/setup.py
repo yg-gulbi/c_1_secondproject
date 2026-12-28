@@ -26,6 +26,10 @@ setup(
             'tamp_flat = paving_inspect.tamp_flat:main',
             'roller_test = paving_inspect.roller_test:main',
             'depth_step = paving_inspect.depth_step_node:main',
+            'repair_lift = paving_inspect.repair_lift_node:main',
+            'repair_scrap = paving_inspect.repair_scrap_node:main',
+            'repair_tamp = paving_inspect.repair_tamp_node:main',
+            'repair = paving_inspect.repair_node:main',
         ],
     },
 )

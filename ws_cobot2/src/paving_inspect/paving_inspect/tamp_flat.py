@@ -16,6 +16,7 @@ import csv
 import math
 import os
 import time
+from types import SimpleNamespace
 
 from paving_common.robot_io import TapResult, tap_targets
 
@@ -45,6 +46,68 @@ def parse_areas(area, known):
     return names
 
 
+ROBOT_STATE = {0: '초기화', 1: '대기', 2: '움직이는 중', 3: '서보 꺼짐', 4: '직접 교시', 5: '안전 정지', 6: '비상 정지',
+               7: '원점 복귀', 8: '복구', 9: '안전 정지2', 10: '서보 꺼짐2'}
+
+
+def _ask(robot, kind, name, timeout=2.0, **req):
+    """dsr_controller2 서비스를 시간 제한을 두고 부른다. DSR_ROBOT2 함수는 답이 없으면 끝없이 기다려서
+    (12-28 11:06 실물: 멈춘 뒤 상태를 묻다 프로그램이 멈춤) 직접 부른다. 답이 없으면 None."""
+    import rclpy
+    import dsr_msgs2.srv as srv
+    cache = robot.__dict__.setdefault('_ask_cli', {})
+    if name not in cache:
+        cache[name] = robot.node.create_client(getattr(srv, kind), 'dsr_controller2/' + name)
+    cli = cache[name]
+    if not cli.wait_for_service(timeout_sec=timeout):
+        return None
+    r = getattr(srv, kind).Request()
+    for k, v in req.items():
+        setattr(r, k, v)
+    fut = cli.call_async(r)
+    rclpy.spin_until_future_complete(robot.node, fut, timeout_sec=timeout)
+    return fut.result() if fut.done() else None
+
+
+def stop_report(robot):
+    """로봇이 멈췄을 때 컨트롤러에 상태·마지막 알람·현재 높이를 물어 한 줄로 돌려준다 (펜던트를 안 봐도 되게, 12-28).
+    하나에 2 s 넘게 답이 없으면 '답 없음'으로 적고 넘어간다."""
+    dr, out = robot.dr, []
+    real = hasattr(robot, 'node')
+    try:
+        s = _ask(robot, 'GetRobotState', 'system/get_robot_state') if real else SimpleNamespace(robot_state=dr.get_robot_state())
+        out.append('상태 답 없음' if s is None else f'상태 {ROBOT_STATE.get(s.robot_state, s.robot_state)}')
+    except Exception as e:
+        out.append(f'상태 못 읽음({e})')
+    try:
+        a = _ask(robot, 'GetLastAlarm', 'system/get_last_alarm') if real else SimpleNamespace(log_alarm=dr.get_last_alarm())
+        if a is None:
+            out.append('알람 답 없음')
+        else:
+            a = a.log_alarm
+            p = ', '.join(x for x in a.param if x)
+            out.append(f'마지막 알람 [{a.group}.{a.index}] 단계 {a.level}' + (f' ({p})' if p else ''))
+    except Exception as e:
+        out.append(f'알람 못 읽음({e})')
+    try:
+        if real:
+            q = _ask(robot, 'GetCurrentPosx', 'aux_control/get_current_posx', ref=0)
+            z = None if q is None or not q.task_pos_info else q.task_pos_info[0].data[2]
+        else:
+            z = robot.current_pos()[2]
+        out.append('높이 답 없음' if z is None else f'멈춘 높이 z {z:.2f}')
+    except Exception as e:
+        out.append(f'높이 못 읽음({e})')
+    return ', '.join(out)
+
+
+def move_time(dist, vel, acc):
+    """직선 이동이 걸리는 시간 (가속·감속이 같은 사다리꼴)."""
+    if dist <= 0:
+        return 0.0
+    return dist / vel + vel / acc if dist >= vel * vel / acc else 2.0 * math.sqrt(dist / acc)
+
+
 def tap_plate(robot, x, y, z_top, orient, t, z_min=None, log=None):
     """다짐판 두드리기 (tamp_flat 전용, 12-15). paving_common 의 tap_down 과 같은 동작이지만
     - 힘·동작 확인 간격을 t['poll_s'](기본 0.02 s)로 늘림: 5 ms 간격(초당 약 400번 서비스 요청) 중
@@ -54,6 +117,8 @@ def tap_plate(robot, x, y, z_top, orient, t, z_min=None, log=None):
     - 타격 사이에 관제 [정지]·안전 감시 정지가 왔으면 남은 타격을 안 함 (12-16)
     - 타격마다 내리기(amovel)·올리기(movel)·동작 확인 결과를 보고, 실패하면 그 타격 번호와 함께 바로 멈춘다
     - 타격마다 걸린 시간·최대 힘을 로그에 남긴다
+    - 내리기는 계획한 시간이 지나기 전에는 check_motion 의 멈춤(0)을 믿지 않는다 (12-28 실물: amovel 직후 멈춤을 받아
+      판이 내려가는 중에 올리기를 보내 거부됨(ret=-1), 그사이 친 힘은 보지 못함)
     로봇 객체에 dr 이 없으면(가짜 로봇) robot.tap_down 을 그대로 쓴다."""
     if not hasattr(robot, 'dr'):
         return robot.tap_down(x, y, z_top, orient, t, z_min)
@@ -68,11 +133,14 @@ def tap_plate(robot, x, y, z_top, orient, t, z_min=None, log=None):
     limit, abort = t.get('max_force_n', 45.0), t.get('abort_force_n', 60.0)
     poll = float(t.get('poll_s', 0.02))
     n = int(t.get('count', 5))
+    plan_s = move_time(abs(z_up - z_down), vel, acc)
     info(f'두드리기 시작 ({x:.1f}, {y:.1f}) z {z_up:.2f}↔{z_down:.2f}, {n}회, {vel} mm/s, '
          f'상한 {limit} N(정지 명령 없음) / 전체 중단 {abort} N, 확인 간격 {poll * 1000:.0f} ms')
     robot.movel(up, t.get('approach_vel', 30), t.get('approach_acc', 30))
     dr.set_ref_coord(dr.DR_BASE)
-    dr.task_compliance_ctrl(t.get('stiffness', [3000, 3000, 1500, 200, 200, 200]))
+    cret = dr.task_compliance_ctrl(t.get('stiffness', [3000, 3000, 1500, 200, 200, 200]))
+    if cret not in (0, None):
+        info(f'  순응제어 켜기 실패 ret={cret}')
     res = TapResult(True)
     try:
         time.sleep(t.get('settle_s', 0.3))
@@ -82,7 +150,7 @@ def tap_plate(robot, x, y, z_top, orient, t, z_min=None, log=None):
             if stop_requested():
                 info(f'  정지 요청 → 남은 타격 {n - k + 1}번 안 함')
                 break                        # 아래에서 순응제어를 풀고, 다음 movel 에서 취소 처리 (Z 먼저 올리고 반납)
-            t0, peak, hit = time.monotonic(), 0.0, ''
+            t0, peak, hit, trace = time.monotonic(), 0.0, '', []
             ret = dr.amovel(robot.posx(*down), vel=vel, acc=acc, ref=dr.DR_BASE, mod=dr.DR_MV_MOD_ABS)
             if ret not in (0, None):
                 res.ok, res.reason = False, f'move_fail(tap {k} 내리기 ret={ret})'
@@ -90,6 +158,7 @@ def tap_plate(robot, x, y, z_top, orient, t, z_min=None, log=None):
             t_end = t0 + abs(z_up - z_down) / vel + 3.0
             while time.monotonic() < t_end:
                 df = abs(dr.get_tool_force(dr.DR_BASE)[2] - f0)
+                tf = time.monotonic() - t0
                 peak = max(peak, df)
                 if df > abort:
                     robot._move_stop()
@@ -99,7 +168,8 @@ def tap_plate(robot, x, y, z_top, orient, t, z_min=None, log=None):
                     res.over_force += 1      # 기록만. 내리기가 끝날 때까지 기다림
                     hit = ' 상한 초과'
                 st = dr.check_motion()
-                if st == 0:
+                trace.append(f'{tf:.2f}s {df:.0f}N {st}')
+                if st == 0 and time.monotonic() - t0 >= plan_s:   # 명령 직후의 멈춤은 아직 출발 전일 수 있다 (12-28 실물)
                     break
                 if st is None or st < 0:
                     res.ok, res.reason = False, f'move_fail(tap {k} 동작 확인 실패 {st})'
@@ -107,12 +177,15 @@ def tap_plate(robot, x, y, z_top, orient, t, z_min=None, log=None):
                 time.sleep(poll)
             res.peak_force = max(res.peak_force, peak)
             if not res.ok and res.reason.startswith('move_fail'):
+                info(f'  타격 {k} 기록 (시간 힘 동작상태): ' + ' | '.join(trace))
+                res.reason += ' / ' + stop_report(robot)
                 break
             res.taps = k
             ret = dr.movel(robot.posx(*up), vel=vel, acc=acc, ref=dr.DR_BASE, mod=dr.DR_MV_MOD_ABS)
             info(f'  타격 {k}/{n}: {time.monotonic() - t0:.2f} s, 최대 {peak:.1f} N{hit}')
             if ret not in (0, None):
-                res.ok, res.reason = False, f'move_fail(tap {k} 올리기 ret={ret})'
+                info(f'  타격 {k} 기록 (시간 힘 동작상태, 동작상태 0=멈춤 1·2=움직임): ' + ' | '.join(trace))
+                res.ok, res.reason = False, f'move_fail(tap {k} 올리기 ret={ret}) / ' + stop_report(robot)
                 break
             if not res.ok:
                 break

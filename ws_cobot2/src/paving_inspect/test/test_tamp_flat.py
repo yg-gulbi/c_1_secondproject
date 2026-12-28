@@ -180,7 +180,7 @@ def real_like(dr):
     return r
 
 
-T = {'count': 5, 'lift_mm': 10.0, 'depth_mm': 4.0, 'vel': 50.0, 'acc': 1000.0, 'max_force_n': 60.0,
+T = {'count': 5, 'lift_mm': 10.0, 'depth_mm': 4.0, 'vel': 500.0, 'acc': 20000.0, 'max_force_n': 60.0,
      'abort_force_n': 85.0, 'settle_s': 0.0, 'poll_s': 0.0}
 
 
@@ -197,6 +197,27 @@ def test_tap_plate_over_force_counts_and_continues():
     res = tap_plate(r, 400.0, 150.0, 5.0, [0, 180, 0], T, -10.0)
     assert res.ok and res.taps == 5 and res.over_force == 1 and res.peak_force == 70.0
     assert ('stop',) not in r.log                 # 상한은 기록만, 정지 명령 안 보냄
+
+
+def test_tap_plate_waits_for_the_whole_descent_when_the_robot_answers_idle_too_early():
+    """12-28 실물: amovel 직후 check_motion 이 멈춤(0)을 주어, 판이 자갈을 치기 전에 힘 보기를 끝내고 올리기를 보냈다."""
+    import time
+    from paving_inspect.tamp_flat import move_time
+    t = dict(T, count=1, vel=50.0, acc=1000.0)
+    start = []
+
+    class Late(FakeDR):
+        def amovel(self, pos, **kw):
+            start.append(time.monotonic())
+            return super().amovel(pos, **kw)
+
+        def get_tool_force(self, ref):                 # 내리기를 시작하고 0.2 s 뒤에 닿음
+            return [0, 0, 40.0 if start and time.monotonic() - start[0] > 0.2 else 0.0]
+    dr = Late(busy=0)
+    t0 = time.monotonic()
+    res = tap_plate(real_like(dr), 400.0, 150.0, 5.0, [0, 180, 0], t, -10.0)
+    assert res.ok and res.peak_force == 40.0 and time.monotonic() - t0 >= move_time(14.0, 50.0, 1000.0)
+    assert move_time(14.0, 50.0, 1000.0) == pytest.approx(0.33) and move_time(1.0, 50.0, 1000.0) == pytest.approx(2 * (1 / 1000) ** 0.5)
 
 
 def test_tap_plate_abort_force():
@@ -227,6 +248,39 @@ def test_tap_plate_stops_when_robot_stops_mid_tap():
     assert dr.n_amovel == 3                       # 남은 타격 안 함
     assert r.log[-1][0] == 'movel' and r.log[-1][1][2] == 15.0 and len([e for e in r.log if e[0] == 'movel']) == 1
     assert not dr.compliance
+
+
+def test_tap_plate_reports_robot_state_alarm_and_height_when_the_robot_stops():
+    dr = FakeDR(movel_ret={1: -1})
+    dr.get_robot_state = lambda: 5
+    dr.get_last_alarm = lambda: SimpleNamespace(level=2, group=5, index=1234, param=['J2', '', ''])
+    r = real_like(dr)
+    r.current_pos = lambda: [400.0, 150.0, 7.25, 0, 180, 0]
+    res = tap_plate(r, 400.0, 150.0, 5.0, [0, 180, 0], T, -10.0)
+    assert res.reason.startswith('move_fail(tap 1 올리기 ret=-1)')
+    assert '상태 안전 정지' in res.reason and '[5.1234] 단계 2 (J2)' in res.reason and 'z 7.25' in res.reason
+
+
+def test_tap_plate_report_survives_a_robot_that_cannot_answer():
+    res = tap_plate(real_like(FakeDR(movel_ret={1: -1})), 400.0, 150.0, 5.0, [0, 180, 0], T, -10.0)
+    assert res.reason.startswith('move_fail(tap 1 올리기') and '상태 못 읽음' in res.reason and '높이 못 읽음' in res.reason
+
+
+def test_stop_report_gives_up_when_the_controller_does_not_answer():
+    """12-28 11:06 실물: 멈춘 뒤 상태를 묻다 답이 없어 프로그램이 멈춤 → 2 s 만에 넘어가야 한다."""
+    import time
+    import rclpy
+    from paving_inspect.tamp_flat import stop_report
+    rclpy.init()
+    try:
+        node = rclpy.create_node('stop_report_test')
+        r = SimpleNamespace(dr=FakeDR(), node=node)
+        t0 = time.monotonic()
+        rep = stop_report(r)
+        assert rep == '상태 답 없음, 알람 답 없음, 높이 답 없음' and time.monotonic() - t0 < 8.0
+        node.destroy_node()
+    finally:
+        rclpy.shutdown()
 
 
 def test_tap_plate_motion_check_failure():
