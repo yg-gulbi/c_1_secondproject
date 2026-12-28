@@ -19,7 +19,7 @@ def fixed_plan(monkeypatch, count=2):
         bed = robust.sim.Bed(z, robust.WALLS, p)
         for act in actions:
             bed = bed.push(act)
-        return robust.Path((bed,), actions), []
+        return robust.Path((bed,), actions), {}
 
     monkeypatch.setattr(robust, "plan", plan)
     return limits
@@ -60,6 +60,8 @@ def test_f22_2_remaining_budget(tmp_path, monkeypatch):
 @pytest.mark.parametrize("move", [False, True])
 def test_f22_2_planner(tmp_path, monkeypatch, move):
     """경사진 모의 작업대를 촬영해 실제 계획기를 호출한다. 정책 파일은 필요 없다."""
+    monkeypatch.setattr(robust, "ITERS", 2)
+
     class Slope(Robot):
         def __init__(self, z):
             super().__init__(np.broadcast_to(np.linspace(26., 19., len(z))[:, None], z.shape).copy())
@@ -70,7 +72,14 @@ def test_f22_2_planner(tmp_path, monkeypatch, move):
     assert code == 0, log
     folder = next((tmp_path / "out").glob("*/robust_0.json")).parent
     plan = json.loads((folder / "robust_0.json").read_text())
-    assert len(plan["cases"]) == len(robust.CASES)
+    assert len(plan["cases"]) == len(robust.CASES) == 12
+    assert plan["search"]["attempts"] == 2
+    assert plan["score"] == pytest.approx(np.mean([r["cost"] for r in plan["cases"]]))
+    assert plan["score"] < plan["search"]["empty_J"]
+    with np.load(folder / "robust_0.npz") as maps:
+        assert maps["predictions"].shape == (12, *maps["before"].shape)
+        for z, row in zip(maps["predictions"], plan["cases"]):
+            assert np.std(z[1:-1, 1:-1]) == pytest.approx(row["sigma_mm"])
     assert 1 <= len(plan["actions"]) == len(plan["gripper_poses"]) <= 2
     if move:
         planned = [pose for pair in plan["gripper_poses"] for pose in pair]

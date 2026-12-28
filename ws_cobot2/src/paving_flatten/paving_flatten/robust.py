@@ -1,39 +1,57 @@
-"""한 높이 지도에서 여러 쓸기 순서를 비교한다. ROS와 학습 모델은 사용하지 않는다."""
+"""2차 XY 쓸기를 1차의 12조건 평균 비용과 경로 담금질로 고른다."""
+from concurrent.futures import ProcessPoolExecutor
+from contextlib import nullcontext
 from dataclasses import dataclass, replace
+from itertools import product, repeat
+from multiprocessing import get_context
+import os
+import time
 
 import numpy as np
 from scipy.ndimage import uniform_filter
 
-from . import planner, sand_sim as sim
+from . import anneal, planner, sand_sim as sim
 from .evaluate import WALLS
 
-# 실기 재생의 파임 변동 ±0.4 mm와 F4-5 안식각 범위. 첫 번째가 기준 조건이다.
-CASES = ((0., 32.), (-0.4, 26.), (0.4, 38.))
+# 파임(mm), 옮긴 자갈의 비탈(도), 날 중심에서 접촉면까지 거리(mm)
+CASES = tuple(product((2.6, 2.9, 3.2), (12., 16.), (2., 3.)))
 MAX_LOST = 0.1             # 묶음 전체의 외부 유실 한도 (mL)
-WIDTH = 2                  # 매 단계 남길 경로 수
+ITERS = 1_200_000
+SECONDS = 60.
+WORKERS = min(6, os.cpu_count() or 1)
 
 
 @dataclass
 class Path:
     beds: tuple
     actions: tuple = ()
-    travel: float = 0.0    # 쓸기와 쓸기 사이의 공중 이동을 포함한 평면 거리 (mm)
+
+    @property
+    def distance(self):
+        return float(sum(np.linalg.norm(a[:2] - a[2:4]) for a in self.actions))
+
+    @property
+    def travel(self):
+        """공중 이동까지 더한 기록용 거리. 시간 벌점은 쓸기 거리만 사용한다."""
+        return self.distance + float(sum(np.linalg.norm(a[2:4] - b[:2])
+                                         for a, b in zip(self.actions, self.actions[1:])))
 
     def metrics(self):
+        seconds = self.distance / 10. + 20. * len(self.actions)
         rows = []
         for b in self.beds:
             rim, lost = b.amount()
-            rows.append(dict(dig_mm=b.p.dig, repose_deg=b.p.repose, worst_mm=float(planner.score(b.z)[1]),
-                             rim_mL=float(rim), lost_mL=float(lost)))
+            # Bed에 누적된 부피를 작업 폭으로 나눠 1차 단면적 단위로 환산한다.
+            loss = (rim + lost) * 1000. / (sim.SHAPE[1] * sim.CELL)
+            _, worst, sigma = planner.score(b.z)
+            rows.append(dict(dig_mm=b.p.dig, moving_deg=b.p.moving, shift_mm=b.p.shift,
+                             repose_deg=b.p.repose, worst_mm=float(worst), sigma_mm=float(sigma),
+                             rim_mL=float(rim), lost_mL=float(lost), loss_mm2=float(loss),
+                             cost=float(sigma + .02 * loss + .0005 * seconds)))
         return rows
 
-    def rank(self):
-        """모든 조건에서 목표에 도달하면 우선한다. 이후 최악 편차와 쓸기·이동·넘침 비용순."""
-        rows = self.metrics()
-        worst = max(r["worst_mm"] for r in rows)
-        rough = max(float(planner.cost(b.z)) for b in self.beds)
-        return (worst > planner.STOP, worst + 0.25 * rough + 0.02 * len(self.actions) + 0.00005 * self.travel
-                + 0.15 * max(r["rim_mL"] for r in rows) + max(r["lost_mL"] for r in rows))
+    def cost(self):
+        return float(np.mean([r["cost"] for r in self.metrics()]))
 
 
 def _options(beds, rng):
@@ -66,70 +84,79 @@ def _options(beds, rng):
     acts = acts[valid]
     if not len(acts):
         return
-    # 빠른 근사에서는 흘림을 판정하지 않는다. 각 조건의 직전 지형에서 같은 동작을 시험한다.
-    def score(bed, pool):
-        after, push = sim.sweep(bed.z, pool, bed.p)
-        return np.where(push <= 10., planner.cost(after) + 0.6 * planner.score(after)[1], np.inf)
-
-    central = score(beds[0], acts)
-    first = np.argsort(central, kind="stable")[:24]
-    acts = acts[first]
-    cost = np.max([central[first], *(score(b, acts) for b in beds[1:])], axis=0)
+    after, push = sim.sweep(z, acts, p)
+    scores = np.where(push <= 10., planner.cost(after) + 0.6 * planner.score(after)[1], np.inf)
     chosen = []
-    for i in np.argsort(cost, kind="stable"):
-        if not np.isfinite(cost[i]) or len(chosen) == 6:
+    for i in np.argsort(scores, kind="stable")[:24]:
+        if not np.isfinite(scores[i]) or len(chosen) == 6:
             break
         if all(np.abs(acts[i, :5] - a[:5]).max() > 15 for a in chosen):
             chosen.append(acts[i])
             yield acts[i]
 
 
-def _advance(path, act, check):
+def _advance(path, act, check, pool=None):
     """모든 조건에서 같은 동작이 허용돼야 한다. 직전 벽 위·바깥 자갈도 그대로 이어간다."""
-    next_beds = []
-    for bed in path.beds:
-        if not check(bed.z, act, bed.p):
-            return None
-        new = bed.push(act)
+    if not all(check(b.z, act, b.p) for b in path.beds):
+        return None
+    # ROS 노드와 검사 함수는 부모 프로세스에만 둔다. map은 물성 조합 순서를 보존한다.
+    beds = tuple((pool.map if pool else map)(sim.Bed.push, path.beds, repeat(act)))
+    for new in beds:
         rim, lost = new.amount()
         if not np.isfinite(new.map).all() or not np.isfinite([rim, lost]).all() or lost > MAX_LOST:
             return None
-        next_beds.append(new)
-    distance = np.linalg.norm(act[:2] - act[2:4])
-    if path.actions:
-        distance += np.linalg.norm(path.actions[-1][2:4] - act[:2])
-    return Path(tuple(next_beds), path.actions + (act,), path.travel + float(distance))
+    return Path(beds, path.actions + (act,))
+
+
+def _start(z, p, limit, check, rng, empty, pool):
+    """공칭 조건에서 한 번씩 가장 크게 개선하는 쓸기를 붙이고 12조건을 모두 통과한 상태를 저장한다."""
+    nominal = Path((sim.Bed(z, WALLS, p),))
+    history = [empty]
+    for _ in range(limit):
+        choices = [_advance(nominal, a, check) for a in _options(nominal.beds, rng)]
+        current = nominal.cost()
+        for choice in sorted((c for c in choices if c is not None), key=Path.cost):
+            if len(history) > 1 and choice.cost() >= current - 1e-6:
+                return history
+            step = _advance(history[-1], choice.actions[-1], check, pool)
+            if step is not None:
+                history.append(step)
+                if choice.cost() >= current - 1e-6:  # 한 번도 개선되지 않아도 담금질의 출발점은 남긴다.
+                    return history
+                nominal = choice
+                break
+        else:
+            break
+    return history
 
 
 def plan(z, p, limit, check, *, seed=0):
-    """서로 다른 두 경로를 연장하며 중간 길이도 비교한다. 반환값은 최선의 경로와 심사한 경로들의 수치다. 개선이 없으면 빈 경로다."""
+    """초기해와 담금질을 거쳐 완전히 평가한 경로 중 최저 J를 무동작과 비교한다."""
     if z.shape != sim.SHAPE or not np.isfinite(z).all() or not 1 <= limit <= 15:
         raise ValueError("지도 크기·유한값 또는 쓸기 상한 오류")
     if not np.isfinite([p.clear, p.dig, p.half_thick]).all() or p.clear < 0:
         raise ValueError("계획 조건 오류")
-    best = Path(tuple(sim.Bed(z, WALLS, replace(p, dig=p.dig + d, repose=r)) for d, r in CASES))
-    initial = planner.score(z)[1]
-    beam, rows, rng = [best], [], np.random.default_rng(seed)
-    for depth in range(1, limit + 1):
-        if not beam or not best.rank()[0]:
-            break
-        # 두 갈래가 모두 남아 있으면 각각 한 단계씩 연장한다. 한 갈래가 막히면 다시 둘로 나눈다.
-        branches = []
-        for parent in beam:
-            count = 0
-            for act in _options(parent.beds, rng):
-                path = _advance(parent, act, check)
-                if path is None:
-                    continue
-                rows.append(dict(actions=[a.tolist() for a in path.actions], cases=path.metrics(),
-                                 travel_mm=path.travel, score=path.rank()[1]))
-                branches.append(path)
-                count += 1
-                if count == (WIDTH if len(beam) == 1 else 1):
-                    break
-        beam = branches
-        improving = [path for path in branches if max(r["worst_mm"] for r in path.metrics()) < initial]
-        best = min([best, *improving], key=Path.rank)
-        if depth - len(best.actions) >= 3:     # 연속 세 단계 동안 더 좋은 묶음이 없을 때
-            break
-    return best, rows
+    empty = Path(tuple(sim.Bed(z, WALLS, replace(p, dig=d, moving=m, shift=s, repose=32.))
+                       for d, m, s in CASES))
+    if planner.flat(z):
+        return empty, {}
+
+    def insert(prefix, rng):
+        # 삽입 위치 직전의 예측 지도에서 XY 동작 한 개를 고른다.
+        z_mean = np.mean([b.z for b in prefix.beds], axis=0)
+        options = list(_options((sim.Bed(z_mean, WALLS, p),), rng))
+        return options[rng.integers(len(options))] if options else None
+
+    rng = np.random.default_rng(seed)
+    started = time.monotonic()
+    workers = ProcessPoolExecutor(WORKERS, mp_context=get_context("spawn")) if WORKERS > 1 else nullcontext()
+    with workers as pool:
+        history = _start(z, p, limit, check, rng, empty, pool)
+        if len(history) == 1:
+            return empty, {}
+        ready = time.monotonic()
+        best, stats = anneal.search(history, limit, rng, p, insert, lambda path, a: _advance(path, a, check, pool),
+                                    ITERS, SECONDS)
+        stats.update(empty_J=empty.cost(), best_J=best.cost(), initial_n=len(history) - 1,
+                     workers=WORKERS, init_s=ready - started, search_s=time.monotonic() - ready)
+    return (best if stats["best_J"] < stats["empty_J"] else empty), stats

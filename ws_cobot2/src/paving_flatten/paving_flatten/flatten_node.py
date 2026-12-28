@@ -1,6 +1,6 @@
 """평탄화 실행. 이동과 반납은 one_stroke 와 같다.
 
-mode:=robust는 정책 파일 없이 한 지도에서 여러 쓸기 순서를 비교한다. go:=false면 묶음 전체를 저장한다.
+mode:=robust는 정책 파일 없이 한 지도에서 12조건 평균 비용으로 쓸기 순서를 담금질한다. go:=false면 묶음 전체를 저장한다.
 묶음 중간에는 재측정과 손·물체 가림 판정이 없다. 묶음 끝에 재측정하고 남은 횟수 안에서만 다시 계획한다.
 pipeline은 adaptive 전용이다. 승인·파지·힘 정지는 양쪽에 적용한다.
 
@@ -479,21 +479,23 @@ class Flatten(CameraPick):
 
             self.stage = "일괄 계획"
             started = time.monotonic()
-            path, candidates = robust.plan(z, p, self.max_strokes - n, allowed, seed=n)
+            path, search = robust.plan(z, p, self.max_strokes - n, allowed, seed=0)
             poses = [gripper.from_stroke(a, area, side=self.side) for a in path.actions]
             for (start, end), act in zip(poses, path.actions):
                 if (not np.isfinite([start, end]).all() or stroke_node.top(start) < start[2] + stroke_node.UP - act[5]
                         or stroke_node.top(end) < end[2] + stroke_node.UP - act[6]):
                     raise RuntimeError("쓸기 경로의 공중 이동 높이 부족 또는 자세 오류")
             name = os.path.join(self.out, f"robust_{n}")
-            summary = dict(seed=n, measured_mm=worst, plan_area=vars(area), clear=p.clear, blade_side=self.side,
+            summary = dict(seed=0, measured_mm=worst, plan_area=vars(area), clear=p.clear, blade_side=self.side,
                            actions=[a.tolist() for a in path.actions], gripper_poses=poses, cases=path.metrics(),
-                           travel_mm=path.travel, score=path.rank()[1], seconds=time.monotonic() - started, candidates=candidates)
+                           travel_mm=path.travel, sweep_mm=path.distance, score=path.cost(),
+                           seconds=time.monotonic() - started, search=search)
             with open(name + ".json", "w") as f:
                 json.dump(summary, f, allow_nan=False)
             np.savez_compressed(name + ".npz", before=z, predictions=np.stack([b.z for b in path.beds]))
             prediction = max(r["worst_mm"] for r in summary["cases"])
-            self.log(f"robust {len(candidates)}개 후보 중 {len(poses)}회 쓸기, 최악 예상 {prediction:.2f} mm, "
+            self.log(f"robust 담금질 {search.get('evaluated', 0)}개 평가, J={summary['score']:.4f}, "
+                     f"{len(poses)}회 쓸기, 최악 예상 {prediction:.2f} mm, "
                      f"계산 {summary['seconds']:.2f}초, 계획 {name}.json")
             if not poses:
                 raise RuntimeError("개선 가능한 일괄 경로 없음. 실측 미달")
