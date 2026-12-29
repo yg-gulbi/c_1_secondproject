@@ -172,6 +172,7 @@ ACTIONS = {
     "remeasure": "보충 후 재측정", "repress": "두드려 넣기",
     "replace": "재설치", "accept": "그대로 통과",
     "redo": "재측정", "use": "그대로 사용",
+    "home": "확인 (원점으로)",            # 12-29: 단차 검사 결과를 AR 로 본 뒤
     "partial": "있는 만큼 진행",          # 12-13: 적재대 부족 (STOCK_SHORT)
     "refill": "보충 후 재개",             # 12-13: 설치 중 적재대 빔 (NO_STOCK)
 }

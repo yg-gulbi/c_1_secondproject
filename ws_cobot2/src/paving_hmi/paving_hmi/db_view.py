@@ -154,7 +154,7 @@ def part_flat(con, rid=None, lim=500):
                 f" · 인도 하나 평균 {(tk or 0) / 60:.1f}분 · " + summ)
     rows = con.execute(f"SELECT substr(ts, 1, 19), run_id, CASE passed WHEN 1 THEN 'INFO' ELSE 'WARN' END, "
                        f"CASE area WHEN 'lower' THEN '② 아래쪽' WHEN 'upper' THEN '② 위쪽' ELSE '② ' || COALESCE(area, '') END, "
-                       f"CASE passed WHEN 1 THEN '합격' ELSE '불합격' END || ' · 쓸기 ' || COALESCE(strokes, '-') || '/' || "
+                       f"CASE WHEN passed = 1 THEN '합격' WHEN worst_mm IS NOT NULL AND holding = 0 THEN '쓸기 끝(다지기 전)' ELSE '불합격' END || ' · 쓸기 ' || COALESCE(strokes, '-') || '/' || "
                        f"COALESCE(limit_n, '-') || ' · 최대 차이 ' || COALESCE(first_mm, '-') || ' → ' || COALESCE(worst_mm, '-') || "
                        f"' mm · ' || COALESCE(measures, 0) || '번 찍음 · ' || COALESCE(CAST(ROUND(took_s) AS INTEGER), '-') || '초'"
                        f" || CASE WHEN reason <> '' THEN ' · ' || reason ELSE '' END FROM flat_runs WHERE 1=1{w}", a).fetchall()

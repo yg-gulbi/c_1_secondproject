@@ -16,10 +16,11 @@ import math
 import re
 import os
 import time
+from types import SimpleNamespace
 from collections import deque
 
 import numpy as np
-from PyQt5.QtCore import QPointF, QRectF, Qt
+from PyQt5.QtCore import QPointF, QRectF, Qt, QTimer
 from PyQt5.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPen, QPolygonF, QTransform
 from PyQt5.QtWidgets import QVBoxLayout, QWidget
 
@@ -31,7 +32,8 @@ PASS_MM = 1.5                     # v2 합격 기준 (paving_flatten repair.PASS
 RANGE_MM = 3.0                    # 색 끝 (±3 mm)
 ORDER = ("lower", "upper")        # v2 의 both 순서
 SURF_Z = 27.0                     # 목표 높이를 모를 때 AR 높이 [mm]
-COL = {"wait": "#95a5a6", "run": "#e67e22", "pass": "#28b463", "fail": "#c0392b", "ended": "#5d6d7e"}
+COL = {"wait": "#95a5a6", "run": "#e67e22", "pass": "#28b463", "fail": "#c0392b", "ended": "#5d6d7e", "swept": "#2e86c1"}
+ENDED = ("pass", "fail", "swept")      # swept: 끝까지 쓸고 잼. 합격 여부는 다진 뒤에 정함 (12-29 사용자 "다진 뒤만 보면 되지")
 CHIPS = ("찍기", "판정·길 계산", "쓸기", "끝")
 
 
@@ -177,6 +179,11 @@ def load_beds():
     return out
 
 
+def judged(m):
+    """끝까지 쓸고 잰 결과인지 (못 재거나 스크래퍼를 쥔 채 멈춘 실패가 아님)."""
+    return "judged_mm2" in m and not m.get("holding")
+
+
 class V2State:
     """v2 답을 인도별로 모음. 새 req_id 가 오면 처음부터."""
 
@@ -223,7 +230,7 @@ class V2State:
             r["state"] = "run"
             r["t0"] = r["t0"] or time.time()                  # 인도 하나 걸린 시간 (FlatEta 배우기)
         elif final:
-            r["state"] = "pass" if m.get("pass") else "fail"
+            r["state"] = "pass" if m.get("pass") else "swept" if judged(m) else "fail"
             r["t1"] = r["t1"] or time.time()
             r["next"], r["phase"] = None, None
         for k_in, k in (("strokes", "strokes"), ("worst_mm", "worst"), ("limit", "limit"), ("target_z", "target_z"),
@@ -234,6 +241,8 @@ class V2State:
         if m.get("pass") is not None:
             r["pass"] = bool(m["pass"])
         if st == "running":
+            if m.get("phase") == "judge" and (r["phase"] != "judge" or m.get("measured")):
+                r["think"] = time.time()                      # 새 지도로 생각하기 시작한 시각
             r["phase"] = m.get("phase") or r["phase"]
             r["next"] = m.get("next") if m.get("phase") == "sweep" else None
         if m.get("map"):
@@ -245,15 +254,25 @@ class V2State:
             if not r["trend"] or r["trend"][-1][0] != n:
                 r["trend"].append((n, float(m["worst_mm"])))
 
+    def set_tamped(self, tamped):
+        """작업 노드가 다진 뒤 다시 잰 면 {인도: {"lo", "hi", "bad": [칸 번호]}}. 새로 들어온 인도 이름들을 돌려줌."""
+        new = []
+        for name, d in (tamped or {}).items():
+            r = self.areas.get(name)
+            if r and r["state"] in ENDED and r.get("tamp") != d:
+                r["tamp"], r["state"] = d, "fail" if d.get("bad") else "pass"
+                new.append(name)
+        return new
+
     def finished(self, names):
-        return bool(names) and all((self.areas.get(a) or {}).get("state") in ("pass", "fail") for a in names)
+        return bool(names) and all((self.areas.get(a) or {}).get("state") in ENDED for a in names)
 
     def remain(self, names, feta, limit):
         """② 남은 초 (FlatEta). 끝난 인도 0, 하는 중인 인도는 쓴 횟수만큼 빼고."""
         sec = 0.0
         for a in names:
             r = self.areas.get(a) or {}
-            if r.get("state") in ("pass", "fail", "ended"):
+            if r.get("state") in (*ENDED, "ended"):
                 continue
             sec += feta.area(r.get("limit") or limit, r.get("strokes") or 0 if r.get("state") == "run" else 0)
         return sec
@@ -263,7 +282,7 @@ class V2State:
         r = self.areas.get(name)
         if not r or r["state"] == "wait":
             return 0 if self.accepted and name == (self.cur or name) else -1
-        if r["state"] in ("pass", "fail", "ended"):
+        if r["state"] in (*ENDED, "ended"):
             return 3
         return 2 if r["phase"] == "sweep" else 1
 
@@ -272,9 +291,11 @@ class V2State:
         lim = (r or {}).get("limit") or limit
         if not r or r["state"] == "wait":
             return "대기" + (f" · 최대 {lim}번" if lim else "")
+        if d := r.get("tamp"):
+            return (f"다진 뒤 불합격 · 고르지 않은 칸 {', '.join(map(str, d['bad']))}번" if d.get("bad") else "다진 뒤 합격") + f" · 칸 높이 {d['lo']:+.1f} ~ {d['hi']:+.1f} mm"
         w = f" · 최대 차이 {r['worst']:.1f} mm" if r["worst"] is not None else ""
         head = {"run": "쓸기 중" if r["phase"] == "sweep" else "판정·길 계산", "pass": "합격", "fail": "불합격",
-                "ended": "끝 · 판정은 양쪽이 끝나면"}[r["state"]]
+                "swept": "쓸기 끝, 다진 뒤 판단", "ended": "끝 · 판정은 양쪽이 끝나면"}[r["state"]]
         return f"{head} · 쓸기 {r['strokes']}" + (f" / 최대 {lim}" if lim else "") + w
 
 
@@ -433,6 +454,79 @@ def draw_plate_marks(p, pts, to_px, cur=None):
         p.drawPolygon(q)
 
 
+THINK = ("높이 지도를 읽는 중", "높은 곳과 낮은 곳을 비교하는 중", "어디를 어느 방향으로 쓸지 계산하는 중")
+
+
+def thinking(state, now=None):
+    """로봇이 찍은 지도로 다음 쓸기를 계산하는 동안만 (제목, 설명). 아니면 None. (12-29 사용자 "Thinking... 띄우자")"""
+    r = state.areas.get(state.cur) or {}
+    if r.get("state") != "run" or r.get("phase") != "judge" or not r.get("think"):
+        return None
+    t = max(0.0, (now or time.time()) - r["think"])
+    n, lim = int(r.get("strokes") or 0), r.get("limit")
+    return ("Thinking" + "." * (1 + int(t * 2.5) % 3),
+            THINK[min(int(t / 1.5), len(THINK) - 1)],
+            f"{P.AREAS.get(state.cur, state.cur)} · {n + 1}번째 쓸기 계획" + (f" (최대 {lim}번)" if lim and n < lim else "") + f" · {t:.0f}초"
+            if not lim or n < lim else f"{P.AREAS.get(state.cur, state.cur)} · 마지막 결과 확인 · {t:.0f}초")
+
+
+def paint_thinking(w, p, state, rc=None):
+    """화면 가운데의 생각 중 카드: 도는 점 8개 + 글. 그리는 동안 스스로 다시 그림."""
+    t = thinking(state)
+    if t is None:
+        return False
+    rc = rc or QRectF(w.rect())
+    box = QRectF(0, 0, min(340.0, rc.width() - 12), 84)
+    box.moveCenter(rc.center())
+    p.save()
+    p.setPen(QPen(QColor("#8e7cf0"), 2))
+    p.setBrush(QColor(23, 28, 48, 225))
+    p.drawRoundedRect(box, 12, 12)
+    c, k = QPointF(box.left() + 42, box.center().y()), int(time.time() * 10)
+    p.setPen(Qt.NoPen)
+    for i in range(8):
+        a, col = math.pi / 4 * i, QColor("#b8acff")
+        col.setAlpha(255 - 30 * ((k - i) % 8))
+        p.setBrush(col)
+        p.drawEllipse(QPointF(c.x() + 17 * math.cos(a), c.y() + 17 * math.sin(a)), 4, 4)
+    x, wd = box.left() + 78, box.width() - 86
+    for dy, h, size, bold, col, txt in ((8, 26, 14, True, "#ffffff", t[0]), (36, 18, 9, False, "#d6d0ff", t[1]), (56, 18, 8, False, "#9aa5c4", t[2])):
+        p.setFont(QFont(FONT, size, QFont.Bold if bold else QFont.Normal))
+        p.setPen(QColor(col))
+        p.drawText(QRectF(x, box.top() + dy, wd, h), Qt.AlignLeft | Qt.AlignVCenter, txt)
+    p.restore()
+    QTimer.singleShot(100, w.update)
+    return True
+
+
+class ThinkingCard(QWidget):
+    """③ 메꾸기의 생각 중 카드. 부모 화면(2D·3D·AR) 위쪽에 떠 있고 마우스는 통과시킴."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.state = None
+        self.hide()
+
+    def set_think(self, t):
+        """t: {"cells", "n": 몇 번째 쓸기, "max"} 또는 None."""
+        if not t:
+            self.state = None
+            return self.hide()
+        name, n = f"{t['cells']} 메꾸기", int(t["n"]) - 1
+        old = ((self.state and self.state.areas.get(name)) or {})
+        since = old["think"] if old.get("strokes") == n else time.time()
+        self.state = SimpleNamespace(cur=name, areas={name: {"state": "run", "phase": "judge", "think": since, "strokes": n, "limit": t.get("max")}})
+        w = min(352, self.parent().width())
+        self.setGeometry((self.parent().width() - w) // 2, 48, w, 92)
+        self.show()
+        self.raise_()
+
+    def paintEvent(self, _):
+        if self.state:
+            paint_thinking(self, QPainter(self), self.state)
+
+
 def ar_items(state, beds, plan_areas, limit=None):
     """AR 에 그릴 것 (BASE mm): ("poly", 점들, 색, 굵기, 글자, 깜빡임, 채움 알파) / ("arrow", 시작, 끝, 색).
     인도 자리 = v2 지도의 geom (있으면) 아니면 areas.json."""
@@ -526,6 +620,7 @@ class Flat2DV2(QWidget):
         x = W - right - 6
         self.draw_trend(p, QRectF(x, 6, right, (H - 18) * 0.45), r)
         self.draw_before_after(p, QRectF(x, 12 + (H - 18) * 0.45, right, (H - 18) * 0.55), r)
+        paint_thinking(self, p, self.state, QRectF(10, 26, lw, hA - 36))
 
     def draw_map(self, p, rc, m, nxt=None, big=False):
         self._draw_map(p, rc, m, nxt, big)
@@ -754,6 +849,11 @@ class FlatMapIso(QWidget):
         return self.imgs[name][1]
 
     def paintEvent(self, ev):
+        self.paint_map(ev)
+        if thinking(self.state):
+            paint_thinking(self, QPainter(self), self.state)
+
+    def paint_map(self, ev):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.fillRect(self.rect(), QColor("#1c2833"))

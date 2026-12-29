@@ -30,7 +30,7 @@ class FlattenRegion(flatten_node.Flatten):
     def __init__(self):
         super().__init__()
         p = lambda name, default: self.declare_parameter(name, default).value
-        self.goal, self.used = None, None
+        self.goal, self.used, self.blocks = None, None, []
         self.asked, self.tell, self.halt = None, lambda **_: None, threading.Event()       # serve_node 가 넣는 요청, 진행을 알리는 함수, 정지 요청
         self.asked_file, self.machine = p("request", ""), p("machine", "") or os.path.join(get_package_share_directory("paving_flatten"), "config", "robot.json")
 
@@ -81,6 +81,7 @@ class FlattenRegion(flatten_node.Flatten):
     def aim(self, node):
         if self.here:
             node.area_name, node.bed = self.here
+        node.skip = self.blocks
 
     def found(self, info):
         """찍은 벽으로 잰 인도의 자리를 bed_found.json 에 남긴다. areas.json 의 bed 를 고칠 때 쓴다."""

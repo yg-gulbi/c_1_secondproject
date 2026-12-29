@@ -3,6 +3,8 @@ import json
 import math
 import os
 import sys
+import threading
+import time
 import types
 
 import numpy as np
@@ -157,6 +159,11 @@ class World:
     def ground(self, ar):
         a = "upper" if ar.center[1] > 0 else "lower"
         return self.sand.setdefault(a, np.full(sim.SHAPE, GRAVEL)).copy()
+
+    def curb_top(self, ar):
+        return self.curb
+
+    curb = GRAVEL + 9.0
 
     def dent(self, area, code, k, h):
         """k번(0부터) 칸의 땅을 h 만큼 높이거나 낮춤."""
@@ -1747,7 +1754,91 @@ def test_plate_on_curb_moves_sideways(monkeypatch):
     w.heals, w.hard = [0.73], 2.0                               # 땅이 실제처럼 단단해야 닿음을 느낌
     no_hmi(monkeypatch, w, area="lower")
     assert len(w.blocks) == 12 and not w.tool and w.taps > 0, w.out[-6:]
-    assert sum("경계석에 걸친 듯, 옆으로 +0.0" in m for m in w.out) == 1 and any("5번 두드림" in m for m in w.out), [m for m in w.out if "다지" in m or "걸친" in m]
+    assert sum("경계석에 걸친 듯, 앞뒤 +0.0, 옆 +0.0" in m for m in w.out) == 1 and any("5번 두드림" in m for m in w.out), [m for m in w.out if "다지" in m or "걸친" in m]
+
+
+def test_plate_moves_along_when_sideways_fails(monkeypatch):
+    """12-29 사용자: 걸치면 건너뛰지 말고 옮겨서 다시 다짐. 옆으로 옮겨도 걸치면 앞뒤로."""
+    class Curb(World):
+        xs = []
+
+        @property
+        def plate_err(self):
+            if self.tool == "tamp" and self.p[2] < 90 and self.p[0] > 330 and not self.xs:
+                self.xs.append(self.p[0])
+            return 2.4 if self.xs and abs(self.p[0] - self.xs[0]) < .5 else 0.0      # 14:39 실제로 두드려 버린 높이
+
+        @plate_err.setter
+        def plate_err(self, v):
+            pass
+    w = Curb()
+    w.dent("lower", "1", 4, 3.0)
+    w.heals, w.hard = [0.73], 2.0
+    no_hmi(monkeypatch, w, area="lower")
+    assert len(w.blocks) == 12 and not w.tool and w.taps > 0, w.out[-6:]
+    assert sum("옮겨서 다시" in m for m in w.out) == 3 and any("5번 두드림" in m for m in w.out), [m for m in w.out if "다지" in m]
+
+
+class PatchLink(Answers):
+    """v2 메꾸기를 대신함. reply 가 None 이면 못 하는 것."""
+    def __init__(self, w, reply, left=0.0):
+        super().__init__()
+        self.w, self.reply, self.left, self.got = w, reply, left, []
+
+    def codes(self):
+        return {"lower": PL.CODES["1"]}
+
+    def run_patch(self, area, region, exclude, d, last, cells):
+        self.got.append((region, exclude, d, last, cells))
+        assert self.w.p[2] > 200 and self.w.held is None and not self.w.tool and self.w.w == 45
+        if self.reply and self.reply["strokes"]:
+            self.w.sand[area] = GRAVEL + (self.w.sand[area] - GRAVEL) * self.left
+        return self.reply
+
+
+DONE = {"state": "done", "reason": "합격", "pass": True, "strokes": 2, "worst_mm": 1.2, "judged_mm2": 5000}
+
+
+def test_hole_is_filled_by_v2(monkeypatch):
+    """12-29 사용자: 메꾸기는 v2 로. 영역은 놓인 블록 뒤부터, 목표는 연석 윗면에서의 깊이. 우리 스크래퍼는 안 움직임."""
+    w = World()
+    w.dent("lower", "1", 4, -6)
+    k = PatchLink(w, DONE)
+    run(monkeypatch, w, link=k, hmi=True, wait_hmi=True, area="lower")
+    assert len(w.blocks) == 12 and not w.strokes and len(k.got) == 1, w.out[-6:]
+    region, exclude, d, last, cells = k.got[0]
+    ar = LV.area_of(w.beds["lower"])
+    lo = ar.to_local(np.array([[*region["center"], 0.0]]))[0][0] - region["length"] / 2
+    back = max(b["u"] + b["hu"] for b in w.blocks[:3])
+    x = exclude[0]
+    end = ar.to_local(np.array([[*x["center"], 0.0]]))[0][0] + x["length"] / 2
+    assert back + 3 < end <= lo + .1 < back + 8 and region["length"] >= 24, (back, end, lo)
+    assert abs(d - 9.0) < 1.5 and last >= 1 and "5" in cells
+
+
+@pytest.mark.parametrize("k", [1, 9])
+def test_first_and_last_row_go_to_v2_too(monkeypatch, k):
+    """앞에 놓인 블록이 없는 첫 칸은 인도 처음부터, 마지막 줄은 좁아도 v2 가 받는 24 mm 이상으로."""
+    w = World()
+    w.dent("lower", "1", k, -6)
+    p = PatchLink(w, DONE)
+    run(monkeypatch, w, link=p, hmi=True, wait_hmi=True, area="lower")
+    assert len(w.blocks) == 12 and not w.strokes and len(p.got) == 1, w.out[-6:]
+    region, exclude, *_ = p.got[0]
+    ar = LV.area_of(w.beds["lower"])
+    u = ar.to_local(np.array([[*region["center"], 0.0]]))[0][0]
+    assert region["length"] >= 24 and u - region["length"] / 2 > -.1 and u + region["length"] / 2 < LV.N[0] + .1 and bool(exclude) == (k == 9)
+
+
+@pytest.mark.parametrize("reply,curb", [(None, 9.0), (dict(DONE, strokes=0), 9.0), (DONE, None)])
+def test_hole_falls_back_to_ours(monkeypatch, reply, curb):
+    """v2 가 못 하거나, 고칠 것이 없다고 하거나, 연석을 못 재면 전처럼 직접 고름."""
+    w = World()
+    w.curb = curb and GRAVEL + curb
+    w.dent("lower", "1", 4, -6)
+    k = PatchLink(w, reply)
+    run(monkeypatch, w, link=k, hmi=True, wait_hmi=True, area="lower")
+    assert len(w.blocks) == 12 and w.strokes and not w.tool and bool(k.got) == (curb is not None), w.out[-6:]
 
 
 def test_low_ground_is_not_tamped(monkeypatch):
@@ -1879,6 +1970,54 @@ def test_inspect_button_is_queued_and_finishes():
     assert k.st["inspect"]["judge"][k.order[12 + 4]] == J_FAIL and not any(k.st["inspect"]["judge"][:12])
 
 
+def test_inspect_waits_for_the_ok():
+    """12-29 사용자: 원점으로 가면 AR 로 결과를 못 보므로 [확인] 을 누를 때까지 기다림. 결과 파일은 기다리는 동안 이미 나가 있음."""
+    from paving_task.hmi_link import StopJob
+    k = inspect_link()
+    k.send(**PLAN)
+    out = {"cells": {}, "summary": "끝", "file": "/x/depth_1.json"}
+    say = lambda **d: k._on_inspect_decision(types.SimpleNamespace(data=json.dumps(d)))
+
+    def job(answer):
+        def what(_):
+            k.inspect_result(out, 0)
+            t = threading.Thread(target=answer, daemon=True)
+            t.start()
+            k.inspect_confirm()
+            ended.append(1)
+            k.inspect_done()
+        return what
+
+    def ok():
+        time.sleep(0.3)
+        m = k.sent[-1]
+        seen.append(m)
+        say(id=m["ask"]["id"] - 1, choice="home")                # 지난 질문의 답
+        say(id=m["ask"]["id"], choice="stop")
+        time.sleep(0.3)
+        seen.append(len(ended))
+        k.ask4(area="lower")                                     # 기다리는 중 다시 눌러도 겹치지 않음
+        say(id=m["ask"]["id"], choice="home")
+    ended, seen = [], []
+    k.ask4(area="lower")
+    k.serve_controls(job(ok))
+    m = seen[0]
+    assert (m["state"], m["ask"]["code"], m["ask"]["actions"], m["csv"]) == ("deciding", "INSPECT_CHECK", ["home"], "/x/depth_1.json")
+    assert seen[1] == 0 and ended == [1] and not k.controls and k.sent[-1]["state"] == "done" and k.sent[-1]["ask"] is None
+
+    def cancel():
+        time.sleep(0.2)
+        k.ask4(cancel=True)
+
+    def stopped(_):
+        with pytest.raises(StopJob):
+            job(cancel)(_)
+        k.inspect_done("취소")
+    k.ask4(area="lower")
+    k.serve_controls(stopped)
+    assert ended == [1] and k.sent[-1]["state"] == "done" and k.sent[-1]["ask"] is None
+
+
 def test_inspect_refused_or_left_to_the_other_node():
     k = inspect_link()
     k.ask4(area="lower")                                        # 계획 없음
@@ -1939,6 +2078,9 @@ class Inspecting(Answers):
     def inspect_result(self, out, off):
         self.got = out
 
+    def inspect_confirm(self):
+        self.waited = list(self.w.p)
+
     def inspect_done(self, error=None):
         self.done = error
 
@@ -1967,9 +2109,11 @@ def inspect_world(monkeypatch):
 
 def test_inspect_goes_to_the_view_and_touches_nothing(monkeypatch):
     w, k = inspect_world(monkeypatch), Inspecting()
+    k.w = w
     run(monkeypatch, w, link=k, hmi=True, wait_hmi=True, area="lower")
     assert k.error is None and k.done is None and k.got["arg"][:3] == ("lower", PL.CODES["1"], 2.0)
     assert np.allclose(w.at[1], [542.8, -202.7, 170.2, 0, 180, 0], atol=1.0), w.at       # 12-28 실제로 간 자리 (전체 사진)
+    assert np.allclose(k.waited, w.at[1], atol=.1)               # [확인] 은 인도 전체가 보이는 자리에서 기다림
     assert k.got["n"] == [2, 5, 8, 11] and len(w.at) == 6                                # 카메라 확인, 전체, 3개씩 4자리
     assert all(abs(p[2] - 170.2) < 0.5 and math.hypot(*p[:2]) < 650.5 for p in w.at[1:])  # 높이는 그대로, 팔이 다 펴지지 않음
     assert w.w == 95.0 and not w.bad and w.max_force == 0

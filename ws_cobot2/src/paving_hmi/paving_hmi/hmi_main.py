@@ -239,6 +239,8 @@ class HmiNode(Node):
         except ValueError:
             return
         if isinstance(d, dict):
+            if str(d.get("req_id") or "").startswith("patch-"):      # ③ 놓다가 메꾸기: ② 전체 평탄화 결과가 아님
+                return
             self.flat_v2_msgs.append(d)
             self.flat_v2_time = time.time()
 
@@ -262,7 +264,8 @@ class HmiNode(Node):
             # 12-28 chan (사용자 "위쪽 아래쪽 양쪽 전부 반영"): 깊이 결과 파일은 받는 순간 모음. 양쪽 검사면 위쪽이 끝나자마자
             #   아래쪽이 시작해 csv 칸이 비므로, 화면 갱신(0.2 s)만 보면 위쪽 파일을 놓칠 수 있음
             path = d.get("csv")
-            if d.get("state") == "done" and path and str(path).endswith(".json"):
+            ready = d.get("state") == "done" or (d.get("ask") or {}).get("code") == "INSPECT_CHECK"      # [확인] 을 기다리는 동안 AR 에 보여야 함
+            if ready and path and str(path).endswith(".json"):
                 item = (d.get("seq"), d.get("area") or "upper", str(path))
                 if not self.insp_files or self.insp_files[-1] != item:
                     self.insp_files.append(item)
@@ -1792,7 +1795,7 @@ class MainWindow(QMainWindow):
             if name != "stop" and not self.require("단차 검사 선택", admin=False):
                 return
             self.node.send_inspect_decision(alarm["id"], alarm.get("cell"), name)
-            self.log("WARN", f"[사용자] 단차 검사 {alarm.get('cell')}번 칸: {P.ACTIONS.get(name, name)}")
+            self.log("WARN", f"[사용자] 단차 검사 {str(alarm['cell']) + '번 칸' if alarm.get('cell') else '결과'}: {P.ACTIONS.get(name, name)}")
         else:
             self.cmd("action", "WARN", f"알람 처리: {P.ACTIONS.get(name, name)}", name=name, id=alarm.get("id"))
 
@@ -2858,6 +2861,7 @@ class MainWindow(QMainWindow):
 
     def flat_v2_snap(self, s, plan, blade, runs=None, fplan=None, legacy=None):
         """12-29 chan: v2 답을 모아 2D·3D·AR 가 같이 쓰는 한 벌. 인도 하나가 끝나면 음성."""
+        from paving_hmi.flat_v2 import ENDED
         areas = P.plan_areas(plan) if plan else []
         while self.node.flat_v2_msgs:
             m = self.node.flat_v2_msgs.popleft()
@@ -2869,14 +2873,18 @@ class MainWindow(QMainWindow):
                 lim = (plan or {}).get("passes")
                 self.tts.say(f"평탄화 시작합니다." + (f" 인도마다 최대 {lim}번 쓸겠습니다." if lim else ""))
             for k, r in self.flat_v2.areas.items():
-                if r["state"] in ("pass", "fail") and before.get(k) not in ("pass", "fail"):
+                if r["state"] in ENDED and before.get(k) not in ENDED:
                     name = P.AREAS.get(k, k)
                     self.flat_area_done(k, r, s)
                     if r["state"] == "pass":
                         self.log("INFO", f"② {name} 평탄화 합격 (쓸기 {r['strokes']}번, 최대 차이 {r['worst']} mm)")
                         self.tts.say(f"{name} 평탄화 합격입니다.")
+                    elif r["state"] == "swept":
+                        self.log("INFO", f"② {name} 쓸기 끝 (쓸기 {r['strokes']}번, 최대 차이 {r['worst']} mm) → 다진 뒤에 판단")
                     else:
                         self.log("WARN", f"② {name} 평탄화 불합격: {r.get('reason') or ''}")
+        for k in self.flat_v2.set_tamped(s["flat"].get("tamped")):
+            self.log("INFO", f"② {P.AREAS.get(k, k)} {self.flat_v2.status_text(k)}")
         if not hasattr(self, "flat_live"):                  # 12-29 chan: 쓰는 중 실시간 쓸림 (찍은 지도 + 날 모델)
             from paving_hmi.flat_v2 import LiveSand
             self.flat_live = LiveSand()
@@ -2896,6 +2904,10 @@ class MainWindow(QMainWindow):
         areas = [P.AREAS[a] for a in P.plan_areas(plan)]
         no = {idx: n + 1 for n, idx in enumerate(P.plan_order(plan))}
         cells = [(CELL_COLOR[c], str(no[i])) for i, c in enumerate(pl["cells"])]
+        if not hasattr(self, "place_think"):
+            from paving_hmi.flat_v2 import ThinkingCard
+            self.place_think = ThinkingCard(self.place_view.stack)
+        self.place_think.set_think(pl.get("think"))             # 12-29 메꾸기: 2D·3D·AR 모두 위에
         self.place_view.set_extra(states=pl["cells"], phase=pl["phase"],      # 3D: 칸 상태·지금 동작 (V2)
                                   blocks=P.plan_blocks(plan))                # 12-23 chan: 칸마다 블록 방향 (2D·3D, 자리는 그대로)
         self.place_view.set_data(rows, cols, cells, pl["current"], plan["pattern"] == "running", areas)
@@ -3747,7 +3759,12 @@ class MainWindow(QMainWindow):
         self.lbl_alarm.setText(f"<span style='font-size:14pt; font-weight:bold'>{html.escape(alarm_title(alarm))}</span>"
                                f"<br>{html.escape(alarm['msg'])}")
         self.lbl_alarm.setStyleSheet("background: #fadbd8; color: #922b21; padding: 6px; border-radius: 6px;")
-        self.log("ERROR", f"알람 {alarm_title(alarm)} {alarm['msg']}")
+        if alarm["code"] == "INSPECT_CHECK":
+            self.lbl_alarm.setText(html.escape(alarm["msg"]))
+            self.lbl_alarm.setStyleSheet("background: #d6eaf8; color: #1b4f72; padding: 6px; border-radius: 6px;")
+            self.log("INFO", alarm["msg"])
+        else:
+            self.log("ERROR", f"알람 {alarm_title(alarm)} {alarm['msg']}")
         for name in alarm.get("actions", []):
             b = QPushButton(P.ACTIONS.get(name, name))
             b.setObjectName(f"act_{name}")
@@ -4180,6 +4197,8 @@ class MainWindow(QMainWindow):
 
     def popup_alarm(self, alarm, kind=None):
         kind = kind or ("alarm_insp" if alarm.get("source") == "inspect" else "alarm")
+        if alarm["code"] == "INSPECT_CHECK":
+            return              # 고장이 아니라 확인. 가운데 창이 AR 을 가리므로 위쪽 칸의 버튼으로만
         if alarm["code"] == "ROBOT_FAULT" and self.node.guard.is_fault():
             return              # 먼저 [안전 정지 해제] 팝업. 해제되면 이 알람 팝업을 띄운다
         if alarm["code"] in ("ROBOT_FAULT", "ROBOT_LINK") and any(

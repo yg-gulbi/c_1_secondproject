@@ -122,6 +122,8 @@ class HeightMapNode(Node):
             raise RuntimeError("로봇 자세를 읽지 못함")
         return gripper.from_flange(list(f.result().pos))
 
+    skip = ()                                                          # 피할 블록 (BASE 네모). region_node 가 넣는다
+
     def run(self):
         """반환 (구역, 계획에 넘길 지도 또는 None, 기록)."""
         ask = not any(self.tcp)
@@ -174,7 +176,7 @@ class HeightMapNode(Node):
         try:
             if not self.bed:
                 raise ValueError("인도 경계를 카메라로 확인하지 않음 (bed 없음)")
-            grid = hmap.plan_grid(hm, sim.SHAPE, sim.CELL)
+            grid = hmap.plan_grid(hm, sim.SHAPE, sim.CELL, hmap.under(hm, area, self.skip) if self.skip else None)
             ready, why = True, ""
         except ValueError as e:
             ready, why = False, str(e)

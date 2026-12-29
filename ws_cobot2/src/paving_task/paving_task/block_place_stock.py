@@ -2597,7 +2597,7 @@ def main(args=None):
         carry(plate_dock(0))
         while True:
             base = rest_force()
-            if slide(plate_dock(40), 50, base) and slide(plate_dock(1), 10, base):
+            if slide(plate_dock(40), 50, base) and slide(plate_dock(8), 10, base) and slide(plate_dock(1), 3, base):      # 끝은 천천히 (12-29 14:39 여기서 47 N 안전 정지)
                 break
             move(*plate_dock(60)[:3], 10, DOWN_ACC, ori=LV.PLATE_PICK[3:])
             if link.ask("GRIP_FAIL", "다짐판을 거치대에 넣다 걸림. 거치대를 확인하고 [재시도] / [정지]", ["retry", "stop"]) != "retry":
@@ -2670,15 +2670,16 @@ def main(args=None):
             want = float(np.median(z[LV.box(u - 30, u + 30, v - 32, v + 32)])) + LV.PLATE_TCP
             carry([x, y, 0.0, *LV.PLATE_ORI])
             top = want + LV.PROBE_FROM                          # 순응을 켜면 10 mm 쯤 처지므로 넉넉히 위에서
-            y0 = y
-            for dy in LV.PLATE_SHIFT:                           # 경계석에 걸치면 두드리지 않고 들어서 옆으로 옮겨 다시
-                y = y0 + dy
+            x0, y0 = x, y
+            for dx, dy in LV.PLATE_SHIFT:                       # 경계석에 걸치면 두드리지 않고 들어서 옆이나 앞뒤로 옮겨 다시 (12-29 사용자)
+                x, y = x0 + dx, y0 + dy
                 move(x, y, top, DOWN_VEL, DOWN_ACC, ori=LV.PLATE_ORI)
                 hit, why = descend_contact(x, y, top, want - LV.PLATE_LOW, RZ, 10, LV.PROBE_STIFF, PLACE_CONTACT_FORCE, PLACE_TIMEOUT, "다짐판 대기",
                                            ori=LV.PLATE_ORI, stiff_y=LV.PLATE_SOFT_Y)
                 if hit is None or hit <= want + LV.PLATE_HIGH:
                     break
-                log.warn(f"  다지기 {i}/{len(spots)}: 예상보다 {hit - want:.1f} mm 위에서 닿음 (경계석에 걸친 듯, 옆으로 {dy:+.1f} mm 자리) -> 두드리지 않고 듦")
+                log.warn(f"  다지기 {i}/{len(spots)}: 예상보다 {hit - want:.1f} mm 위에서 닿음 (경계석에 걸친 듯, 앞뒤 {dx:+.1f}, 옆 {dy:+.1f} mm 자리) -> 두드리지 않고 옮겨서 다시")
+                move(x, y, top, DOWN_VEL, DOWN_ACC, ori=LV.PLATE_ORI)
             if hit is None or hit > want + LV.PLATE_HIGH:
                 log.warn(f"  다지기 {i}/{len(spots)}: " + (f"예상보다 {hit - want:.1f} mm 위에서 닿음 (경계석에 걸친 듯)" if hit is not None else f"땅에 안 닿음 ({why})") + (" -> 이 자리는 건너뜀" if whole else " -> 이번 작업에서는 다지지 않음"))
                 move(x, y, top, 30, DOWN_ACC, ori=LV.PLATE_ORI)
@@ -2761,6 +2762,22 @@ def main(args=None):
                 f"X {x:.1f} (블록 쪽 {x - LV.PLATE / 2 - back:.1f}, 벽 쪽 {wall - x - LV.PLATE / 2:.1f} mm)" for x, _ in got) or "판이 안 들어감, 쓸기만"))
             return got
 
+        def patch(cells, most):
+            """v2 에 맡겨 고름 (12-29 사용자): 영역은 놓인 블록 뒤부터, 목표 높이는 우리가 놓을 높이. 반환: v2 의 답, 못 하면 None."""
+            if z is None:
+                return None
+            back = front()
+            if done and job.get("rear"):                        # 사진으로 잰 앞 블록 뒷면
+                back = max(back, float(ar.to_local(np.array([[job["rear"], ar.center[1], 0.0]]))[0][0]))
+            region, exclude, goal = LV.patch_area(z, ar, group, back)
+            top = eyes.curb_top(ar)                             # 두 카메라 보정이 1 mm 쯤 달라, 높이가 아니라 연석 윗면에서의 깊이로 알림
+            if top is None or not 0 <= top - goal <= 20:
+                log.warn("  연석 윗면을 못 재서 v2 에 맡기지 않고 직접 고름")
+                return None
+            go_travel(*get_current_posx(ref=DR_BASE)[0][:2])    # 이동 높이로 올라간 뒤 넘김
+            release(45)                                         # v2 는 폭 70~79 mm 면 무엇을 쥔 줄 알고 거절함
+            return link.run_patch(job["area"], region, exclude, top - goal, most, cells)
+
         z, rounds = eyes.ground(ar) if done else see(), 0       # 놓은 블록이 있으면 look_front 가 방금 찍었음
         more = LV.ahead(z, ar, [jobs[k] for k in order[order.index(n) + len(ks):]]) if z is not None and not started else []
         if more:
@@ -2776,9 +2793,23 @@ def main(args=None):
                 rng, dig, best, stuck, count = np.random.default_rng(0), prog["dig"], LV.score(got), 0, 0
                 can, used = spots(), False                      # 다질 수 있으면 쓸기는 합격까지만, 많아야 SWEEPS 번 (12-24 사용자)
                 rounds += 1
-                while count < (LV.SWEEPS if can else LV.TRIES) and stuck < LV.STUCK and LV.score(got) > 0:
+                cells = f"{'·'.join(str(k + 1) for k in ks)}번 칸"
+                most = LV.SWEEPS if can else LV.TRIES
+                done_v2 = patch(cells, most)
+                if done_v2:
+                    ensure_tcp("메꾸기 뒤")
+                    count, z = done_v2.get("strokes") or 0, see()
+                    got, text = judge(z) if z is not None else ([], "땅 높이를 못 잼")
+                    why = "" if got else "메꾼 뒤 땅 높이를 못 잼"
+                    if got and count == 0:                      # v2 기준으로는 이미 고름 (경계석 옆에 쌓인 것 등): 전처럼 직접
+                        done_v2 = None
+                while not done_v2 and count < most and stuck < LV.STUCK and LV.score(got) > 0:
                     link.action(f"{n + 1}번 칸 ({tag}): 다시 평탄화, 쓸 길 계산 ({count}번 쓸었음)")
-                    act, _ = LV.plan(z, ar, group, front(), rng, dig)
+                    link.think(cells, count, most)
+                    try:
+                        act, _ = LV.plan(z, ar, group, front(), rng, dig)
+                    finally:
+                        link.think(None)
                     if act is None:
                         log.info(f"  더 나아질 쓸기가 없음 ({count}번 쓸었음)")
                         break
@@ -3245,7 +3276,8 @@ def main(args=None):
             if z is not None:
                 got = [LV.check(z, ar, jobs[k]) for k in ks]
                 bad = [str(i) for i, c in enumerate(got, 1) if c["bad"]]
-                note += (f", 칸 높이 설계보다 {min(c['off'] for c in got):+.1f} ~ {max(c['off'] for c in got):+.1f} mm, "
+                link.tamped(a, min(c["off"] for c in got), max(c["off"] for c in got), [int(i) for i in bad])
+                note += (f", {'불합격' if bad else '합격'}: 칸 높이 설계보다 {min(c['off'] for c in got):+.1f} ~ {max(c['off'] for c in got):+.1f} mm, "
                          + (f"고르지 않은 칸 {', '.join(bad)}번 (놓기 전에 그 자리만 다시 고름)" if bad else "고르지 않은 칸 없음"))
             log.info(f"② 다진 뒤 {AREA_KO[a]}: {note}")
             out.append(f"{AREA_KO[a]} {note}")
@@ -3377,7 +3409,7 @@ def main(args=None):
     HOME_J = [0.0, 0.0, 90.0, 0.0, 90.0, 0.0]      # 수동 [홈] (검사 노드 home_j 와 같음)
 
     def depth_step(area, code, tol, off):
-        """HMI [④ 단차 검사]: 위로 → 홈 → 인도 위(전체) → 블록 3개씩 4자리 → 판정 → 홈. 블록에 닿지 않고 그리퍼는 안 씀.
+        """HMI [④ 단차 검사]: 위로 → 홈 → 인도 위(전체) → 블록 3개씩 4자리 → 판정 → 인도 위에서 [확인] 기다림 → 홈. 블록에 닿지 않고 그리퍼는 안 씀.
         paving_inspect 의 depth_step 을 따로 켜지 않아도 되고, 두 프로그램이 로봇을 같이 움직일 일이 없음 (12-28)."""
         try:
             from paving_inspect.depth_hmi import DepthInspect
@@ -3416,6 +3448,9 @@ def main(args=None):
                 log.info(f"[단차] {line}")
             link.inspect_result(out, off)
             link.checkpoint()
+            if di.per_cell:                                     # 인도 전체가 보이는 자리에서 기다림
+                move(*pose[:3], vel, acc, ori=pose[3:])
+            link.inspect_confirm()                              # 원점으로 가면 AR 로 결과를 못 봄 (12-29 사용자)
             movej(HOME_J, vel=60, acc=60)
             link.checkpoint()
             link.stage_done(3, f"④ 단차 검사 끝: {out['summary']}")

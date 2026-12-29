@@ -199,6 +199,7 @@ class HmiLink:
             self.insp.s["area"] = area
             self.insp_pub = self.node.create_publisher(String, INSPECT_TOPIC, latched)
             self.node.create_subscription(String, INSPECT_REQ_TOPIC, self._on_inspect_req, 10)
+            self.node.create_subscription(String, INSPECT_DECISION_TOPIC, self._on_inspect_decision, 10)
             self.node.create_timer(1.0, self._pub_inspect)
         self.node.create_timer(0.1, self.publish)
         self.exe = SingleThreadedExecutor()
@@ -248,7 +249,7 @@ class HmiLink:
             self._pub(self.insp_pub, d)
 
     def inspect_busy(self):
-        return bool(self.insp) and self.insp.s["state"] == "measuring"
+        return bool(self.insp) and self.insp.s["state"] in ("measuring", "deciding")
 
     def _on_inspect_req(self, msg):
         """HMI [④ 단차 검사] → 수동 조작 대기열. {"cancel": true} 면 로봇을 멈추고 끝냄."""
@@ -316,6 +317,34 @@ class HmiLink:
                     mine["dz"][off + i], mine["judge"][off + i] = r["dz"], r["judge"]
             s.update(current=-1, summary=out["summary"], csv=out["file"], msg="홈으로 돌아가는 중")
         self._pub_inspect()
+
+    def inspect_confirm(self):
+        """결과를 AR 로 볼 수 있게, HMI [확인] 을 누를 때까지 그 자리에서 기다림 (12-29 사용자). 정지·취소면 StopJob."""
+        with self.lock:
+            self.insp_ok, self.ask_no = False, getattr(self, "ask_no", 0) + 1
+            msg = f"검사 끝: {self.insp.s['summary']}. AR 로 결과를 본 뒤 [확인]을 누르면 로봇이 원점으로 돌아갑니다"
+            self.insp.s.update(state="deciding", current=-1, msg="확인을 기다리는 중", ask={
+                "id": self.ask_no, "cell": None, "code": "INSPECT_CHECK", "msg": msg, "actions": ["home"], "value": None, "limit": None, "unit": None})
+        self._pub_inspect()
+        self.action("④ 단차 검사: 결과 확인을 기다리는 중 ([확인]을 누르면 원점으로)")
+        try:
+            while not self.insp_ok:
+                self.checkpoint()
+                time.sleep(0.1)
+        finally:
+            with self.lock:
+                self.insp.s.update(ask=None, state="measuring", msg="홈으로 돌아가는 중")
+            self._pub_inspect()
+
+    def _on_inspect_decision(self, msg):
+        try:
+            d = json.loads(msg.data)
+        except json.JSONDecodeError:
+            return
+        with self.lock:
+            a = self.insp.s.get("ask")
+            if isinstance(d, dict) and a and d.get("id") == a["id"] and d.get("choice") in a["actions"]:      # 지난 질문의 답은 무시
+                self.insp_ok = True
 
     def inspect_done(self, error=None):
         with self.lock:
@@ -697,7 +726,11 @@ class HmiLink:
         with self.lock:
             p = self.st["place"]
             p["cells"][idx] = state
-            p["current"] = idx if state == CELL_DOING else -1
+            if state == CELL_DOING:
+                p["current"] = idx
+            elif p["current"] in (idx, -1) or p["cells"][p["current"]] != CELL_DOING:
+                # 하던 칸이 끝났을 때만 옮김. 3칸 중 1장만 집고 남은 칸을 '대기'로 돌릴 때 -1 로 지워져 AR 에 놓을 칸이 안 보였음 (12-29)
+                p["current"] = next((i for i, c in enumerate(p["cells"]) if c == CELL_DOING), -1)
             if phase is not None:
                 p["phase"] = phase
             if state == CELL_DONE:
@@ -776,18 +809,47 @@ class HmiLink:
             if choice != "retry":
                 raise StopJob("평탄화 불합격")
 
-    def _ask_flat(self, area):
+    def run_patch(self, area, region, exclude, d, last, cells):
+        """놓을 자리만 v2 로 고름 (12-29 사용자: 영역은 놓인 블록 뒤부터, 나머지는 v2). 반환: v2 의 마지막 답. 할 수 없으면 None (부른 쪽이 전처럼 직접 고름)."""
+        if self._flat_gone():
+            self.log.warn("[HMI] 평탄화 노드가 없어 메꾸기를 직접 함")
+            return None
+        self.flat_busy = True
+        try:
+            self.checkpoint()
+            m = self._ask_flat(area, dict(region=region, exclude=exclude, d=round(d, 2), last=last), cells)
+        finally:
+            self.flat_busy = False
+            self.think(None)
+        if m and m["state"] != "rejected" and (m.get("holding") or m.get("blocked")):       # 움직이다 멈춤: 이어서 움직이지 않음
+            self.alarm("FLAT_FAIL", f"메꾸기 실패: {m.get('reason')}. " + ("스크래퍼를 쥔 채 멈췄습니다. 스크래퍼를 치우고" if m.get("holding") else "로봇과 스크래퍼를 확인하고")
+                       + " HMI 를 껐다 켜세요")
+            raise StopJob("메꾸기 실패")
+        if m is None or m["state"] == "rejected" or "judged_mm2" not in m:
+            self.log.warn(f"[HMI] v2 메꾸기를 못 함: {(m or {}).get('reason') or '답 없음'} -> 직접 고름")
+            return None
+        self.log.info(f"[HMI] v2 메꾸기 끝: {m.get('reason')}, 쓸기 {m.get('strokes')}번, 최대 차이 {m.get('worst_mm')} mm")
+        return m
+
+    def think(self, cells, n=0, last=None):
+        """③ 화면의 Thinking... : 어디를 쓸지 계산하는 동안만 (cells 가 None 이면 끔)."""
+        with self.lock:
+            self.st["place"]["think"] = {"cells": cells, "n": n + 1, "max": last} if cells else None
+
+    def _ask_flat(self, area, patch=None, cells=""):
         """v2 에 인도 전체를 한 번 요청하고 마지막 답을 돌려줌. 정지면 정지를 보내고 답을 기다린 뒤 StopJob."""
         self.req_id += 1
-        rid = f"paving-{time.time_ns() // 1000000}-{self.req_id}"        # v2 는 같은 번호에 지난 답을 다시 주므로 노드를 껐다 켜도 안 겹치게
+        rid = f"{'patch' if patch else 'paving'}-{time.time_ns() // 1000000}-{self.req_id}"        # v2 는 같은 번호에 지난 답을 다시 주므로 노드를 껐다 켜도 안 겹치게
         names = ["lower", "upper"] if area == "both" else [area]          # v2 의 both 는 아래쪽부터
         self.flat_msgs.clear()
         last = max(1, min(int(self.plan.get("passes") or FLAT_LAST), FLAT_MAX))     # 12-29 chan: 계획의 횟수 = 인도 하나 쓸기 한도
+        last = patch["last"] if patch else last
         self.flat_last = last
-        self._pub(self.flat_req_pub, {"req_id": rid, "kind": "fix", "area": area, "last": last})
-        self.log.info(f"[HMI] 평탄화 요청 {AREA_KO[area]} 인도마다 최대 {last}번 ({rid})")
+        self._pub(self.flat_req_pub, {"req_id": rid, "kind": "fix", "area": area, "last": last, **(patch or {})})
+        self.log.info(f"[HMI] 메꾸기 요청 {cells}, 최대 {last}번 ({rid})" if patch else f"[HMI] 평탄화 요청 {AREA_KO[area]} 인도마다 최대 {last}번 ({rid})")
         with self.lock:
-            self.st["flat"].update(pass_done=0, passes=last * len(names), progress=0.0, tool="보관", mode="fast")
+            if not patch:
+                self.st["flat"].update(pass_done=0, passes=last * len(names), progress=0.0, tool="보관", mode="fast", tamped={})
         t0, heard, stop, stop_t, sent = time.monotonic(), False, None, 0.0, 0.0
         while True:
             now = time.monotonic()
@@ -805,13 +867,18 @@ class HmiLink:
                 if m.get("req_id") != rid:
                     continue
                 heard = True
-                self._show_flat(m, names, stop)
+                if patch:
+                    self._show_patch(m, cells, last, stop)
+                else:
+                    self._show_flat(m, names, stop)
                 if m.get("state") in ("done", "rejected", "failed"):
                     if stop:
                         raise StopJob(stop + (". 스크래퍼를 쥔 채 멈춤: 치우고 HMI 를 껐다 켜세요 (평탄화 노드도 같이 다시 켜짐)" if m.get("holding") else ""))
                     return m
             if stop and now - stop_t > (FLAT_STOP_WAIT if heard else LINK_WAIT):
                 raise StopJob(f"{stop}. 평탄화 노드가 멈췄다는 답이 없음: 로봇을 확인하세요")
+            if patch and not stop and not heard and now - t0 > LINK_WAIT:
+                return None
             if not stop and not heard and now - t0 > LINK_WAIT:
                 self.alarm("FLAT_LINK", "평탄화 노드 응답 없음 (paving.launch.py real_robot:=true 로 켰는지 확인. 따로 켜려면 ros2 run paving_flatten flatten_serve)")
                 raise StopJob("평탄화 노드 없음")
@@ -820,9 +887,21 @@ class HmiLink:
                 raise StopJob("평탄화 노드 꺼짐")
             time.sleep(0.1)
 
+    def tamped(self, area, lo, hi, bad):
+        """다진 뒤 다시 잰 면. HMI 는 쓸기 결과가 아니라 이것으로 합격 여부를 보임 (12-29 사용자)."""
+        with self.lock:
+            self.st["flat"]["tamped"] = {**(self.st["flat"].get("tamped") or {}), area: {"lo": round(lo, 1), "hi": round(hi, 1), "bad": bad}}
+
     def _flat_gone(self):
         """v2 는 쓸 길을 계산하는 동안 조용하므로 소식이 아니라 노드가 있는지로 봄."""
         return self.node.count_publishers(FLAT_RESULT_TOPIC) == 0
+
+    def _show_patch(self, m, cells, last, stop):
+        n = m.get("strokes") or 0
+        judge = m.get("state") == "running" and m.get("phase") == "judge" and n < last
+        self.think(cells if judge and not stop else None, n, last)
+        if m.get("state") == "running" and not stop:
+            self.action(f"{cells} 메꾸기: " + ("쓸 길 계산" if judge else f"{n + 1}번째 쓸기" if m.get("phase") == "sweep" else "결과 확인"))
 
     def _show_flat(self, m, names, stop):
         """v2 의 답을 HMI 의 flat 상태로 옮겨 담음."""

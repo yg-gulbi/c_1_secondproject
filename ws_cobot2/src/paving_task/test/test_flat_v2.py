@@ -271,3 +271,77 @@ def test_judged_failure_is_left_for_after_tamping(pair, known):
         send(pair.link, cmd="stop")
     t.join(8)
     assert (out == [None] and not pair.link.st["alarm"]) if known else out == ["stop"], out
+
+
+@pytest.mark.parametrize("n", [1, 2, 3])
+def test_ar_shows_the_cells_being_placed(pair, n):
+    """3칸을 하려다 n 장만 집으면 AR 에 그 n 칸이 보임 (12-29 실제: 1장일 때 아무것도 안 보임)."""
+    from paving_hmi.ar_view import overlay_items
+    link = pair.link
+    for k in (2, 1, 0):
+        link.cell(k, H.CELL_DOING, "집기")
+    for k in range(n, 3):
+        link.cell(k, H.CELL_WAIT, "")
+    pl = link.st["place"]
+    blocks = [{"cell": link.order[k], "no": k + 1, "x": 400.0, "y": 30.0 * k, "angle": 0.0} for k in range(12)]
+    items = overlay_items("place", {"place": pl}, blocks)
+    assert pl["current"] == link.order[0] and len(items) == n
+    for k in range(n):
+        link.cell(k, H.CELL_DONE, "")
+    assert pl["current"] == -1 and not overlay_items("place", {"place": pl}, blocks)
+
+
+# ---- 12-29: 놓다가 메꾸기도 v2 로
+BOX = {"center": [600.0, -120.0], "length": 80.0, "width": 80.0, "yaw": 0.0}
+
+
+def patch(pair):
+    out = []
+
+    def work():
+        try:
+            out.append(pair.link.run_patch("lower", BOX, [], 8.9, 3, "5·6번 칸"))
+        except H.StopJob as e:
+            out.append(str(e))
+    t = threading.Thread(target=work, daemon=True)
+    t.start()
+    return out, t
+
+
+def test_patch(pair):
+    """영역·깊이·횟수가 그대로 가고, 계산하는 동안만 생각 중, ② 화면 값은 그대로."""
+    pair.link.st["flat"]["tamped"] = {"lower": {"lo": -0.6, "hi": 0.8, "bad": []}}
+    was = dict(pair.link.st["flat"])
+    pair.answers((dict(GOOD), None, False))
+    one = pair.serve.one
+    pair.serve.one = lambda d, **k: one(d, phase="judge")
+    out, t = patch(pair)
+    until(lambda: pair.link.st["place"].get("think"))
+    assert pair.link.st["place"]["think"] == {"cells": "5·6번 칸", "n": 3, "max": 3}
+    t.join(8)
+    d = pair.asked[0]
+    assert out[0]["strokes"] == 3 and (d["region"], d["exclude"], d["d"], d["last"]) == (BOX, [], 8.9, 3) and d["req_id"].startswith("patch-")
+    assert pair.link.st["place"]["think"] is None and pair.link.st["flat"] == was and not pair.link.flat_busy
+
+
+@pytest.mark.parametrize("answer,holding,blocked,want", [
+    ({"state": "rejected", "reason": "영역이 인도 밖"}, False, None, None), ({"state": "failed", "reason": "지도를 못 씀"}, False, None, None),
+    ({"state": "failed", "reason": "힘이 25 N 변함"}, True, "멈춤", "메꾸기 실패"), ({"state": "failed", "reason": "도착 못 함"}, False, "멈춤", "메꾸기 실패")])
+def test_patch_trouble(pair, answer, holding, blocked, want):
+    """움직이기 전에 못 한 것이면 None (직접 고름), 움직이다 멈췄으면 이어서 움직이지 않음."""
+    def one(d, **where):
+        pair.serve.blocked = blocked
+        return answer, None, holding
+    pair.serve.one = one
+    out, t = patch(pair)
+    t.join(8)
+    assert out == [want] and bool(pair.link.st["alarm"]) == bool(want)
+
+
+def test_patch_stop(pair):
+    pair.halting(False)
+    out, t = patch(pair)
+    until(lambda: pair.asked)
+    send(pair.link, cmd="stop")
+    t.join(10)
+    assert out and isinstance(out[0], str) and pair.link.st["place"]["think"] is None

@@ -358,6 +358,12 @@ class DbLogger(Node):
             return
         if not isinstance(m, dict) or not m.get("req_id"):
             return
+        if str(m["req_id"]).startswith("patch-"):    # ③ 놓다가 메꾸기: 평탄화 결과로 세지 않고 있었던 일만 남김
+            if m.get("state") in ("done", "failed", "rejected") and m.get("seq") != getattr(self, "patch_seq", None):
+                self.patch_seq = m.get("seq")
+                self.event("INFO" if m["state"] == "done" else "WARN", "place",
+                           f"③ 메꾸기 {m.get('strokes') or 0}번: {m.get('reason')} (최대 차이 {m.get('worst_mm')} mm)")
+            return
         f = self.fv2
         if m["req_id"] != f["rid"]:
             f.update(rid=m["req_id"], cur=None, areas={}, seen=set())
@@ -416,7 +422,8 @@ class DbLogger(Node):
                          d.get("worst_mm"), len(a["trend"]), json.dumps(a["trend"]), d.get("target_z") or a["target"], took,
                          int(bool(d.get("holding"))), d.get("reason", "")))
         area = {"lower": "아래쪽", "upper": "위쪽"}.get(name, name)
-        self.event("INFO" if ok else "WARN", "flat", f"② {area} {'합격' if ok else '불합격'} · 쓸기 {d.get('strokes')}/"
+        swept = "judged_mm2" in d and not d.get("holding")      # 끝까지 쓸고 잼: 판단은 다진 뒤에 (12-29 사용자)
+        self.event("INFO" if ok or swept else "WARN", "flat", f"② {area} {'합격' if ok else '쓸기 끝, 다진 뒤 판단' if swept else '불합격'} · 쓸기 {d.get('strokes')}/"
                    f"{a['limit']} · 최대 차이 {a['first']} → {d.get('worst_mm')} mm" + (f" · {d.get('reason')}" if d.get("reason") else ""))
 
     def on_tamp(self, msg):
