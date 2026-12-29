@@ -320,3 +320,21 @@ def test_plate_press_snaps_to_ends_and_banner():
     assert ban[0][0] == "아래쪽 인도 쓸기 3 / 최대 10회" and ban[1][0].startswith("위쪽 인도 쓸기 0")
     items = F.ar_items(s, {}, ["lower"], 10)
     assert items[-1][0] == "banner"
+
+
+def test_tamp_count_done_does_not_break_sand_view():
+    """12-29 (jhk 0149b46): TampTrack 의 done 은 숫자 → 3D 모래 그림이 TypeError 로 멈춰 알람·팝업까지 막던 것."""
+    from paving_hmi import sand_view as SV
+    t = F.TampTrack()
+    t.update("다짐판 집기", None)
+    st = t.update("다지기 3/10", (400.0, 0.0, 30.0))
+    assert st["done"] == 2
+    SV.tamp_heights(st)
+
+
+def test_alarm_shown_even_if_flat_view_breaks(monkeypatch):
+    """12-29: 그림(update_flat) 이 예외를 내도 로봇 상태·알람은 갱신 (refresh 가 부분마다 따로 잡음)."""
+    import inspect
+    from paving_hmi import hmi_main as H
+    src = inspect.getsource(H.MainWindow.refresh)
+    assert src.index('"알람"') < src.index('"② 평탄화"') and 'self.safe("로봇 상태"' in src

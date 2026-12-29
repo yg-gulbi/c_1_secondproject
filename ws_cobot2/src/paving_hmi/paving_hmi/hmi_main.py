@@ -2571,11 +2571,27 @@ class MainWindow(QMainWindow):
         return False
 
     # ---------------------------------------------------------------- 갱신
+    def safe(self, name, fn, *a):
+        """12-29 사용자 "다지기 1/10 에서 안 늘어남, 알람·팝업 안 뜸": 화면 갱신 한 부분이 예외를 내면 그 뒤 (로봇 상태·알람)가
+        200 ms 마다 통째로 건너뛰어져 마지막 글자에 멈춰 보임 → 부분마다 따로 잡아 나머지는 계속 갱신, 오류는 10 s 에 한 번 남김."""
+        try:
+            return fn(*a)
+        except Exception as e:                   # noqa: BLE001 (화면 갱신은 멈추면 안 됨)
+            now, bad = time.time(), self.__dict__.setdefault("_safe_t", {})
+            if now - bad.get(name, 0.0) > 10.0:
+                bad[name] = now
+                import traceback
+                traceback.print_exc()
+                try:
+                    self.log("ERROR", f"화면 갱신 오류 ({name}): {type(e).__name__}: {e}")
+                except Exception:                # noqa: BLE001
+                    pass
+            return None
+
     def refresh(self):
-        self.inspect_queue_tick()
-        self.auto_inspect_tick()                 # 12-28 chan (P-1): ③ 뒤 ④ 자동 요청, ④ 시간 재기
-        self.defect_tick()
-        self.cctv_tick()                         # 12-28 chan
+        for name, fn in (("검사 대기열", self.inspect_queue_tick), ("④ 자동", self.auto_inspect_tick),
+                         ("불량", self.defect_tick), ("CCTV", self.cctv_tick)):         # 12-28 chan (P-1)
+            self.safe(name, fn)
         now = time.time()
         task_ok = now - self.node.status_time < LINK_TIMEOUT
         robot_ok = now - self.node.joint_time < LINK_TIMEOUT
@@ -2662,12 +2678,13 @@ class MainWindow(QMainWindow):
         if self.changed("action", s["action"]) and s["action"]:
             self.log("WARN" if s["action"].startswith("[E") else "INFO", s["action"])
 
-        self.update_stages(s)
-        self.update_flat(s)
-        self.update_place(s)
-        self.update_robot(s)
-        self.update_alarm(s["alarm"], self.inspect_ask_alarm())   # 12-23 chan (리뷰 14): 출처별로 따로
-        self.update_notice(s.get("notice"))
+        # 12-29: 로봇 상태·알람을 먼저 (그림 쪽 예외가 알람·팝업을 막지 않게), 부분마다 따로 잡음
+        self.safe("로봇 상태", self.update_robot, s)
+        self.safe("알람", lambda: self.update_alarm(s["alarm"], self.inspect_ask_alarm()))   # 12-23 chan (리뷰 14): 출처별로 따로
+        self.safe("알림", self.update_notice, s.get("notice"))
+        self.safe("공정 단계", self.update_stages, s)
+        self.safe("② 평탄화", self.update_flat, s)
+        self.safe("③ 설치", self.update_place, s)
 
     def update_notice(self, n):
         """12-24 chan (사용자 "팝업만 띄워 주고 자동으로 버리게"): 작업 노드의 알림. 로봇은 멈추지 않으므로 [닫기]만 있는 팝업.
