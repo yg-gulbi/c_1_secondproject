@@ -108,7 +108,7 @@ def test_v2_20_already_flat_and_no_room():
 
 
 def test_v2_22_job_runs_the_route_without_looking(monkeypatch):
-    """경로를 낸 뒤에는 지도를 보지 않고 이어 낸다. 다 쓰면 받은 지도로 남은 횟수만큼 다시 고른다. 못 한 쓸기가 있으면 그 자리에서 다시 고른다."""
+    """경로를 낸 뒤에는 지도를 보지 않고 이어 낸다. 다 쓰면 받은 지도로 다시 고른다. 못 한 쓸기가 있으면 그 자리에서 다시 고른다."""
     t, bed = scene()
     calls = []
 
@@ -123,18 +123,60 @@ def test_v2_22_job_runs_the_route_without_looking(monkeypatch):
     got = [job.next(bed.z, p)[0][2]]
     assert job.waiting
     got += [job.next(np.full_like(bed.z, np.nan), p)[0][2] for _ in range(2)]     # 찍지 않았으므로 지도는 보지 않는다
-    assert got == [200.0, 201.0, 202.0] and not job.waiting and calls == [(15, 0, "anneal")]
+    assert got == [200.0, 201.0, 202.0] and not job.waiting and calls == [(5, 0, "anneal")]     # 남은 횟수가 많아도 한 경로는 5번까지
     assert job.next(bed.z, p)[0] is not None and job.next(bed.z, p, avoid=[np.zeros(8)])[0] is not None
-    assert calls[1:] == [(12, 0, "anneal"), (12, 1, "anneal")] and job.used == 4
+    assert calls[1:] == [(5, 0, "anneal"), (5, 1, "anneal")] and job.used == 4
     while job.next(bed.z, p)[0] is not None:
         pass
     assert job.used == repair.LAST and job.why == "limit"
 
 
+def test_v2_23_looks_again_after_five(monkeypatch):
+    """한 경로는 5번(EVERY)까지만 계산하고, 다 쓰면 다시 찍은 지도와 그때 믿는 파임으로 새로 고르기를 LAST 번까지 되풀이한다."""
+    t, bed = scene()
+    calls = []
+
+    def fake(bed, task, plan, rng, avoid, left, **how):
+        calls.append((left, round(bed.p.dig, 1)))
+        return [np.array([150.0, 40.0, 200.0 + k, 40.0, 0.0, 27.0, 27.0, 0.0]) for k in range(min(12, left))], dict(kind="담금질", score=[1.0, 0.5]), [bed.z] * min(12, left)
+
+    monkeypatch.setattr(route, "plan", fake)
+    monkeypatch.setattr(repair, "gentle", lambda z, a, p, bed: a)
+    job, p, looked = repair.Job(t, bed.z, TOP, np.random.default_rng(0)), t.robot.params(dig=3.2), []
+    while job.next(bed.z, p)[0] is not None:
+        if not job.waiting:
+            looked.append(job.used)
+            p = repair.replace(p, dig=repair.FINE)
+    assert looked == [5, 10] and calls == [(5, 3.2), (5, repair.FINE)] and job.why == "limit"
+
+
+def test_v2_23_refused_stroke_does_not_stretch_the_route(monkeypatch):
+    """경로 도중에 못 한 쓸기가 있어 다시 골라도, 찍지 않고 쓰는 것은 모두 5번까지다."""
+    t, bed = scene()
+    calls = []
+
+    def fake(bed, task, plan, rng, avoid, left, **how):
+        calls.append((left, len(avoid)))
+        return [np.array([150.0, 40.0, 200.0 + k, 40.0, 0.0, 27.0, 27.0, 0.0]) for k in range(left)], dict(kind="담금질", score=[1.0, 0.5]), [bed.z] * left
+
+    monkeypatch.setattr(route, "plan", fake)
+    monkeypatch.setattr(repair, "gentle", lambda z, a, p, bed: a)
+    job, p = repair.Job(t, bed.z, TOP, np.random.default_rng(0)), t.robot.params()
+    for _ in range(4):
+        job.next(bed.z, p)
+    job.next(bed.z, p, avoid=[np.zeros(8)])                          # 네 번째 쓸기를 하지 못했다. 세 번 썼으므로 두 번만 더 고른다
+    assert calls == [(5, 0), (2, 1)] and job.used == 4 and job.waiting
+    job.next(bed.z, p)
+    assert job.used == 5 and not job.waiting
+    job.next(bed.z, p)
+    assert calls[2:] == [(5, 0)]
+
+
 def test_v2_22_simulation_looks_only_after_a_route():
-    """시뮬레이션도 로봇처럼 경로를 끝까지 쓴 뒤에만 찍는다."""
+    """시뮬레이션도 로봇처럼 5번까지 이어 쓰거나 경로를 다 쓴 뒤에만 찍는다."""
     t, bed = scene()
     seen = []
     acts, _, r = repair.run(bed, lambda b: (seen.append(1), b.z)[1], t, TOP, np.random.default_rng(0), method="greedy")
     looked = [s["looked"] for s in r["steps"]]
+    assert max(len(q) for q in "".join("x" if k else "." for k in looked).split("x")) < repair.EVERY
     assert acts and looked[-1] and len(seen) == 1 + sum(looked) and len(acts) <= repair.LAST

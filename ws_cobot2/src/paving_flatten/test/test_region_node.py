@@ -35,6 +35,7 @@ def run(tmp_path, monkeypatch, ask, z=Z, last=2, go=True, method="greedy", **wor
     monkeypatch.setattr(stroke_node.rclpy, "init", lambda **_: None)
     monkeypatch.setattr(stroke_node.rclpy, "try_shutdown", lambda: None)
     monkeypatch.setattr(repair, "LAST", last)
+    monkeypatch.setattr(flatten_node, "FIXED", {})
     monkeypatch.setattr(route, "CASES", route.CASES[::4])              # 시험 시간을 줄인다. 12조건 계산은 test_route 에서 본다
     monkeypatch.setattr(route, "LOOK", 3)
     monkeypatch.setattr(route, "SECONDS", 3.0)
@@ -60,6 +61,7 @@ def plans(tmp_path):
 
 def test_region_with_a_block(tmp_path, monkeypatch):
     """블록 옆 영역만 두 번 쓴다. 스크래퍼는 한 번 집고 한 번 놓고, 블록에는 다가가지 않는다."""
+    monkeypatch.setattr(repair, "PASS", 1.5)                           # 두 번으로는 합격하지 않는 기준
     ask = dict(kind="fix", region=at(150, 40, 140, 80), exclude=[at(37, 40, 74, 80)], d=7.5)
     code, w, got, log = run(tmp_path, monkeypatch, ask)
     assert code == 0, log
@@ -74,7 +76,7 @@ def test_region_with_a_block(tmp_path, monkeypatch):
 
 
 def test_region_stroke_limit(tmp_path, monkeypatch):
-    """V2-19, V2-22. 지형이 그대로면 경로를 끝까지 쓸 때만 찍고, 15번 쓴 뒤 실패를 알리고 반납한다."""
+    """V2-19, V2-22. 지형이 그대로면 5번까지 이어 쓴 뒤에만 찍고, 15번 쓴 뒤 실패를 알리고 반납한다."""
     look = region_node.FlattenRegion.look
     frames = []
 
@@ -87,9 +89,10 @@ def test_region_stroke_limit(tmp_path, monkeypatch):
     monkeypatch.setattr(region_node.FlattenRegion, "look", unchanged)
     code, w, got, log = run(tmp_path, monkeypatch, dict(kind="fix", region=at(150, 40, 140, 80)), last=repair.LAST)
     assert code == 0 and got["state"] == "failed" and got["reason"] == region_node.SAID["limit"], log
-    assert not got["pass"] and got["strokes"] == len(plans(tmp_path)) == repair.LAST == 15
+    assert not got["pass"] and got["strokes"] == len(plans(tmp_path)) == repair.LAST == 10
     assert frames[0] == "map_0" and frames[-1] == f"map_{repair.LAST}" and 2 <= len(frames) <= repair.LAST + 1 and grips(w) == ["450", "c", "450"]
     shots = [int(f[4:]) for f in frames]
+    assert max(np.diff(shots)) <= repair.EVERY and f"다음에는 {repair.FINE:.1f} mm 로 봄" in log
     assert shots == sorted(set(shots)) and log.count("(예상, 찍지 않음)") == repair.LAST - (len(shots) - 1)
 
 
@@ -141,7 +144,7 @@ def test_region_takes_another_stroke(tmp_path, monkeypatch):
 
 
 def test_v2_22_anneal_on_the_robot(tmp_path, monkeypatch):
-    """경로 전체를 고르고 찍지 않고 끝까지 쓴 뒤 찍는다. 목표는 처음 지도에서 정한 값 그대로다 (V2-21)."""
+    """경로 전체를 고르고 이어 쓴 뒤 찍는다. 목표는 처음 지도에서 정한 값 그대로다 (V2-21)."""
     plan, goals = route.plan, []
     monkeypatch.setattr(route, "plan", lambda *a, **k: (goals.append(a[1].target), plan(*a, **k))[1])
     code, w, got, log = run(tmp_path, monkeypatch, dict(kind="fix", region=at(150, 40, 140, 80)), method="anneal", last=3)

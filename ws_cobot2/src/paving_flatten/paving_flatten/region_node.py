@@ -3,7 +3,7 @@
 ros2 run paving_flatten flatten_region --ros-args -p request:=요청.json -p area:=lower -p bed:=bed.json -p handeye:=T_gripper2camera.npy [-p go:=true] [-p each:=false] [-p find:=true] [-p view:=...]
 요청 (HMI 와 합의하기 전의 제안): {"kind": "fix", "region": {"center": [508.2, -120.4], "length": 150, "width": 80, "yaw": 0.3}, "exclude": [{"center": [400, -120.4], "length": 75, "width": 24, "yaw": 0}]}
 목표 높이는 처음 찍은 지도에서 영역의 평균이며 끝날 때까지 바꾸지 않는다. 요청에 "d" (mm) 를 넣으면 연석 윗면 - d 로 고른다.
-지도 한 장으로 남은 횟수 안의 경로 전체를 12가지 자갈 성질의 평균 점수로 고르고, 다시 찍지 않고 끝까지 쓴 뒤 찍는다. 불합격이면 남은 횟수로 다시 고른다.
+지도 한 장으로 남은 횟수 안의 경로 전체를 12가지 자갈 성질의 평균 점수로 고르고, 5번(repair.EVERY)까지 이어 쓴 뒤 다시 찍는다. 불합격이면 남은 횟수로 다시 고른다.
 method:=anneal (기본) 은 한 번씩 골라 만든 경로를 60초 동안 담금질로 바꿔 보고 (device:=auto 면 GPU, 없으면 C, 그것도 안 되면 numpy), method:=greedy 는 한 번씩 골라 만든 경로를 그대로 쓴다.
 kind 가 check 면 찍고 판정만 한다. go 를 주지 않으면 계획과 첫 쓸기만 저장하고 로봇을 움직이지 않는다. 답은 실행 폴더의 answer.json 에 남긴다.
 """
@@ -15,8 +15,7 @@ import numpy as np
 from ament_index_python.packages import get_package_share_directory
 
 from . import fast, flatten_node, gripper, region, repair, stroke_node
-from .choose import DEPTH, cut_depth
-from .flatten_node import DEEP, NEAR, SURE, Refused
+from .flatten_node import NEAR, Refused
 from .height_map import transform
 
 SAID = {"flat": "합격", "limit": "쓸기 횟수를 다 씀", "stuck": "더 나아지는 쓸기 없음", "no_room": "날이 들어갈 자리 없음", "short": "자갈이 모자라 합격할 수 없음", "extra": "자갈이 남아 합격할 수 없음"}
@@ -89,10 +88,15 @@ class FlattenRegion(flatten_node.Flatten):
                     raise Refused(str(e)) from None
                 new = now.push(act)
                 worst = [float(self.job.task.worst(q)) for q in (z, new.z)]
-                self.note(self.save, f"plan_{n + 1}", {"act": act.tolist(), "gripper_poses": gripper.from_stroke(act, area, side=self.side), "blade_side": self.side, "clear": p.clear, "dig": p.dig, "push_mL": push, "lowest_blade": low,
+                act, self.used = repair.lower(act, push, p)            # 얇은 쓸기는 날을 낮춰 보낸다
+                try:
+                    low, _ = self.allow(z, act, self.used)
+                except RuntimeError as e:
+                    raise Refused(str(e)) from None
+                self.note(self.save, f"plan_{n + 1}", {"act": act.tolist(), "gripper_poses": gripper.from_stroke(act, area, side=self.side), "blade_side": self.side, "clear": p.clear, "dig": self.used.dig, "push_mL": push, "lowest_blade": low,
                                                        "worst_mm": worst, "spill_mL": sum(new.amount()) - sum(now.amount()), **note}, area, act, before=z, expect=new.z)
                 text = (f"{n + 1}번째 쓸기 ({note['kind']} 후보, 점수 {note['score'][0]} → {note['score'][1]}): {'길이' if act[4] == region.LENGTH else '폭'} 방향, 길이 {act[0]:.0f} → {act[2]:.0f} mm, 폭 {act[1]:.0f} → {act[3]:.0f} mm, "
-                        f"날끝 높이 {act[5]:.1f} → {act[6]:.1f} mm, 미는 양 {push:.1f} mL. 목표와의 최대 차이 {worst[0]:.2f} → {worst[1]:.2f} mm 예상. 그림 {self.out}/plan_{n + 1}.png")
+                        f"날끝 높이 {act[5]:.1f} → {act[6]:.1f} mm, 미는 양 {push:.1f} mL, 파임 {self.used.dig:.1f} mm. 목표와의 최대 차이 {worst[0]:.2f} → {worst[1]:.2f} mm 예상. 그림 {self.out}/plan_{n + 1}.png")
                 return self.do(n, act, area, text), new.z
             except Refused as e:
                 avoid.append(act)
@@ -116,9 +120,9 @@ class FlattenRegion(flatten_node.Flatten):
         self.note(self.plan_picture, z)
         if kind == "check":
             return self.answer("done", "판정만 함", **self.told(z, 0))
-        n, p, depth, shot, before = 0, job.task.robot.params(dig=DEPTH), [DEPTH] * SURE, 0, z
+        n, p, shot, before = 0, job.task.robot.params(dig=repair.FINE), 0, z
         while True:
-            self.log(f"{n}번 쓴 뒤 목표와의 최대 차이 {self.job.task.worst(z):.2f} mm {'(찍은 지도)' if n == shot else '(예상, 찍지 않음)'} (합격 {region.LIMIT} 이하)")
+            self.log(f"{n}번 쓴 뒤 목표와의 최대 차이 {self.job.task.worst(z):.2f} mm {'(찍은 지도)' if n == shot else '(예상, 찍지 않음)'} (합격 {repair.PASS} 이하)")
             act, expect = self.one(n, z, area, p)
             if act is None:
                 why = self.job.why
@@ -129,15 +133,10 @@ class FlattenRegion(flatten_node.Flatten):
                 continue
             self.stage = "복귀"
             self.go(self.view)
-            used = p
+            used = self.used
             area, z, info, got, name = self.look(f"map_{n}", (info, got))
-            if n - shot == 1:                                          # 한 번만 쓰고 찍었을 때만 파임을 잰다
-                cut = cut_depth(before, z, act)
-                depth += [cut] if cut is not None else []
-                p = replace(p, dig=float(np.clip(np.mean(depth), *DEEP)))
-                self.log(f"자갈이 날끝보다 {'잴 수 없음' if cut is None else f'{cut:.1f} mm'} 더 파임 (믿은 깊이 {used.dig:.1f}). 다음에는 {p.dig:.1f} mm 로 봄")
-            else:
-                self.log(f"경로 {n - shot}번을 쓰고 찍음. 파임은 고치지 않음 ({p.dig:.1f} mm)")
+            p = replace(p, dig=repair.FINE)
+            self.log(f"{n - shot}번을 이어 쓰고 찍음. 예상한 최대 차이 {self.job.task.worst(expect):.2f} mm. 마지막 쓸기는 파임 {used.dig:.1f} mm 로 썼고, 다음에는 {p.dig:.1f} mm 로 봄")
             self.note(self.compare, f"result_{n}", before, z, expect, act, area, used)
             before, shot = z, n
             self.note(self.spilled, name, area)

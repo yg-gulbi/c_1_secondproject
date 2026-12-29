@@ -59,6 +59,24 @@ def test_v2_23_pick_device():
         fast.pick("gpu")
 
 
+def test_v2_24_chains_keep_their_own_beds(monkeypatch):
+    """함께 돌린 담금질마다 남긴 점수가 그 경로를 처음부터 다시 쓴 점수와 같고, 처음 경로보다 나쁘지 않다."""
+    pytest.importorskip("torch")
+    from paving_flatten import repair
+    monkeypatch.setattr(route, "CHAINS", 4)
+    monkeypatch.setattr(route, "BATCH_GPU", 16)
+    t, bed = scene()
+    level, rng = flow.plan(bed.z, t).level, np.random.default_rng(0)
+    pool = np.concatenate([repair.candidates(rng, way, t, level + bed.p.dig, bed.p, 40) for way in (region.LENGTH, region.WIDTH)])
+    f = route.Fast(t, level, bed.p, bed.z, 3, pool, (), "torch_cpu")
+    best, stats = route._chains((f, [], 0, 6.0))
+    start = float(f.cost(f.z0, [0])[0])
+    assert len(best) == stats["chains"] == 4 and stats["accepted"] > 4 and stats["rounds"] > route.SHARE
+    for c, acts in best:
+        assert c <= start and len(acts) <= 3 and c == pytest.approx(float(f.cost(f.states(acts)[-1], [len(acts)])[0]), abs=1e-6)
+    assert min(c for c, _ in best) < start
+
+
 @pytest.mark.parametrize("device", ["c", "torch_cpu"])
 def test_v2_23_anneal_on_each_device(device):
     if device == "torch_cpu":

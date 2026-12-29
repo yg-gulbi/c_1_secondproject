@@ -140,7 +140,7 @@ def test_pile_stays_below_the_curb(monkeypatch):
     assert (old > 0.5).sum() >= 10 and (new > 0.5).sum() <= 0.2 * (old > 0.5).sum()
 
 
-@pytest.mark.parametrize("offset, why", [(1.49, "flat"), (1.51, "limit")])
+@pytest.mark.parametrize("offset, why", [(1.99, "flat"), (2.01, "limit")])
 def test_stroke_limit_per_request(monkeypatch, offset, why):
     """V2-19. 구역을 바꾸거나 거절된 쓸기를 다시 골라도 한도째 쓸기 뒤의 관측에서 끝난다."""
     t = region.task(BED, BED, target=22.5)
@@ -159,7 +159,7 @@ def test_stroke_limit_per_request(monkeypatch, offset, why):
     assert job.now == (152, 304)
     assert job.next(z, p, avoid=[np.zeros(8)])[0] is not None
     z[:] = 22.5 + offset
-    assert job.next(z, p)[0] is None and job.why == why and job.used == repair.LAST == 15
+    assert job.next(z, p)[0] is None and job.why == why and job.used == repair.LAST == 10
 
 
 def test_replan_keeps_request_limit():
@@ -185,3 +185,13 @@ def test_zones_of_a_moving_robot():
     assert all(max(a[0], a[2]) - min(a[0], a[2]) <= long for a in acts)
     late = acts[max((i for i, k in enumerate(where) if k == 0), default=-1) + 1:]
     assert not any(first[0] <= a[2] < first[1] for a in late)
+
+
+def test_thin_stroke_goes_lower():
+    """얇게 미는 쓸기만 날을 0.4 mm 낮추고, 날끝에서 파임을 뺀 높이(예상 지도)는 그대로다."""
+    p, act = repair.replace(repair.sim.Params(), dig=repair.FINE), np.array([150.0, 70, 150, 20, 90, 25, 25.5, 0.3])
+    same, q = repair.lower(act, 1.5, p)
+    assert np.array_equal(same, act) and q.dig == 2.9
+    down, q = repair.lower(act, 1.4, p)
+    assert q.dig == 2.5 and down[5:7] == pytest.approx([24.6, 25.1]) and np.array_equal(np.delete(down, (5, 6)), np.delete(act, (5, 6))) and act[5] == 25
+    assert down[5:7] - q.dig == pytest.approx(act[5:7] - p.dig)

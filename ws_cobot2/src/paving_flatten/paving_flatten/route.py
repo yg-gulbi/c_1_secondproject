@@ -23,6 +23,7 @@ from .region import LENGTH, WIDTH
 CASES = tuple(product((-0.3, 0.0, 0.3), (12.0, 16.0), (2.0, 3.0)))   # 파임 차이 (mm, 지금 믿는 깊이에 더함), 옮긴 자갈의 비탈 (도), 닿는 면이 날 중심보다 앞선 양 (mm). v1 robust.CASES 와 같은 12조건
 SECONDS = 60.0                                                         # 담금질 시간 (s). 협동1, v1 robust 와 같다
 BATCH, BATCH_GPU = 32, 256                                             # 한 번에 빠른 계산으로 견주는 바꾼 경로 수 (CPU, GPU)
+CHAINS, SHARE = 1, 3                                                   # GPU 에서 함께 돌리는 담금질 수 (한 번에 견주는 BATCH_GPU 개를 나눠 쓴다), 도중에 뒤처진 절반을 앞선 절반으로 바꾸는 횟수
 KEEP = 3                                                               # 담금질 하나에서 정밀 계산으로 다시 잴 좋은 경로 수
 LOOK = 6                                                               # 한 번씩 고를 때 12조건으로 견주는 후보 수
 HOT, COLD = 0.6, 0.03                                                  # 처음과 마지막 온도 (점수의 단위)
@@ -153,9 +154,9 @@ class Planner:
         if device not in ("cuda", "torch_cpu") and self.pool is not None and workers > 1:  # GPU 는 한 프로세스에서 한꺼번에 많이 계산한다
             got = list(self.pool.map(_chain, [(search, r.done, s, seconds) for s in seeds]))
         else:
-            got = [_chain((search, r.done, seeds[0], seconds))]
+            got = [(_chains if search.engine.tdev and CHAINS > 1 else _chain)((search, r.done, seeds[0], seconds))]
         stats = {k: sum(g[1][k] for g in got) for k in ("evaluated", "accepted", "uphill")}
-        stats["chains"], stats["seconds"], stats["device"] = len(got), round(max(g[1]["seconds"] for g in got), 1), device
+        stats["chains"], stats["seconds"], stats["device"] = sum(g[1].get("chains", 1) for g in got), round(max(g[1]["seconds"] for g in got), 1), device
         found = sorted((x for g in got for x in g[0]), key=lambda x: x[0])
         best, seen = min(self.shortest(r), r, key=lambda q: q.cost), set()
         for _, acts in found:
@@ -272,6 +273,62 @@ def _chain(job):
             top = sorted(top + [(cur, [a.copy() for a in acts])], key=lambda x: x[0])[:KEEP]
     stats["seconds"] = time.monotonic() - t0
     return top, stats
+
+
+def _chains(job):
+    """담금질 CHAINS 개를 GPU 에서 함께 돌린다. 저마다 따로 옮겨 가고, SHARE 번 뒤처진 절반이 앞선 절반의 경로를 이어받는다. 반환은 _chain 과 같다."""
+    fast, start, seed, seconds = job
+    rng, t0, T_ = np.random.default_rng(seed), time.monotonic(), fast.engine.torch
+    n, each = CHAINS, max(BATCH_GPU // CHAINS, 1)
+    first = [np.asarray(a, float) for a in start]
+    S = T_.cat(fast.states(first))                                     # [쓸기 수 + 1, 조건, u, v]
+    bank = S.new_zeros((n, fast.left + 1, *S.shape[1:]))               # 탐색마다 쓸기마다의 지형
+    bank[:, :len(S)] = S
+    at = fast.engine.at
+    acts, cur = [list(first) for _ in range(n)], np.full(n, float(fast.cost(S[-1:], [len(first)])[0]))
+    best, stats, shared = [(cur[0], first)] * n, dict(evaluated=0, accepted=0, uphill=0, chains=n, rounds=0), 0       # best: 탐색마다 가장 좋았던 경로
+    while (f := (time.monotonic() - t0) / seconds) < 1:
+        if f > (shared + 1) / (SHARE + 1):                             # 뒤처진 절반이 앞선 절반을 이어받는다
+            shared += 1
+            order = np.argsort(cur)
+            good, bad = order[:n // 2], order[n - n // 2:]
+            bank[at(bad)] = bank[at(good)]
+            cur[bad] = cur[good]
+            for g, b in zip(good, bad):
+                acts[b] = list(acts[g])
+        props = [(k, *q) for k in range(n) for q in (fast.propose(acts[k], rng) for _ in range(each)) if q is not None]
+        if not props:
+            continue
+        who, i0, L = np.array([q[0] for q in props]), np.array([q[1] for q in props]), np.array([len(q[2]) - q[1] for q in props])
+        Z, ok = bank[at(who), at(i0)], np.ones(len(props), bool)
+        for k in range(int(L.max(initial=0))):
+            on = np.nonzero(L > k)[0]
+            Z[at(on)], peak = fast.step(Z[at(on)], np.array([props[j][2][i0[j] + k] for j in on]))
+            ok[on] &= peak <= fast.most + 0.1
+        c = np.where(ok, fast.cost(Z, [len(q[2]) for q in props]), np.inf)
+        stats["evaluated"] += len(props)
+        stats["rounds"] += 1
+        T, moved = HOT * (COLD / HOT) ** f, []
+        for k in range(n):                                             # 탐색마다 _chain 과 같은 규칙으로 옮긴다
+            mine = np.nonzero((who == k) & np.isfinite(c))[0]
+            if not len(mine):
+                continue
+            w = np.exp(-(c[mine] - c[mine].min()) / T)
+            j = int(rng.choice(mine, p=w / w.sum()))
+            if c[j] >= cur[k] and rng.random() >= math.exp((cur[k] - c[j]) / T):
+                continue
+            stats["accepted"] += 1
+            stats["uphill"] += int(c[j] > cur[k])
+            acts[k], cur[k] = props[j][2], float(c[j])
+            moved.append(j)
+            if cur[k] < best[k][0]:
+                best[k] = cur[k], acts[k]
+        moved = np.array(moved, int)
+        for k in range(int(L[moved].max(initial=0))):                  # 옮긴 탐색의 지형을 바뀐 쓸기부터 다시 만든다
+            on = moved[L[moved] > k]
+            bank[at(who[on]), at(i0[on] + k + 1)] = fast.step(bank[at(who[on]), at(i0[on] + k)], np.array([props[j][2][i0[j] + k] for j in on]))[0]
+    stats["seconds"] = time.monotonic() - t0
+    return best, stats
 
 
 def plan(bed, task, plan, rng, avoid=(), left=1, method="anneal", seconds=None, workers=1, device="auto", **how):

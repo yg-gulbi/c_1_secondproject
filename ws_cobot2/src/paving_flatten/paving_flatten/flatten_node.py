@@ -1,7 +1,7 @@
 """학습한 정책이 고른 쓸기를 평평해질 때까지 이어서 쓴다. 이동과 반납은 one_stroke 와 같다.
 
 찍기 → 평평하면 끝 → 정책이 쓸기 하나를 고름 → 많이 밀면 날끝을 올림 → 벽 간격을 재고 맞추기 → 쓸기 → 찍는 자리로 가서 다시 찍기 → 되풀이
-한 번 쓸 때마다 자갈이 날끝보다 얼마나 더 파였는지 재서 다음 쓸기의 높이에 쓴다. 스크래퍼가 손 안에서 돌아갔으면 받침에 꽂았다가 다시 쥔다.
+한 번 쓸 때마다 자갈이 날끝보다 얼마나 더 파였는지 재서 다음 쓸기의 높이에 쓴다. 쓰는 도중에는 스크래퍼를 다시 쥐지 않는다 (2026-12-28 사용자 결정).
 스크래퍼는 첫 쓸기 전에 한 번 집고, 쥔 채로 찍고 판정하다가 다 끝나면 반납한다. 찍는 자리에서 쥔 스크래퍼는 화면 아래쪽에만 보여 인도를 가리지 않는다.
 날을 내리기 전에 카메라로 벽과의 간격을 잰다. 벽에 바짝 붙은 쓸기는 안쪽으로 옮기고, 그래도 할 수 없으면 날을 내리지 않고 다른 쓸기를 고른다.
 ros2 run paving_flatten flatten --ros-args -p area:=lower -p bed:=bed.json -p handeye:=T_gripper2camera.npy -p policy:=ppo.pt -p python:=PyTorch가_있는_python3 [-p go:=true]
@@ -41,11 +41,14 @@ from .height_map import posx_to_matrix, transform
 LAST = 15                        # 쓸기 횟수의 한도. 학습과 같음
 CLEAR = 2.4                      # 계획에서 날과 벽 사이 (mm). 폭 80 mm 인도에 날 75 mm 를 똑바로 두면 양쪽에 2.5 mm 남는다 (2026-12-24 사용자 결정)
 NEAR, ROOM = 1.0, 2.0            # 내리기 전에 잰 간격이 NEAR 보다 좁으면 내리지 않는다. 벽에서 ROOM 보다 가까운 쓸기는 그만큼 안쪽으로 옮겨 쓴다 (mm)
-FAR, SAME = 5.0, 0.5             # 계획한 자리에서 이보다 많이 옮겨야 하면 벽을 잘못 찾은 것이다 (옆 돌기까지 16). 이만큼 안으로 맞으면 더 옮기지 않는다 (mm)
+FAR, SAME = 5.0, 1.0             # 계획한 자리에서 이보다 많이 옮겨야 하면 벽을 잘못 찾은 것이다 (옆 돌기까지 16). 이만큼 안으로 맞으면 더 옮기지 않는다 (mm)
+FREE, EDGE = 5.0, 4.0            # 날이 어느 벽에서도 FREE 넘게 떨어지는 쓸기는 재지 않고 절대좌표로 내린다. 재지 못한 쓸기도 절대좌표로 쓰되 미는 방향의 끝은 벽에서 EDGE 만큼 띄운다 (mm, 2026-12-29 사용자 결정)
+FIXED = {2: (0.31, 1.59), 3: (-0.81, 1.74)}                              # 절대좌표 보정: 손목 방향 (90도 단위) 마다 날끝이 계획보다 벗어나는 만큼 더할 BASE X, Y (mm). 2026-12-28~29 실기 측정 102번과 132번의 가운데 값.
+                                                                         # 옆으로는 1.6 mm, 미는 방향으로는 3.7 mm 까지 벗어났다. 카메라 장착값(handeye)이나 인도 자리(bed)를 바꾸면 다시 구한다
 ALIGN = 5                        # 날을 맞추려고 옮기는 횟수
 WAIT, CALM = 60.0, 5.0           # 지도를 쓸 수 없으면 (사람 손 등) 이만큼 기다리며 다시 찍는다. 쓸 수 있게 된 뒤 이만큼 그대로여야 움직인다 (초)
+DOWN = 10.0                      # 간격을 맞춘 뒤 날을 내리는 속도 (mm/s). 2 mm/s 로 쓸기마다 8~10초 걸려 올렸다 (2026-12-28 사용자 결정)
 SPIN = 10.0                      # 처음에 찍는 자리로 도는 속도 (도/초)
-TURN = 5.0                       # 쥔 스크래퍼가 처음 쥐었을 때보다 이만큼 넘게 돌아갔으면 다시 쥔다 (도)
 SURE, DEEP = 3, (2.5, 3.8)       # 파이는 깊이: DEPTH 를 이만큼 잰 것으로 치고 실제로 잰 값과 평균 낸다. 믿을 범위 (mm)
 LOOK = 50.0                      # 카메라가 보는 쪽 끝 벽이 시작 자리에서 이보다 가까우면 그만큼 물러나서 간격을 잰다 (mm)
 
@@ -86,10 +89,10 @@ def settle(faces, last):
     return np.array([move[0], move[1:].mean()])
 
 
-def inward(room):
-    """벽까지의 간격 (로봇 쪽, 먼 쪽, -Y 쪽, +Y 쪽) → 어느 벽에서도 ROOM 넘게 떨어지게 옮길 양 (u, v). 양쪽이 다 좁으면 가운데로."""
+def inward(room, keep=ROOM):
+    """벽까지의 간격 (로봇 쪽, 먼 쪽, -Y 쪽, +Y 쪽) → 어느 벽에서도 keep 넘게 떨어지게 옮길 양 (u, v). 양쪽이 다 좁으면 가운데로."""
     low, high = np.array(room)[[0, 2]], np.array(room)[[1, 3]]
-    return np.where(low + high < 2 * ROOM, (high - low) / 2, np.maximum(ROOM - low, 0) - np.maximum(ROOM - high, 0))
+    return np.where(low + high < 2 * keep, (high - low) / 2, np.maximum(keep - low, 0) - np.maximum(keep - high, 0))
 
 
 def back(act, length):
@@ -106,8 +109,12 @@ class Refused(RuntimeError):
     """이 쓸기만 할 수 없다. 날을 내리지 않았으므로 다른 쓸기를 고르면 된다."""
 
 
-class Turned(RuntimeError):
-    """스크래퍼가 손 안에서 돌아갔다. 날을 내리지 않았으므로 받침에 꽂았다가 다시 쥐면 된다."""
+class Unseen(Refused):
+    """간격을 재지 못했다. 로봇과 스크래퍼는 멀쩡하므로 절대좌표로 쓴다."""
+
+
+class Dropped(RuntimeError):
+    """쥐고 있던 스크래퍼를 놓쳤다."""
 
 
 class Flatten(CameraPick):
@@ -121,7 +128,9 @@ class Flatten(CameraPick):
         self.find, self.picks = p("find", False), 0                     # 카메라로 찾아 잡을지, 그렇게 잡은 횟수
         self.holding, self.fault, self.shift = p("held", False), False, np.zeros(2)
         self.joints = np.array(p("view", [0.0] * 6), float)
-        self.fresh, self.tilt = False, None                              # 쥔 뒤 아직 쓸지 않았는지, 처음 쥐었을 때의 기울기
+        self.known = {}                                                  # 손목 방향 (90도 단위) 마다 앞 쓸기에서 잰 (인도의 자리, 날끝의 치우침, 벽). 다음 쓸기를 처음부터 맞는 자리에서 시작하고, 벽 돌기를 못 찾을 때 대신 쓴다. 날은 쓸기마다 다시 잰다.
+                                                                         # 손목이 돌면 카메라 장착 오차가 다른 쪽으로 나타나 방향을 섞으면 2~4 mm 어긋난다 (2026-12-28 실기)
+        self.wall = None                                                 # 이 쓸기에서 먼저 잰 벽과 날끝 (GapNode.last)
 
     # ---- 로봇: 움직이다 잘못되면 fault 가 남는다. 그때는 스크래퍼를 반납하러 움직이지 않는다
     def move(self, *a, **k):
@@ -155,23 +164,21 @@ class Flatten(CameraPick):
         self.fault = False
         return width
 
-    def pick(self, again=False):
-        """스크래퍼를 쥔다. again: 방금 꽂은 자리를 알므로 멀리서 찾지 않는다. 작업자가 잡지 말라고 하면 쥐지 않고 돌아온다."""
+    def pick(self):
+        """스크래퍼를 쥔다. 작업자가 잡지 말라고 하면 쥐지 않고 돌아온다."""
         if not self.find:
             super().pick()
-        elif not self.hunt(again):
+        elif not self.hunt():
             return
-        self.holding, self.fresh, self.tilt = True, True, None
+        self.holding, self.known = True, {}
 
-    def hunt(self, again):
+    def hunt(self):
         """카메라로 찾아 잡는다. 반환: 잡았는지. 못 찾거나 잘못 잡으면 RuntimeError."""
-        self.picks, self.stage, spot = self.picks + 1, "찾기", self.pick_pose
-        if not again:
-            far = self.search(f"pick_{self.picks}_far", last=False)
-            if not far["found"]:
-                raise RuntimeError(f"스크래퍼를 찾지 못해 움직이지 않음. {far['reason']}")
-            spot = far["pose"]
-        near = self.above(spot, f"pick_{self.picks}_near")
+        self.picks, self.stage = self.picks + 1, "찾기"
+        far = self.search(f"pick_{self.picks}_far", last=False)
+        if not far["found"]:
+            raise RuntimeError(f"스크래퍼를 찾지 못해 움직이지 않음. {far['reason']}")
+        near = self.above(far["pose"], f"pick_{self.picks}_near")
         text = f"스크래퍼를 찾음. 원래 자리에서 {np.round(near['moved_mm'], 1).tolist()} mm, {near['turned_deg']:+.1f}도. 잡을 자세 {np.round(near['pose'], 2).tolist()}"
         self.log(text)
         if self.each and not self.approved(f"{text}\nfile://{near['picture']} 에서 초록 네모가 손잡이 윗면의 네 변에 맞으면 내려가 잡습니다.", high=False):
@@ -250,27 +257,41 @@ class Flatten(CameraPick):
         for _ in range(2):
             node = GapNode()
             try:
-                got = node.run()
+                got = node.run(last=self.wall)
+                self.wall = node.last
+                if "벽" in node.reused:
+                    self.log("벽 돌기가 모자라 먼저 잰 벽의 자리를 씀. 옆벽 경계선으로 확인함")
+                if "날" in node.reused:
+                    self.log("날 윤곽을 재지 못해 이 쓸기에서 먼저 잰 날끝을 씀")
+                    if abs(self.width - stroke_node.HELD) > 2:
+                        self.fault = True
+                        raise Dropped(f"스크래퍼를 놓침: 그리퍼 폭 {self.width:.1f} mm")
                 return np.array(got["tip"]), tuple(got["center"]), got["yaw"]
+            except Dropped:
+                raise
             except (RuntimeError, ValueError) as e:
                 why = e
                 self.log(f"간격을 다시 잼: {e}")
             finally:
                 node.destroy_node()
-        raise Refused(f"간격을 재지 못함: {why}")
+        if self.width is None or not abs(self.width - stroke_node.HELD) <= 2:      # 보지 못한 채 쓸 것이므로 쥐고 있는지는 폭으로 확인한다
+            self.fault = True
+            raise Dropped(f"스크래퍼를 놓침: 그리퍼 폭 {self.width}")
+        raise Unseen(f"간격을 재지 못함: {why}")
 
-    def grasp(self):
-        """measure 와 같다. 쓸고 난 뒤 스크래퍼가 손 안에서 돌아갔으면 Turned."""
-        try:
-            tip, center, yaw = self.measure()
-        except Refused as e:
-            if self.fresh:
-                raise
-            raise Turned(str(e)) from None
-        self.tilt = tip[3] if self.tilt is None else self.tilt
-        if abs(tip[3] - self.tilt) > TURN and not self.fresh:
-            raise Turned(f"스크래퍼가 손 안에서 {tip[3] - self.tilt:+.0f}도 돌아감")
-        return tip, center, yaw
+    def absolute(self, act, area, hand):
+        """재지 않고 쓸 때의 (시작과 끝 (u, v), 두 그리퍼 자세, 인도의 자리, 벽까지의 가장 좁은 간격). 이번 실행에서 같은 손목 방향으로 잰 것이 있으면 그것으로, 없으면 FIXED 로 보정한다. 둘 다 없으면 None."""
+        if hand in self.known:
+            where, side, _ = self.known[hand]
+        elif hand in FIXED:
+            where, side = replace(area, center=tuple(np.add(area.center, FIXED[hand]).tolist())), self.side
+        else:
+            return None
+        tip = np.array([*side, gripper.BLADE, blade.TILT, 0.0, 0.0])
+        rooms = [blade.gaps(tip, posx_to_matrix(q), where) for q in gripper.from_stroke(act, where, side=side)]
+        go = np.abs(act[2:4] - act[:2]) >= np.abs(act[2:4] - act[:2]).max()                        # 미는 방향만 더 띄운다. 옆은 계획이 CLEAR 만큼 띄웠다
+        spots = [uv + inward(room, EDGE) * go for uv, room in zip((act[:2], act[2:4]), rooms)]
+        return spots, [list(q) for q in gripper.from_stroke(np.array([*spots[0], *spots[1], *act[4:]]), where, side=side)], where, float(np.min(rooms))
 
     # ---- 쓸기
     def choose(self, z, n, p, flip=0):
@@ -305,18 +326,42 @@ class Flatten(CameraPick):
         """시작 자리 위에서 간격을 재고 옮겨 맞춘 뒤 내려서 쓴다. 반환: 벽을 피해 옮긴 것까지 넣은 실제 쓸기."""
         self.stage = "간격 재기"
         plan = gripper.from_stroke(act, area, side=self.side)
-        ends, high = [list(q) for q in plan], plan[0][2] + 45 - act[5]              # 날끝이 벽보다 약 13 mm 위
+        hand = posx_to_matrix(plan[0])[:2, 0]
+        hand = round(np.degrees(np.arctan2(hand[1], hand[0])) / 90) % 4
+        where, side, self.wall = self.known.get(hand, (area, self.side, None))      # 돌기를 못 찾으면 앞 쓸기에서 잰 벽을 쓴다. 옆벽 경계선이 그때와 같을 때만 (gap_node.again)
+        ends, high = [list(q) for q in gripper.from_stroke(act, where, side=side)], plan[0][2] + 45 - act[5]              # 날끝이 벽보다 약 13 mm 위
         R, away = posx_to_matrix(ends[0])[:3, :3], np.subtract(*area.to_base([[back(act, area.length), 0.0], [0.0, 0.0]]))
         over = lambda q, off=(0.0, 0.0): [q[0] + off[0], q[1] + off[1], high, *q[3:]]
+        sure = self.absolute(act, area, hand)
+        free = sure is not None and sure[3] >= FREE
+        if free:
+            ends, away = sure[1], np.zeros(2)
         try:
             self.go(over(ends[0], away))
         except stroke_node.Late as e:                                    # 공중에서 닿지 못했다. 로봇이 멀쩡하면 다른 쓸기를 고른다
             self.check(self.holding, high=False)
             self.fault = False
             raise Refused(str(e)) from None
-        for _ in range(ALIGN):
+        tips = []
+        if free:
+            spots, ends, real, near = sure
+            self.log(f"벽에서 {near:.1f} mm 넘게 떨어진 쓸기라 재지 않고 절대좌표로 내림")
+        for _ in () if free else range(ALIGN):
             time.sleep(0.5)
-            tip, center, yaw = self.grasp()
+            try:
+                tip, center, yaw = self.measure()
+            except Unseen as e:
+                if tips:                                                 # 이 쓸기에서 한 번은 쟀고 그 자리로 옮겼다
+                    rooms = np.array([room(q) for q in ends])
+                    self.log(f"{e}. 앞서 재서 옮긴 자리에서 그대로 내림")
+                    break
+                if sure is None:
+                    raise
+                spots, ends, real, _ = sure
+                self.log(f"{e}. 취소하지 않고 절대좌표로 내림. 벽을 피해 옮긴 양 {np.round(np.subtract(spots, [act[:2], act[2:4]]), 1).tolist()}")
+                break
+            tips.append(tip)
+            tip = np.median(tips, 0)                                     # 한 번 튄 값에 끌려다니지 않게 이 쓸기에서 잰 것의 가운데 값을 쓴다
             real = replace(area, center=center, yaw=yaw)
             aim = lambda uv, q: [*(real.to_base(uv) - (R @ tip[:3])[:2]).tolist(), *q[2:]]             # 날끝이 uv 에 오는 그리퍼 자세
             room = lambda q: blade.gaps(tip, posx_to_matrix(q), real)
@@ -335,18 +380,21 @@ class Flatten(CameraPick):
             ends = want
             self.move(over(ends[0], away), 10)
         else:
-            raise Refused(f"{ALIGN}번 옮겨도 쓸 자리에 맞지 않음")
-        if rooms.min() < NEAR:
+            if not free:
+                raise Refused(f"{ALIGN}번 옮겨도 쓸 자리에 맞지 않음")
+        if tips and rooms.min() < NEAR:
             raise Refused(f"날과 벽 사이가 {rooms.min():.2f} mm 로 {NEAR} mm 보다 좁음")
+        if tips:
+            self.known[hand] = real, tip[:2].tolist(), self.wall and (*self.wall[:3], None, None)      # 날은 쓸면서 손 안에서 움직일 수 있어 넘기지 않는다
         self.last_check(np.array([*spots[0], *spots[1], *act[4:]]), real)
         self.move(over(ends[0]), 30)
-        self.stage, self.fresh = "쓸기", False
+        self.stage = "쓸기"
         time.sleep(0.3)
         rest, end = [], time.monotonic() + 0.5
         while time.monotonic() < end:
             rest.append(self.state()[1])
         rest = np.mean(rest, 0)
-        self.move(ends[0], 2, rest)
+        self.move(ends[0], DOWN, rest)
         self.move(ends[1], self.sweep_speed, rest)
         self.move([*ends[1][:2], stroke_node.top(ends[1]), *ends[1][3:]], 50, rest)
         return np.array([*spots[0], *spots[1], *act[4:]])
@@ -378,7 +426,7 @@ class Flatten(CameraPick):
         raise RuntimeError("고른 쓸기 네 개를 모두 할 수 없음")
 
     def do(self, n, act, area, text):
-        """고른 쓸기 하나를 로봇으로 쓴다. 스크래퍼가 손 안에서 돌아갔으면 다시 쥐고 한 번 더 한다. 반환: 실제로 쓴 쓸기. 계획만 하거나 작업자가 끝내면 None."""
+        """고른 쓸기 하나를 로봇으로 쓴다. 반환: 실제로 쓴 쓸기. 계획만 하거나 작업자가 끝내면 None."""
         self.log(text)
         if not self.start:
             return self.log("로봇은 움직이지 않음. 그림을 확인한 뒤 움직이려면 -p go:=true")
@@ -391,13 +439,7 @@ class Flatten(CameraPick):
         if abs(self.width - stroke_node.HELD) > 2:
             self.fault = True
             raise RuntimeError(f"스크래퍼를 놓침: 그리퍼 폭 {self.width:.1f} mm")
-        try:
-            return self.sweep(act, area)
-        except Turned as e:
-            self.log(f"{e}. 받침에 꽂았다가 다시 쥠")
-        self.put()
-        self.pick(again=True)
-        return self.sweep(act, area) if self.holding else None
+        return self.sweep(act, area)
 
     # ---- 순서
     def loop(self):

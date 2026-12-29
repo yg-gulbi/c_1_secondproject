@@ -55,7 +55,7 @@ class Dock(World):
             self.width = 0.0
 
     def force(self):
-        return 8.0 * bool(self.block and self.pose[2] < self.block)
+        return 18.0 * bool(self.block and self.pose[2] < self.block)
 
     def paint(self, pose):
         images, depths = dock_scene.draw(PICK, self.truth, posx_to_matrix(pose) @ high(), what=self.what)
