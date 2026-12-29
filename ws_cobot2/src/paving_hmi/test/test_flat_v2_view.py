@@ -57,7 +57,8 @@ def test_sweep_arrow_and_ar_items():
     img = F.map_image(MAP, ar=True)
     assert img.width() == 37 * F.UP and img.height() == 10 * F.UP
     assert img.pixelColor(18 * F.UP, 5 * F.UP).alpha() < 40               # 목표 근처 = 투명
-    assert img.pixelColor(2, 5 * F.UP).alpha() > 150 and img.pixelColor(2, 5 * F.UP).blue() > 200    # 낮음 = 하늘색 진하게
+    a = img.pixelColor(2, 5 * F.UP).alpha()
+    assert 60 < a <= F.AR_ALPHA and img.pixelColor(2, 5 * F.UP).blue() > 200    # 낮음 = 하늘색, 반투명
     assert img.pixelColor(2, 2).alpha() < 60                              # 못 찍은 칸 (j = 0) 투명
     assert [it for it in items if it[0] == "arrow"][0][1][:2] == (300.0, -200.0)
 

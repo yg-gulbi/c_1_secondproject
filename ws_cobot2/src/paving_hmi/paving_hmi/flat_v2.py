@@ -87,7 +87,10 @@ def cubic(g, x, axis):
     return np.moveaxis(out, 0, axis)
 
 
-AR_LOW, AR_HIGH = (0, 190, 255), (255, 0, 190)     # AR: 하늘색 = 낮음(채울 곳), 자홍 = 높음(깎을 곳). 주황 모래와 안 겹침
+AR_LOW, AR_HIGH = (60, 200, 255), (235, 70, 200)    # AR: 하늘색 = 낮음(채울 곳), 자홍 = 높음(깎을 곳). 주황 모래와 안 겹침
+
+
+AR_ALPHA = 110                     # AR 지도 최대 불투명도 (0~255): 모래가 비쳐 보이게
 
 
 def map_image(m, up=UP, alpha=255, shade=False, ar=False):
@@ -100,7 +103,7 @@ def map_image(m, up=UP, alpha=255, shade=False, ar=False):
     if ar:
         lo, hi = np.array(AR_LOW, float), np.array(AR_HIGH, float)
         col = np.where((t < 0)[..., None], lo, hi)
-        a = np.clip((np.abs(z) - 0.3) / (PASS_MM - 0.3), 0.0, 1.0) ** 0.7 * 235 * ok    # 0.3 mm 안 = 투명, 1.5 mm 넘으면 진하게
+        a = np.clip((np.abs(z) - 0.3) / (PASS_MM - 0.3), 0.0, 1.0) ** 0.7 * AR_ALPHA * ok    # 0.3 mm 안 = 투명, 1.5 mm 넘어도 반투명 (12-29 사용자 "너무 진함")
         rgba = np.dstack([col[..., 0], col[..., 1], col[..., 2], a]).astype(np.uint8)
         rgba = np.ascontiguousarray(rgba.transpose(1, 0, 2))
         h, w = rgba.shape[:2]
