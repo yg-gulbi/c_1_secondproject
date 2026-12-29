@@ -638,3 +638,31 @@
 - 위 단일 쓸기 변경과 기존 연속 쓸기 파라미터·F21 시험 및 [one-stroke.md](../parts/flatten/one-stroke.md)와 [design.md](../parts/flatten/design.md)의 연속 쓸기 설명을 함께 옮기고 `paving_flatten`을 다시 빌드합니다.
 - SWEEP-30 소스·설치본 비교 통과. ROS 2 시험용 서비스에서 F5-2·3, F15-1·4, F21-1·2 10건 통과. 실기 접촉력·정지 거리·파고든 깊이는 미확인입니다. 로컬 기록 `C_1_flatten_repair/log/sweep_all_20261228_135430/C_1_flatten_tolerance/`의 `before.log`, `after.log`, `build.log`, `installed.log`, `ros_test.log`.
 - 빌드 뒤 작업 트리에 추가된 `robust_loop`도 같은 `sweep`으로 보냅니다. 이 변경은 빌드와 위 ROS 시험에 포함되지 않았습니다. 현재 소스에서 SWEEP-30을 다시 실행해 설치본과 두 쓸기 요청이 동일함을 확인했습니다(`current.log`).
+
+## 2026-12-29 · flatten-v1 PPO 부분 관측과 5회 주기 재촬영
+
+### F24-5 · rolling 작업 구간 속도
+
+기준은 `c83ce48`에 위 작업 트리의 rolling 구현을 적용한 상태다. 사용자가 지정한 선속도를 적용하기 위해 `ws_cobot2/src/paving_flatten/paving_flatten/flatten_node.py`에서 `sweep`의 시작점 상공 이동과 `rolling_loop`의 촬영 위치 복귀를 `ROLLING_AIR` 100 → 200 mm/s로, `execute_stroke`의 날 하강을 `ROLLING_DOWN` 2 → 10 mm/s, 상승을 `ROLLING_UP` 50 → 200 mm/s로 변경했다. 기존 가속도 계산에 따라 각각 400, 20, 400 mm/s²로 요청한다. 쓸기 30 mm/s, 힘 정지 20 N, 집기·반납과 다른 모드는 유지한다. 시작 로그에 속도 네 가지를 추가했다.
+
+함께 옮길 파일은 같은 패키지의 `test/test_rolling_node.py` 및 `docs/parts/flatten/design.md`, `verification.md`다. F24-5는 두 번의 쓸기와 촬영 위치 복귀에 전달한 모의 MoveLine 요청을 확인한다. 실기 도달 속도와 힘·정지 거리, 고속 구간의 관측률은 미검증이다. 근거는 `C_1_flatten_repair/log/rolling_speed_20261229_1802/`에 남겼다.
+
+### F24-1~4 · 부분 관측과 재계획
+
+기준은 `flatten-v1`의 `c83ce48`이다. 파트1에서 전체 촬영 위치로 돌아가는 횟수를 줄이면서 쓸기마다 지형과 보정값을 갱신하기 위해 추가했다. 기존 `adaptive`와 `robust`의 기본 설정과 공용 ROS 인터페이스는 유지한다.
+
+| 옮길 파일 | 변경 전 | 변경 후와 이유 |
+| --- | --- | --- |
+| `ws_cobot2/src/paving_flatten/paving_flatten/flatten_node.py` | PPO는 매회 VIEW 복귀, 최대 15회 | 새 `mode:=rolling` 선택 시 기본·최대 10회. 시작·5회마다·종료·관측 부족·평탄 확인 때만 전체 촬영. 중간에는 직전 상승 자세와 실제 자세를 대조하고 기존 파지·경로 한도·승인·힘 검사 후 한 번씩 실행 |
+| 같은 폴더 `rolling.py` | 이동 지도는 다음 후보 예비 선택용 | 쓸기 진행률로 예측 갱신, 정지·이동 모두 304×80 mm, 2 mm 격자, 4 mm 여백. 상승 후 0.5초 이내에 새 프레임 필요. 같은 쓸기에서 0.3초 이내의 유효 관측만 사용 |
+| 두 파일의 파임 처리 | 기존 방식에서 낮아진 양을 보정값으로 사용 | 새 모드에서는 `cut_depth`로 근거를 확인한 뒤 전후 실측에서 0~3.8 mm를 0.1 mm씩 비교. 기존 틈과 파임을 구별한다. 초기 2.9 mm, 유효값 누적평균, 근거 부족 시 유지. 다음 후보를 높이까지 새로 선택 |
+| `ws_cobot2/src/paving_flatten/test/test_rolling.py`, `test_rolling_node.py` | 전용 시험 없음 | F24-1~3, 합성 지형·부분 관측·10회 일정·조기 재측정·목표 자세·힘 초과·계획 전용 |
+| `docs/parts/flatten/design.md`, `verification.md` | 위 모드 설명 없음 | F24 입력과 판정, 증거와 한계. 모델 가중치 변경 없음 |
+
+이 변경은 위 파일을 함께 옮기고 `ws_cobot2`에서 `colcon build --packages-select paving_flatten` 후 `source install/local_setup.bash`로 적용한다. 기존 PPO 명령에 `-p mode:=rolling -p max_strokes:=10 -p pipeline:=false`를 사용한다. `go:=false`는 첫 계획까지만 확인한다. `each` 기본값은 true다. 부분 관측에는 기존 깊이 카메라 토픽과 공장 보정값이 필요하다. 실기에서 유효한 관측량과 가림, 최종 평탄도는 확인하지 않았다. [검증 결과](../parts/flatten/verification.md)와 [지도 기록](../parts/flatten/design.md)을 참조한다.
+
+### RTX 4060 추가 학습 인계
+
+기준 `c83ce48`에는 별도 학습 지시문과 rolling 구현이 없었다. [PPO_4060.txt](../parts/flatten/PPO_4060.txt)를 이 절의 F24 파일과 함께 전달한다. 별도 학습 작업 트리에서 기존 정책의 가중치를 읽고 시작하도록 했다. 정책과 보조망은 기존 `origin/flatten-log`의 `flatten_log/c1_logs/real_ppo/ppo_best.pt`와 `flatten_log/ppo_server/left/net.pt`를 사용한다. 두 파일의 SHA-256은 지시문에 기록했다.
+
+새 실험의 합격 기준은 2.0 mm 이하, 상한은 10회다. 연석 위 적치와 끝 더미 벌점, 부분 관측 기반 파임 추정은 4060에서 구현하고 검증할 학습 과제다. 기존 실기용 `planner.LIMIT` 1.5 mm, `STOP` 1.45 mm, 가중치 및 학습 코드는 그대로 둔다. 실행 로그와 모델 파일은 이 커밋에 포함하지 않는다.

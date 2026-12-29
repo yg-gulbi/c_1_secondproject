@@ -1,0 +1,80 @@
+RTX 4060 PC에서 C-1 평탄화 V1의 기존 PPO를 추가 학습해 줘. 아래 조건으로 코드 확인, 학습 환경 수정, 소규모 검증, 본학습, 비교 평가까지 실제로 진행해 줘.
+
+1. 기존 로봇 실험과 분리
+기존 ppo_best.pt로 동시에 실기 실험을 진행한다. 파트1의 학습 코드와 시험만 별도 작업 트리에서 수정하고 출력도 새 폴더에 저장해. 기존 실행 폴더, 모델, 보정값, 로그, ROS 설치본을 건드리지 마. 로봇·카메라·HMI·ROS 노드를 실행하거나 중지하지 말고 학습은 시뮬레이션에서만 진행해. 기존 모델 자동 교체, 배포, 커밋·푸시는 하지 마.
+
+2. 시작점
+- 저장소 yg-gulbi/c_1_secondproject의 origin/flatten-v1과 origin/flatten-log를 fetch해. 이 문서가 포함된 최신 origin/flatten-v1에서 별도 학습 작업 트리를 만들고 기준 커밋을 기록해. ws_cobot2/src/paving_flatten/paving_flatten 아래 ppo.py, learn.py, planner.py, sand_torch.py, sand_sim.py, choose.py를 확인해.
+- 새 작업 트리의 ws_cobot2/src/paving_flatten에서 실행해. paving_flatten.ppo가 이 작업 트리에서 로드되는지, NumPy·SciPy와 CUDA용 PyTorch가 있고 RTX 4060이 선택되는지 확인해. 기존 실기용 Python 환경과 실행 중인 프로세스는 유지해. GPU를 못 쓰면 원인을 확인하고 CPU로 본학습을 시작하지 마.
+- 정책은 origin/flatten-log의 flatten_log/c1_logs/real_ppo/ppo_best.pt (110회차), 보조망은 flatten_log/ppo_server/left/net.pt를 사용해. 로컬 파일이 없으면 git show로 별도 입력 폴더에 추출해. 원본은 보존해.
+- SHA-256 정책 ce585aa6a350c0a83911cd8592aa685331afb3993ec0fb7f44c9c95049a25dcb
+- SHA-256 보조망 af5d47a7f02619d5aa305054cc2847673f929319b59c8f57e9f0f7be33ce0d6f
+- 기존 명령 python3 -m paving_flatten.ppo train --start <ppo_best.pt> --left <net.pt> --out <새 폴더>를 기반으로 가중치부터 이어서 학습해. 입력·출력 형식과 기존 정책 로더의 호환성을 유지해. 기존 보조망은 과거 목표로 학습됐으므로 새 성공 판정이 보조망 예측에 좌우되지 않게 하고 필요하면 별도 보정해.
+
+3. 학습 목표
+- 평탄도 합격은 24×24 mm 블록 평균 높이가 내부 평균에서 벗어난 최대 절댓값이 2.0 mm 이하인 경우다. V1의 점수 계산을 유지해. 새 학습과 비교 평가에서는 전체 관측 2.00 mm도 합격으로 처리하고 2.01 mm는 미달로 검사해. 기존 STOP = LIMIT - 0.05가 의도치 않게 학습 합격을 1.95 mm로 바꾸지 않도록 해. 운영 중인 로봇의 기준은 수정하지 마.
+- 지형당 최대 10회, 합격하면 다음 동작 전에 종료. 10회째도 최종 관측 후 판정해. 기존 정책 입력 n / LAST에서 LAST=15를 무심코 10으로 바꾸면 입력이 달라지니 실행 한도와 입력 정규화를 분리해.
+- 기존 외부 유실, 횟수, 미달 벌점을 유지하고, 매 쓸기 후 연석 위에 새로 쌓인 양과 종료 시 잔량, 쓸기 끝부분에 생긴 과도한 더미에도 벌점을 추가해. amount()[0]은 연석 위, [1]은 밖으로 유실된 양이다. 유실을 적치 감소 보상으로 상쇄하지 마. 불가피한 초기 더미나 일시적 이동을 너무 크게 벌해 헛쓸기를 유도하지 않게 해. 벌점 계수는 소규모 비교로 정하고 근거를 남겨. 연석 위 잔량의 절대 합격 한도는 아직 정해지지 않았어.
+
+4. 현재 rolling 동작을 학습에서도 반영
+- 처음 전체 지도에서 시작해 매번 최신 지도로 한 번씩 PPO가 경로를 고르게 해. 실기와 동일하게 gentle()과 경로 제한을 적용한 최종 동작으로 시뮬레이션을 갱신해. 같은 높이 보정을 두 번 적용하지 마.
+- 5회마다 전체 재관측하고, 관측 부족·평탄 예상·종료 때도 전체를 확인해. 중간에는 예측 지도에 쓸기 뒤의 유효 부분 관측만 덮어써. 합성 관측에 가림, 결측, 잡음을 반영하고 가정한 값은 기록해. 숨겨진 정답 지도를 매번 정책에 주지 마.
+- 추가 파임은 2.9 mm에서 시작해. 현행 ppo.Env.step에서 self.beds.p.dig 정답을 다음 행동에 전달하는 부분을 바꿔. 매 행동 후 같은 위치의 전후 관측으로 추정하고, 유효 추정치의 누적평균을 다음 행동에 적용해. 근거가 부족하면 이전 보정 유지, 상한 3.8 mm. 시뮬레이터 정답은 물리 계산과 평가용으로만 써.
+- 이 브랜치의 rolling.py와 flatten_node.py의 rolling_loop, choose.cut_depth를 기준으로 해. 아래 발췌는 참고용이야. GPU용으로 벡터화하면 같은 예제에서 기존 계산과 일치하는지 확인해. ROS 없이 실행해.
+
+5. 검증과 보고
+- 고정 시드로 기준 경계, 10회 한도, 5회 재관측, 누락 관측, 파임 추정, 연석 적치와 유실 벌점 방향, 기존 가중치 로딩을 검사해. 짧은 GPU 학습으로 처리량, 메모리, NaN 여부를 확인하고 이상 없으면 본학습을 시작해. 본학습 시작 시 저장 경로, 진행 확인 명령, 예상 시간을 알려 줘. 중단 후 재개 가능한 체크포인트와 시작·종료 시각, 설정, 시드, 학습 로그를 남겨.
+- 검증 지형으로 최적 모델을 선택한 뒤, 학습·모델 선정에 쓰지 않은 동일한 100개 지형에서 기존 110회차와 새 모델을 같은 2.0 mm·10회·관측·후처리 조건으로 비교해. 최대 편차, 합격률, 평균·중앙 쓸기 횟수, 벽 위 잔량과 최대 적치량, 외부 유실량, 끝 더미, 헛쓸기 횟수를 표와 그래프로 보여 줘. 실패 사례도 포함해. 100개 중 2.0 mm 도달률과 외부 유실 0.1 mL 이하까지 만족하는 비율을 구분해.
+- 기존 V1 추론 코드로 새 가중치를 로드할 수 있는지도 확인해. 완료 시 모델·로그·결과표 경로와 재현 명령을 보고해. 실기에는 자동 적용하지 마.
+
+참고 자료 · flatten-v1 rolling.py의 지도 결합과 추가 파임 계산 발췌
+numpy를 np, sand_sim을 sim으로 사용한다. 관측하지 못한 칸은 NaN이다.
+LAST, EVERY = 10, 5
+MARGIN = 2 * sim.CELL
+U, V = (np.indices(sim.SHAPE) + .5) * sim.CELL
+def track(act):
+    """cut_depth와 같은 경로 중앙의 실제 날 통과 위치와 명령 높이."""
+    dx, dy = act[2:4] - act[:2]
+    du, dv = np.sin(np.radians(act[4])), np.cos(np.radians(act[4]))
+    det = dx * dv - dy * du
+    if abs(det) < 1e-6:
+        return np.zeros(sim.SHAPE, bool), np.zeros(sim.SHAPE)
+    x, y = U - act[0], V - act[1]
+    t, s = (x * dv - y * du) / det, (dx * y - dy * x) / det
+    tip = act[5] + (act[6] - act[5]) * t + s * np.tan(np.radians(act[7]))
+    return (t > .12) & (t < .88) & (abs(s) < 25), tip
+
+
+def merge(prediction, observation, act):
+    """지나간 폭에서 관측이 부족하면 전체 촬영을 요청한다. 예측 칸은 별도로 유지한다."""
+    if observation is None or observation.shape != sim.SHAPE:
+        return None
+    valid = np.isfinite(observation)
+    if (track(act)[0] & valid).sum() <= 150:
+        return None
+    return np.where(valid, observation, prediction)
+
+
+def fit(before, after, act, maximum):
+    """실측 하강량과 가장 잘 맞는 날끝 아래 깊이를 찾는다. 기존 틈 자체를 하강으로 세지 않는다."""
+    middle, tip = track(act)
+    pairs = middle & np.isfinite(before) & np.isfinite(after)
+    if pairs.sum() <= 150:
+        return None
+    # 쓸기 전 24, 명령 25, 쓴 뒤 22라면 2 mm 내려간 결과를 설명하는 파임은 3 mm.
+    candidates = np.arange(round(maximum * 10) + 1) / 10
+    predicted = np.minimum(before[pairs], tip[pairs] - candidates[:, None])
+    errors = np.mean(np.abs(predicted - after[pairs]), axis=1)
+    best = np.argmin(errors)
+    if errors[best] >= np.mean(abs(before[pairs] - after[pairs])) or np.isclose(errors, errors[best]).sum() != 1:
+        return None
+    return float(candidates[best])
+
+flatten_node.py의 매 동작 후 처리 발췌
+MAX_DIG = 3.8, depth는 실험 시작 때 비운 목록이다.
+cut = cut_depth(before, after, act)
+estimated = rolling.fit(before, after, act, MAX_DIG) if cut is not None else None
+old = p.dig
+if estimated is not None:
+    depth.append(estimated)
+    p = replace(p, dig=min(float(np.mean(depth)), MAX_DIG))

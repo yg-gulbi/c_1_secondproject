@@ -2,7 +2,9 @@
 
 mode:=robust는 정책 파일 없이 한 지도에서 12조건 평균 비용으로 쓸기 순서를 담금질한다. go:=false면 묶음 전체를 저장한다.
 묶음 중간에는 재측정과 손·물체 가림 판정이 없다. 묶음 끝에 재측정하고 남은 횟수 안에서만 다시 계획한다.
-pipeline은 adaptive 전용이다. 승인·파지·힘 정지는 양쪽에 적용한다.
+mode:=rolling은 PPO로 한 번씩 다시 고른다. 상한 기본 10회, 5회마다 및 종료 시 전체 촬영.
+이동 중 예측을 갱신하고 날을 든 자리에서 새로 관측한 부분을 반영한다. 관측이 부족하면 조기에 전체 촬영한다.
+pipeline은 adaptive 전용이다. 승인·파지·힘 정지는 모든 모드에 적용한다.
 
 mode:=adaptive (기본값)
 
@@ -19,7 +21,9 @@ go:=true each:=false 면 묻지 않고 평평해질 때까지 이어서 쓴다 (
 find:=true 면 스크래퍼를 카메라로 찾아 잡는다 (camera_pick.py). 주지 않으면 one_stroke 처럼 정해진 자리 pick 에서 잡는다. each:=true 면 내려가기 전에 한 번 더 묻는다.
 스크래퍼를 쥔 채 멈췄으면 held:=true 를 더해 이어서 한다. 집지 않고 시작하고, 끝나면 반납한다. 카메라로 잡았으면 run.log 의 잡을 자세를 pick 에 준다.
 find:=true일 때 descent_speed는 잡기의 마지막 45 mm 하강 속도다 (실수 5.0~10.0 mm/s, 기본 10.0).
-sweep_speed는 날을 내린 뒤 시작에서 끝까지 쓰는 속도다 (실수 10.0~30.0 mm/s, 기본 30.0). 내리기 2 mm/s와 들기 50 mm/s는 그대로다.
+sweep_speed는 날을 내린 뒤 시작에서 끝까지 쓰는 속도다 (실수 10.0~30.0 mm/s, 기본 30.0).
+rolling의 날 하강·상승은 10·200 mm/s, 쓸기 시작점 위와 전체 촬영 위치로 가는 공중 이동은 200 mm/s다.
+adaptive·robust는 하강 2, 상승 50, 공중 이동 100 mm/s다. 잡기·반납 속도는 기존 설정을 쓴다.
 max_strokes는 쓸기 횟수의 상한이다 (정수 1~15, 기본 15). 마지막 쓸기 뒤에도 다시 촬영하고 반납한다.
 pipeline:=true 면 동작 전 상주 정책을 준비하고 쓸면서 다음 후보를 고른다. 다음 지도는 늘 VIEW로 돌아와 찍는다.
 인도의 중심과 방향은 지도를 찍을 때 색 영상의 양옆 벽으로 맞춘다. 색 영상으로 구하지 못하면 멈추지 않고 깊이 지도의 벽 자리를 쓴다.
@@ -43,7 +47,7 @@ from scipy.stats import binned_statistic_2d
 
 from dsr_msgs2 import srv
 
-from . import bed_reference, blade, gripper, height_map as hmap, lookahead, planner, rim, robust, sand_sim as sim, stroke_node
+from . import bed_reference, blade, gripper, height_map as hmap, lookahead, planner, rim, robust, rolling, sand_sim as sim, stroke_node
 from .accelerator import Accelerator
 from .camera_pick import CameraPick, check_speed
 from .choose import cut_depth, gentle
@@ -56,6 +60,7 @@ CLEAR = 2.4                      # 계획에서 날과 벽 사이 (mm). 폭 80 m
 WAIT, CALM = 60.0, 5.0           # 지도를 쓸 수 없으면 (사람 손 등) 이만큼 기다리며 다시 찍는다. 쓸 수 있게 된 뒤 이만큼 그대로여야 움직인다 (초)
 SPIN = 10.0                      # 처음에 찍는 자리로 도는 속도 (도/초)
 MAX_DIG = 3.8                    # 날끝 아래로 더 파이는 깊이의 추정 상한 (mm)
+ROLLING_DOWN, ROLLING_UP, ROLLING_AIR = 10.0, 200.0, 200.0  # mm/s. 잡기용 descent_speed와 별개
 
 FACE = 1.3                       # 벽이 제자리에 있을 때 마주 보는 두 벽이 안쪽으로 들어와 보이는 양의 합 (mm). 2026-12-24 실제 지도 39장의 가운데 값, 가장 큰 것 2.8
 HEAP, CELLS = 1.5, 5             # 벽 위가 이만큼 높아진 2 mm 칸이 이만큼 붙어 있으면 넘친 것으로 본다 (mm, 칸)
@@ -112,6 +117,7 @@ class Flatten(CameraPick):
         self.holding, self.fault, self.shift = p("held", False), False, np.zeros(2)
         self.joints = np.array(p("view", [0.0] * 6), float)
         self.pipeline = p("pipeline", False)
+        self.rolling = False
         self.topic = p("topic", "/camera/depth/color/points")
         self.worker = self.live = self.records = self.pending = self.reference = None
         self.options = {}
@@ -163,6 +169,8 @@ class Flatten(CameraPick):
         pose, force = super().state()
         if self.live is not None and not self.live.stop.is_set():
             self.live.history.append((stamp, pose))
+            if self.rolling:
+                self.live.advance(stamp, pose)
         return pose, force
 
     # ---- 로봇: 움직이다 잘못되면 fault 가 남는다. 그때는 스크래퍼를 반납하러 움직이지 않는다
@@ -272,10 +280,17 @@ class Flatten(CameraPick):
         else:
             move = settle(info["bed_faces"], self.shift)
             if not self.shift.any() and np.abs(move).max() <= stroke_node.MOVED:
-                return area, z
+                if not getattr(self, "rolling", False):
+                    return area, z
+                move = self.shift
             self.shift = move
             area = replace(area, center=tuple(area.to_base(np.array([area.length, area.width]) / 2 + move).tolist()))
             self.log(f"벽이 {np.round(info['bed_shift'], 1).tolist()} mm 옮겨져 찍힘. 구역을 {np.round(move, 1).tolist()} mm 옮겨 맞춤")
+        if getattr(self, "rolling", False):
+            area = replace(area, length=sim.SHAPE[0] * sim.CELL, width=sim.SHAPE[1] * sim.CELL)
+            grid = rolling.stopped(os.path.join(self.out, folder), info, area)
+            self.measured = rolling.measured(grid)
+            return area, hmap.plan_grid(grid, sim.SHAPE, sim.CELL)
         points = np.load(os.path.join(self.out, folder, "raw.npz"))["points"].astype(float)
         local = area.to_local(transform(points, np.array(info["T_base_cloud"])))
         # 정책 칸 중심이 측정 칸 경계에 걸리지 않게 양쪽 두 칸씩 뺀다.
@@ -356,7 +371,11 @@ class Flatten(CameraPick):
         """계획한 시작·끝 자세를 그대로 보낸다. 내리기 전에 재거나 옮겨 맞추지 않는다. 반환: 쓸기."""
         self.stage, start = "시작 자리 위로", plan[0]
         try:
-            self.go([*start[:2], start[2] + stroke_node.UP - act[5], *start[3:]])
+            above = [*start[:2], start[2] + stroke_node.UP - act[5], *start[3:]]
+            if self.rolling:
+                self.go(above, speed=ROLLING_AIR)
+            else:
+                self.go(above)
         except stroke_node.Late as e:                                    # 공중에서 닿지 못했다. 로봇이 멀쩡하면 다른 쓸기를 고른다
             self.check(self.holding, high=False)
             self.fault = False
@@ -371,7 +390,17 @@ class Flatten(CameraPick):
         while time.monotonic() < end:
             rest.append(self.state()[1])
         rest = np.mean(rest, 0)
-        if getattr(self, "pipeline", False):
+        down, up = 2.0, 50.0
+        if getattr(self, "rolling", False):
+            down, up = ROLLING_DOWN, ROLLING_UP
+            step, z, p, info = self.observation
+            self.live = rolling.RollingSweep(self.out, step, real, info, z, command, p, self.topic, ends, self.stages)
+            try:
+                self.live.start()
+            except Exception as e:
+                self.live.messages.append(f"이동 관측 시작 실패: {e}")
+                self.live.close()
+        elif getattr(self, "pipeline", False):
             step, z, p, info = self.observation
             self.live = None
             if self.worker.enabled:
@@ -384,9 +413,22 @@ class Flatten(CameraPick):
                     self.live = None
                     self.log(f"이동 지도 시작 실패, 정지 촬영 후 재계획: {e}")
         try:
-            self.move(ends[0], 2, rest)
+            self.move(ends[0], down, rest)
             self.move(ends[1], self.sweep_speed, rest)
-            self.move([*ends[1][:2], stroke_node.top(ends[1]), *ends[1][3:]], 50, rest)
+            if getattr(self, "rolling", False):
+                self.live.advance(time.time(), ends[1])
+            self.move([*ends[1][:2], stroke_node.top(ends[1]), *ends[1][3:]], up, rest)
+            if getattr(self, "rolling", False) and self.live.camera_thread is not None:
+                # 상승 후 촬영 시각 앞뒤로 자세를 계속 공급한다. 이동 중에는 기다리지 않는다.
+                self.live.raised = time.time()
+                deadline = time.monotonic() + 0.5
+                self.fault = True
+                while (self.live.camera_thread.is_alive() and time.monotonic() < deadline
+                       and not self.live.observed.wait(.01)):
+                    _, force = self.state()
+                    if not np.isfinite(force).all() or np.linalg.norm(force - rest) > self.force:
+                        raise stroke_node.Touch("상승 뒤 관측 중 힘 이상")
+                self.fault = False
         finally:
             if getattr(self, "live", None) is not None:
                 self.live.stop.set()
@@ -405,7 +447,12 @@ class Flatten(CameraPick):
         except RuntimeError as e:
             raise Refused(str(e)) from None
         bed = sim.Bed(z, WALLS, p)
-        new = bed.push(act)
+        if getattr(self, "rolling", False):
+            self.stages = [z]
+            new = bed.push(act, see=lambda step, _: self.stages.append(step.z.copy()))
+            self.stages[-1] = new.z
+        else:
+            new = bed.push(act)
         spill = new.amount()[1] - bed.amount()[1]
         if not np.isfinite([low, push, spill]).all() or not np.isfinite(new.z).all():
             raise Refused("쓸기 검사 결과가 유한하지 않음")
@@ -417,7 +464,7 @@ class Flatten(CameraPick):
 
     def one(self, n, z, area, p):
         """쓸기 하나를 골라 쓴다. 할 수 없는 쓸기면 지도를 뒤집어 다른 쓸기를 고른다. 반환: 실제로 쓴 쓸기. 계획만 하거나 작업자가 끝내면 None."""
-        self.options = self.live.candidates(n, z, p, self.log) if self.live is not None and self.worker.enabled else {}
+        self.options = self.live.candidates(n, z, p, self.log) if not self.rolling and self.live is not None and self.worker.enabled else {}
         order = list(self.options) + [i for i in range(4) if i not in self.options]
         for flip in order:
             started = time.monotonic()
@@ -431,6 +478,9 @@ class Flatten(CameraPick):
                     self.options.pop(flip)
                     act, low, push, new = self.checked(z, n, p, flip)
                 plan = gripper.from_stroke(act, area, side=self.side)
+                if self.rolling and (not np.isfinite(plan).all() or any(
+                        stroke_node.top(q) < q[2] + stroke_node.UP - act[5+i] for i, q in enumerate(plan))):
+                    raise Refused("쓸기 경로의 공중 이동 높이 부족 또는 자세 오류")
                 self.log(f"BASE 절대좌표 (mm, 도) 시작·끝 {np.round(plan, 3).tolist()}")
                 if self.pipeline:
                     source = "선계획 재검증" if flip in self.options else "실측 계획"
@@ -445,14 +495,86 @@ class Flatten(CameraPick):
                 self.log(text)
                 if not self.start:
                     return self.log("로봇은 움직이지 않음. 그림을 확인한 뒤 움직이려면 -p go:=true")
-                if self.each and not self.approved(text + f"\n{'' if self.holding else '스크래퍼를 집어 '}벽 간격을 재지 않고 바로 한 번 쓸고, 쥔 채로 찍는 자리에서 다시 찍습니다."):
+                if self.rolling:
+                    self.fault = True
+                    high = self.expected is self.view
+                    actual = self.check(self.holding, high=high)
+                    if not np.isfinite(actual).all() or max(stroke_node.gap(actual, self.expected)) > 1:
+                        raise RuntimeError("쓸기 전 로봇 자세가 달라짐")
+                    self.fault = False
+                    if self.each and not self.approved(text + "\n부분 관측으로 이어서 쓸 수 있습니다. 작업 구역을 확인하세요.", high=high):
+                        return self.log(f"작업자가 끝냄. 쓸기 {n}번")
+                elif self.each and not self.approved(text + f"\n{'' if self.holding else '스크래퍼를 집어 '}벽 간격을 재지 않고 바로 한 번 쓸고, 쥔 채로 찍는 자리에서 다시 찍습니다."):
                     return self.log(f"작업자가 끝냄. 쓸기 {n}번")
                 if not self.grasp_ready():
                     return None
-                return self.sweep(act, area, plan)
+                command = self.sweep(act, area, plan)
+                if self.rolling:
+                    end = plan[1]
+                    self.expected = [*end[:2], stroke_node.top(end), *end[3:]]
+                return command
             except Refused as e:
                 self.log(f"이 쓸기는 하지 않음: {e}. {'다른 쓸기를 고름' if flip < 3 else ''}")
         raise RuntimeError("고른 쓸기 네 개를 모두 할 수 없음")
+
+    def rolling_loop(self):
+        """전체 촬영 간에도 최신 지도로 한 번씩 선택한다. 실측과 예측을 구분한다."""
+        area, z, info, got, self.first = self.look("map_0")
+        self.expected = self.view
+        p, depth = sim.Params(clear=self.clear), []
+        full = True
+        for n in range(self.max_strokes + 1):
+            source = "전체 실측" if full else "부분 실측과 예측"
+            self.log(f"rolling {n}회 후 {source} 최대 편차 {planner.score(z)[1]:.3f} mm")
+            if full and planner.flat(z, planner.STOP):
+                return self.log(f"평평함. 쓸기 {n}번 실측 합격")
+            if n == self.max_strokes:
+                return self.log(f"쓸기 {n}번 상한 도달. 실측 미달")
+
+            step, before = n + 1, self.measured
+            self.observation = (step, z, p, info)
+            started = time.monotonic()
+            act = self.one(n, z, area, p)
+            if act is None:
+                return
+            partial = self.live.finish()
+            for message in self.live.messages:
+                self.log(message)
+            predicted = self.live.prediction
+            fused = rolling.merge(predicted, partial, act)
+            reason = ("종료" if step == self.max_strokes else "정기" if step % rolling.EVERY == 0
+                      else "부분 관측 부족" if fused is None else "평탄 확인" if planner.flat(fused, planner.STOP) else "")
+            full = bool(reason)
+            if full:
+                self.stage = "복귀"
+                self.log(f"rolling {step}회 전체 촬영 ({reason})")
+                self.go(self.view, speed=ROLLING_AIR)
+                self.expected = self.view
+                previous = area
+                area, z, info, got, folder = self.look(f"map_{step}", (info, got))
+                # 새 중심과 방향은 다음 계획에 쓰고, 파임은 명령할 때의 좌표로 비교한다.
+                after = rolling.measured(rolling.stopped(os.path.join(self.out, folder), info, previous))
+                self.note(self.spilled, folder, self.reference or area)
+            else:
+                z, after = fused, partial
+                self.measured = partial
+
+            # before와 after는 미관측 칸이 NaN이다. 예측과 보간은 추정기에 전달하지 않는다.
+            cut = cut_depth(before, after, act)
+            estimated = rolling.fit(before, after, act, MAX_DIG) if cut is not None else None
+            old = p.dig
+            if estimated is not None:
+                depth.append(estimated)
+                p = replace(p, dig=min(float(np.mean(depth)), MAX_DIG))
+            pairs = int((np.isfinite(before) & np.isfinite(after)).sum())
+            value = "근거 부족, 유지" if estimated is None else f"{estimated:.3f} mm"
+            self.log(f"rolling {step}회 {time.monotonic()-started:.2f}초, 이동 {self.live.frames}장, "
+                     f"전후 실측 {pairs}칸, 추가 파임 {value}, 보정 {old:.3f} → {p.dig:.3f} mm")
+            self.note(np.savez_compressed, os.path.join(self.out, f"rolling_{step}.npz"),
+                      before=before, observed=after, expect=predicted, next_map=z, act=act, reason=reason,
+                      dig_before=old, dig_after=p.dig, cut=np.nan if cut is None else cut,
+                      estimated=np.nan if estimated is None else estimated, full=full,
+                      progress=np.asarray(self.live.timeline))
 
     def robust_loop(self):
         """촬영 한 번당 한 묶음. 실제 결과를 확인한 뒤에만 다음 묶음을 계획한다."""
@@ -577,17 +699,19 @@ class Flatten(CameraPick):
         if self.holding and not self.start:
             raise ValueError("계획 전용 모드에서 held:=true를 사용할 수 없음")
         mode = self.declare_parameter("mode", "adaptive").value
-        if mode not in ("adaptive", "robust") or (mode == "robust" and self.pipeline):
-            raise ValueError("mode는 adaptive 또는 robust. pipeline은 adaptive 전용")
-        if mode == "robust":
+        if mode not in ("adaptive", "rolling", "robust") or (mode != "adaptive" and self.pipeline):
+            raise ValueError("mode는 adaptive, rolling 또는 robust. pipeline은 adaptive 전용")
+        self.rolling = mode == "rolling"
+        if mode in ("robust", "rolling"):
             if len(self.side) != 2 or not np.isfinite(self.side).all() or max(map(abs, self.side)) > 10:
                 raise ValueError("blade_side는 ±10 mm 안의 두 값이어야 함")
             if not np.isfinite(self.clear) or self.clear < 0:
                 raise ValueError("clear는 유한한 0 이상의 간격이어야 함")
-        self.max_strokes = self.declare_parameter("max_strokes", LAST).value
+        limit = rolling.LAST if self.rolling else LAST
+        self.max_strokes = self.declare_parameter("max_strokes", limit).value
         self.descent_speed = check_speed(self.declare_parameter("descent_speed", 10.0).value)
-        if not 1 <= self.max_strokes <= LAST:
-            raise ValueError(f"max_strokes는 1~{LAST} 범위의 정수여야 함")
+        if not 1 <= self.max_strokes <= limit:
+            raise ValueError(f"max_strokes는 1~{limit} 범위의 정수여야 함")
         self.sweep_speed = self.declare_parameter("sweep_speed", Flatten.sweep_speed).value
         if not 10.0 <= self.sweep_speed <= 30.0:
             raise ValueError("sweep_speed는 10.0~30.0 mm/s 범위의 실수여야 함")
@@ -595,6 +719,9 @@ class Flatten(CameraPick):
             raise ValueError("descent_speed 변경은 카메라 잡기 find=true에서만 가능")
         if mode == "robust":
             self.log("mode=robust BASE 절대좌표. 묶음 중간에는 촬영과 손·물체 가림 판정이 없음. 작업 구역을 계속 확인할 것")
+        elif self.rolling:
+            self.log("mode=rolling 매회 PPO 선택, 상승 후 부분 관측, 5회마다 전체 촬영. 부분 시야 밖의 작업 구역을 확인할 것")
+            self.log(f"rolling 속도(mm/s) 공중 {ROLLING_AIR}, 날 하강 {ROLLING_DOWN}, 쓸기 {self.sweep_speed}, 날 상승 {ROLLING_UP}")
         else:
             self.log("정책이 고른 쓸기를 BASE 절대좌표로 바로 실행. 내리기 전 벽 간격·날 측정과 재정렬 없음")
         self.log(f"go={self.start} find={self.find} each={self.each} max_strokes={self.max_strokes} "
@@ -612,6 +739,8 @@ class Flatten(CameraPick):
         try:
             if mode == "robust":
                 self.robust_loop()
+            elif self.rolling:
+                self.rolling_loop()
             else:
                 self.loop()
         except Exception as e:                       # Ctrl+C 는 여기로 오지 않고 바로 멈춘다
