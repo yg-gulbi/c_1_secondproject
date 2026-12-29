@@ -296,9 +296,8 @@ class ArView(QWidget):
                 if any(x is None for x in q):
                     continue
                 from paving_hmi.flat_v2 import draw_on_quad, map_image
-                key = id(it[2])
-                if getattr(self, "_flat_img", (None,))[0] != key:
-                    self._flat_img = (key, map_image(it[2], ar=True))
+                if getattr(self, "_flat_img", (None,))[0] is not it[2]:      # 객체를 쥐어 id 재사용 없음
+                    self._flat_img = (it[2], map_image(it[2], 12, ar=True))      # 촘촘히 (등고선이 안 번지게)
                 if self._flat_img[1] is not None:
                     draw_on_quad(p, self._flat_img[1], [tf(x) for x in q])
                 continue
@@ -352,17 +351,25 @@ class ArView(QWidget):
                 p.drawText(QRectF(pt.x() - 80, pt.y() + r, 160, 18), Qt.AlignCenter, it[4])   # 12-29: 3장 적재 글자가 길어 넓힘
 
     def flat_legend(self, p):
-        from paving_hmi.flat_v2 import AR_HIGH, AR_LOW
-        r = QRectF(10, self.height() - 34, 330, 24)
+        """12-29: AR 평탄화 색 설명 (그라데이션 막대 −3 ~ +3 mm, 가운데 투명 = 목표, 선 = 0.5 mm 등고선)."""
+        from paving_hmi.flat_v2 import AR_ALPHA, CONTOUR_MM, PASS_MM, ar_color
+        import numpy as np
+        r = QRectF(10, self.height() - 40, 540, 30)
         p.fillRect(r, QColor(0, 0, 0, 170))
         p.setFont(QFont(FONT, 9, QFont.Bold))
-        x = r.left() + 8
-        for col, t in ((AR_LOW, "낮음 (채울 곳)"), (AR_HIGH, "높음 (깎을 곳)")):
-            p.fillRect(QRectF(x, r.top() + 6, 14, 12), QColor(*col))
-            p.setPen(QColor("white"))
-            p.drawText(QRectF(x + 18, r.top(), 110, r.height()), Qt.AlignVCenter, t)
-            x += 128
-        p.drawText(QRectF(x, r.top(), 80, r.height()), Qt.AlignVCenter, "투명 = 목표")
+        p.setPen(QColor("white"))
+        p.drawText(QRectF(r.left() + 6, r.top(), 70, r.height()), Qt.AlignVCenter, "−3 낮음")
+        bar = QRectF(r.left() + 64, r.top() + 9, 180, 12)
+        n = 90
+        zs = np.linspace(-3, 3, n)
+        cs = ar_color(zs)
+        for k in range(n):
+            a = min(1.0, max(0.0, (abs(zs[k]) - 0.3) / (PASS_MM - 0.3))) ** 0.7 * AR_ALPHA
+            p.fillRect(QRectF(bar.left() + bar.width() * k / n, bar.top(), bar.width() / n + 0.5, bar.height()),
+                       QColor(int(cs[k][0]), int(cs[k][1]), int(cs[k][2]), int(max(a, 25) * 2)))
+        p.setPen(QColor("white"))
+        p.drawText(QRectF(bar.right() + 6, r.top(), 290, r.height()), Qt.AlignVCenter,
+                   f"+3 mm 높음 · 흰 선 = 목표 · 선 {CONTOUR_MM:g} mm")
 
     def paint_depth(self, p, depth, K, T_bc, tf, now):
         """12-28 chan: 깊이 단차 칸 윤곽·줄눈. 문제 줄눈(넘음·애매)은 굵게 깜빡이고 글자를 크게, 합격은 얇게."""

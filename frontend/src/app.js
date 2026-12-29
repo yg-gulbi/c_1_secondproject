@@ -186,8 +186,8 @@ function sd(a){if(a.length<2)return null;const m=a.reduce((x,y)=>x+y,0)/a.length
 function draw_sec(c,s){
  const cv=$("cv_sec"), g=cv.getContext("2d"), W=cv.width, H=cv.height, L=c.layout, fz=L.floor_z;
  // 12-16 사용자 "전부 3배로 통일": 세로 = 가로 mm 당 픽셀 × 고정 배율 (HMI 2D·3D 와 같음). 전엔 높이 24 mm 를 칸에 꽉 채워 9배쯤
- //   12-16 "1배로 줄여달라고 하네": 3 → 1 (HMI sand_view Z_EX 1 과 같음)
- const ZEX=1, x0=L.flat_x[0]-10, x1=L.flat_x[1]+10, ml=38, mb=22, kx=(W-ml-8)/(x1-x0), zspan=(H-mb-8)/(ZEX*kx), z0=fz-2, z1=z0+zspan;
+ //   12-16 "1배로 줄여달라고 하네": 3 → 1, 12-29 "2배 주고": 1 → 2 (HMI sand_view Z_EX 2 와 같음)
+ const ZEX=2, x0=L.flat_x[0]-10, x1=L.flat_x[1]+10, ml=38, mb=22, kx=(W-ml-8)/(x1-x0), zspan=(H-mb-8)/(ZEX*kx), z0=fz-2, z1=z0+zspan;
  const PX=x=>ml+(x1-x)/(x1-x0)*(W-ml-8), PZ=z=>H-mb-(z-z0)/(z1-z0)*(H-mb-8);   // 로봇 쪽 = 오른쪽 (위에서 본 그림과 같게 먼 쪽이 왼쪽)
  g.clearRect(0,0,W,H); g.font="10px sans-serif"; g.fillStyle="#5d6d7e"; g.strokeStyle="#eaecee"; g.lineWidth=1;
  const zst=zspan>120?20:zspan>60?10:zspan>30?5:2;   // 12-16: 1배면 범위가 넓어 눈금 간격도 넓게 for(let z=Math.ceil(z0/zst)*zst;z<=z1;z+=zst){g.beginPath();g.moveTo(ml,PZ(z));g.lineTo(W-8,PZ(z));g.stroke();g.textAlign="right";g.fillText(z.toFixed(0),ml-4,PZ(z)+3);}

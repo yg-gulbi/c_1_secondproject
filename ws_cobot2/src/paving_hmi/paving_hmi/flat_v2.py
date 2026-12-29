@@ -7,8 +7,8 @@ v2 의 답 /paving/flat_result (TRANSIENT_LOCAL) 을 HMI 가 직접 받아 그�
    "map": {"cell", "d": [[목표와 차이 mm | None]], "geom": {"center", "length", "width", "yaw"}} (찍은 지도일 때만),
    "next": [x0, y0, x1, y1] (다음 쓸기 BASE), "pass", "holding", "reason", "areas": {이름: 결과} (both 의 마지막 답)}
 세 화면이 같은 V2State 를 그림:
-  2D: A 위에서 본 높이 지도(색 = 목표와 차이, 다음 쓸기 화살표) · B 단면(가운데 줄, 1배) · C 인도 카드·단계 · 최대 차이 추이 · 찍기 전·후
-  3D: 아래 칸 = 높이 지도 면(등각, 높이 1배, 색), 위 칸 = 지금 3D 작업장(로봇·스크래퍼, sand_view.RealFlat3D)
+  2D: A 위에서 본 높이 지도(색 = 목표와 차이, 다음 쓸기 화살표) · B 단면(가운데 줄, 높이 배율 sand_view.Z_EX) · C 인도 카드·단계 · 최대 차이 추이 · 찍기 전·후
+  3D: 아래 칸 = 높이 지도 면(등각, 높이 sand_view.Z_EX 배, 색), 위 칸 = 지금 3D 작업장(로봇·스크래퍼, sand_view.RealFlat3D)
   AR: 인도 자리 상태색 테두리 + 지도 반투명 + 다음 쓸기 화살표 + 글 상자 (ar_items, ar_view 가 투영)
 """
 import json
@@ -87,13 +87,47 @@ def cubic(g, x, axis):
     return np.moveaxis(out, 0, axis)
 
 
-AR_LOW, AR_HIGH = (60, 200, 255), (235, 70, 200)    # AR: 하늘색 = 낮음(채울 곳), 자홍 = 높음(깎을 곳). 주황 모래와 안 겹침
+AR_LOW, AR_HIGH = (60, 200, 255), (235, 70, 200)   # 범례 대표색
+AR_RAMP = ((-3.0, (0, 70, 230)), (-1.5, (40, 170, 255)), (-0.3, (170, 235, 255)),      # 12-29 사용자 "AR 은 그라데이션 없던데"
+           (0.3, (255, 190, 235)), (1.5, (240, 80, 200)), (3.0, (170, 0, 130)))       # 낮음 = 연하늘 → 진파랑, 높음 = 연분홍 → 진자홍
+
+
+def ar_color(z):
+    """목표와 차이 z [mm] 배열 → (…, 3) 색 (AR_RAMP 사이 선형)."""
+    xs = np.array([k for k, _ in AR_RAMP])
+    cs = np.array([c for _, c in AR_RAMP], float)
+    zc = np.clip(z, xs[0], xs[-1])
+    return np.stack([np.interp(zc, xs, cs[:, i]) for i in range(3)], -1)    # AR: 하늘색 = 낮음(채울 곳), 자홍 = 높음(깎을 곳). 주황 모래와 안 겹침
 
 
 AR_ALPHA = 110                     # AR 지도 최대 불투명도 (0~255): 모래가 비쳐 보이게
 
 
-def map_image(m, up=UP, alpha=255, shade=False, ar=False):
+CONTOUR_MM = 0.5                   # 등고선 간격 [mm] (12-29 사용자 "왜 납작하게 나오냐? 등고선이라도")
+
+
+def z_ex():
+    """평탄화 높이 그림 세로 배율 (sand_view.Z_EX 하나로: 2D 단면·3D 높이 지도·날 높이·웹). 12-29 사용자 "2배 주고"."""
+    from paving_hmi.sand_view import Z_EX
+    return Z_EX
+
+
+def contour_mask(z, step=CONTOUR_MM):
+    """등고선 화소: 이웃과 높이 층(step 간격)이 다른 곳. 0 mm 선(목표 높이)은 따로 굵게. 반환 (선, 0 선)."""
+    lv = np.floor(z / step)
+    edge = np.zeros(z.shape, bool)
+    edge[1:, :] |= lv[1:, :] != lv[:-1, :]
+    edge[:, 1:] |= lv[:, 1:] != lv[:, :-1]
+    sg = z >= 0
+    zero = np.zeros(z.shape, bool)
+    zero[1:, :] |= sg[1:, :] != sg[:-1, :]
+    zero[:, 1:] |= sg[:, 1:] != sg[:, :-1]
+    zero[:-1, :] |= zero[1:, :].copy()                         # 0 선 = 2 화소
+    zero[:, :-1] |= zero[:, 1:].copy()
+    return edge & ~zero, zero
+
+
+def map_image(m, up=UP, alpha=255, shade=True, ar=False, contour=True):
     """지도 → QImage. 화소 (x, y) = 인도 안 (u 길이 = x, v 폭 = y, 아래로 v 증가). 빛은 왼쪽 위에서 (높이 1배, 그림자만 살짝).
     ar=True (12-29 사용자 "AR 색이 너무 흐림, 주황 자갈모래라 다른 색"): 목표 근처는 투명, 차이가 클수록 진한 하늘색·자홍."""
     z, ok = smooth_grid(m["d"], up)
@@ -101,9 +135,14 @@ def map_image(m, up=UP, alpha=255, shade=False, ar=False):
         return None
     t = np.clip(z / RANGE_MM, -1.0, 1.0)
     if ar:
-        lo, hi = np.array(AR_LOW, float), np.array(AR_HIGH, float)
-        col = np.where((t < 0)[..., None], lo, hi)
+        col = ar_color(z)
         a = np.clip((np.abs(z) - 0.3) / (PASS_MM - 0.3), 0.0, 1.0) ** 0.7 * AR_ALPHA * ok    # 0.3 mm 안 = 투명, 1.5 mm 넘어도 반투명 (12-29 사용자 "너무 진함")
+        if contour:                                            # 12-29 사용자 "AR 에도 반영": 등고선 (남색) · 목표 높이 선 (흰색 굵게)
+            line, zero = contour_mask(z)
+            col = np.where(line[..., None], np.array([25.0, 30.0, 70.0]), col)
+            col = np.where(zero[..., None], np.array([255.0, 255.0, 255.0]), col)
+            a = np.where(line, 150.0 * ok, a)
+            a = np.where(zero, 210.0 * ok, a)
         rgba = np.dstack([col[..., 0], col[..., 1], col[..., 2], a]).astype(np.uint8)
         rgba = np.ascontiguousarray(rgba.transpose(1, 0, 2))
         h, w = rgba.shape[:2]
@@ -115,14 +154,45 @@ def map_image(m, up=UP, alpha=255, shade=False, ar=False):
     if shade:                                                  # 기울기 음영: mm 당 mm 라 작아서 보기용으로 키움 (모양은 그대로)
         cell = m["cell"] / up
         gu, gv = np.gradient(z, cell)
-        lit = np.clip(1.0 - 6.0 * (gu * 0.7 + gv * 0.7), 0.82, 1.12)
+        lit = np.clip(1.0 - 8.0 * (gu * 0.7 - gv * 0.7), 0.88, 1.08)    # 빛 = 왼쪽 위 (그림 위 = v 큰 쪽), 살짝만
         r, g, b = r * lit, g * lit, b * lit
+    if contour:                                                # 등고선: 0.5 mm 마다 진하게, 목표(0 mm) 선은 굵은 남색
+        line, zero = contour_mask(z)
+        k = np.where(line, 0.55, 1.0)
+        r, g, b = r * k, g * k, b * k
+        r, g, b = np.where(zero, 30, r), np.where(zero, 50, g), np.where(zero, 80, b)
     a = ok * alpha
     rgba = np.dstack([np.clip(c, 0, 255) for c in (r, g, b)] + [a]).astype(np.uint8)
     rgba = np.ascontiguousarray(rgba.transpose(1, 0, 2))      # (v, u, 4): 행 = v
     h, w = rgba.shape[:2]
     img = QImage(rgba.data, w, h, 4 * w, QImage.Format_RGBA8888).copy()
     return img
+
+
+def draw_relief(p, img, m, iso, ex):
+    """지도 그림을 굴곡 있는 면으로: 칸(8 mm)마다 네 모서리 높이(이웃 평균 × ex)로 조각을 원근 맞춤해 그림.
+    먼 칸부터 (등각에서 화면 아래 = 가까움). iso(x, y, z) → QPointF."""
+    d, c, g = m["d"], m["cell"], m["geom"]
+    nu, nv = len(d), len(d[0])
+    zc, _ = smooth_grid(d, 1)
+    if zc is None:
+        return
+    pad = np.pad(zc, 1, mode="edge")
+    zk = (pad[:-1, :-1] + pad[1:, :-1] + pad[:-1, 1:] + pad[1:, 1:]) / 4 * ex      # (nu+1, nv+1) 모서리
+    su, sv = img.width() / nu, img.height() / nv
+    pts = [[iso(*to_base(g, i * c, j * c), float(zk[i, j])) for j in range(nv + 1)] for i in range(nu + 1)]
+    order = sorted(((i, j) for i in range(nu) for j in range(nv)), key=lambda ij: pts[ij[0]][ij[1]].y())
+    p.save()
+    p.setRenderHint(QPainter.SmoothPixmapTransform)
+    for i, j in order:
+        src = QRectF(i * su, j * sv, su, sv)
+        T = QTransform()
+        if not QTransform.quadToQuad(QPolygonF([src.topLeft(), src.topRight(), src.bottomRight(), src.bottomLeft()]),
+                                     QPolygonF([pts[i][j], pts[i + 1][j], pts[i + 1][j + 1], pts[i][j + 1]]), T):
+            continue
+        p.setTransform(T)
+        p.drawImage(src.adjusted(-0.6, -0.6, 0.6, 0.6), img, src.adjusted(-0.6, -0.6, 0.6, 0.6))    # 이음새 안 보이게 살짝 겹침
+    p.restore()
 
 
 def draw_on_quad(p, img, quad, opacity=1.0):
@@ -602,7 +672,7 @@ class Flat2DV2(QWidget):
         p.setFont(QFont(FONT, 10, QFont.Bold))
         p.setPen(QColor("#1c2833"))
         p.drawText(QRectF(10, y, lw, 18), Qt.AlignLeft | Qt.AlignVCenter,
-                   f"A. {P.AREAS.get(name, name)} 높이 지도 (찍은 값 − 목표, 1배)")
+                   f"A. {P.AREAS.get(name, name)} 높이 지도 (찍은 값 − 목표)")
         lim = r.get("limit") or self.limit                     # 12-29 chan (사용자 "쓸기 횟수 없어졌네"): 크게
         p.setFont(QFont(FONT, 12, QFont.Bold))
         p.setPen(QColor(COL[r.get("state", "wait")]) if r.get("state") not in (None, "wait") else QColor("#566573"))
@@ -615,7 +685,7 @@ class Flat2DV2(QWidget):
         hB = max(50.0, (H - 40) * 0.2)
         p.setFont(QFont(FONT, 9, QFont.Bold))
         p.setPen(QColor("#1c2833"))
-        p.drawText(QRectF(10, y, lw, 16), Qt.AlignLeft | Qt.AlignVCenter, "B. 단면 (가운데 줄, 높이 1배) · 날 위치는 관절값"
+        p.drawText(QRectF(10, y, lw, 16), Qt.AlignLeft | Qt.AlignVCenter, f"B. 단면 (가운데 줄, 높이 {z_ex():g}배) · 날 위치는 관절값"
                    + (" · 쓰는 중: 찍은 지도 + 날 모델 (다음 찍기에서 맞춤)" if live else ""))
         self.draw_section(p, QRectF(10, y + 18, lw, hB - 18), dict(r, map=live or r.get("map")))
         y += hB + 4
@@ -653,7 +723,12 @@ class Flat2DV2(QWidget):
         g, c, d = m["geom"], m["cell"], m["d"]
         nu, nv = len(d), len(d[0]) if d else 0
         sx, sy = rc.width() / max(g["length"], 1), rc.height() / max(g["width"], 1)
-        img = map_image(m)
+        up = 16 if big else UP                                 # 큰 지도는 촘촘히 (등고선이 번지지 않게)
+        if not big:
+            pass
+        elif getattr(self, "_img_m", None) is not m:           # 지도 객체를 쥐고 있어 같은 id 가 다시 쓰이지 않음
+            self._img_m, self._img = m, map_image(m, up)
+        img = self._img if big else map_image(m, up)
         if img is not None:                                    # 위 = 먼 쪽(v 큰 쪽), 왼쪽 = 로봇 쪽 (u 작음)
             ex = QRectF(rc.left(), rc.bottom() - nv * c * sy, nu * c * sx, nv * c * sy)
             draw_on_quad(p, img, (ex.bottomLeft(), ex.bottomRight(), ex.topRight(), ex.topLeft()))
@@ -678,6 +753,7 @@ class Flat2DV2(QWidget):
                 p.fillRect(QRectF(lx + k * 11, rc.bottom() + 4, 11, 7), _qc(diff_color(-3 + k * 0.5)))
             p.drawText(QPointF(lx - 40, rc.bottom() + 12), "−3 낮음")
             p.drawText(QPointF(lx + 146, rc.bottom() + 12), "+3 mm 높음")
+            p.drawText(QPointF(lx + 214, rc.bottom() + 12), f"· 등고선 {CONTOUR_MM:g} mm · 굵은 남색 = 목표 높이")
 
     @staticmethod
     def arrow(p, a, b, col, w):
@@ -700,7 +776,7 @@ class Flat2DV2(QWidget):
         g, c, d = m["geom"], m["cell"], m["d"]
         j = len(d[0]) // 2
         sx = rc.width() / max(g["length"], 1)
-        sz = sx                                                   # 1배: 세로 mm = 가로 mm
+        sz = sx * z_ex()                                          # 세로 mm = 가로 mm × 배율 (12-29: 2배)
         base = rc.center().y() + 4
         zs, _ = smooth_grid(d, 1)                              # 못 찍은 칸은 이웃 값 (곡선이 끊기지 않게)
         line = [QPointF(rc.left() + (i + 0.5) * c * sx, base - float(zs[i][j]) * sz) for i in range(len(d))]
@@ -846,9 +922,8 @@ class FlatMapIso(QWidget):
         self.update()
 
     def image(self, name, m):
-        key = id(m)
-        if self.imgs.get(name, (None,))[0] != key:            # 지도가 바뀔 때만 다시 만듦
-            self.imgs[name] = (key, map_image(m))
+        if self.imgs.get(name, (None,))[0] is not m:          # 지도가 바뀔 때만 다시 만듦 (객체를 쥐어 id 재사용 없음)
+            self.imgs[name] = (m, map_image(m, 12))
         return self.imgs[name][1]
 
     def paintEvent(self, ev):
@@ -865,7 +940,7 @@ class FlatMapIso(QWidget):
         p.setFont(QFont(FONT, 9, QFont.Bold))
         p.setPen(QColor("#ecf0f1"))
         p.drawText(QRectF(8, 4, self.width(), 18), Qt.AlignLeft | Qt.AlignVCenter,
-                   "높이 지도 (등각 · 높이 1배 · 색 = 목표와 차이) · 스크래퍼 날·자취")
+                   f"높이 지도 (등각 · 높이 {z_ex():g}배 · 색 = 목표와 차이) · 스크래퍼 날·자취")
         if not have:
             p.drawText(self.rect(), Qt.AlignCenter, "아직 찍은 지도 없음")
             return
@@ -888,8 +963,8 @@ class FlatMapIso(QWidget):
             L, Wd = nu * m["cell"], nv * m["cell"]
             corners = [iso(*to_base(g, u, v), 0) for u, v in ((0, 0), (g["length"], 0), (g["length"], g["width"]), (0, g["width"]))]
             img = self.image(name, self.live.get(name) if r.get("state") == "run" and self.live.get(name) else m)
-            if img is not None:                               # 높이 1배면 면 굴곡이 1 화소 안 → 평면에 붙임 (원근 정확)
-                draw_on_quad(p, img, [iso(*to_base(g, u, v), 0) for u, v in ((0, 0), (L, 0), (L, Wd), (0, Wd))])
+            if img is not None:                               # 12-29: 높이 배율만큼 굴곡을 줘서 면으로 (칸마다 조각)
+                draw_relief(p, img, self.live.get(name) if r.get("state") == "run" and self.live.get(name) else m, iso, z_ex())
             p.setBrush(Qt.NoBrush)
             p.setPen(QPen(QColor(COL[r.get("state", "wait")]), 2))
             p.drawPolygon(QPolygonF(corners))
@@ -906,7 +981,8 @@ class FlatMapIso(QWidget):
 
     def draw_blade(self, p, iso, tz):
         """날 끝 (BASE x, y, z) → 자취 (흐려지는 선) + 날 (인도 폭 방향 막대) + 손목까지 기둥. 높이 = 날 z − 목표 z (1배)."""
-        h = (lambda z: max(0.0, min(80.0, z - tz))) if tz is not None else (lambda z: 0.0)
+        ex = z_ex()                                              # 면과 같은 배율 (날이 면에 닿아 보이게)
+        h = (lambda z: max(0.0, min(80.0, (z - tz) * ex))) if tz is not None else (lambda z: 0.0)
         tr = list(self.trail)
         for a, b, n in zip(tr, tr[1:], range(len(tr))):
             p.setPen(QPen(QColor(241, 196, 15, int(40 + 180 * n / max(len(tr), 1))), 2))
@@ -957,7 +1033,7 @@ class FlatV2Panel3D(QWidget):
     def __init__(self):
         super().__init__()
         from paving_hmi.sand_view import RealFlat3D
-        self.top, self.map = RealFlat3D(), FlatMapIso()
+        self.top, self.map = RealFlat3D(), (FlatMapGL or FlatMapIso)()      # 12-29: 예전 3D 모래 지도처럼 OpenGL 면
         self.top.setMinimumSize(300, 150)
         v = QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 0)
@@ -983,3 +1059,287 @@ class FlatV2Panel3D(QWidget):
 
     def intro(self, from_top=True):
         self.top.intro(from_top)
+
+
+def contour_segments(Z, xs, ys, levels):
+    """격자 Z[i, j] (x = xs[i], y = ys[j]) 의 등고선 선분 (마칭 스퀘어, numpy). 반환 {level: [(x, y), ...] 짝수 개 = 선분}."""
+    Z = np.asarray(Z, float)
+    X, Y = np.meshgrid(np.asarray(xs, float), np.asarray(ys, float), indexing="ij")
+    corner = lambda A: (A[:-1, :-1], A[1:, :-1], A[1:, 1:], A[:-1, 1:])     # noqa: E731  칸 네 모서리 (반시계)
+    cx, cy = corner(X), corner(Y)
+    out = {}
+    for lv in levels:
+        cz = corner(Z - lv)
+        px, py, ok = [], [], []
+        for k in range(4):                                     # 네 변
+            z0, z1 = cz[k], cz[(k + 1) % 4]
+            hit = (z0 < 0) != (z1 < 0)
+            t = np.where(hit, z0 / np.where(hit, z0 - z1, 1.0), 0.0)
+            px.append(cx[k] + (cx[(k + 1) % 4] - cx[k]) * t)
+            py.append(cy[k] + (cy[(k + 1) % 4] - cy[k]) * t)
+            ok.append(hit)
+        px, py, ok = (np.stack(a, -1).reshape(-1, 4) for a in (px, py, ok))
+        n = ok.sum(1)
+        seg = []
+        for want in (2, 4):
+            sel = n == want
+            if not sel.any():
+                continue
+            idx = np.argsort(~ok[sel], axis=1, kind="stable")[:, :want]          # 지나는 변 먼저
+            qx = np.take_along_axis(px[sel], idx, 1)
+            qy = np.take_along_axis(py[sel], idx, 1)
+            seg.append(np.stack([qx, qy], -1).reshape(-1, 2))
+        if seg:
+            out[lv] = [tuple(q) for q in np.concatenate(seg)]
+    return out
+
+
+from paving_hmi import view3d as V3      # noqa: E402
+
+if V3.HAVE_3D:
+    from PyQt5.QtGui import QVector3D
+    from PyQt5.QtWidgets import QLabel
+    gl = V3.gl
+
+    class FlatMapGL(gl.GLViewWidget):
+        """12-29 chan (사용자 "예전 3D 모래 지도는 잘 그렸으면서"): v2 높이 지도를 예전 SandMap3D 처럼 OpenGL 모래 덩어리로.
+        인도마다 따로 (위쪽 인도를 뒤에, 아래쪽을 앞에 나란히). 장면 1 = 10 mm, x = 인도 길이(u, 로봇 쪽 0), y = 폭(v).
+        높이 = 연석 반 높이 + (찍은 값 − 목표) × Z_EX. 면 색 = 목표와 차이 (sand_view._ramp) + 기울기 음영, 0.5 mm 등고선
+        (1 mm 마다 진하게), 목표 높이 테, 앞 단면, 양 끝 벽, 다음 쓸기 화살표, 스크래퍼 날·자취, 다짐판 자국."""
+
+        HW = 2.5                       # 연석(벽) 높이 25 mm (그림)
+        GAP = 6.0                      # 두 인도 사이 (그림, 60 mm)
+        UP = 3                         # 칸 하나를 3 x 3 점으로 (보간)
+        ELEV, AZIM = 35.26, -55.0
+
+        def __init__(self):
+            super().__init__()
+            self.setMinimumSize(300, 150)
+            self.setBackgroundColor(V3.BG)
+            self.opts["fov"] = 8
+            self.setToolTip("왼쪽 끌기: 돌리기 · 휠: 확대·축소 · 가운데 끌기: 옮기기 · 더블클릭: 처음 시점")
+            self.state, self.areas, self.limit, self.blade, self.live = V2State(), [], None, None, {}
+            self.trail, self.trail_rid, self.tmarks, self.tcur = deque(maxlen=FlatMapIso.TRAIL), None, [], False
+            self._dyn, self.sig, self.lay, self.fit = [], None, {}, None
+            self.hud = QLabel(self)
+            self.hud.setStyleSheet("color: #17202a; background: transparent;")
+            self.hud.setFont(QFont(FONT, 10, QFont.Bold))
+            self.hud.move(10, 6)
+            self.leg = QLabel(self)
+            self.leg.setStyleSheet("color: #424949; background: rgba(255,255,255,170); padding: 3px;")
+            self.leg.setFont(QFont(FONT, 9))
+            self.msg = QLabel("아직 찍은 지도 없음", self)
+            self.msg.setStyleSheet("color: #7f8c8d; background: transparent;")
+            self.msg.setFont(QFont(FONT, 13))
+            self.msg.setAlignment(Qt.AlignCenter)
+
+        def mouseDoubleClickEvent(self, ev):
+            self.fit = None
+            self.sig = None
+            self.redraw()
+
+        def resizeEvent(self, ev):
+            super().resizeEvent(ev)
+            self.msg.setGeometry(0, 0, self.width(), self.height())
+            self.leg.adjustSize()
+            self.leg.move(10, self.height() - self.leg.height() - 8)
+
+        def set_view(self, state, plan_areas, limit=None, blade=None, live=None, **_):
+            self.state, self.areas, self.limit, self.blade, self.live = state, list(plan_areas), limit, blade, live or {}
+            if state.rid != self.trail_rid:
+                self.trail.clear()
+                self.trail_rid = state.rid
+            if blade is not None and (not self.trail or math.dist(self.trail[-1][:2], blade[:2]) > 2.0):
+                self.trail.append(tuple(blade[:3]))
+            self.redraw()
+
+        # ---- 좌표
+        def sz(self, d):
+            return self.HW * 0.5 + d / 10.0 * z_ex()
+
+        def to_scene(self, name, x, y):
+            """로봇 (x, y) → 그 인도 장면 (x, y). 인도가 없으면 None."""
+            L = self.lay.get(name)
+            if not L:
+                return None
+            u, v = to_local(L["geom"], x, y)
+            return u / 10.0, L["y0"] + v / 10.0
+
+        def _add(self, it):
+            if isinstance(it, (gl.GLLinePlotItem, gl.GLScatterPlotItem)):
+                it.setGLOptions("translucent")
+            self.addItem(it)
+            self._dyn.append(it)
+
+        def box(self, c, x0, x1, y0, y1, z0, z1, opts="opaque"):
+            it = V3.FaceMesh(c, opts)
+            self._add(it)
+            V3.put(it, (x0 + x1) / 2, (y0 + y1) / 2, z0, x1 - x0, y1 - y0, z1 - z0)
+            return it
+
+        def line(self, pts, col, w=2, mode="line_strip"):
+            self._add(gl.GLLinePlotItem(pos=np.array(pts, float), color=col, width=w, mode=mode))
+
+        # ---- 그리기
+        def redraw(self):
+            maps = []
+            for a in ORDER[::-1]:                              # 위쪽 인도 = 뒤 (y 큼)
+                if a not in self.areas:
+                    continue
+                r = self.state.areas.get(a) or {}
+                m = r.get("map")
+                if m and m.get("d"):
+                    lm = self.live.get(a) if r.get("state") == "run" else None
+                    maps.append((a, r, lm or m))
+            b = self.blade
+            sig = (tuple((a, id(m), r.get("state"), r.get("strokes"), tuple(r.get("next") or ())) for a, r, m in maps), self.limit)
+            tsig = (b and tuple(round(v) for v in b[:3]), len(self.trail), tuple(self.tmarks), self.tcur)
+            if sig == self.sig:                                # 지도 그대로 → 날·자취·자국만 다시 (날은 자주 움직임)
+                if tsig != getattr(self, "tsig", None):
+                    self.tsig = tsig
+                    self.clear_tools()
+                    self.draw_tools(maps)
+                return
+            self.sig, self.tsig = sig, tsig
+            self.clear_tools()
+            for it in self._dyn:
+                self.removeItem(it)
+            self._dyn = []
+            self.msg.setVisible(not maps)
+            ex = z_ex()
+            self.hud.setText(f"높이 지도 · 높이 차이 {ex:g}배" if ex != 1 else "높이 지도 · 실제 비율")
+            self.hud.adjustSize()
+            self.leg.setText("색 = 목표와 차이: <span style='color:#2a6bb8'>■ 낮음(채울 곳)</span> "
+                             "<span style='color:#b8a06e'>■ 목표 근처</span> <span style='color:#e67e22'>■ 높음(깎을 곳)</span>"
+                             f" · 선 = {CONTOUR_MM:g} mm 등고선 · 주황 테 = 목표 높이 · 휠 = 확대·축소")
+            self.leg.adjustSize()
+            self.leg.move(10, self.height() - self.leg.height() - 8)
+            if not maps:
+                return
+            from paving_hmi.sand_view import _ramp
+            self.lay, y0, span_x = {}, 0.0, 0.0
+            for a, r, m in maps[::-1]:                         # 아래쪽 인도부터 앞(y 작음)에
+                g = m["geom"]
+                self.lay[a] = {"geom": g, "y0": y0, "L": g["length"] / 10.0, "W": g["width"] / 10.0}
+                y0 += g["width"] / 10.0 + self.GAP
+                span_x = max(span_x, g["length"] / 10.0)
+            span_y = y0 - self.GAP
+            for a, r, m in maps:
+                Lo = self.lay[a]
+                z, ok = smooth_grid(m["d"], self.UP)
+                if z is None:
+                    continue
+                c = m["cell"] / 10.0
+                nu, nv = z.shape
+                xs = (np.arange(nu) + 0.5) * c / self.UP
+                ys = Lo["y0"] + (np.arange(nv) + 0.5) * c / self.UP
+                Z = np.clip(self.sz(z), 0.05, self.HW * 2.0)
+                col = _ramp(z)
+                gx, gy = np.gradient(Z, xs, ys - Lo["y0"])
+                shade = np.clip(1.0 - 0.6 * (gx * 0.7 - gy * 0.7), 0.72, 1.15)
+                cc = np.empty(Z.shape + (4,))
+                cc[..., :3] = np.clip(col * shade[..., None], 0, 1)
+                cc[..., :3] = cc[..., :3] * ok[..., None] + np.array([0.80, 0.80, 0.78]) * (1 - ok[..., None])   # 못 찍은 곳 = 회색
+                cc[..., 3] = 1.0
+                self._add(gl.GLSurfacePlotItem(x=xs, y=ys, z=Z, colors=cc, shader=None, smooth=True, computeNormals=False))
+                # 앞 단면 (y 작은 쪽): 모래 속
+                fz = Z[:, 0]
+                v = np.zeros((2 * nu, 3))
+                v[0::2] = np.c_[xs, np.full(nu, ys[0]), np.zeros(nu)]
+                v[1::2] = np.c_[xs, np.full(nu, ys[0]), fz]
+                f = np.array([[2 * i, 2 * i + 2, 2 * i + 1] for i in range(nu - 1)] + [[2 * i + 1, 2 * i + 2, 2 * i + 3] for i in range(nu - 1)])
+                vc = np.zeros((2 * nu, 4))
+                vc[0::2] = (0.55, 0.45, 0.30, 1)
+                vc[1::2, :3] = cc[:, 0, :3] * 0.85
+                vc[1::2, 3] = 1
+                self._add(gl.GLMeshItem(meshdata=gl.MeshData(vertexes=v, faces=f, vertexColors=vc), smooth=True, shader=None, glOptions="opaque"))
+                # 바닥판·양 끝 벽 (로봇 쪽 u = 0, 먼 쪽 u = L)
+                yA, yB = Lo["y0"], Lo["y0"] + Lo["W"]
+                self.box(V3.rgba("#aeb6bf"), -0.8, Lo["L"] + 0.8, yA, yB, -0.4, 0.0)
+                self.box(V3.rgba("#7f8c8d"), -0.8, 0.0, yA, yB, 0.0, self.HW)
+                self.box(V3.rgba("#7f8c8d"), Lo["L"], Lo["L"] + 0.8, yA, yB, 0.0, self.HW)
+                # 등고선
+                lv = np.arange(math.floor(z.min() / CONTOUR_MM) * CONTOUR_MM, z.max() + 1e-6, CONTOUR_MM)
+                minor, major = [], []
+                for level, seg in contour_segments(z, xs, ys, lv).items():
+                    zz = self.sz(level) + 0.03
+                    (major if abs(level - round(level)) < 1e-6 else minor).extend((x, y, zz) for x, y in seg)
+                if minor:
+                    self.line(minor, (0.30, 0.22, 0.12, 0.5), 1, "lines")
+                if major:
+                    self.line(major, (0.20, 0.12, 0.05, 0.9), 2, "lines")
+                zt = self.sz(0.0)                              # 목표 높이 테
+                col_s = COL.get(r.get("state", "wait"), "#e67e22")
+                q = V3.rgba(col_s)
+                self.line([(0, yA, zt), (Lo["L"], yA, zt), (Lo["L"], yB, zt), (0, yB, zt), (0, yA, zt)], (0.9, 0.49, 0.13, 1.0), 2)
+                self._add(gl.GLTextItem(pos=(0.0, yB + 0.6, self.HW + 0.6), color=(int(q[0] * 255), int(q[1] * 255), int(q[2] * 255), 255),
+                                        text=f"{P.AREAS.get(a, a)} · {self.state.status_text(a, self.limit)}", font=QFont(FONT, 9, QFont.Bold)))
+                if r.get("next"):                              # 다음 쓸기 화살표
+                    p0, p1 = self.to_scene(a, *r["next"][:2]), self.to_scene(a, *r["next"][2:])
+                    zz = self.HW + 0.8
+                    dx, dy = p1[0] - p0[0], p1[1] - p0[1]
+                    n = math.hypot(dx, dy) or 1.0
+                    ux, uy = dx / n, dy / n
+                    self.line([(*p0, zz), (*p1, zz), (*p1, zz), (p1[0] - 0.8 * ux + 0.4 * uy, p1[1] - 0.8 * uy - 0.4 * ux, zz),
+                               (*p1, zz), (p1[0] - 0.8 * ux - 0.4 * uy, p1[1] - 0.8 * uy + 0.4 * ux, zz)], (0.56, 0.27, 0.68, 1.0), 3, "lines")
+            self.draw_tools(maps)
+            if self.fit != (span_x, span_y):                   # 지도 놓임이 바뀔 때만 시점을 맞춤 (돌려 본 시점은 유지)
+                self.fit = (span_x, span_y)
+                d = max(span_x, span_y * 1.6) + 6
+                self.setCameraPosition(pos=QVector3D(span_x / 2, span_y / 2, 1.5),
+                                       distance=d / (2 * math.tan(math.radians(self.opts["fov"] / 2))) * 1.25,
+                                       elevation=self.ELEV, azimuth=self.AZIM)
+
+        def area_at(self, x, y):
+            for a in self.lay:
+                u, v = to_local(self.lay[a]["geom"], x, y)
+                if -60 <= u <= self.lay[a]["geom"]["length"] + 60 and -60 <= v <= self.lay[a]["geom"]["width"] + 60:
+                    return a
+            return None
+
+        def clear_tools(self):
+            for it in getattr(self, "_tools", []):
+                self.removeItem(it)
+            self._tools = []
+
+        def draw_tools(self, maps):
+            keep, self._dyn = self._dyn, []                    # 여기서 더한 것은 _tools 로 (지도와 따로 지움)
+            try:
+                self._draw_tools(maps)
+            finally:
+                self._tools, self._dyn = self._dyn, keep
+
+        def _draw_tools(self, maps):
+            tz = next((r.get("target_z") for a, r, m in maps if self.state.cur == a and r.get("target_z") is not None), None)
+            if tz is None:
+                tz = next((r.get("target_z") for a, r, m in maps if r.get("target_z") is not None), None)
+            # 다짐판 자국
+            hu, hv = TampTrack.PLATE[0] / 20.0, TampTrack.PLATE[1] / 20.0
+            for k, (x, y) in enumerate(self.tmarks):
+                a = self.area_at(x, y)
+                if not a:
+                    continue
+                sx, sy = self.to_scene(a, x, y)
+                last = self.tcur and k == len(self.tmarks) - 1
+                zt = self.sz(0.0)                              # 목표 높이 면 바로 위에 판 테두리 (다진 자리)
+                self.line([(sx - hu, sy - hv, zt + 0.08), (sx + hu, sy - hv, zt + 0.08), (sx + hu, sy + hv, zt + 0.08),
+                           (sx - hu, sy + hv, zt + 0.08), (sx - hu, sy - hv, zt + 0.08)],
+                          (0.95, 0.77, 0.06, 1.0) if last else (0.25, 0.30, 0.35, 0.9), 3 if last else 2)
+            # 스크래퍼 자취·날
+            if tz is None:
+                return
+            tr = [(t, self.area_at(t[0], t[1])) for t in self.trail]
+            pts = [(*self.to_scene(a, t[0], t[1]), self.sz(t[2] - tz)) for t, a in tr if a]
+            if len(pts) >= 2:
+                self.line(pts, (0.95, 0.77, 0.06, 0.8), 2)
+            b = self.blade
+            a = b is not None and self.area_at(b[0], b[1])
+            if a:
+                sx, sy = self.to_scene(a, b[0], b[1])
+                zb = min(self.sz(b[2] - tz), self.HW * 4.0)
+                half = FlatMapIso.BLADE_MM / 20.0
+                self.box(V3.rgba("#f1c40f"), sx - 0.15, sx + 0.15, sy - half, sy + half, zb, zb + 1.2)
+                self.box(V3.rgba("#5d6d7e"), sx - 0.3, sx + 0.3, sy - 0.3, sy + 0.3, zb + 1.2, zb + 7.0)
+                self._add(gl.GLTextItem(pos=(sx + 0.6, sy, zb + 7.2), text="스크래퍼", color=(183, 149, 11, 255), font=QFont(FONT, 9, QFont.Bold)))
+else:
+    FlatMapGL = None
