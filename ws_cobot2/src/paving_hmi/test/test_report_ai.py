@@ -84,3 +84,22 @@ def test_empty_answer_falls_back(tmp_path):
     db = make_db(tmp_path)
     _, md, how = RA.make_report(db, None, RA.Reporter(client=FakeClient(text="  ")), out_dir=str(tmp_path / "r"))
     assert "빈 답" in how and "자동 요약" in md
+
+
+def test_retry_on_busy_then_next_model():
+    """12-29 사용자 "503 504 하나씩": 503 은 같은 모델로 다시, 504 는 다음 모델로. 60 s 기다림."""
+    from paving_hmi import report_ai as RA
+    calls = []
+
+    class M:
+        def generate_content(self, model, contents, config=None):
+            calls.append(model)
+            if model == RA.MODEL:
+                raise RuntimeError("504 DEADLINE_EXCEEDED")
+            if calls.count(model) < 3:
+                raise RuntimeError("503 UNAVAILABLE. The model is overloaded.")
+            return type("R", (), {"text": "본문"})()
+    w = RA.Reporter("k", type("C", (), {"models": M()})())
+    w.sleep = lambda s: None
+    text, how = w.write("사실")
+    assert text == "본문" and calls.count(RA.MODEL) == 1 and len(calls) == 4 and RA.TIMEOUT_S == 60.0, (calls, how)
