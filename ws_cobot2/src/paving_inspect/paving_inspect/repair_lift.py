@@ -175,8 +175,18 @@ def plan_line(plan):
             + ', '.join(f"{k} {v['tip_above_mm']:+.1f}" + ('(안 보여서 가정)' if v.get('assumed') else '') for k, v in plan['sides'].items()))
 
 
+def quick(cfg):
+    """부분 보수에서 쓰는 설정: repair_lift.yaml 의 quick 을 덮어씀 (다른 프로그램은 원래 값 그대로)."""
+    return {k: {**v, **cfg.get('quick', {}).get(k, {})} if isinstance(v, dict) else v for k, v in cfg.items()}
+
+
+def rise(m):
+    """블록을 조금 든 뒤 옮길 높이까지 올라가는 (속도, 가속도)."""
+    return m.get('lift_vel', m['slow_vel']), m.get('lift_acc', m['slow_acc'])
+
+
 def descend_check(robot, x, y, z, o, cfg, log, what):
-    """무는 높이 z 바로 위까지 힘을 보며 내려가 본다 (끝나면 z + lift_mm 로 돌아옴). 반환 (막힌 이유 또는 None, 닿은 높이 - z 또는 None)."""
+    """무는 높이 z 바로 위까지 힘을 보며 내려가 본다 (끝나면 z + lift_mm 로 돌아옴. check.stay_free 면 안 막혔을 때 그대로 있음). 반환 (막힌 이유 또는 None, 닿은 높이 - z 또는 None)."""
     c = cfg['check']
     q = robot.probe_z(x, y, z + cfg['move']['lift_mm'], z + c['stop_above_mm'], o, c)
     log.info(f"{what} 확인 하강: {q.reason}" + (f", Z {q.z:.2f}" if q.z is not None else ''))
@@ -251,6 +261,18 @@ def run_lift(robot, hand, plan, cfg, probe, log, dry_run=False, sleep=time.sleep
         e, up, down, tol, pr = t['expect_z'], t['above_mm'], t['below_mm'], t['tol_mm'], probe
     else:
         up, down, tol, pr = t['cam_above_mm'], t['cam_below_mm'], t['cam_tol_mm'], dict(probe, probe_vel=t['vel'])
+    if t.get('skip') and plan.get('touch_expect_z') is not None:      # 누르지 않고 카메라 높이로 (12-29)
+        z = e + plan['tcp_from_touch_mm']
+        log.info(f'카메라 높이로 잡음: 윗면 TCP Z {e:.2f} → 무는 TCP Z {z:.2f}')
+        hand.open(g['open_mm'])
+        robot.movel([x, y, m['travel_z'], *o], *fast)
+        why, _ = descend_check(robot, x, y, z, o, cfg, log, '빈손')
+        if not why:
+            return _grab(robot, hand, plan, z, cfg, log, sleep, out, spot)
+        log.warn(f'손가락이 막힘 ({why}) → 윗면을 눌러 높이를 다시 잼')
+        robot.movel([x, y, m['travel_z'], *o], *fast)
+        hand.close()
+        robot.movel([tx, ty, m['travel_z'], *o], *fast)
     r = robot.probe_z(tx, ty, e + up, e - down, o, pr)
     top = r.z_contact if r.z_contact is not None else r.z
     if not r.ok or top is None or abs(top - e) > tol:
@@ -267,6 +289,14 @@ def run_lift(robot, hand, plan, cfg, probe, log, dry_run=False, sleep=time.sleep
     if why:
         robot.movel([x, y, m['travel_z'], *o], *fast)
         raise LiftAbort(f'내려가는 길이 막힘 ({why}): 손가락이 경계석이나 옆 블록에 닿음')
+    return _grab(robot, hand, plan, z, cfg, log, sleep, out, spot)
+
+
+def _grab(robot, hand, plan, z, cfg, log, sleep, out, spot):
+    """벌린 채 살펴본 자리에서 무는 높이 z 로 내려가 잡고, 들어서 spot(없으면 제자리)에 놓는다."""
+    g, m, o, (x, y) = cfg['grip'], cfg['move'], plan['orient'], plan['xy']
+    fast, slow = (m['vel'], m['acc']), (m['slow_vel'], m['slow_acc'])
+    out['grip_z'] = round(z, 2)
     robot.movel([x, y, z, *o], *slow)
     w = hand.close()
     out['grip_width'] = round(w, 1)
@@ -277,7 +307,7 @@ def run_lift(robot, hand, plan, cfg, probe, log, dry_run=False, sleep=time.sleep
         raise LiftAbort(f"잡지 못함 (폭 {w:.1f} mm, 정상 {g['held_mm']})")
 
     robot.movel([x, y, z + m['lift_mm'], *o], *slow)
-    log.info(f"{m['lift_mm']:.0f} mm 듦. {m['hold_s']:.0f}초 동안 몇 장이 들렸는지 볼 것")
+    log.info(f"{m['lift_mm']:.0f} mm 듦. {m['hold_s']:g}초 동안 몇 장이 들렸는지 볼 것")
     sleep(m['hold_s'])
     w2 = hand.width()
     out['lift_width'] = round(w2, 1)
@@ -285,7 +315,7 @@ def run_lift(robot, hand, plan, cfg, probe, log, dry_run=False, sleep=time.sleep
     if lost:
         raise LiftAbort(f'드는 동안 폭이 {w:.1f} → {w2:.1f} mm 로 변함: 블록이 빠졌을 수 있음', holding=True)
     if spot:
-        robot.movel([x, y, m['travel_z'], *o], *slow)
+        robot.movel([x, y, m['travel_z'], *o], *rise(m))
         w3 = hand.width()
         try:
             if abs(w3 - w) > g['slip_mm']:
@@ -334,7 +364,7 @@ def run_reinstall(robot, hand, plan, lifted, spot, bed_off, cfg, log):
     robot.movel([rx, ry, rz + m['lift_mm'], *ro], *slow)
     if abs(hand.width() - w) > g['slip_mm']:
         raise LiftAbort(f'드는 동안 폭이 변함 ({w:.1f} → {hand.width():.1f} mm): 블록이 빠졌을 수 있음', holding=True)
-    robot.movel([rx, ry, m['travel_z'], *ro], *slow)
+    robot.movel([rx, ry, m['travel_z'], *ro], *rise(m))
 
     # 2. 빈 자리에 내리기
     shift = bed_off - float(np.mean([float(v) for v in plan['dev_mm'].values()]))

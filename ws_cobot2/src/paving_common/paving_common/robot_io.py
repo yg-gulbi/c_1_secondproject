@@ -221,7 +221,7 @@ class RobotIO:
             time.sleep(0.3)
             dr.release_compliance_ctrl()
         self.log.info(f'접촉 측정 결과: {result}')
-        if not (p.get('stay') and result.ok):
+        if not (p.get('stay') and result.ok or p.get('stay_free') and result.reason == 'below_limit'):   # stay_free: 안 막혔으면 내려간 자리에 그대로
             self.movel(start, p['approach_vel'], p['approach_acc'])  # 측정 후 다시 위로
         return result
 
