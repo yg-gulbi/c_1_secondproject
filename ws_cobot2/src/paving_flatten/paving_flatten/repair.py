@@ -8,8 +8,10 @@
 import argparse
 import json
 import os
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import replace
 from datetime import datetime
+from multiprocessing import get_context
 
 import numpy as np
 
@@ -22,9 +24,9 @@ LAST = 10                                                              # 영역 
 PASS = 2.0                                                             # 찍은 지도의 합격 기준 (mm, 2026-12-29 사용자 결정, 전 1.5). 경로는 그대로 STOP 을 목표로 고른다. 실제가 예상보다 0.2~0.9 mm 나쁘게 나온다
 MAX_LAST = 50                                                          # 요청의 "last" 로 줄 수 있는 쓸기 한도의 최대 (12-29 chan, 사용자 "1~50 으로 우선 설정")
 EVERY = 5                                                              # 한 번에 고르는 경로의 최대 쓸기 수. 다 쓰면 다시 찍고 새로 고르기를 LAST 까지 되풀이한다 (2026-12-28, 29 사용자 결정: 12~14번을 이어 쓰면 예상과 1.4~1.8 mm 벌어졌고, 6번째부터는 계산만 하고 버렸다)
-FINE = 2.9                                                             # 파임 (mm). 처음부터 이 값으로 고른다 (2026-12-29 사용자 결정, 전에는 처음 찍을 때까지 3.2). 기록을 다시 계산하면 많이 미는 구간은 3.0 근처가 가장 잘 맞는다
-DEEP = (2.5, 2.7, 2.9, 3.3, 3.8)                                       # 찍을 때마다 다시 맞출 파임의 후보 (mm). 범위는 예전 v2 와 같음 (2026-12-29 jhk, 사용자 "덜 쓸리면 더 깊게")
-THIN = (1.5, 2.5)                                                      # 이보다 적게 (mL) 미는 쓸기는 날이 떠서 거의 쓸리지 않으므로 파임을 이 값 (mm) 으로 보고 날을 그만큼 낮춘다. 폭 방향만이다: 235 mm 를 길이 방향으로 밀며 낮췄더니 끝에 9 mL 가 쌓였다 (2026-12-29 실기, 사용자 결정)
+FINE = 2.4                                                             # 처음 쓸 파임 (mm). 가장 잘 맞는 값이 실행마다 달라 (12-29 오전 2.6~2.9, 오후 2.2) 그 사이에서 시작하고, 찍을 때마다 refit 으로 맞춘다 (2026-12-29 사용자 결정)
+DEEP = (1.8, 2.0, 2.2, 2.4, 2.6, 2.8, 3.0, 3.2)                        # 맞출 파임의 후보 (mm). 작을수록 날이 더 내려간다
+HOLD, TURN = 0.3, 0.2                                                  # FINE 에서 1 mm 벗어날 때 더하는 벌점 (mm^2), 한 번 찍고 바꾸는 최대량 (mm). 사진 한 장의 오차에 끌려다니지 않게 한다. 실기 52구간에서 0.2 가 0.4 나 제한 없음보다 잘 맞았다
 ROUGH = 4.0                                                            # 처음 찍은 지도의 최대 차이가 이보다 크면 (mm) 벽 옆 채우기(route.fill) 보다 큰 더미를 먼저 옮긴다
 WIDE = (11, 21)                                                        # 점수에서 둘레 평균을 보는 크기 22, 42 mm (칸)
 AGAIN = 3                                                              # 좋은 후보 둘레를 다시 뽑는 횟수
@@ -190,35 +192,32 @@ def ground(z, task, top, p):
     return bed
 
 
-def refit(before, after, did, task, top, p):
-    """이어서 쓴 쓸기 전체를 다시 계산해, 찍은 결과와 가장 맞는 파임. 작으면 덜 파인 것이라 다음 날이 그만큼 내려간다.
-
-    did: [(실제로 쓴 쓸기, 그때 믿은 파임)]. 반환 (파임, 전 오차, 새 오차). 바뀐 칸이 적거나 거의 안 나아지면 그대로 둔다.
-    """
-    def end(dig):
-        z = before
-        for act, was in did:
-            z = ground(z, task, top, replace(p, dig=was + dig - p.dig)).push(act).z
-        return z
-
-    maps = {d: end(d) for d in sorted({*DEEP, p.dig})}
-    m = (np.max([np.abs(z - before) for z in maps.values()], axis=0) > 0.5) & np.isfinite(after) & task.ground
-    if m.sum() < 300:
-        return p.dig, None, None
-    miss = {d: float(np.sqrt(((z - after)[m] ** 2).mean())) for d, z in maps.items()}
-    best = min(miss, key=miss.get)
-    if miss[best] > 0.97 * miss[p.dig]:
-        best = p.dig
-    return float(best), miss[p.dig], miss[best]
+def _after(job):
+    """쓴 쓸기를 파임 하나로 차례로 다시 계산한 지형."""
+    z, acts, task, top, p = job
+    for act in acts:
+        z = ground(z, task, top, p).push(act).z
+    return z
 
 
-def lower(act, push, p):
-    """로봇에 보낼 쓸기와 그 파임. 얇게 (THIN) 미는 폭 방향 쓸기는 덜 파이므로 날을 낮춘다. 예상 지도는 그대로다."""
-    if act[4] != WIDTH or push >= THIN[0] or p.dig <= THIN[1]:
-        return act, p
-    act = np.array(act, float)
-    act[5:7] -= p.dig - THIN[1]
-    return act, replace(p, dig=THIN[1])
+def misses(before, after, acts, task, top, p, workers=1):
+    """이어 쓴 쓸기를 DEEP 의 파임마다 다시 계산해 찍은 지도와의 제곱 오차 평균 {파임: mm^2}. 바뀐 칸이 적으면 None. acts: 실제로 쓴 쓸기."""
+    jobs = [(before, acts, task, top, replace(p, dig=d)) for d in DEEP]
+    if workers > 1:
+        with ProcessPoolExecutor(workers, mp_context=get_context("spawn")) as ex:
+            maps = list(ex.map(_after, jobs))
+    else:
+        maps = [_after(j) for j in jobs]
+    m = (np.max([np.abs(z - before) for z in maps], axis=0) > 0.5) & np.isfinite(after) & task.ground
+    return {d: float(((z - after)[m] ** 2).mean()) for d, z in zip(DEEP, maps)} if m.sum() >= 300 else None
+
+
+def refit(past, now):
+    """이번 실행에서 찍을 때마다 구한 misses 를 모두 더해 고른 다음 파임. 덜 파였으면 작아져 날이 더 내려간다. now: 지금 파임."""
+    if not past:
+        return now
+    best = min(DEEP, key=lambda d: sum(m[d] for m in past) + HOLD * (d - FINE) ** 2)
+    return round(float(np.clip(best, now - TURN, now + TURN)), 1)
 
 
 # ---- 고르기
@@ -379,7 +378,7 @@ def run(world, see, task, top, rng, **how):
     """시뮬레이션: 경로를 고르고 EVERY 번까지 이어 쓴 뒤 찍기를 되풀이한다. 로봇(region_node)과 같다. 반환 (쓸기 목록, 끝난 world, 결과).
 
     world.push(쓸기) 는 쓸고 난 뒤의 world, see(world) 는 찍은 높이 지도다. 자갈 성질은 모르는 채 시작한다. top: 연석 윗면.
-    파임은 FINE 으로 본다. 얇은 쓸기에서 날을 낮추는 것 (lower) 은 로봇에서만 한다.
+    파임은 FINE 으로 본다. 찍을 때마다 맞추는 것 (refit) 은 로봇에서만 한다.
     """
     p, z, acts, steps = task.robot.params(), see(world), [], []
     job, first = Job(task, z, top, rng, **how), z

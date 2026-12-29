@@ -80,6 +80,36 @@ class GapNode(Node):
         if len(self.images) < self.frames:
             self.images.append(picture(msg))
 
+    def shoot(self, tcp):
+        """멈춘 자세 tcp 에서 색 영상을 모은다."""
+        kind = CompressedImage if self.topic.endswith("/compressed") else Image
+        camera, end = self.create_subscription(kind, self.topic, self.on_image, qos_profile_sensor_data), time.monotonic() + self.timeout
+        while time.monotonic() < end and (len(self.images) < self.frames or self.K is None):
+            rclpy.spin_once(self, timeout_sec=0.1)
+        self.destroy_subscription(camera)                                # 계산하는 동안에는 영상을 받지 않는다
+        if len(self.images) < self.frames or self.K is None:
+            raise RuntimeError(f"색 영상 {len(self.images)}/{self.frames}장, 카메라 정보 {'있음' if self.K is not None else '없음'}")
+        moved = np.linalg.norm(np.subtract(self.read_pose()[:3], tcp[:3]))
+        if moved > STILL:
+            raise RuntimeError(f"찍는 동안 그리퍼가 {moved:.2f} mm 움직임")
+
+    def blade_only(self):
+        """벽은 보지 않고 쥔 날끝만 잰다. 읽힌 사진들의 가운데 값. 한 장도 읽지 못하면 ValueError."""
+        H, tcp = np.load(self.handeye), self.read_pose()
+        self.log(f"날만 잼. 그리퍼 자세={np.round(tcp, 2).tolist()}")
+        self.shoot(tcp)
+        tips, why = [], None
+        for i, image in enumerate(self.images):
+            cv2.imwrite(os.path.join(self.out, f"color_{i}.png"), image)
+            try:
+                tips.append(blade.find(image, self.K, H)[0])
+            except ValueError as e:
+                why = e
+        self.log(f"날끝 {np.round(tips, 2).tolist()}" + (f", 읽지 못한 까닭: {why}" if why else ""))
+        if not tips:
+            raise ValueError(str(why))
+        return np.median(tips, 0)
+
     def run(self, area=None, plan=None, held=True, last=None):
         """반환: 기록 (gap.json 과 같음). 찾은 인도와 날끝은 found, tip 에 남긴다. area: 인도의 대략적인 자리(없으면 site 와 bed 에서 읽음). held 가 False 면 날은 찾지 않는다.
 
@@ -92,16 +122,7 @@ class GapNode(Node):
                     area = sites.register(area, json.load(f))
         tcp = self.read_pose()
         self.log(f"시작 영상={self.topic} 그리퍼 자세={np.round(tcp, 2).tolist()} handeye={self.handeye} 구역={area}")
-        kind = CompressedImage if self.topic.endswith("/compressed") else Image
-        camera, end = self.create_subscription(kind, self.topic, self.on_image, qos_profile_sensor_data), time.monotonic() + self.timeout
-        while time.monotonic() < end and (len(self.images) < self.frames or self.K is None):
-            rclpy.spin_once(self, timeout_sec=0.1)
-        self.destroy_subscription(camera)                                # 계산하는 동안에는 영상을 받지 않는다
-        if len(self.images) < self.frames or self.K is None:
-            raise RuntimeError(f"색 영상 {len(self.images)}/{self.frames}장, 카메라 정보 {'있음' if self.K is not None else '없음'}")
-        moved = np.linalg.norm(np.subtract(self.read_pose()[:3], tcp[:3]))
-        if moved > STILL:
-            raise RuntimeError(f"찍는 동안 그리퍼가 {moved:.2f} mm 움직임")
+        self.shoot(tcp)
         pose, each, hide = posx_to_matrix(tcp), [], blade.cover(self.K, H) if held else None
         self.last, self.reused = last, set()
         for i, image in enumerate(self.images):

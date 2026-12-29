@@ -282,6 +282,71 @@ def test_f15_15_blade_not_read_after_the_first_look(tmp_path, monkeypatch):
     assert code == 0 and "먼저 잰 날끝을 씀" in log and "이 쓸기는" not in log and grips(w) == ["450", "c", "450"], log
 
 
+@pytest.mark.parametrize("off, always, says", [(2.0, False, "잘못 읽은 것으로 봄"), (2.0, True, "밀린 것으로 봄"), (5.0, True, "밀린 것으로 봄"), (9.0, True, "너무 많이 밀려")])
+def test_f15_19_blade_moved_or_misread(tmp_path, monkeypatch, off, always, says):
+    """둘째 쓸기에서 날끝이 다르게 나오면 인도 가운데 위에서 다시 잰다. 잘못 읽었으면 앞의 날끝, 5 mm 밀렸어도 새 날끝으로 쓴다. 날을 찾을 수 없을 만큼 밀렸을 때만 내리지 않는다."""
+    real, went, strokes, seen = blade.find, flatten_node.Flatten.sweep, [], []
+
+    def sweep(self, *a):
+        strokes.append(1)
+        return went(self, *a)
+
+    def find(*a, **k):
+        tip, edge = real(*a, **k)
+        if len(strokes) >= 2:
+            seen.append(1)
+            if off > 8 and len(seen) > 2:
+                raise ValueError("쥘 수 있는 자리에서 날을 찾지 못함")
+            if always or len(seen) <= 2:                               # 사진 두 장이 측정 한 번이다
+                tip = tip + [0, off, 0, 0, 0, 0]
+        return tip, edge
+    monkeypatch.setattr(flatten_node.Flatten, "sweep", sweep)
+    monkeypatch.setattr(blade, "find", find)
+    code, w, log = run(tmp_path, monkeypatch)
+    assert says in log and log.count("다시 잼") >= 1 and grips(w) == ["450", "c", "450"], log
+    assert (code == 0 and "이 쓸기는" not in log and log.count("인도 가운데 위에서") == 1) if off < 8 else "이 쓸기는 하지 않음" in log, log
+
+
+@pytest.mark.parametrize("first", [True, False])
+def test_f15_21_recheck_never_drops_the_stroke(tmp_path, monkeypatch, first):
+    """가운데에서 벽이 어긋나 보이거나 날을 읽지 못해도 쓸기를 버리지 않는다 (2026-12-29 21:37 실기). first: 쥐고 처음 잰 값부터 의심스러울 때."""
+    real, went, strokes, seen = blade.find, flatten_node.Flatten.sweep, [], []
+
+    def sweep(self, *a):
+        strokes.append(1)
+        return went(self, *a)
+
+    def find(*a, **k):
+        tip, edge = real(*a, **k)
+        if len(strokes) == (1 if first else 2):
+            seen.append(1)
+            if len(seen) <= 2:
+                return tip + [0, 2.3, 0, 0, 0, 0], edge
+            if len(seen) <= 6:                                         # 가운데에서 두 번 다 (사진 두 장씩) 읽지 못한다
+                raise ValueError("날의 윤곽이 도면과 1.08 화소 어긋남")
+        return tip, edge
+    monkeypatch.setattr(flatten_node.Flatten, "sweep", sweep)
+    monkeypatch.setattr(blade, "find", find)
+    monkeypatch.setattr(gap_node, "again", lambda *a, **k: (_ for _ in ()).throw(ValueError("옆벽 경계선이 앞에서 쟀을 때와 0.62 mm 다름")))
+    code, w, log = run(tmp_path, monkeypatch)
+    assert "쓸기는 그대로 하고" in log and "다시 확인하지 못함" not in log and grips(w) == ["450", "c", "450"], log
+    assert first or (code == 0 and "이 쓸기는" not in log), log
+
+
+def test_f15_20_blade_reading_swings(tmp_path, monkeypatch):
+    """날끝이 잴 때마다 1 mm 씩 오가도 (2026-12-29 17:24 실기) 다섯 번 다 옮기고 거절하지 않고, 가운데 위에서 잰 날끝 하나로 맞춘다."""
+    real, seen = blade.find, []
+
+    def find(*a, **k):
+        tip, edge = real(*a, **k)
+        seen.append(1)
+        return tip + [0, 1.0 * ((len(seen) - 1) // 2 % 2), 0, 0, 0, 0], edge         # 사진 두 장이 측정 한 번이다
+    monkeypatch.setattr(blade, "find", find)
+    monkeypatch.setattr(flatten_node, "SAME", 0.3)
+    code, w, log = run(tmp_path, monkeypatch)
+    assert code == 0 and "자리가 잡히지 않아" in log and "이 쓸기는" not in log and grips(w) == ["450", "c", "450"], log
+
+
 @pytest.mark.parametrize("same, ok", [(True, True), (False, False)])
 def test_f15_16_studs_not_found_in_the_next_stroke(tmp_path, monkeypatch, same, ok):
     """다음 쓸기의 첫 사진부터 벽을 찾지 못해도, 옆벽 경계선이 그대로면 앞 쓸기에서 잰 벽으로 이어서 쓴다. 다르면 앞에서 잰 보정으로 절대좌표로 내린다. 어느 쪽도 취소하지 않는다."""
