@@ -146,6 +146,11 @@ class HmiNode(Node):
                                  QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.repair_req_pub = self.create_publisher(String, P.REPAIR_REQ_TOPIC, 10)
         self.repair_msgs, self.repair_time = deque(maxlen=50), 0.0
+        # 12-29 chan: ② 평탄화 v2 답을 직접 받아 2D·3D·AR 에 그림 (flat_v2.py)
+        from paving_hmi.flat_v2 import FLAT_RESULT_TOPIC
+        self.flat_v2_msgs, self.flat_v2_time = deque(maxlen=200), 0.0
+        self.create_subscription(String, FLAT_RESULT_TOPIC, self.on_flat_v2,
+                                 QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.repair_aside = None                      # 12-28 chan: 07 보수가 빼 둔 블록 [{xy, n, angle, where, cells}]
         self.insp_files = deque(maxlen=20)     # 12-28 chan: 깊이 결과 파일 (seq, 인도, 경로) 받은 차례
         # 평탄화 v2 높이 지도 (2026-12-14): surface_probe 가 점마다 보냄. 측정(run)마다 보관, 최근 2개 (쓸기 전·다시 잰 값)
@@ -227,6 +232,15 @@ class HmiNode(Node):
         d = json.dumps({"cancel": True, "estop": bool(estop)})
         self.insp_req_pub.publish(String(data=d))
         self.stock_req_pub.publish(String(data=d))
+
+    def on_flat_v2(self, msg):
+        try:
+            d = json.loads(msg.data)
+        except ValueError:
+            return
+        if isinstance(d, dict):
+            self.flat_v2_msgs.append(d)
+            self.flat_v2_time = time.time()
 
     def on_repair(self, msg):
         try:
@@ -1194,7 +1208,7 @@ class MainWindow(QMainWindow):
         g = QGroupBox("시공 계획")
         gv = QVBoxLayout(g)
         self.plan_draft = dict(area="upper", rows=P.PLAN_ROWS, cols=P.PLAN_COLS, pattern="1",
-                               patterns={"upper": {"id": "1", "code": ""}}, passes=4, tol=1.0,
+                               patterns={"upper": {"id": "1", "code": ""}}, passes=P.FLAT_DEF_PASSES, tol=1.0,
                                flat_mode="precise", steps=[True] * len(P.STAGES), flat_force=FLAT_FORCE_FIXED)
         self.lbl_plan = QLabel("-")
         self.lbl_plan.setWordWrap(True)
@@ -1298,8 +1312,10 @@ class MainWindow(QMainWindow):
         # ② 평탄화
         w = QWidget(); l = QVBoxLayout(w)
         # 12-15 사용자: 위 절반 = 기존 그림, 아래 절반 = 2D 자갈 단면 / 3D 등고선 높이 지도 (등각 시점)
-        self.flat_view = DualView(FlatPanel2D(FlatView()), lambda: FlatPanel3D(),
-                                  lambda: self.make_ar("flat"))      # 12-24: 카메라 영상만 (겹칠 것은 아직 없음)
+        # 12-29 chan (사용자 "평탄화 AR 2D 3D 화면 구성 반영"): v2 화면 (flat_v2.py). 예전 회차 칸·정밀 σ 그림 대신
+        from paving_hmi.flat_v2 import FlatV2Panel2D, FlatV2Panel3D, V2State, load_beds
+        self.flat_v2, self.flat_beds = V2State(), load_beds()
+        self.flat_view = DualView(FlatV2Panel2D(), lambda: FlatV2Panel3D(), lambda: self.make_ar("flat"))
         l.addWidget(self.flat_view, 1)
         self.tabs.addTab(w, "② 평탄화")
 
@@ -2305,7 +2321,7 @@ class MainWindow(QMainWindow):
             code = PT.code_of(p.get("id"), p.get("code", ""))
             n, nh, nv = PT.count(code)
             rows.append(f"{P.AREAS[a]} <b>{P.PATTERNS.get(p.get('id'), p.get('id'))}</b> {n}장")
-        flat = (f"고속 {kw['passes']}회" if kw.get("flat_mode") == "fast" else "정밀") + " + 다지기"
+        flat = f"최대 {kw.get('passes')}회 + 다지기"          # 12-29 chan: 모드 없음, 횟수 한도만
         self.lbl_plan.setText("<br>".join(rows) + f"<br>평탄화 {flat}<br>단차 ±{kw.get('tol', 1.0):.1f} mm")
         self.lbl_plan.setMinimumHeight(self.lbl_plan.sizeHint().height())
 
@@ -2317,6 +2333,8 @@ class MainWindow(QMainWindow):
         nd = self.node
         self.probe_rec = ProbeRecorder()
         nd.flat_surf, nd.flat_plan = [], None
+        if hasattr(self, "flat_v2"):
+            self.flat_v2.reset()                       # 12-29 chan: v2 지도·추이도 비움 (다음 요청이 오면 새로)
         f = (nd.status or {}).get("flat") or {}
         self.flat_hold = tuple(f.get(k) for k in self.FLAT_SIG)
 
@@ -2348,7 +2366,7 @@ class MainWindow(QMainWindow):
             return False
         pats = ", ".join(f"{P.AREAS[a]} {P.PATTERNS[p['id']]}" for a, p in kw["patterns"].items())
         self.log("INFO", f"[사용자] 계획 적용 요청: {P.AREAS[kw['area']]} ({pats}), "
-                 + (f"평탄화 고속 {kw['passes']}회" if kw["flat_mode"] == "fast" else "평탄화 정밀")
+                 + f"평탄화 최대 {kw['passes']}회"
                  + " + 다지기"                 # 12-16 사용자 "다지기 그냥 평탄화에 무조건 포함", 12-23 "탬핑은 기존 그대로"
                  + f", 단차 ±{kw['tol']:.1f}mm")
         return True
@@ -2800,24 +2818,60 @@ class MainWindow(QMainWindow):
             v3.set_tamp(tst, blade)
         if f.get("tool") not in ("집는 중", "집음", "사용 중", "반납 중"):   # 12-15: 스크래퍼를 안 쥐었으면 날 안 그림 (적재대 재기 때 날이 나오던 것)
             blade = None
-        precise = f.get("mode") == "precise"                                   # 12-15: 정밀 모드면 위 칸 그림 = 단계·σ
-        self.flat_view.view2d.legacy.set_precise(f if precise else None)
-        passes = (f["passes"] or 1) if precise else f["passes"]                # 3D 는 정밀 재기·계획 중에도 빈 화면이 안 되게
-        # 12-15: 평탄화 노드가 잰 점 토픽을 안 보내면(scraper_node) 관절값으로 만든 점 (sand_view.ProbeRecorder)
+        passes = max(f.get("passes") or 1, 1)
+        # 12-15: 평탄화 노드가 잰 점 토픽을 안 보내면 관절값으로 만든 점 (sand_view.ProbeRecorder) → 3D 위 칸 작업장 모래
         if not hasattr(self, "probe_rec"):
             self.probe_rec = ProbeRecorder()
-        while nd.flat_logs:                                  # 12-15: 노드가 잰 값 (근사보다 먼저)
+        while nd.flat_logs:
             self.probe_rec.on_log(nd.flat_logs.popleft())
         rec = self.probe_rec.update(f, blade, s.get("action", ""))
         runs = nd.flat_surf or rec
-        fplan = nd.flat_plan or self.probe_rec.plan     # 12-15 실측: 쓸기 계획 토픽이 없으면 상태 글로 만든 쓸기 (실시간 깎임)
+        fplan = nd.flat_plan or self.probe_rec.plan
         side = "lower" if ("아래쪽" in s.get("action", "") or (plan and P.plan_areas(plan) == ["lower"])) else "upper"
-        for v in (getattr(self.flat_view, "view3d", None),):         # 12-15 실측 "위쪽인데 아래쪽에 맵": 지금 인도
-            top = getattr(getattr(v, "top", None), "side", None) if v else None
-            if top is not None:
-                v.top.side = side
-        self.flat_view.set_data(runs, fplan, blade,                                 # 자갈 단면·높이 지도
-                                (passes, f["pass_done"], f["progress"], f["tool"], ratio))         # 예전 회차 그림 값
+        v3 = getattr(self.flat_view, "view3d", None)
+        top = getattr(getattr(v3, "top", None), "side", None) if v3 else None
+        if top is not None:
+            v3.top.side = side
+        self.flat_view.set_data(self.flat_v2_snap(s, plan, blade, runs, fplan,
+                                                  (passes, f["pass_done"], f["progress"], f["tool"], ratio)))
+
+    def flat_area_done(self, area, r, s):
+        """12-29 chan: 인도 하나의 ② 가 끝남 → ② 시간 모델 (실기만 저장)."""
+        took = round(r["t1"] - r["t0"], 1) if r.get("t0") and r.get("t1") else None
+        real = not str(s.get("action", "")).startswith("[모의]") and not s.get("sim")
+        saved = False
+        if took and real and s.get("state") not in ("PAUSED", "ESTOP", "ALARM"):
+            if not hasattr(self, "feta"):
+                self.feta = ETA.FlatEta.load()
+            saved = self.feta.learn(took, int(r.get("strokes") or 0)) and self.feta.save()
+        if saved:
+            self.log("INFO", f"② 평탄화 시간 모델 저장 ({ETA.FLAT_PATH}): 쓸기 한 번 {self.feta.stroke:.0f}초, 평균 {self.feta.strokes:.1f}번")
+        # DB(flat_runs·flat_measures·flat_strokes) 는 DB 기록 노드가 /paving/flat_result 를 직접 받아 남김
+
+    def flat_v2_snap(self, s, plan, blade, runs=None, fplan=None, legacy=None):
+        """12-29 chan: v2 답을 모아 2D·3D·AR 가 같이 쓰는 한 벌. 인도 하나가 끝나면 음성."""
+        areas = P.plan_areas(plan) if plan else []
+        while self.node.flat_v2_msgs:
+            m = self.node.flat_v2_msgs.popleft()
+            before = {k: (v or {}).get("state") for k, v in self.flat_v2.areas.items()}
+            if not self.flat_v2.feed(m, areas[0] if len(areas) == 1 else "lower"):
+                continue
+            if m.get("state") == "running" and getattr(self, "flat_said", None) != self.flat_v2.rid:
+                self.flat_said = self.flat_v2.rid
+                lim = (plan or {}).get("passes")
+                self.tts.say(f"평탄화 시작합니다." + (f" 인도마다 최대 {lim}번 쓸겠습니다." if lim else ""))
+            for k, r in self.flat_v2.areas.items():
+                if r["state"] in ("pass", "fail") and before.get(k) not in ("pass", "fail"):
+                    name = P.AREAS.get(k, k)
+                    self.flat_area_done(k, r, s)
+                    if r["state"] == "pass":
+                        self.log("INFO", f"② {name} 평탄화 합격 (쓸기 {r['strokes']}번, 최대 차이 {r['worst']} mm)")
+                        self.tts.say(f"{name} 평탄화 합격입니다.")
+                    else:
+                        self.log("WARN", f"② {name} 평탄화 불합격: {r.get('reason') or ''}")
+        self.flat_snap = {"state": self.flat_v2, "areas": areas, "limit": (plan or {}).get("passes"), "blade": blade,
+                          "beds": self.flat_beds, "runs": runs, "fplan": fplan, "legacy": legacy}
+        return self.flat_snap
 
     def update_place(self, s):
         plan, pl = s["plan"], s["place"]
@@ -2853,10 +2907,11 @@ class MainWindow(QMainWindow):
             T = tcp_T_from_joints(q)
             if T is not None:
                 return {"status": n.status if ok else None, "tcp_T": T, "tcp": True, "tcp_t": qt, "jpeg": n.ar_jpeg,
-                        "jpeg_t": n.ar_jpeg_t, "K": n.ar_K, "node": n, "depth": self.depth_res, "repair": self.ar_repair()}
+                        "jpeg_t": n.ar_jpeg_t, "K": n.ar_K, "node": n, "depth": self.depth_res, "repair": self.ar_repair(),
+                        "flat": getattr(self, "flat_snap", None)}
         return {"status": n.status if ok else None, "tcp": g.tcp, "tcp_t": g.t_tcp, "jpeg": n.ar_jpeg,
                 "jpeg_t": n.ar_jpeg_t, "K": n.ar_K, "node": n, "depth": self.depth_res,      # 12-28 chan: ④ 깊이 줄눈
-                "repair": self.ar_repair()}
+                "repair": self.ar_repair(), "flat": getattr(self, "flat_snap", None)}
 
     def ar_repair(self):
         """12-28 chan: AR 에 그릴 부분 보수 칸 {"nos": 화면 번호 set, "text"}. 없으면 None."""
@@ -2889,6 +2944,7 @@ class MainWindow(QMainWindow):
                 self.log("WARN", f"남은 시간 계산 실패: {e!r}")
         r = self.eta.update(s, time.monotonic())
         rd = self.insp_eta_apply(r, s, plan)           # 12-28 chan: ④ 포함 (표시만, 저장 판단은 설치 r 그대로)
+        rd = self.flat_eta_apply(rd, s, plan)          # 12-29 chan (H-7): ② 포함
         self.lbl_eta.setText(ETA.text(rd))
         self.lbl_eta_top.setText(ETA.top_text(rd))    # 12-24 chan: 시작 · 남은 (1초 단위) · 종료 예정
         # 12-28 chan: task_sim 은 "[모의]" 가 없어 실기로 저장되던 것 → status.sim 도 봄
@@ -2902,6 +2958,19 @@ class MainWindow(QMainWindow):
                         mae=r.get("mae"), learned=r.get("learned"), saved=saved)     # 12-28 chan: DB(eta_results)
         elif r and r["mode"] != "done":
             self.eta_saved = False
+
+    def flat_eta_apply(self, r, s, plan):
+        """12-29 chan (H-7): ② 가 켜져 있고 아직 안 끝났으면 ② 남은 시간을 더함. ③ 이 시작됐으면(설치 칸이 하나라도 끝남) 0.
+        ② 시간 = FlatEta (인도마다 준비 + 쓸기 한 번 × 쓸 횟수, 실기에서 배움)."""
+        steps = (plan.get("steps") or [True] * 4)
+        if not r or len(steps) < 2 or not steps[1] or (s.get("ok", 0) + s.get("skip", 0)) > 0:
+            return r
+        if not hasattr(self, "feta"):
+            self.feta = ETA.FlatEta.load()
+        names = P.plan_areas(plan)
+        if self.flat_v2.finished(names):
+            return r
+        return ETA.with_flat(r, self.flat_v2.remain(names, self.feta, plan.get("passes")))
 
     # ---- 12-28 chan (P-1·H-7, 사용자 "저거 붙인 거 … 전부 반영", "eta 도 포함해라")
     #   jhk a26eab8: 작업 노드(block_place_stock)가 [④ 단차 검사] 요청을 받아 깊이로 직접 잼. 다만 [시작] 흐름 안에서는
@@ -3773,6 +3842,7 @@ class MainWindow(QMainWindow):
         """12-29 chan: 입력 없이 auth.IDLE_LOGOUT_MIN 분이 지나면 로그아웃 (권한만, 로봇·작업은 그대로)."""
         if auth.idle_logout_due(self.role, time.time() - self.last_input):
             self.log("WARN", f"{auth.IDLE_LOGOUT_MIN:g}분 동안 입력이 없어 자동 로그아웃 (작업은 그대로)")
+            self.logout_why = "auto"                            # 12-29 chan: DB 세션 표 (user_sessions) 에 끝난 이유
             self.set_user(None, None)
 
     def login_toggle(self):
@@ -3828,7 +3898,8 @@ class MainWindow(QMainWindow):
             if self.plan_wait and self.plan_wait.get("then"):      # 12-23 chan (리뷰 2): 로그아웃이면 예약 시작 버림
                 self.plan_wait["then"] = None
                 self.log("WARN", "로그아웃: 예약된 시작 취소")
-            self.node.send("logout", user=prev)
+            self.node.send("logout", user=prev, why=getattr(self, "logout_why", None) or "manual")
+            self.logout_why = None
         self.apply_role()
 
     def apply_role(self):

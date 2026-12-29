@@ -46,7 +46,7 @@ def test_plan_slots_follow_order_and_skip_answered():
 
 def test_question_shows_current_value():
     t = DL.PlanTalk()
-    assert "지금은 고속 4번" in t.question("flat", vals(flat_mode="fast", passes=4))
+    assert "지금은 최대 4번" in t.question("flat", vals(flat_mode="fast", passes=4))      # 12-29: 모드 없음, 횟수 한도만
     assert "지금은 1번 B형" in t.question("pat_upper", vals())
 
 

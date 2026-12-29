@@ -220,3 +220,17 @@ def test_v2_25_config_of_both():
     a, b = (site.register(site.load(PKG / "config/site.json", k), d[k]["bed"]) for k in ("lower", "upper"))
     assert np.hypot(*np.subtract(b.center, a.center)) == pytest.approx(272.7, abs=2.0) and all(len(d[k]["view"]) == 6 for k in ("lower", "upper"))
     assert region.Robot().reaches(b.to_base(np.array([[37.4 + 2.4, 5], [265, 5], [40, 75], [265, 75]]))).all()
+
+
+def test_map_and_stroke_for_hmi():
+    """12-29 chan: HMI 로 보내는 지도(8 mm 칸, 목표와 차이)·인도 자리·다음 쓸기 BASE 좌표."""
+    from types import SimpleNamespace as NS
+    me = NS(MAP_STEP=4, job=NS(task=NS(target=22.4)))
+    z = Z.copy()
+    z[:4, :4] = np.nan
+    m = region_node.FlattenRegion.map_msg(me, z, AREA)
+    assert m["cell"] == sim.CELL * 4 and len(m["d"]) == sim.SHAPE[0] // 4 and len(m["d"][0]) == sim.SHAPE[1] // 4
+    assert m["d"][0][0] is None and abs(m["d"][5][3] - (float(Z[20:24, 12:16].mean()) - 22.4)) < 0.06
+    assert m["geom"]["length"] == AREA.length and m["geom"]["yaw"] == pytest.approx(AREA.yaw, abs=1e-3)
+    s = region_node.FlattenRegion.stroke_msg(me, np.array([10.0, 40.0, 200.0, 40.0, 0, 0, 0, 0]), AREA)
+    assert s[:2] == pytest.approx(list(AREA.to_base([10, 40])), abs=0.1) and s[2:] == pytest.approx(list(AREA.to_base([200, 40])), abs=0.1)

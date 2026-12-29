@@ -100,7 +100,17 @@ def test_pass(pair):
     t.join(8)
     assert out == ["ok"] and pair.asked[0]["kind"] == "fix" and pair.asked[0]["area"] == "lower"
     f = pair.link.st["flat"]
-    assert (f["pass_done"], f["passes"], f["progress"], f["tool"]) == (3, 10, 1.0, "보관") and not pair.link.flat_busy
+    assert (f["pass_done"], f["passes"], f["progress"], f["tool"]) == (3, 4, 1.0, "보관") and not pair.link.flat_busy
+    assert pair.asked[0]["last"] == 4                    # 12-29 chan: 계획의 횟수(4) = 인도 하나 쓸기 한도
+
+
+def test_last_follows_plan_and_clamps(pair):
+    """12-29 chan: 계획 passes → 요청 last (1~50)."""
+    pair.link.plan["passes"] = 80
+    pair.answers((dict(GOOD), None, False))
+    out, t = pair.go()
+    t.join(8)
+    assert pair.asked[0]["last"] == 50
 
 
 def test_both(pair):

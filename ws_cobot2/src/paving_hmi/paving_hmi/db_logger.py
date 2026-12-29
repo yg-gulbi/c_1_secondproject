@@ -21,6 +21,14 @@ HMI·작업 노드와 독립적으로 토픽만 듣고 기록한다 → 실물/�
   stock_counts  적재대 재고 측정 1회마다 칸별 개수·높이·측정 성공/실패 (/paving/status 의 stock, 측정이 끝난 순간)
   flat_maps     평탄화 높이 지도 (/paving/flat_surface 가 끝난 상태일 때): 잰 점 전체 JSON·전후 표시·바닥 z
   announcements TTS 음성 안내 (/paving/hmi_log 의 kind=tts): 문장·재생 여부·실패 이유
+  flat_runs     ② 평탄화(v2) 인도별 결과 (/paving/flat_result 를 직접 받음, 12-29): 합격·쓴 횟수/한도·처음→마지막 최대 차이·추이·걸린 시간
+  flat_measures ② 평탄화 찍을 때마다 (12-29): 인도·쓴 횟수·최대 차이·목표 z·8 mm 지도(목표와 차이 JSON)·인도 자리
+  flat_strokes  ② 평탄화 쓸기 한 번마다 (12-29): 몇 번째·BASE 시작→끝·쓸기 전 최대 차이·예상 최대 차이
+  inspect_joints ④ 단차 줄눈마다 (12-29): 검사 끝에 깊이 결과 파일(csv=…/depth_*.json)의 joints. 두 칸·판정·단차·최대 차이·원인(높이/기울기)
+  task_actions  작업 노드 동작 한 줄마다 (/paving/status 의 action, 12-29): 단계·종류(집기·놓기·재시도 등)·칸·걸린 시간
+                ① 3장 묶음 집기 = kind pick 이고 n_cells 3, ①③ 재시도 = retry 1 (걸림 → 옮겨서 다시, 경계석 걸침 → 다시 내림, 다시 집기)
+  user_sessions 로그인 세션 (12-29): 누가·역할·로그인→로그아웃·얼마나·끝난 이유 (manual / auto = 자동 로그아웃 / hmi_exit)
+  tamp_spots    ② 다지기 자리마다 (/paving/tamp_status 의 done, 12-29): 누르기 전·후 높이·내려앉은 mm·누른 깊이·최대 힘
   eta_results   설치 남은 시간 결과 (/paving/hmi_log 의 kind=eta): 처음 예측·실제·평균 오차·배운 단계 수
   resume_points 정지 후 이어서 할 곳 (/paving/status 의 resume 이 바뀔 때)
   cctv_events   CCTV 접근 (12-28): HMI 가 받은 침입 시작(in)·끝(out), 사람 수, 그때 작업 상태 (/paving/hmi_log kind=cctv)
@@ -41,6 +49,7 @@ HMI·작업 노드와 독립적으로 토픽만 듣고 기록한다 → 실물/�
 import json
 import math
 import os
+import re
 import sqlite3
 import time
 from datetime import datetime
@@ -107,6 +116,41 @@ CREATE TABLE IF NOT EXISTS announcements (
 CREATE TABLE IF NOT EXISTS eta_results (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   ts TEXT, run_id INTEGER, first_s REAL, took_s REAL, mae_s REAL, learned INTEGER, saved INTEGER, msg TEXT
+);
+CREATE TABLE IF NOT EXISTS flat_runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts TEXT, run_id INTEGER, req_id TEXT, area TEXT, passed INTEGER, strokes INTEGER, limit_n INTEGER,
+  first_mm REAL, worst_mm REAL, measures INTEGER, trend TEXT, target_z REAL, took_s REAL, holding INTEGER,
+  reason TEXT
+);
+CREATE TABLE IF NOT EXISTS flat_measures (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts TEXT, run_id INTEGER, req_id TEXT, area TEXT, strokes INTEGER, worst_mm REAL, target_z REAL, limit_n INTEGER,
+  cell_mm REAL, map TEXT, geom TEXT
+);
+CREATE TABLE IF NOT EXISTS flat_strokes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts TEXT, run_id INTEGER, req_id TEXT, area TEXT, no INTEGER, x0 REAL, y0 REAL, x1 REAL, y1 REAL,
+  worst_mm REAL, expect_mm REAL
+);
+CREATE TABLE IF NOT EXISTS tamp_spots (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts TEXT, run_id INTEGER, tamp_id TEXT, method TEXT, area TEXT, spot INTEGER, x REAL, z_before REAL, z_after REAL,
+  settle_mm REAL, push_mm REAL, peak_force_n REAL, reason TEXT
+);
+CREATE TABLE IF NOT EXISTS inspect_joints (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts TEXT, run_id INTEGER, seq INTEGER, round INTEGER, area TEXT, cell_a INTEGER, cell_b INTEGER, status TEXT,
+  step_mm REAL, worst_mm REAL, height_mm REAL, err_mm REAL, cause TEXT, reason TEXT, file TEXT
+);
+CREATE TABLE IF NOT EXISTS task_actions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id INTEGER, started_at TEXT, ended_at TEXT, duration_s REAL, stage INTEGER, kind TEXT, cells TEXT,
+  n_cells INTEGER, retry INTEGER, text TEXT
+);
+CREATE TABLE IF NOT EXISTS user_sessions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user TEXT, role TEXT, login_at TEXT, logout_at TEXT, duration_s REAL, ended_by TEXT
 );
 CREATE TABLE IF NOT EXISTS resume_points (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -181,6 +225,10 @@ class DbLogger(Node):
         self.cyc = {}                                 # 진행 중인 걸린 시간 줄: kind → (row id, 시작 monotonic)
         self.stock_meas, self.flat_key, self.resume_key, self.insp_round = 0, None, None, 0   # 12-28 chan
         self.last_run, self.last_end = None, 0.0     # 12-28 chan: 끝난 직후 늦게 온 기록(안내·ETA)도 그 실행에 붙임
+        self.fv2 = {"rid": None, "cur": None, "areas": {}, "seen": set()}   # 12-29 chan: v2 평탄화 요청 하나 모음
+        self.tamp_seen = set()                        # 12-29 chan: 저장한 다지기 자리 (id, area, spot)
+        self.act_row = None                           # 12-29 chan: 진행 중인 task_actions 줄 (id, 시작 monotonic)
+        self.sess = None                              # 12-29 chan: 열린 user_sessions 줄 (id, 시작 monotonic)
 
         self.create_subscription(String, P.STATUS_TOPIC, self.on_status, 10)
         self.create_subscription(String, P.MONITOR_TOPIC, self.on_monitor, 10)
@@ -194,6 +242,8 @@ class DbLogger(Node):
         self.create_subscription(String, P.DEFECT_TOPIC, self.on_defect, 50)     # 12-24 chan
         self.create_subscription(JointState, P.JOINT_TOPIC, self.on_joint, 10)
         self.create_subscription(String, P.REPAIR_TOPIC, self.on_repair, latched)  # 12-28 chan: 07 부분 보수
+        self.create_subscription(String, "/paving/flat_result", self.on_flat_v2, latched)    # 12-29 chan: ② v2
+        self.create_subscription(String, P.TAMP_STATUS_TOPIC, self.on_tamp, latched)        # 12-29 chan: ② 다지기
         # 12-29 chan: 재고 측정 사진. 손목 D435 압축 영상 (HMI AR 과 같은 토픽, best effort)
         self.photo_dir = os.path.expanduser(self.declare_parameter("photo_dir", "~/c1_logs/stock_photos").value)
         self.cam_jpeg, self.cam_t = None, 0.0
@@ -300,6 +350,92 @@ class DbLogger(Node):
             self.event("INFO", "flat", f"평탄화 {m.get('state')} · {m.get('pass_done')}/{m.get('passes')}회 · "
                                        f"스크래퍼 {m.get('tool')} · {m.get('msg', '')}")
 
+    # ---- 12-29 chan (사용자 "평탄화 작업에 대한 db 추가"): v2 답을 직접 받아 찍기·쓸기·인도 결과를 남김 (HMI 가 꺼져 있어도)
+    def on_flat_v2(self, msg):
+        try:
+            m = json.loads(msg.data)
+        except json.JSONDecodeError:
+            return
+        if not isinstance(m, dict) or not m.get("req_id"):
+            return
+        f = self.fv2
+        if m["req_id"] != f["rid"]:
+            f.update(rid=m["req_id"], cur=None, areas={}, seen=set())
+        key = m.get("seq") or json.dumps(m, sort_keys=True)[:400]
+        if key in f["seen"]:                         # transient_local 로 다시 온 답
+            return
+        f["seen"].add(key)
+        st, rid, run = m.get("state"), m["req_id"], self.run_or_last()
+        if st == "accepted":
+            self.event("INFO", "flat", f"② 평탄화 요청 {rid} 받음")
+            return
+        if isinstance(m.get("areas"), dict):         # both 끝: 인도마다 결과
+            for name, d in m["areas"].items():
+                self.flat_end(name, d, run)
+            return
+        name = m.get("area") or f["cur"] or "lower"
+        a = f["areas"].setdefault(name, {"t0": time.time(), "first": None, "trend": [], "limit": None, "target": None,
+                                         "done": False})
+        if st == "running":
+            if f["cur"] and f["cur"] != name and f["cur"] in f["areas"]:     # both: 앞 인도 끝난 시각
+                f["areas"][f["cur"]].setdefault("t1", time.time())
+            f["cur"] = name
+            a["limit"] = m.get("limit") or a["limit"]
+            a["target"] = m.get("target_z") or a["target"]
+            if m.get("measured") and m.get("worst_mm") is not None:
+                a["trend"].append([m.get("strokes"), m.get("worst_mm")])
+                if a["first"] is None:
+                    a["first"] = m["worst_mm"]
+                mp = m.get("map") or {}
+                self.db.execute("INSERT INTO flat_measures (ts, run_id, req_id, area, strokes, worst_mm, target_z, limit_n, "
+                                "cell_mm, map, geom) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                                (now(), run, rid, name, m.get("strokes"), m.get("worst_mm"), a["target"], a["limit"],
+                                 mp.get("cell"), json.dumps(mp.get("d")) if mp.get("d") else None,
+                                 json.dumps(mp.get("geom")) if mp.get("geom") else None))
+            if m.get("phase") == "sweep" and m.get("next"):
+                x0, y0, x1, y1 = (list(m["next"]) + [None] * 4)[:4]
+                self.db.execute("INSERT INTO flat_strokes (ts, run_id, req_id, area, no, x0, y0, x1, y1, worst_mm, expect_mm) "
+                                "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                                (now(), run, rid, name, int(m.get("strokes") or 0) + 1, x0, y0, x1, y1,
+                                 m.get("worst_mm"), m.get("expect_mm")))
+            return
+        if st in ("done", "failed", "rejected"):
+            self.flat_end(name, m, run)
+
+    def flat_end(self, name, d, run):
+        f = self.fv2
+        a = f["areas"].setdefault(name, {"t0": None, "first": None, "trend": [], "limit": None, "target": None, "done": False})
+        if a["done"]:
+            return
+        a["done"] = True
+        ok = bool(d.get("pass"))
+        took = round(a.get("t1", time.time()) - a["t0"], 1) if a.get("t0") else None
+        self.db.execute("INSERT INTO flat_runs (ts, run_id, req_id, area, passed, strokes, limit_n, first_mm, worst_mm, "
+                        "measures, trend, target_z, took_s, holding, reason) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (now(), run, f["rid"], name, int(ok), d.get("strokes"), a["limit"], a["first"],
+                         d.get("worst_mm"), len(a["trend"]), json.dumps(a["trend"]), d.get("target_z") or a["target"], took,
+                         int(bool(d.get("holding"))), d.get("reason", "")))
+        area = {"lower": "아래쪽", "upper": "위쪽"}.get(name, name)
+        self.event("INFO" if ok else "WARN", "flat", f"② {area} {'합격' if ok else '불합격'} · 쓸기 {d.get('strokes')}/"
+                   f"{a['limit']} · 최대 차이 {a['first']} → {d.get('worst_mm')} mm" + (f" · {d.get('reason')}" if d.get("reason") else ""))
+
+    def on_tamp(self, msg):
+        """12-29 chan: 다지기 자리가 끝날 때마다 한 줄 (done 목록에 새로 생긴 자리)."""
+        try:
+            m = json.loads(msg.data)
+        except json.JSONDecodeError:
+            return
+        for d in m.get("done") or []:
+            key = (m.get("id"), d.get("area"), d.get("spot"))
+            if key in self.tamp_seen:
+                continue
+            self.tamp_seen.add(key)
+            self.db.execute("INSERT INTO tamp_spots (ts, run_id, tamp_id, method, area, spot, x, z_before, z_after, settle_mm, "
+                            "push_mm, peak_force_n, reason) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                            (now(), self.run_or_last(), str(m.get("id")), m.get("method"), d.get("area"), d.get("spot"),
+                             d.get("x"), d.get("z_before"), d.get("z_after"), d.get("settle_mm"), d.get("push_mm"),
+                             d.get("peak_force_n"), d.get("reason")))
+
     def on_flat_surface(self, msg):
         """12-28 chan: 평탄화 높이 지도. 점마다 오는 중간값은 빼고 끝난 상태(ok·user_stop·error)만 한 줄."""
         try:
@@ -361,8 +497,79 @@ class DbLogger(Node):
                                            "ref_z", "tol", "summary", "csv", "rows", "cols")}
             self.event("INFO", "inspect", json.dumps(keep, ensure_ascii=False))
             self.inspect_rounds(m)
+            self.inspect_joints(m)
         else:
             self.event("INFO", "inspect", f"검사 {m.get('state')}: {m.get('msg', '')}")
+
+    def inspect_joints(self, m):
+        """12-29 chan: 깊이 결과 파일의 줄눈별 단차 (같은 PC 일 때만. 파일이 없으면 이벤트 하나)."""
+        path = m.get("csv")
+        if not path or not str(path).endswith(".json"):
+            return
+        try:
+            with open(os.path.expanduser(str(path)), encoding="utf-8") as f:
+                d = json.load(f)
+        except (OSError, ValueError) as e:
+            self.event("WARN", "inspect", f"줄눈 단차를 못 남김 (파일 {path}: {e})")
+            return
+        js = d.get("joints") or (d.get("result") or {}).get("joints") or []
+        rows = [(now(), self.run_or_last(), m.get("seq"), self.insp_round, m.get("area") or d.get("area"), j.get("cell_a"),
+                 j.get("cell_b"), j.get("status"), j.get("step_mm"), j.get("worst_mm"), j.get("height_mm"), j.get("err_mm"),
+                 j.get("cause"), j.get("reason"), str(path)) for j in js if isinstance(j, dict)]
+        self.db.executemany("INSERT INTO inspect_joints (ts, run_id, seq, round, area, cell_a, cell_b, status, step_mm, worst_mm, "
+                            "height_mm, err_mm, cause, reason, file) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+
+    # 12-29 chan: 작업 노드 동작 글 → 종류. 작업 노드는 안 고치고 이미 보내는 action 글만 읽음
+    ACT_KINDS = ((r"걸림 -> .*다시|옮겨서 다시 내림|덜 들어간 블록 다시 집기", "retry"),   # "(다시)" = 멈춘 뒤 이어서 (재시도 아님)
+                 (r"적재대에서 집기", "pick"), (r"누르기|밀기|내려놓기|밀착", "place"), (r"한 장만 집었는지", "single_check"),
+                 (r"불량 블록 버리기", "discard"), (r"꺼내 두기|돌려놓기: 적재대|에 돌려놓기", "aside"),
+                 (r"스크래퍼|다짐판", "tool"), (r"다지기", "tamp"), (r"평탄화", "flat"),
+                 (r"재기|측정|비교|사진|보정", "measure"), (r"바로잡기|붙이기|밀어 넣기", "fix"), (r"이동", "move"))
+
+    @classmethod
+    def act_kind(cls, text):
+        for pat, k in cls.ACT_KINDS:
+            if re.search(pat, text):
+                return k
+        return "other"
+
+    @staticmethod
+    def act_cells(text):
+        mm = re.search(r"((?:\d+(?:, |·))*\d+)번 칸", text)          # "10, 11, 12번 칸" (작업 노드) · "10·11·12번 칸"
+        return [int(x) for x in re.split(r", |·", mm.group(1))] if mm else []
+
+    def log_action(self, s):
+        prev = self.act_row
+        if prev:
+            self.db.execute("UPDATE task_actions SET ended_at=?, duration_s=? WHERE id=?",
+                            (now(), round(time.monotonic() - prev[1], 2), prev[0]))
+            self.act_row = None
+        text = s.get("action") or ""
+        if not text:
+            return
+        kind = self.act_kind(text)
+        cells = self.act_cells(text)
+        retry = int(kind == "retry")
+        if retry:                                    # 무엇을 다시 했는지
+            kind = "pick" if "걸림" in text else "place"          # 걸림 = 적재대에서 집기, 나머지 = 놓기·다시 집어 놓기
+        cur = self.db.execute("INSERT INTO task_actions (run_id, started_at, stage, kind, cells, n_cells, retry, text) "
+                              "VALUES (?,?,?,?,?,?,?,?)",
+                              (self.run_or_last(), now(), s.get("stage"), kind, ",".join(map(str, cells)), len(cells), retry, text))
+        self.act_row = (cur.lastrowid, time.monotonic())
+
+    def session(self, c):
+        """12-29 chan: login → 줄을 열고, logout·hmi_exit·다른 사람 login → 닫음."""
+        cmd = c.get("cmd")
+        if self.sess:
+            sid, t0 = self.sess
+            why = "hmi_exit" if cmd == "hmi_exit" else "relogin" if cmd == "login" else (c.get("why") or "manual")
+            self.db.execute("UPDATE user_sessions SET logout_at=?, duration_s=?, ended_by=? WHERE id=?",
+                            (now(), round(time.monotonic() - t0, 1), why, sid))
+            self.sess = None
+        if cmd == "login":
+            cur = self.db.execute("INSERT INTO user_sessions (user, role, login_at) VALUES (?,?,?)",
+                                  (c.get("user"), c.get("role"), now()))
+            self.sess = (cur.lastrowid, time.monotonic())
 
     def cycle(self, kind, name):
         """걸린 시간: kind 의 앞 줄을 닫고 (name 이 있으면) 새 줄을 연다."""
@@ -461,6 +668,8 @@ class DbLogger(Node):
             text = f"{'로그인' if cmd == 'login' else '로그아웃'}" + (f" ({role})" if role else "")
         else:
             text = cmd
+        if cmd in ("login", "logout", "hmi_exit"):
+            self.session(c)                  # 12-29 chan: user_sessions
         who = f"[작업자 {c['user']}]" if c.get("user") else "[작업자]"     # 로그인한 사용자 (2026-12-14)
         self.event("WARN" if cmd in ("estop", "stop") else "INFO", "command", f"{who} {text}")
 
@@ -495,6 +704,8 @@ class DbLogger(Node):
             self.cycle("cell", f"{order.get(cur, cur)}번 칸" if cur is not None and cur >= 0 else None)
         if s["action"] and s["action"] != p.get("action"):
             self.event("INFO", "action", s["action"])
+        if s.get("action") != p.get("action"):
+            self.log_action(s)                        # 12-29 chan: task_actions
         self.log_stock(s, p)                                   # 12-28 chan
         self.log_resume(s)
 

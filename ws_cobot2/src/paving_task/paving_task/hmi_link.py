@@ -25,7 +25,8 @@ DSR_ROBOT2 노드와 섞이지 않게 **별도 노드를 별도 스레드**에�
 2단계 (2026-12-13, 통합)
   - ② 평탄화: run_flat() 이 평탄화 노드(paving_flatten flatten_serve, 영광 v2)에 인도 전체를 요청하고 끝날 때까지 기다림 (12-29)
       /paving/flat_request {"req_id", "kind": "fix", "area": "lower"|"upper"|"both"} → /paving/flat_result {"req_id", "state", "pass", ...}
-      정지는 같은 토픽에 {"req_id", "kind": "stop"}. 일시정지는 v2 에 없어서 평탄화 중에는 받지 않음. 계획의 passes·flat_mode 는 안 씀
+      정지는 같은 토픽에 {"req_id", "kind": "stop"}. 일시정지는 v2 에 없어서 평탄화 중에는 받지 않음. flat_mode 는 안 씀
+      12-29 chan (사용자 "고속 정밀 날리고 평탄화 횟수 제한만"): 계획의 passes(1~50)를 인도 하나의 쓸기 한도로 요청에 "last" 로 넣음
       다지기 (12-16 chan, 사용자 "슥삭하고 그다음에 탕탕"): 긁기가 끝나면 run_tamp() 가 다짐판 노드
       (paving_inspect tamp_flat wait_request:=true)에 맡김. /paving/tamp_request {"id", "areas"} → /paving/tamp_status,
       정지·일시정지는 /paving/tamp_cmd. 고속·정밀 모두 무조건 (사용자 "다지기 그냥 평탄화에 무조건 포함"). 상태는 HMI st["flat"]["tamp"] 에 옮겨 담음
@@ -58,6 +59,7 @@ STATUS_TOPIC = "/paving/status"
 INSTALL_TOPIC = "/paving/install_result"     # 작업 -> 검사 노드
 FLAT_REQ_TOPIC = "/paving/flat_request"      # 작업 -> 평탄화 노드
 FLAT_RESULT_TOPIC = "/paving/flat_result"    # 평탄화 노드 -> 작업 (transient_local)
+FLAT_MAX = 50                                 # 12-29 chan: 계획의 평탄화 횟수(= v2 쓸기 한도 last) 범위 1~50 (paving_flatten repair.MAX_LAST)
 FLAT_LAST = 10                                # v2 가 인도 하나에서 쓰는 횟수의 상한 (paving_flatten repair.LAST), 진행 표시용
 FLAT_STOP_WAIT = 120.0                        # 정지를 보낸 뒤 답을 기다리는 시간 [s]. v2 는 쓸 길을 계산하는 동안(약 40 s)에는 정지를 늦게 봄
 TAMP_REQ_TOPIC = "/paving/tamp_request"      # 작업 -> 다짐판 노드 (12-16 chan)
@@ -114,6 +116,7 @@ class StopJob(Exception):
 
 class HmiLink:
     flat_only = False                            # HMI [② 바닥 평탄화만] 으로 시작했는지
+    flat_last = FLAT_LAST                        # 12-29 chan: 이번 평탄화 요청의 인도 하나 쓸기 한도
     flat_busy = False                            # v2 평탄화 노드가 로봇을 움직이는 중 (일시정지를 못 받음)
     insp, insp_cancel = None, False             # 이 노드가 직접 재는 ④ (InspectState), 취소 요청
 
@@ -418,11 +421,11 @@ class HmiLink:
                     return
                 try:
                     passes, tol, ff = int(c["passes"]), float(c["tol"]), float(c["flat_force"])
-                    if not (1 <= passes <= 9 and 0 < tol <= 5):
+                    if not (1 <= passes <= FLAT_MAX and 0 < tol <= 5):       # 12-29 chan: 횟수 = v2 쓸기 한도 1~50
                         raise ValueError
                 except (KeyError, TypeError, ValueError):
                     s["plan_result"] = {"accepted": False, "need": len(self.order),
-                                        "msg": "평탄화 횟수(1~9)·단차 허용(0~5 mm) 값이 올바르지 않습니다"}
+                                        "msg": "평탄화 횟수(1~50)·단차 허용(0~5 mm) 값이 올바르지 않습니다"}
                     return
                 # 인도별 패턴 (2차): V 와 HHH 의 조합 12장
                 try:
@@ -775,10 +778,12 @@ class HmiLink:
         rid = f"paving-{time.time_ns() // 1000000}-{self.req_id}"        # v2 는 같은 번호에 지난 답을 다시 주므로 노드를 껐다 켜도 안 겹치게
         names = ["lower", "upper"] if area == "both" else [area]          # v2 의 both 는 아래쪽부터
         self.flat_msgs.clear()
-        self._pub(self.flat_req_pub, {"req_id": rid, "kind": "fix", "area": area})
-        self.log.info(f"[HMI] 평탄화 요청 {AREA_KO[area]} ({rid})")
+        last = max(1, min(int(self.plan.get("passes") or FLAT_LAST), FLAT_MAX))     # 12-29 chan: 계획의 횟수 = 인도 하나 쓸기 한도
+        self.flat_last = last
+        self._pub(self.flat_req_pub, {"req_id": rid, "kind": "fix", "area": area, "last": last})
+        self.log.info(f"[HMI] 평탄화 요청 {AREA_KO[area]} 인도마다 최대 {last}번 ({rid})")
         with self.lock:
-            self.st["flat"].update(pass_done=0, passes=FLAT_LAST * len(names), progress=0.0, tool="보관", mode="fast")
+            self.st["flat"].update(pass_done=0, passes=last * len(names), progress=0.0, tool="보관", mode="fast")
         t0, heard, stop, stop_t, sent = time.monotonic(), False, None, 0.0, 0.0
         while True:
             now = time.monotonic()
@@ -824,9 +829,9 @@ class HmiLink:
             if parts:
                 f["pass_done"] = sum((d or {}).get("strokes") or 0 for d in parts.values())
             elif n is not None:
-                f["pass_done"] = at * FLAT_LAST + n
+                f["pass_done"] = at * self.flat_last + n
             if m.get("state") == "running":
-                f.update(progress=min((at + (n or 0) / FLAT_LAST) / len(names), 1.0), tool="사용 중" if n else "보관")
+                f.update(progress=min((at + (n or 0) / self.flat_last) / len(names), 1.0), tool="사용 중" if n else "보관")
                 if not stop:
                     worst = m.get("worst_mm")
                     self.st["action"] = f"② {AREA_KO[names[at]]} 평탄화 {n or 0}번 쓺" + (f", 목표와 최대 {abs(worst):.1f} mm 차이" if worst is not None else "")

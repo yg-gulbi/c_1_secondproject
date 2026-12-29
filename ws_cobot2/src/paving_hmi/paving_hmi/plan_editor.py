@@ -368,18 +368,15 @@ class PlanEditor(QDialog):
 
         g2 = QGroupBox("공정")
         f2 = QFormLayout(g2)
-        self.cb_flat = QComboBox()
-        for k, t in P.FLAT_MODES.items():
-            self.cb_flat.addItem(t, k)
-        self.cb_flat.setCurrentIndex(self.cb_flat.findData("precise"))   # 12-23 사용자: 정밀이 기본
-        self.sp_passes = QSpinBox(); self.sp_passes.setRange(1, 9); self.sp_passes.setValue(4)
+        # 12-29 chan (사용자 "고속 정밀 날리고 평탄화 횟수 제한만"): 모드 고르기를 없앰. 평탄화는 v2 하나,
+        #   횟수 = 인도 하나의 쓸기 한도 (합격하면 그 전에 끝남). 계획의 flat_mode 는 예전 계획과 맞추려고 "precise" 로 둠
+        self.sp_passes = QSpinBox(); self.sp_passes.setRange(1, P.FLAT_MAX_PASSES); self.sp_passes.setValue(P.FLAT_DEF_PASSES)
+        self.sp_passes.setSuffix(" 회")
+        self.sp_passes.valueChanged.connect(lambda *_: self.refresh())
         self.sp_tol = QDoubleSpinBox(); self.sp_tol.setRange(0.2, 5.0); self.sp_tol.setSingleStep(0.1)
         self.sp_tol.setValue(1.0); self.sp_tol.setSuffix(" mm")
-        self.sp_passes.setEnabled(self.cb_flat.currentData() == "fast")
-        self.cb_flat.currentIndexChanged.connect(lambda *_: self.sp_passes.setEnabled(self.cb_flat.currentData() == "fast"))
-        self.cb_flat.currentIndexChanged.connect(self.refresh)
-        f2.addRow("평탄화 모드", self.cb_flat)
-        f2.addRow("평탄화 횟수", self.sp_passes)
+        f2.addRow("평탄화 최대 횟수", self.sp_passes)
+        f2.addRow(QLabel("인도마다 이 횟수까지 쓸고, 합격(최대 차이 1.5 mm)하면 그 전에 끝"))
         f2.addRow(QLabel("다지기(탬핑)는 평탄화에 포함 (기존 그대로)"))
         f2.addRow("단차 허용", self.sp_tol)
         rv.addWidget(g2)
@@ -438,11 +435,11 @@ class PlanEditor(QDialog):
         return dict(area=self.cb_area.currentData(), rows=P.PLAN_ROWS, cols=P.PLAN_COLS,
                     pattern=pats[areas[0]]["id"], patterns={a: pats[a] for a in areas},
                     passes=self.sp_passes.value(), tol=round(self.sp_tol.value(), 2),
-                    flat_mode=self.cb_flat.currentData(), steps=[c.isChecked() for c in self.chk],
+                    flat_mode="precise", steps=[c.isChecked() for c in self.chk],
                     blocks={a: self.blocks.get(a, []) for a in areas})
 
     def set_values(self, plan):
-        for cb, key in ((self.cb_area, "area"), (self.cb_flat, "flat_mode")):
+        for cb, key in ((self.cb_area, "area"),):
             i = cb.findData(plan.get(key))
             if i >= 0:
                 cb.setCurrentIndex(i)
@@ -494,9 +491,8 @@ class PlanEditor(QDialog):
                 done.append(f"{AREA_TEXT[a]} {PT.PATTERNS[kw[a]][0]}")
         if "pattern" in kw:
             done.append(self.voice_pattern(None, kw["pattern"]))
-        if "flat" in kw:
-            self.cb_flat.setCurrentIndex(self.cb_flat.findData(kw["flat"]))
-            done.append(P.FLAT_MODES[kw["flat"]])
+        if "flat" in kw:                                   # 12-29 chan: 모드가 없어짐 → "고속·정밀" 말은 무시하고 알림
+            done.append("평탄화 모드는 없어짐 (횟수만 정함)")
         if "passes" in kw:
             self.sp_passes.setValue(kw["passes"])
             done.append(f"평탄화 {kw['passes']}회")
@@ -564,7 +560,7 @@ class PlanEditor(QDialog):
         bad = self.problem()
         kw = self.values()
         steps = " → ".join(t for t, on in zip(STEP_TEXT, kw["steps"]) if on)
-        flat = f"고속 {kw['passes']}회" if kw["flat_mode"] == "fast" else "정밀"
+        flat = f"최대 {kw['passes']}회"
         pats = "<br>".join(f"{AREA_TEXT[a]}: {self.box[a].cb.currentText().split('  ')[0]} {len(self.box[a].code())}장"
                            for a in areas)
         self.lbl_sum.setText(

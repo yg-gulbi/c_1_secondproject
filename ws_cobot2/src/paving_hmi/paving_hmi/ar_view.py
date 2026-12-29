@@ -123,7 +123,9 @@ def overlay_items(kind, s, blocks=None, cell_color=None, judge_color=None):
             z = RACK_BASE_Z + THICK * (n or 0)
             out.append(("label", (x, y, z), "?" if bad else f"{n}", "#e74c3c" if bad else "#f7dc6f", f"{i}번"))
         return out
-    if kind == "flat" or not blocks:
+    if kind == "flat":                 # 12-29 chan: v2 인도 자리·지도·다음 쓸기 (flat_v2.ar_items). ctx 의 flat 한 벌은 paintEvent 가 넘김
+        return out
+    if not blocks:
         return out
     # 12-24 사용자 "해당 위치만 반짝거리게 / 포설 위치 이렇게 정량적인 단어로": 지금 작업할 자리 하나만, 번호·좌표(·단차)
     pl, ins = s.get("place") or {}, s.get("inspect") or {}
@@ -266,6 +268,10 @@ class ArView(QWidget):
             return
         T_bc = (c["tcp_T"] if c.get("tcp_T") is not None else zyz_T(tcp)) @ self.g2c     # 12-28 chan: 관절값 순기구학 우선
         items = overlay_items(self.kind, c.get("status"), self.blocks, self.cell_color, self.judge_color)
+        if self.kind == "flat" and c.get("flat"):
+            from paving_hmi.flat_v2 import ar_items
+            fs = c["flat"]
+            items += ar_items(fs["state"], fs.get("beds") or {}, fs.get("areas") or [], fs.get("limit"))
         if self.kind == "inspect" and c.get("repair") and self.blocks:    # 12-28 chan: 부분 보수 중인 칸 (주황, 단계 글자)
             rp = c["repair"]
             for b in self.blocks:
@@ -275,16 +281,31 @@ class ArView(QWidget):
         if self.kind == "inspect" and c.get("depth"):
             self.paint_depth(p, c["depth"], K, T_bc, tf, now)
         for it in items:
+            if it[0] == "arrow":                             # 12-29 chan: 평탄화 다음 쓸기
+                q = project([it[1], it[2]], K, T_bc)
+                if any(x is None for x in q):
+                    continue
+                from paving_hmi.flat_v2 import Flat2DV2
+                Flat2DV2.arrow(p, tf(q[0]), tf(q[1]), QColor(it[3]), 5)
+                continue
             if it[0] == "poly":
                 pts = project(it[1], K, T_bc)
                 if any(q is None for q in pts):
                     continue
                 poly = QPolygonF([tf(q) for q in pts])
-                on = int(now * 2.5) % 2 == 0                 # 반짝임 (0.4 s 켜짐 / 0.4 s 꺼짐)
+                blink = it[5] if len(it) > 5 else True       # 12-29 chan: 평탄화 지도 칸·끝난 인도는 안 깜빡임
+                on = int(now * 2.5) % 2 == 0 if blink else True
                 col = QColor(it[2])
-                p.setPen(QPen(QColor("white") if on else col, it[3]))
-                col.setAlpha(170 if on else 40)
-                p.setBrush(col)
+                if len(it) > 6:                              # 채움 알파를 정한 것 (지도 칸 반투명, 테두리만)
+                    p.setPen(QPen(col, it[3]) if it[3] else Qt.NoPen)
+                    col.setAlpha(it[6] if (on or not blink) else 30)
+                    p.setBrush(col if it[6] else Qt.NoBrush)
+                    if blink and not on:
+                        p.setPen(QPen(QColor(it[2]).lighter(160), it[3]))
+                else:
+                    p.setPen(QPen(QColor("white") if on else col, it[3]))
+                    col.setAlpha(170 if on else 40)
+                    p.setBrush(col)
                 p.drawPolygon(poly)
                 if not it[4]:                              # 12-28 chan: 여러 칸이면 글자는 한 칸에만
                     continue

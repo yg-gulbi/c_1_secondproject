@@ -195,6 +195,10 @@ class DashNode(Node):
         self.create_subscription(String, "/paving/flat_status", self.on_flat_status,      # 평탄화 노드 상태 (2D 작업장, 12-15)
                                  QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.q_deg, self.flat_st, self.layout2d, self.probe = None, {}, None, None
+        # 12-29 chan: ② 평탄화 v2 답 (인도별 쓴 횟수·최대 차이·합격). HMI flat_v2 와 같은 토픽
+        self.create_subscription(String, "/paving/flat_result", self.on_flat_v2,
+                                 QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+        self.flat_v2 = {"rid": None, "areas": {}, "cur": None}
         # 12-16 chan: 다짐판 노드 상태 (② 다지기) → 단면에 다짐판·자리
         self.create_subscription(String, "/paving/tamp_status", self.on_tamp_status,
                                  QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
@@ -425,6 +429,32 @@ class DashNode(Node):
         except json.JSONDecodeError:
             pass
 
+    def on_flat_v2(self, msg):
+        try:
+            m = json.loads(msg.data)
+        except json.JSONDecodeError:
+            return
+        if not isinstance(m, dict) or not m.get("req_id"):
+            return
+        f = self.flat_v2
+        if m["req_id"] != f["rid"]:
+            f.update(rid=m["req_id"], areas={}, cur=None)
+        parts = m.get("areas") if isinstance(m.get("areas"), dict) else {(m.get("area") or f["cur"] or "lower"): m}
+        for name, d in parts.items():
+            if m.get("state") == "accepted":
+                continue
+            st = d.get("state", m.get("state"))
+            r = f["areas"].setdefault(name, {})
+            if st == "running":
+                prev = f["areas"].get(f["cur"]) if f["cur"] and f["cur"] != name else None
+                if prev and prev.get("state") == "run":          # both: 앞 인도 끝 (합격 여부는 양쪽 끝난 답에)
+                    prev.update(state="ended", phase=None)
+                f["cur"] = name
+            r["state"] = "run" if st == "running" else ("pass" if d.get("pass") else "fail") if st in ("done", "failed", "rejected") else r.get("state")
+            for k in ("strokes", "worst_mm", "limit", "phase", "reason"):
+                if d.get(k) is not None:
+                    r[k] = d[k]
+
     def on_flat_status(self, msg):
         try:
             self.flat_st = json.loads(msg.data)
@@ -560,7 +590,7 @@ class DashNode(Node):
         pr = self.probe if self.probe else None
         out["probe"] = {"runs": pr.runs, "plan": pr.plan} if pr else None
         out["flat"] = {"tool": tool, "phase": (s.get("flat") or {}).get("phase"), "mode": (s.get("flat") or {}).get("mode"),
-                       "y": None}
+                       "y": None, "v2": self.flat_v2["areas"] or None, "limit": (s.get("plan") or {}).get("passes")}
         if out["scraper"] and out["tcp"] and (s.get("flat") or {}).get("phase"):       # 재는·쓰는 인도 y (날 끝이 있는 쪽)
             side = lay["upper"] if out["tcp"][1] > 0 else lay["lower"]
             out["flat"]["y"] = round((side[2] + side[3]) / 2, 2)

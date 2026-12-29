@@ -23,7 +23,10 @@ TABLES = [("runs", "작업(run)"), ("alarms", "알람"), ("events", "이벤트·
           ("cycle_times", "공정 시간"), ("block_defects", "블록 불량"), ("robot_samples", "로봇 값 (10 Hz)"),
           ("stock_counts", "재고 측정"), ("flat_maps", "평탄화 높이 지도"), ("inspect_rounds", "검사 회차"),
           ("announcements", "음성 안내"), ("eta_results", "남은 시간 결과"), ("resume_points", "중단 지점"),
-          ("cctv_events", "CCTV 접근"), ("repairs", "부분 보수"), ("stock_photos", "재고 사진")]   # 12-28 chan
+          ("cctv_events", "CCTV 접근"), ("repairs", "부분 보수"), ("stock_photos", "재고 사진"),   # 12-28 chan
+          ("flat_runs", "평탄화 인도별 결과"), ("flat_measures", "평탄화 찍기마다"), ("flat_strokes", "평탄화 쓸기마다"),
+          ("tamp_spots", "다지기 자리마다"), ("inspect_joints", "단차 줄눈마다"), ("task_actions", "작업 동작·재시도"),
+          ("user_sessions", "로그인 세션")]                                                         # 12-29 chan
 FLAT_NODES = ("paving_flat", "paving_scraper", "scraper_pick", "scraper_sweep")
 
 
@@ -126,12 +129,56 @@ def part_flat(con, rid=None, lim=500):
     n, avg = _stage_time(con, rid, "바닥 평탄화")
     warn = _count(con, rid, f"({cond}) AND level IN ('WARN','ERROR')")
     summ = f"평탄화 {n}번 · 평균 {(avg or 0) / 60:.1f}분 · 경고·오류 {warn}건"
-    return summ, ["시각", "실행", "수준", "종류", "내용"], _events(con, rid, lim, cond)
+    if not has_table(con, "flat_runs"):
+        return summ, ["시각", "실행", "수준", "종류", "내용"], _events(con, rid, lim, cond)
+    # 12-29 chan: v2 인도별 결과 (flat_runs) 를 위에, 로그는 아래
+    w, a = _run(rid)
+    k, ok, st, wst, tk = con.execute(f"SELECT COUNT(*), COALESCE(SUM(passed), 0), AVG(strokes), AVG(worst_mm), AVG(took_s) "
+                                     f"FROM flat_runs WHERE 1=1{w}", a).fetchone()
+    if has_table(con, "flat_strokes"):
+        ns = con.execute(f"SELECT COUNT(*) FROM flat_strokes WHERE 1=1{w}", a).fetchone()[0]
+        nm = con.execute(f"SELECT COUNT(*) FROM flat_measures WHERE 1=1{w}", a).fetchone()[0]
+        summ = f"쓸기 {ns}번 · 찍기 {nm}번 · " + summ
+        rows_s = con.execute(f"SELECT substr(ts, 1, 19), run_id, 'INFO', '② 쓸기', "
+                             f"CASE area WHEN 'lower' THEN '아래쪽 ' ELSE '위쪽 ' END || no || '번째 · (' || ROUND(x0) || ', ' || "
+                             f"ROUND(y0) || ') → (' || ROUND(x1) || ', ' || ROUND(y1) || ') · 최대 차이 ' || COALESCE(worst_mm, '-') || "
+                             f"' → 예상 ' || COALESCE(expect_mm, '-') || ' mm' FROM flat_strokes WHERE 1=1{w}", a).fetchall()
+        rows_m = con.execute(f"SELECT substr(ts, 1, 19), run_id, 'INFO', '② 찍기', "
+                             f"CASE area WHEN 'lower' THEN '아래쪽' ELSE '위쪽' END || ' · 쓸기 ' || COALESCE(strokes, 0) || "
+                             f"'번 뒤 · 최대 차이 ' || COALESCE(worst_mm, '-') || ' mm' || CASE WHEN map IS NULL THEN '' ELSE ' (지도 저장)' END "
+                             f"FROM flat_measures WHERE 1=1{w}", a).fetchall()
+    else:
+        rows_s = rows_m = []
+    if k:
+        summ = (f"인도 {k}번 · <b>합격률 {pct(ok, k)}</b> · 평균 쓸기 {st or 0:.1f}번 · 마지막 최대 차이 평균 {wst or 0:.2f} mm"
+                f" · 인도 하나 평균 {(tk or 0) / 60:.1f}분 · " + summ)
+    rows = con.execute(f"SELECT substr(ts, 1, 19), run_id, CASE passed WHEN 1 THEN 'INFO' ELSE 'WARN' END, "
+                       f"CASE area WHEN 'lower' THEN '② 아래쪽' WHEN 'upper' THEN '② 위쪽' ELSE '② ' || COALESCE(area, '') END, "
+                       f"CASE passed WHEN 1 THEN '합격' ELSE '불합격' END || ' · 쓸기 ' || COALESCE(strokes, '-') || '/' || "
+                       f"COALESCE(limit_n, '-') || ' · 최대 차이 ' || COALESCE(first_mm, '-') || ' → ' || COALESCE(worst_mm, '-') || "
+                       f"' mm · ' || COALESCE(measures, 0) || '번 찍음 · ' || COALESCE(CAST(ROUND(took_s) AS INTEGER), '-') || '초'"
+                       f" || CASE WHEN reason <> '' THEN ' · ' || reason ELSE '' END FROM flat_runs WHERE 1=1{w}", a).fetchall()
+    rows = sorted(rows + rows_s + rows_m, key=lambda r: r[0], reverse=True)
+    return summ, ["시각", "실행", "수준", "종류", "내용"], rows + _events(con, rid, lim, cond)
 
 
 def part_tamp(con, rid=None, lim=500):
     cond = "message LIKE '%다짐%' OR message LIKE '%tamp%'"
     warn = _count(con, rid, f"({cond}) AND level IN ('WARN','ERROR')")
+    if has_table(con, "tamp_spots"):                  # 12-29 chan: 자리마다 누르기 전·후
+        w, a = _run(rid)
+        n, sk, st, fz = con.execute(f"SELECT COUNT(*), COALESCE(SUM(z_after IS NULL), 0), AVG(settle_mm), MAX(peak_force_n) "
+                                    f"FROM tamp_spots WHERE 1=1{w}", a).fetchone()
+        if n:
+            summ = (f"다지기 자리 {n}곳 · 건너뜀 {sk} · <b>평균 내려앉음 {st or 0:.2f} mm</b> · 최대 힘 {fz or 0:.0f} N"
+                    f" · 경고·오류 {warn}건")
+            rows = con.execute(f"SELECT substr(ts, 1, 19), run_id, CASE WHEN z_after IS NULL THEN 'WARN' ELSE 'INFO' END, "
+                               f"'다지기 ' || CASE area WHEN 'lower' THEN '아래쪽' ELSE '위쪽' END || ' ' || spot, "
+                               f"'누르기 전 ' || COALESCE(ROUND(z_before, 2), '-') || ' → 뒤 ' || COALESCE(ROUND(z_after, 2), '-') || "
+                               f"' · 내려앉음 ' || COALESCE(ROUND(settle_mm, 2), '-') || ' mm · 힘 ' || COALESCE(ROUND(peak_force_n), '-') || ' N'"
+                               f" || CASE WHEN COALESCE(reason, '') <> '' THEN ' · ' || reason ELSE '' END "
+                               f"FROM tamp_spots WHERE 1=1{w} ORDER BY id DESC", a).fetchall()
+            return summ, ["시각", "실행", "수준", "종류", "내용"], rows + _events(con, rid, lim, cond)
     summ = f"다짐 기록 {_count(con, rid, cond)}줄 · 경고·오류 {warn}건 (다짐은 전용 표가 없어 로그로만 남음)"
     return summ, ["시각", "실행", "수준", "종류", "내용"], _events(con, rid, lim, cond)
 
@@ -330,11 +377,68 @@ def part_repairs(con, rid=None, lim=500):
     return summ, cols, rows
 
 
+def part_joints(con, rid=None, lim=500):
+    """12-29 chan: ④ 줄눈별 단차 (깊이 결과 파일의 joints)."""
+    cols = ["시각", "실행", "회차", "인도", "줄눈", "판정", "단차 mm", "최대 차이 mm", "원인", "사유"]
+    if not has_table(con, "inspect_joints"):
+        return _missing("inspect_joints", cols)
+    w, a = _run(rid)
+    n, over, unc, h, t = con.execute(f"SELECT COUNT(*), COALESCE(SUM(status='OVER'), 0), COALESCE(SUM(status='UNCERTAIN'), 0), "
+                                     f"COALESCE(SUM(cause='height'), 0), COALESCE(SUM(cause='tilt'), 0) FROM inspect_joints WHERE 1=1{w}",
+                                     a).fetchone()
+    summ = (f"줄눈 {n}개 · <b>넘음 {over}</b> ({pct(over, n)}) · 애매 {unc} · 넘음 원인: 높은 블록 {h}, 기울어짐 {t}" if n
+            else "줄눈 기록 없음 (깊이 검사가 끝나면 생김, 결과 파일이 이 PC 에 있어야 함)")
+    rows = con.execute(f"SELECT substr(ts, 1, 19), run_id, round, CASE area WHEN 'lower' THEN '아래쪽' WHEN 'upper' THEN '위쪽' "
+                       f"ELSE COALESCE(area, '') END, cell_a || ' - ' || cell_b, status, step_mm, worst_mm, "
+                       f"CASE cause WHEN 'height' THEN '높은 블록' WHEN 'tilt' THEN '기울어짐' ELSE COALESCE(cause, '') END, "
+                       f"COALESCE(reason, '') FROM inspect_joints WHERE 1=1{w} ORDER BY id DESC LIMIT ?", a + [lim]).fetchall()
+    return summ, cols, rows
+
+
+ACT_KO = {"pick": "집기", "place": "놓기", "single_check": "한 장 확인", "discard": "불량 버리기", "aside": "꺼내 두기·돌려놓기",
+          "tool": "장비 집기·반납", "tamp": "다지기", "flat": "평탄화", "measure": "재기·사진", "fix": "바로잡기", "move": "이동", "other": "기타"}
+
+
+def part_actions(con, rid=None, lim=500):
+    """12-29 chan: 작업 노드 동작 (집기·놓기·재시도). ① 3장 묶음 집기 = 집기 중 칸 3개."""
+    cols = ["시작", "실행", "단계", "종류", "칸", "재시도", "걸린 s", "동작"]
+    if not has_table(con, "task_actions"):
+        return _missing("task_actions", cols)
+    w, a = _run(rid)
+    pk, p3, pr, pl, plr, t3 = con.execute(
+        f"SELECT COALESCE(SUM(kind='pick' AND retry=0), 0), COALESCE(SUM(kind='pick' AND retry=0 AND n_cells=3), 0), "
+        f"COALESCE(SUM(kind='pick' AND retry=1), 0), COALESCE(SUM(kind='place' AND retry=0), 0), "
+        f"COALESCE(SUM(kind='place' AND retry=1), 0), AVG(CASE WHEN kind='pick' AND retry=0 AND n_cells=3 THEN duration_s END) "
+        f"FROM task_actions WHERE 1=1{w}", a).fetchone()
+    summ = (f"집기 {pk}번 (3장 묶음 {p3}번{f', 평균 {t3:.1f}초' if t3 else ''}) · <b>집기 재시도 {pr}</b> ({pct(pr, pk)}) · "
+            f"놓기 {pl}번 · <b>놓기 재시도 {plr}</b> ({pct(plr, pl)})")
+    rows = con.execute(f"SELECT substr(started_at, 1, 19), run_id, stage, kind, cells, CASE retry WHEN 1 THEN '예' ELSE '' END, "
+                       f"duration_s, text FROM task_actions WHERE 1=1{w} ORDER BY id DESC LIMIT ?", a + [lim]).fetchall()
+    rows = [(r[0], r[1], r[2], ACT_KO.get(r[3], r[3]), r[4], r[5], r[6], r[7]) for r in rows]
+    return summ, cols, rows
+
+
+def part_sessions(con, rid=None, lim=500):
+    """12-29 chan: 로그인 세션 (실행과 무관, rid 는 안 씀)."""
+    cols = ["사용자", "역할", "로그인", "로그아웃", "시간", "끝난 이유"]
+    if not has_table(con, "user_sessions"):
+        return _missing("user_sessions", cols)
+    n, auto, avg = con.execute("SELECT COUNT(*), COALESCE(SUM(ended_by='auto'), 0), AVG(duration_s) FROM user_sessions").fetchone()
+    summ = f"세션 {n}번 · 자동 로그아웃 {auto}번 · 평균 {(avg or 0) / 60:.1f}분"
+    why = {"manual": "직접 로그아웃", "auto": "자동 로그아웃", "hmi_exit": "HMI 종료", "relogin": "다른 사용자 로그인"}
+    rows = con.execute("SELECT user, role, substr(login_at, 1, 19), COALESCE(substr(logout_at, 1, 19), '(로그인 중)'), "
+                       "duration_s, ended_by FROM user_sessions ORDER BY id DESC LIMIT ?", [lim]).fetchall()
+    rows = [(r[0], {"admin": "관리자", "operator": "작업자"}.get(r[1], r[1]), r[2], r[3],
+             f"{r[4] / 60:.1f}분" if r[4] is not None else "-", why.get(r[5], r[5] or "")) for r in rows]
+    return summ, cols, rows
+
+
 PARTS = [("실행 요약", part_runs), ("자재·블록 불량", part_defects), ("평탄화", part_flat), ("다짐", part_tamp),
          ("설치", part_install), ("검사", part_inspect), ("알람·명령", part_alarms),
          ("재고 측정", part_stock), ("재고 사진", part_photos), ("평탄화 지도", part_flatmap), ("검사 회차", part_rounds),      # 12-28 chan
          ("음성 안내", part_tts), ("남은 시간·중단", part_eta), ("CCTV 접근", part_cctv),
-         ("부분 보수", part_repairs)]                                                                  # 12-28 chan
+         ("부분 보수", part_repairs), ("단차 줄눈", part_joints), ("작업 동작·재시도", part_actions),   # 12-29 chan
+         ("로그인 세션", part_sessions)]                                                                  # 12-28 chan
 
 
 def raw_table(con, table, rid=None, lim=500):

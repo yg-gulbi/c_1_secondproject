@@ -6,7 +6,7 @@
 키워드 (이것만 허용)
   area=both|upper|lower          설치 구역
   upper=1|2|3  lower=1|2|3       인도별 패턴 (1=B, 2=1차 가로 12, 3=D). pattern=1|2|3 은 켜진 인도 모두
-  flat=precise|fast  passes=1~9  평탄화 모드·횟수
+  passes=1~50  평탄화 최대 횟수 (12-29 모드 없앰, flat 은 받아도 무시)
   tol=0.2~5.0                    단차 허용 (mm)
   steps=4자리 0/1                 ①재고 ②평탄화 ③설치 ④검사 켜기·끄기 (예: 0011 = 설치·검사만)
   do=apply|cancel                창 버튼
@@ -23,7 +23,7 @@ PROMPT = """
 - upper=1|2|3, lower=1|2|3     (위쪽·아래쪽 인도 패턴 번호, 12-24 chan: 병합 때 빠진 2 다시)
 - pattern=1|2|3                (인도를 말하지 않고 패턴만 말한 경우)
 - flat=precise|fast            (정밀/고속 평탄화)
-- passes=1~9                   (고속 평탄화 횟수)
+- passes=1~50                  (평탄화 최대 횟수, 인도마다)
 - tol=0.2~5.0                  (단차 허용 mm)
 - steps=네 자리 0/1             (재고, 평탄화, 설치, 검사 순서로 켜기1/끄기0)
 - do=apply|cancel              (계획 적용/취소)
@@ -59,7 +59,7 @@ def parse_keywords(line):
         k, v = k.strip().lower(), v.strip().lower()
         if k in _ALLOWED and v in _ALLOWED[k]:
             out[k] = v
-        elif k == "passes" and v.isdigit() and 1 <= int(v) <= 9:
+        elif k == "passes" and v.isdigit() and 1 <= int(v) <= 50:
             out[k] = int(v)
         elif k == "tol":
             try:
@@ -110,7 +110,7 @@ def rule_keywords(text):
     m = re.search(r"(\d+|" + "|".join(_NUM) + r")(?:번|회)", t)
     if m:
         n = int(m.group(1)) if m.group(1).isdigit() else _NUM[m.group(1)]
-        if 1 <= n <= 9:
+        if 1 <= n <= 50:
             kw["passes"] = n
     n = _num_after(t, "단차(?:는|허용)?")
     if n is not None and 0.2 <= n <= 5.0:

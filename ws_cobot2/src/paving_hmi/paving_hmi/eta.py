@@ -285,6 +285,65 @@ class InspEta:
         return max(self.sec - elapsed, 0.1 * self.sec, 1.0) + self.sec * (areas - 1)
 
 
+FLAT_PATH = os.path.expanduser("~/c1_logs/eta/flatten.json")
+
+
+class FlatEta:
+    """12-29 chan (H-7, 사용자 "평탄화 통합"): ② 평탄화(v2) 인도 하나 시간 = 준비(집기·찍기·반납) + 쓸기 한 번 시간 × 쓸 횟수.
+    쓸 횟수 = min(계획 한도, 지금까지 평균 쓴 횟수). 쓸기 한 번 시간·평균 횟수는 실기에서 지수 평균으로 배움 (멈춤·알람 낀 것 빼고)."""
+    BASE = 90.0                         # [s] 인도 하나의 준비 (스크래퍼 집기·처음 찍기·반납), 고정
+    STROKE = 45.0                       # [s] 쓸기 한 번 + 다시 찍기 처음 값
+    STROKES = 6.0                       # 합격까지 평균 쓸 횟수 처음 값
+
+    def __init__(self, stroke=STROKE, strokes=STROKES, n=0):
+        self.stroke, self.strokes, self.n = float(stroke), float(strokes), int(n)
+
+    @classmethod
+    def load(cls, path=FLAT_PATH):
+        try:
+            with open(path) as f:
+                d = json.load(f)
+            return cls(float(d["stroke"]), float(d["strokes"]), min(int(d["n"]), 10))
+        except (OSError, ValueError, KeyError, TypeError):
+            return cls()
+
+    def save(self, path=FLAT_PATH):
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as f:
+                json.dump({"stroke": self.stroke, "strokes": self.strokes, "n": self.n}, f)
+            return True
+        except OSError:
+            return False
+
+    def learn(self, sec, strokes):
+        """인도 하나에 실제 걸린 sec, 쓴 횟수 strokes."""
+        if strokes <= 0 or not 30.0 < sec < 7200.0:
+            return False
+        a = 0.5 if self.n < 3 else 0.3
+        one = max(5.0, (sec - self.BASE) / strokes)
+        self.stroke = (1 - a) * self.stroke + a * one if self.n else one
+        self.strokes = (1 - a) * self.strokes + a * strokes if self.n else float(strokes)
+        self.n += 1
+        return True
+
+    def area(self, limit, done=0):
+        """인도 하나에서 앞으로 걸릴 초 (이미 쓴 done 번 빼고)."""
+        want = min(float(limit or 10), max(self.strokes, done + 1.0))
+        return (self.BASE if done == 0 else 0.0) + self.stroke * max(want - done, 0.5)
+
+
+def with_flat(r, sec):
+    """설치 예측 r 에 ② 남은 시간을 더함 (설치가 끝났으면 그대로). 표시용 새 dict."""
+    if not r or sec <= 0 or r["mode"] in ("done", "inspect"):
+        return r
+    r = dict(r)
+    r.update(remain=r["remain"] + sec, lo=r["lo"] + 0.7 * sec, hi=r["hi"] + 1.8 * sec,
+             end=None if r.get("end") is None else r["end"] + sec)
+    r["flat"] = sec
+    return r
+
+
 def with_inspect(r, sec, now_measuring=False):
     """설치 예측 r 에 ④ 시간을 더함 (설치가 끝나 있으면 ④ 만). 표시용 새 dict."""
     if not r or sec <= 0:
@@ -326,6 +385,7 @@ def text(r):
            "ok": "실측 보정", "paused": "멈춤"}[r["mode"]]
     mae = f" · MAE {r['mae']:.1f}초" if r.get("mae") is not None else ""
     insp = f" · ④ {fmt(r['insp'])} 포함" if r.get("insp") else ""      # 12-28 chan
+    insp = (f" · ② {fmt(r['flat'])}" + ("" if r.get("insp") else " 포함") if r.get("flat") else "") + insp   # 12-29 chan
     return f"남은 약 {fmt(r['remain'])}{insp} · 끝 {end} · 90% {fmt(r['lo'])}~{fmt(r['hi'])} ({tag}{mae})"
 
 

@@ -223,8 +223,19 @@ function draw_sec(c,s){
   tinfo=" · 다지기 "+(tp.state=="running"?`${tp.area=="lower"?"아래쪽":"위쪽"} ${tp.spot||"-"}/${tp.spots||"-"} 자리`+(tp.phase=="press"&&tp.press_n?` 누르기 ${tp.press_k||0}/${tp.press_n}`:""):tp.state=="done"?"끝":(tp.msg||tp.state));
  }
  if(t&&c.scraper&&t[0]>x0-40&&t[0]<x1+40&&t[2]<z1+40){const zz=Math.min(t[2],z1);g.fillStyle="#2c3e50";g.fillRect(PX(t[0])-2,PZ(zz)-26,4,26);g.beginPath();g.arc(PX(t[0]),PZ(zz),4,0,7);g.fill();}
- $("secinfo").textContent=`${fy!=null?(fy>0?"위쪽":"아래쪽")+" 인도 y "+fy.toFixed(1)+" · ":""}${c.flat&&c.flat.mode=="precise"?"정밀":"빠른"} 모드${c.flat&&c.flat.phase?" · "+({measure:"재기",sweep:"쓸기",remeasure:"다시 재기"}[c.flat.phase]||c.flat.phase):""}${tinfo}`;
+ $("secinfo").textContent=`${fy!=null?(fy>0?"위쪽":"아래쪽")+" 인도 y "+fy.toFixed(1)+" · ":""}${flatv2(c.flat)}${tinfo}`;
  $("seclg").innerHTML=[["#e67e22","쓸기 전 잰 높이"],["#2e86c1","쓸기 후"],["rgba(39,174,96,.8)","쓸기 (날 z)"],["#2c3e50","지금 날"],["#7d6608","다짐판"],["#8e44ad","누르기 전"],["#1e8449","누른 뒤"],["#a6acaf","바닥 "+fz.toFixed(2)]]
   .map(([b,t2])=>`<span style="background:${b};color:#fff">${t2}</span>`).join("");
- $("secstat").textContent=st.length?st.join("  ·  "):(c.flat&&c.flat.mode=="precise"?"잰 점 없음 (재는 중이면 점이 생김)":"빠른 모드는 높이를 재지 않음");
+ $("secstat").textContent=st.length?st.join("  ·  "):"잰 점 없음 (높이 지도·추이는 HMI ② 탭)";
+}
+// 12-29 chan: ② 평탄화 v2 (빠른·정밀 모드 없음, 인도마다 최대 N번 쓸기). 인도별: 상태 · 쓺/최대 · 최대 차이
+function flatv2(f){
+ if(!f)return "평탄화";
+ const v=f.v2, lim=f.limit;
+ if(!v)return "② 평탄화"+(lim?` · 인도마다 최대 ${lim}번`:"")+" · 대기";
+ return Object.entries(v).map(([k,r])=>{
+  const nm=k=="upper"?"위쪽":"아래쪽", L=r.limit||lim;
+  const h={run:r.phase=="sweep"?"쓸기 중":"판정·길 계산",pass:"합격",fail:"불합격",ended:"끝 · 판정은 양쪽 끝나면"}[r.state]||"대기";
+  return `② ${nm} ${h} · 쓸기 ${r.strokes??0}${L?"/"+L:""}${r.worst_mm!=null?" · 최대 차이 "+Number(r.worst_mm).toFixed(1)+" mm":""}`;
+ }).join("  |  ");
 }

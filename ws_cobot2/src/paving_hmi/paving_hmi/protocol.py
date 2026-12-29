@@ -152,6 +152,8 @@ PLAN_ROWS, PLAN_COLS = 4, 3                    # 인도 한 곳 12장 (칸 그�
 # 평탄화 모드 (12-15, jhk 3aacb78 scraper_node fast/precise). HMI 계획 칸에서 고름
 #   fast    = 고속: 기존 우리 쓸기 (정해진 높이로 passes 회)
 #   precise = 정밀: 파트1 평탄화 알고리즘 (높이 재기 → 쓸기 계획 → 쓸기 → 다시 재기). passes 안 씀
+FLAT_MAX_PASSES = 50        # 12-29 chan: 평탄화 횟수 = v2 인도 하나 쓸기 한도 1~50 (paving_flatten repair.MAX_LAST). 모드는 없앰
+FLAT_DEF_PASSES = 10        # 기본 (v2 repair.LAST)
 FLAT_MODES = {"fast": "고속 (기존 쓸기)", "precise": "정밀 (높이 재고 계획)"}
 FLAT_PHASES = [("measure", "높이 재기"), ("plan", "쓸기 계획"), ("sweep", "쓸기"), ("remeasure", "다시 재기")]
 
@@ -233,7 +235,7 @@ def check_plan(plan):
         return f"줄·칸이 맵 밖입니다 (인도 한 곳 최대 {MAX_ROWS}줄 x {MAX_COLS}칸)"
     if plan_cells(plan) > MAX_CELLS:
         return f"전체 칸 수가 {MAX_CELLS}칸을 넘습니다"
-    if not (1 <= n <= 9) or not (0 < f <= 60) or not (0 < t <= 5) or f != f or t != t:
+    if not (1 <= n <= FLAT_MAX_PASSES) or not (0 < f <= 60) or not (0 < t <= 5) or f != f or t != t:
         return "평탄화 횟수·힘 또는 단차 허용값이 범위를 벗어났습니다"
     if plan.get("flat_mode", "fast") not in FLAT_MODES:
         return "평탄화 모드가 올바르지 않습니다 (고속 또는 정밀)"

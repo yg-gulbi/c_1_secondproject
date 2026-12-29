@@ -88,7 +88,7 @@ class PlanTalk:
             now = PATTERN_NAME.get(self._pid(v, a), "직접 만든 패턴")
             return f"{SIDE[a]} 인도 패턴은 몇 번으로 할까요? 1번 B형, 2번 가로, 3번 D형이 있습니다. 지금은 {now}입니다."
         if s == "flat":
-            now = "정밀" if v.get("flat_mode") == "precise" else f"고속 {v.get('passes')}번"
+            now = f"최대 {v.get('passes')}번"
             return f"평탄화는 정밀로 할까요, 고속으로 할까요? 고속이면 몇 번 밀지도 말씀해 주세요. 지금은 {now}입니다."
         if s == "tol":
             return f"단차는 몇 밀리까지 허용할까요? 지금은 {v.get('tol', 1.0):.1f} 밀리입니다."
@@ -104,7 +104,7 @@ class PlanTalk:
     def summary(self, v):
         parts = [AREA_NAME.get(v.get("area"), "-")]
         parts += [f"{SIDE[a]} {PATTERN_NAME.get(self._pid(v, a), '직접 만든 패턴')}" for a in _areas(v.get("area"))]
-        parts.append("정밀 평탄화" if v.get("flat_mode") == "precise" else f"고속 평탄화 {v.get('passes')}번")
+        parts.append(f"평탄화 최대 {v.get('passes')}번")
         parts.append(f"단차 허용 {v.get('tol', 1.0):.1f} 밀리")
         parts.append(self.steps_text(v))
         return ", ".join(parts) + "입니다."
@@ -130,7 +130,7 @@ class PlanTalk:
 <키워드> (이 밖은 절대 쓰지 마라)
 - area=both|upper|lower (양쪽/위쪽만/아래쪽만 인도)
 - upper=1|2|3, lower=1|2|3 (위쪽·아래쪽 인도 패턴 번호), pattern=1|2|3 (인도를 말하지 않고 패턴만)
-- flat=precise|fast (정밀/고속 평탄화), passes=1~9 (고속 횟수)
+- passes=1~50 (평탄화 최대 횟수, 인도마다. 고속·정밀 모드는 없음)
 - tol=0.2~5.0 (단차 허용 mm)
 - steps=네 자리 0/1 (재고, 평탄화, 설치, 검사 순서 켜기1/끄기0. 지금 값에서 말한 것만 바꾼 결과)
 <출력> JSON 하나: {"keywords": "키=값 공백 구분, 없으면 빈 글자", "keep": 지금 값 그대로·기본·알아서 면 true,

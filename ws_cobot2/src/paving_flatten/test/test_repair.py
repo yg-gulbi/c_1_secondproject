@@ -191,3 +191,22 @@ def test_thin_stroke_goes_lower():
     act[4] = 0                                                         # 길이 방향은 얇아도 낮추지 않는다
     same, q = repair.lower(act, 0.3, p)
     assert np.array_equal(same, act) and q.dig == 2.9
+
+
+
+@pytest.mark.parametrize("last,want", [(3, 3), (25, 25), (80, 50)])
+def test_request_last_limits_strokes(monkeypatch, last, want):
+    """12-29 chan: 요청의 last 가 쓸기 한도 (1~MAX_LAST=50). 합격 못 하면 그 횟수에서 limit 로 끝남."""
+    t = region.task(BED, BED, target=22.5)
+    z = 22.5 + 3 * np.sin(U / 12)
+    p = t.robot.params()
+    monkeypatch.setattr(flow, "zones", lambda *_: [(0, 304)])
+    from paving_flatten import route
+    monkeypatch.setattr(route, "plan", lambda *_a, **_k: ([np.zeros(8)], dict(kind="시험", score=[0, 0]), [z]))
+    monkeypatch.setattr(repair, "gentle", lambda _z, act, *_: act)
+    job = repair.Job(t, z, TOP, np.random.default_rng(0), last=last)
+    n = 0
+    while job.next(z, p)[0] is not None:
+        n += 1
+        assert n <= 60
+    assert n == want and job.used == want and job.why == "limit"
