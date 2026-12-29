@@ -1,0 +1,137 @@
+"""다시 깔기를 처음 놓을 때처럼, 멈춘 보수를 깔기부터 이어서 (12-29 18:27 실제: 1번을 Y -123 에 내려 경계석에 걸림)."""
+import json
+import os
+
+import pytest
+
+from paving_inspect.repair_lift import LiftAbort, quick, run_reinstall
+from paving_inspect.repair_node import last_back
+from paving_common.robot_io import ProbeResult
+from test_repair_lean import O, SHALLOW, Force
+from test_repair_lift import CFG, Hand, Log, Robot
+
+Q = quick(CFG)
+Q['place'] = dict(Q['place'], stay=True)
+SPOT = {'xy': [259.0, 59.0], 'orient': O, 'tcp_from_grip_mm': 0.0}
+LIFTED = {'place_xy': [259.0, 59.0], 'place_z': 8.0, 'grip_z': 18.0}
+
+
+class Floor(Robot):
+    """floor: 블록을 들고 내려가다 닿는 높이. top: 다문 손끝이 닿는 높이."""
+
+    def __init__(self, floor=18.0, top=37.0):
+        super().__init__()
+        self.floor, self.top, self.hand = floor, top, None
+
+    def probe_z(self, x, y, z0, z1, orient, p):
+        self.log.append(('check', round(x, 2), round(y, 2), p['contact_n']))
+        self.pos = [x, y, z0, *orient]
+        press = p['contact_n'] == Q['lay']['press_n']
+        if x < 300 and self.hand.w > 90:                    # 판의 블록 옆으로 빈손
+            return ProbeResult(False, reason='below_limit')
+        z = 8.0 if x < 300 else self.top if press else self.floor
+        self.pos[2] = z
+        return ProbeResult(True, z, 'contact')
+
+
+def lay(hits, y=-118.15, plan=SHALLOW, **kw):
+    r = Floor(**kw)
+    r.hand = h = Hand(r)
+    f = Force(r, hits)
+    out = run_reinstall(r, h, dict(plan, cell_xy=[372.7, -123.0], dev_mm={1: 0.0}), LIFTED, SPOT, 0.0, Q, Log(), y, f)
+    return r, f, out
+
+
+def test_block_goes_down_in_the_middle_then_is_pushed_and_pressed():
+    r, f, out = lay([True, False])
+    down, press = [q for q in r.log if q[0] == 'check' and q[1] > 300]
+    assert down[1:3] == (372.7, -118.15) and press[3] == Q['lay']['press_n']
+    side, back = f.moves
+    assert side[1] == pytest.approx(-120.15) and side[2] == pytest.approx(22.0) and back[0] == pytest.approx(370.7)
+    assert out['done'] and out['where'] == 'gap' and out['seat_xy'][0] == pytest.approx(370.7) and out['press_z'] == [37.0]
+    assert [q[0] for q in r.log if q[0] in ('open', 'close')] == ['open', 'close', 'open', 'close'] and r.pos[2] == Q['move']['travel_z']
+
+
+def test_upper_sidewalk_is_pushed_to_the_other_side():
+    assert lay([False, False], y=153.11)[1].moves[0][1] == pytest.approx(155.11)
+
+
+def test_three_blocks_are_pressed_one_by_one():
+    r, _, out = lay([False, False], plan=dict(SHALLOW, kind='H', cells=[4, 3, 2]))
+    ys = [q[2] for q in r.log if q[0] == 'check' and q[3] == Q['lay']['press_n'] and q[1] > 300]
+    assert len(ys) == 3 == len(out['press_z']) and ys[2] - ys[0] == pytest.approx(2 * 74.5 / 3, abs=0.05)
+
+
+def test_caught_block_still_goes_back_to_the_plate():
+    with pytest.raises(LiftAbort, match='도로에 되돌려') as e:
+        lay([], floor=22.2)
+    assert not e.value.holding
+
+
+def rec(**kw):
+    q = {'area': 'lower', 'pattern': 'P', 'gone': [1, 4, 3, 2], 'lift_plans': [1, 2], 'spots': [1, 2], 'lifts': [1, 2], 'backs': [], 'stage': 'back',
+         'holding': False, 'error': 'x', 'tamp_compare': {'mean_off_mm': 0.6}}
+    return dict(q, **kw)
+
+
+def test_last_stopped_repair_is_found(tmp_path):
+    def put(n, q):
+        (tmp_path / f'repair_2026_{n}.json').write_text(json.dumps(q))
+    d = str(tmp_path)
+    assert last_back(d, 'lower', 'P', 1) is None
+    put(1, rec())
+    put(2, {'area': 'lower', 'pattern': 'P', 'gone': [1], 'error': '비어 있음'})      # 빼기 전에 끝난 것은 건너뜀
+    got = last_back(d, 'lower', 'P', 2)
+    assert got['file'] == 'repair_2026_1.json' and got['before'] == 'repair_2026_1_lift_before.npz'
+    assert last_back(d, 'lower', 'P', 7) is None and last_back(d, 'lower', 'Q', 1) is None and last_back(d, 'upper', 'P', 1) is None
+    for bad in (rec(done=True), rec(holding=True), rec(stage='tamp'), rec(backs=[1, 2]), rec(tamp_compare=None)):
+        put(3, bad)
+        assert last_back(d, 'lower', 'P', 1) is None, bad      # 나중 보수가 블록을 뺐으면 그 앞 기록은 쓰지 않음
+    put(3, rec(backs=[1], before='b.npz'))
+    assert last_back(d, 'lower', 'P', 1)['before'] == 'b.npz'
+    os.utime(tmp_path / 'repair_2026_3.json', (0, 0))
+    assert last_back(d, 'lower', 'P', 1) is None
+
+
+def test_resume_lays_only_what_is_left(tmp_path):
+    """main 안의 이어서 하기 코드를 그대로 꺼내 돌림: 남은 묶음만 깔고 끝냄. 빈 자리가 비어 있지 않으면 하지 않음."""
+    import inspect
+    import textwrap
+    import numpy as np
+    from paving_inspect import repair_node as N
+    src = inspect.getsource(N.main)
+    a = src.rindex('\n', 0, src.index('def relay(')) + 1
+    b = src.index('raise Finished') + len('raise Finished')
+    body = 'def go(stage=None, gone=()):\n' + textwrap.indent(textwrap.dedent(src[a:b]), '    ')
+    V, H = dict(SHALLOW, cell_xy=[372.7, -123.0]), dict(SHALLOW, kind='H', cells=[4, 3, 2], cell_xy=[422.9, -120.4])
+    spots = [dict(SPOT, place='판'), dict(SPOT, place='판', xy=[259.0, 165.0])]
+    np.savez(tmp_path / 'b.npz', depths=np.zeros((1, 2, 2)), K=0, T=0)
+
+    def go(backs, state):
+        (tmp_path / 'repair_1.json').write_text(json.dumps(rec(lift_plans=[V, H], spots=spots, lifts=[LIFTED] * 2, backs=backs, before='b.npz')))
+        did, shots = [], []
+
+        class Any:
+            def __getattr__(self, k):
+                return lambda *a, **q: None
+
+        def lay(robot, hand, plan, lifted, spot, off, carry, log, y, force):
+            did.append((plan['cells'], plan['cell_xy'], spot['xy'], off, y))
+            return {'seat_xy': [plan['cell_xy'][0] - 2.0, y]}
+        res = {'cells': [{'cell_id': i, 'status': state, 'dev_mm': None} for i in (1, 2, 3, 4)]}
+        env = dict(vars(N), d=str(tmp_path), area='lower', pattern='P', cell=1, stop_after='back', shoot=lambda n, road=False: shots.append(n), measure=lambda s: (res, []), lift=Q,
+                   st=Any(), log=Any(), hand=Any(), robot=None, r=None, record={}, flat={'areas': {'lower': {'y': -118.15}}}, ForceWatch=lambda r: None, t_start=0.0,
+                   shoot_plate=lambda n: (0, 1, 2, 3), still_there=lambda *a: True, stack_top=lambda *a: None, run_reinstall=lay, go_home=lambda *a: None,
+                   jcfg={'tolerance_mm': 1.0})
+        exec(body, env)
+        try:
+            env['go']()
+        except N.Finished:
+            return did, env['record']
+        return did, None
+    did, q = go([], 'MISSING')
+    assert did == [([1], [372.7, -123.0], [259.0, 59.0], 0.6, -118.15), ([4, 3, 2], [421.9, -120.4], [259.0, 165.0], 0.6, -118.15)]
+    assert q['done'] and q['resumed'] == 'repair_1.json' and len(q['backs']) == 2
+    did, q = go([{}], 'MISSING')
+    assert [d[0] for d in did] == [[4, 3, 2]] and q['done']
+    assert go([], 'OK') == ([], None)

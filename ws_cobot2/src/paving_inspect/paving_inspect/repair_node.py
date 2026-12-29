@@ -73,6 +73,30 @@ def need_mm(tcfg, push, scfg):
     return max(p['size_mm'][0] + 2 * p['clear_mm'], b['thick_mm'] + 2 * b['clear_u_mm'] + push['straight']['min_move_mm'])
 
 
+class Finished(Exception):
+    """이어서 할 일을 끝냄."""
+
+
+def last_back(folder, area, pattern, cell, hours=2.0):
+    """이 칸을 뺀 채 다시 깔기에서 멈춘 마지막 보수의 기록 (file, before 를 더한 것) 또는 None. 그 뒤에 블록을 뺀 다른 보수가 있으면 None."""
+    for name in sorted((f for f in os.listdir(folder) if f.startswith('repair_') and f.endswith('.json')), reverse=True):
+        path = os.path.join(folder, name)
+        if time.time() - os.path.getmtime(path) > hours * 3600:
+            return None
+        try:
+            with open(path, encoding='utf-8') as f:
+                q = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if q.get('area') != area or not q.get('lifts'):     # 블록을 빼기 전에 끝난 것은 건너뜀
+            continue
+        same = q.get('pattern') == pattern and cell in q.get('gone', []) and (q.get('tamp_compare') or {}).get('mean_off_mm') is not None
+        stopped = q.get('stage') == 'back' and not q.get('done') and not q.get('holding')
+        whole = len(q.get('lift_plans') or []) == len(q.get('spots') or []) == len(q['lifts']) > len(q.get('backs') or [])
+        return dict(q, file=name, before=q.get('before') or name[:-5] + '_lift_before.npz') if same and stopped and whole else None
+    return None
+
+
 def on_road_text(plans):
     cells = [c for p in plans for c in p['cells']]
     return f'. 빼 둔 블록: {cells}번' if cells else ''
@@ -228,6 +252,71 @@ def main(args=None):
                 return plan_with(extra)
         t_start = time.monotonic()
 
+        def relay(plans, spots, lifts, mean_off, res0, aside, how):
+            """4. 빼 둔 블록을 다시 집어 빈 자리에 깔고, 찍어서 단차 판정. 멈춘 보수를 이어서 할 때도 이것만 부른다."""
+            nonlocal stage
+            stage, many, carry = 'back', len(plans) > 1, plate_cfg(lift)
+            st.set(stage='back', step=4, msg='블록 다시 깔기')
+            log.info('[4/4] 빼 둔 블록을 다시 집어 빈 자리에 깔기')
+            at_plate = ['place' in q for q in spots]
+            road = shoot('road_back', True) if not all(at_plate) else None
+            plate = shoot_plate('plate_back') if any(at_plate) else None
+            for plan, spot in zip(plans, spots):
+                if 'place' in spot:
+                    if not still_there(*plate[1:], plan, spot, lift):
+                        raise RunStop(f"{spot['place']}에 둔 {plan['cells']}번 블록이 놓은 자리에 안 보임: 블록이 옮겨졌는지 볼 것")
+                    continue
+                up = placed_height(*road, frame, spot, dcfg['level'])
+                if up is None or abs(up - lift['place']['block_mm']) > 4:
+                    raise RunStop(f"도로에 놓은 {plan['cells']}번 블록이 안 보임 (높이 {up} mm, 블록 두께 {lift['place']['block_mm']:.0f}): 블록이 옮겨졌는지 볼 것")
+            if plate:                                           # 그 사이 더미가 높아졌을 수 있음
+                carry = plate_cfg(lift, stack_top(*plate))
+            hand.ready(lift['grip']['force_steps'])             # 높은 촬영 자세에서
+            backs = record['backs'] = []
+            for k, (plan, spot, lifted) in enumerate(zip(plans, spots, lifts)):     # 로봇 쪽(X 작은 쪽) 묶음부터, jhk 처럼
+                stage = 'back'
+                if many:
+                    log.info(f"{k + 1}/{len(plans)}번째 묶음 {plan['cells']}번 다시 깔기")
+                try:
+                    backs.append(run_reinstall(robot, hand, plan, lifted, spot, mean_off, carry, log, float(flat['areas'][area]['y']), ForceWatch(robot)))
+                except LiftAbort as e:
+                    raise LiftAbort(f'{e}{on_road_text(plans[k + 1:] if e.holding else plans[k:])}' if many else str(e), e.holding) from None
+                stage = None                                    # 블록을 놓아 그리퍼가 비었음
+                if k + 1 < len(plans) and 'cell_xy' in plans[k + 1]:       # 이 묶음을 앞으로 당긴 만큼 생긴 틈의 가운데로 다음 묶음을 내림
+                    pulled = backs[-1]['seat_xy'][0] - plan.get('cell_xy', plan['xy'])[0]
+                    plans[k + 1] = dict(plans[k + 1], cell_xy=[round(plans[k + 1]['cell_xy'][0] + pulled / 2, 2), plans[k + 1]['cell_xy'][1]])
+                aside = [a for a in aside if a['cells'] != list(plan['cells'])]    # 12-28 chan: 다시 깐 묶음은 3D 에서 뺌
+                st.set(aside=list(aside))
+            record['back'] = backs[0]
+            res_f, _ = measure(shoot('final'))
+            ok, lines = back_lines(res0, res_f, gone, float(jcfg['tolerance_mm']))
+            record['final'] = {'ok': ok, 'cells': [c for c in res_f['cells']], 'blocks': compare(res0, res_f, lift['after']['moved_mm'], ())}
+            for line in [*lines, *change_lines(record['final']['blocks'])]:
+                log.info(line)
+            go_home(robot, r)
+            record['done'] = True
+            log.info(f"보수 끝 ({time.monotonic() - t_start:.0f} s): {how}. "
+                     + ('다시 깐 칸 합격' if ok else '다시 깐 칸에 아직 단차 → 06 검사로 다시 판정할 것'))
+
+        old = last_back(d, area, pattern, cell) if stop_after == 'back' else None
+        if old:                                             # 다시 깔다가 멈춘 보수 (12-29 사용자 "블록 놓은 위치를 기억 못 하는지")
+            left = old['lift_plans'][len(old.get('backs') or []):]
+            now, _ = measure(shoot('resume'))
+            state = {c['cell_id']: c['status'] for c in now['cells']}
+            if all(state[i] == 'MISSING' for q in left for i in q['cells']):
+                k = len(old['lift_plans']) - len(left)
+                log.info(f"앞 보수가 다시 깔기에서 멈췄음 ({old['file']}) → 남은 {[i for q in left for i in q['cells']]}번 깔기부터 이어서 함")
+                gone = old['gone']
+                record.update(resumed=old['file'], gone=gone, lift_plans=left, spots=old['spots'][k:], lifts=old['lifts'][k:], tamp_compare=old['tamp_compare'])
+                st.set(gone=gone, msg='멈춘 보수를 이어서: 블록 다시 깔기')
+                b4 = np.load(os.path.join(d, old['before']))
+                res0, _ = measure((list(b4['depths']), b4['K'], b4['T']))
+                record['before'] = old['before']
+                relay(left, record['spots'], record['lifts'], old['tamp_compare']['mean_off_mm'], res0,
+                      [{'xy': list(q['xy']), 'n': len(p['cells']), 'angle': 0.0 if p['kind'] == 'H' else 90.0, 'where': q.get('place', '도로'), 'cells': list(p['cells'])}
+                       for p, q in zip(left, record['spots'])], '멈춘 보수를 이어서 다시 깔기')
+                raise Finished
+
         # 1. 블록을 빼서 도로에 놓기. 세로 칸이면 이웃 묶음까지 차례로 (lift_units)
         stage = 'lift'
         many = len(units) > 1
@@ -380,46 +469,9 @@ def main(args=None):
         if stop_after == 'tamp':
             raise RunStop('stop_after:=tamp → 다지고 끝 (블록은 빼 둔 곳에 있음)')
 
-        # 4. 도로의 블록을 다시 집어 빈 자리에 깔고, 찍어서 단차 판정
-        stage = 'back'
-        st.set(stage='back', step=4, msg='블록 다시 깔기')
-        log.info('[4/4] 빼 둔 블록을 다시 집어 빈 자리에 깔기')
-        at_plate = ['place' in q for q in spots]
-        road = shoot('road_back', True) if not all(at_plate) else None
-        plate = shoot_plate('plate_back') if any(at_plate) else None
-        for plan, spot in zip(plans, spots):
-            if 'place' in spot:
-                if not still_there(*plate[1:], plan, spot, lift):
-                    raise RunStop(f"{spot['place']}에 둔 {plan['cells']}번 블록이 놓은 자리에 안 보임: 블록이 옮겨졌는지 볼 것")
-                continue
-            up = placed_height(*road, frame, spot, dcfg['level'])
-            if up is None or abs(up - lift['place']['block_mm']) > 4:
-                raise RunStop(f"도로에 놓은 {plan['cells']}번 블록이 안 보임 (높이 {up} mm, 블록 두께 {lift['place']['block_mm']:.0f}): 블록이 옮겨졌는지 볼 것")
-        if plate:                                           # 그 사이 더미가 높아졌을 수 있음
-            carry = plate_cfg(lift, stack_top(*plate))
-        hand.ready(lift['grip']['force_steps'])             # 높은 촬영 자세에서
-        backs = record['backs'] = []
-        for k, (plan, spot, lifted) in enumerate(zip(plans, spots, lifts)):     # 로봇 쪽(X 작은 쪽) 묶음부터, jhk 처럼
-            stage = 'back'
-            if many:
-                log.info(f"{k + 1}/{len(plans)}번째 묶음 {plan['cells']}번 다시 깔기")
-            try:
-                backs.append(run_reinstall(robot, hand, plan, lifted, spot, after['mean_off_mm'], carry, log))
-            except LiftAbort as e:
-                raise LiftAbort(f'{e}{on_road_text(plans[k + 1:] if e.holding else plans[k:])}' if many else str(e), e.holding) from None
-            stage = None                                    # 블록을 놓아 그리퍼가 비었음
-            aside = [a for a in aside if a['cells'] != list(plan['cells'])]    # 12-28 chan: 다시 깐 묶음은 3D 에서 뺌
-            st.set(aside=list(aside))
-        record['back'] = backs[0]
-        res_f, _ = measure(shoot('final'))
-        ok, lines = back_lines(res0, res_f, gone, float(jcfg['tolerance_mm']))
-        record['final'] = {'ok': ok, 'cells': [c for c in res_f['cells']], 'blocks': compare(res0, res_f, lift['after']['moved_mm'], ())}
-        for line in [*lines, *change_lines(record['final']['blocks'])]:
-            log.info(line)
-        go_home(robot, r)
-        record['done'] = True
-        log.info(f"보수 끝 ({time.monotonic() - t_start:.0f} s): 블록 빼기 → 밀기 {n}번 → 다지기 → 다시 깔기. "
-                 + ('다시 깐 칸 합격' if ok else '다시 깐 칸에 아직 단차 → 06 검사로 다시 판정할 것'))
+        relay(plans, spots, lifts, after['mean_off_mm'], res0, aside, f'블록 빼기 → 밀기 {n}번 → 다지기 → 다시 깔기')
+    except Finished:
+        pass
     except KeyboardInterrupt:
         record['error'] = 'Ctrl+C'
         record['holding'] = stage is not None

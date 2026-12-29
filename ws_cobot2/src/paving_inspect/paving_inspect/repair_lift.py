@@ -12,7 +12,7 @@ import numpy as np
 from .pattern_cells import cell_size
 from .repair_lean import lean
 from .repair_place import PlaceError, put_on_road
-from .repair_scrap import height_map
+from .repair_scrap import PushAbort, height_map
 from .rg2 import tip_rise
 
 
@@ -354,6 +354,8 @@ def _grab(robot, hand, plan, z, cfg, log, sleep, out, spot):
             out.update(put_on_road(robot, hand, spot, z, spot.get('orient', o), cfg, log), where='road')
             if plan.get('regrip_mm'):                       # 다시 깔 때는 평평한 블록을 보통 깊이로
                 out.update({k: round(out[k] + plan['regrip_mm'], 2) for k in ('grip_z', 'place_z')})
+                if plan.get('tilt_deg'):                    # 모서리로 닿아 손 안에서 돌므로 닿은 높이가 아니라 예상 높이에서 (12-29: 2 mm 깊이 물렸음)
+                    out['place_z'] = round(out['place_z'] - min(0.0, out.get('place_over_mm') or 0.0), 2)
             return out
         except PlaceError as e:
             out['road_error'] = str(e)
@@ -366,16 +368,18 @@ def _grab(robot, hand, plan, z, cfg, log, sleep, out, spot):
     return out
 
 
-def run_reinstall(robot, hand, plan, lifted, spot, bed_off, cfg, log):
+def run_reinstall(robot, hand, plan, lifted, spot, bed_off, cfg, log, lay_y=None, force=None):
     """다진 뒤 도로에 둔 블록을 다시 집어 빈 자리에 놓는다. 반환 결과 dict. 못 하면 LiftAbort (holding 이면 블록을 쥔 채).
     plan: 뺄 때의 plan_lift 결과. lifted: 뺄 때의 run_lift 결과 (grip_z, place_xy, place_z).
     spot: 도로에 놓은 자리 (plan_place 결과). bed_off: 다진 뒤 찍은 바닥으로 본 '지금 깔면 이웃보다 몇 mm' (see_bed 의 mean_off_mm).
     놓기는 jhk 브랜치 block_place_stock 처럼, 예상 높이 위에서 힘을 보며 내려가다 닿으면 그 높이에서 벌린다.
+    lay_y, force: 처음 놓을 때처럼 인도 가운데 Y 로 내려 붙이고 누름 (seat). 안 주면 뺀 자리에 바로 놓음.
     예상보다 r['high_mm'] 넘게 위에서 닿으면 옆 블록이나 경계석에 걸린 것이라 놓지 않고 도로에 되돌려 놓는다 (jhk PLACE_HIGH_DZ 와 같은 뜻).
     """
     r, m, g = cfg['reinstall'], cfg['move'], cfg['grip']
     fast, slow = (m['vel'], m['acc']), (m['slow_vel'], m['slow_acc'])
     o, (x, y) = plan['orient'], plan.get('cell_xy', plan['xy'])
+    y = y if lay_y is None else lay_y
     ro = spot.get('orient', o)                              # 판에는 돌려 놓았을 수 있음. 그 자세로 다시 집음
     (rx, ry), rz = lifted['place_xy'], lifted['place_z']
     out = {}
@@ -409,6 +413,9 @@ def run_reinstall(robot, hand, plan, lifted, spot, bed_off, cfg, log):
     log.info(f'빈 자리에 내리기: {q.reason}' + (f', Z {q.z:.2f}' if q.z is not None else '') + f' (예상 {z:.2f}, 뺄 때보다 {shift:+.2f})')
     off = None if q.z is None else q.z - z
     if q.ok and off is not None and -r['below_mm'] <= off <= r['high_mm']:
+        if force is not None:
+            out.update(seat(robot, hand, force, plan, [x, y, q.z], cfg, log), seat_z=round(q.z, 2), seat_over_mm=round(off, 2), where='gap', done=True)
+            return out
         if not stay:
             robot.movel([x, y, q.z, *o], *slow)
         out['release_width'] = round(hand.open(g['open_mm']), 1)
@@ -427,6 +434,43 @@ def run_reinstall(robot, hand, plan, lifted, spot, bed_off, cfg, log):
     except PlaceError as e:
         raise LiftAbort(f'빈 자리에도 도로에도 못 놓음 ({why} / {e})', holding=True)
     raise LiftAbort(f'다시 깔지 못하고 도로에 되돌려 놓음: {why}')
+
+
+def seat(robot, hand, force, plan, at, cfg, log):
+    """바닥에 닿은 자리 at 에서 조금 들어 옆·앞으로 살살 붙이고, 놓고, 블록마다 위에서 누른다 (block_place_stock 의 drop_in, press_in 순서)."""
+    c, g, m, o, (x, y, z) = cfg['lay'], cfg['grip'], cfg['move'], plan['orient'], at
+    slow, up = (m['slow_vel'], m['slow_acc']), z + c['up_mm']
+    robot.movel([x, y, up, *o], *slow)
+    out = {}
+    for name, axis, far in (('옆', 1, math.copysign(c['side_mm'], y)), ('앞', 0, -c['back_mm'])):      # 아래쪽 인도는 -Y, 위쪽은 +Y 벽에 맞춤
+        rest, goal = force.rest(), [x, y]
+        goal[axis] += far
+        try:
+            force.move([*goal, up, *o], c['vel'], rest, c['push_n'], f'{name}으로 붙이기')
+            x, y = goal
+        except PushAbort as e:
+            if force.peak <= c['push_n']:
+                raise LiftAbort(str(e), holding=True) from None
+            now = list(robot.current_pos()[:2])             # 닿았음: 조금 떼고 그 자리에
+            now[axis] -= math.copysign(c['off_mm'], far)
+            now[1 - axis] = (x, y)[1 - axis]
+            x, y = now
+            robot.movel([x, y, up, *o], *slow)
+    out.update(seat_xy=[round(x, 2), round(y, 2)], release_width=round(hand.open(g['open_mm']), 1))
+    top = z + g['bite_mm'] + tip_rise(g['width_mm'])        # 다문 손끝이 윗면에 닿을 TCP Z
+    robot.movel([x, y, top + 30.0, *o], *slow)
+    hand.close()
+    n, tops = len(plan['cells']), []
+    p = dict(cfg['check'], contact_n=c['press_n'], stay_free=False)
+    for i in range(n):
+        yi = y + (i - (n - 1) / 2) * g['width_mm'] / n
+        q = robot.probe_z(x, yi, top + 12.0, top - 5.0, o, p)
+        tops.append(None if q.z is None else round(q.z, 2))
+        robot.movel([x, yi, top + 12.0, *o], *slow)
+    out['press_z'] = tops
+    robot.movel([x, y, m['travel_z'], *o], m['vel'], m['acc'])
+    log.info(f'빈 자리에 놓음 X {x:.1f}, Y {y:.1f}, 누른 높이 {tops} (예상 {top:.1f})')
+    return out
 
 
 def compare(before, after, moved_mm, taken=()):
