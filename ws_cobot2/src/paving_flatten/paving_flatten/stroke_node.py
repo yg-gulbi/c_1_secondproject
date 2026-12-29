@@ -67,6 +67,10 @@ def top(pose):
     return min(TRAVEL, float(np.sqrt(max(REACH ** 2 - pose[0] ** 2 - pose[1] ** 2, 0.0))) - 214.0)       # 214: 손목이 손끝보다 228 + 121 높고 어깨 높이가 135
 
 
+class Halted(BaseException):
+    """밖에서 정지를 요청함. Ctrl+C 처럼 그 자리에서 멈춘다 (반납하러 움직이지 않는다)."""
+
+
 class Late(RuntimeError):
     """힘은 그대로인데 제때 도착하지 못했다."""
 
@@ -236,6 +240,7 @@ class OneStroke(Node):
     def see(self, name):
         """지금 자세에서 높이 지도를 새로 찍는다."""
         node = HeightMapNode(os.path.join(self.out, name))
+        self.aim(node)
         try:
             area, z, info = node.run()
         finally:
@@ -243,6 +248,9 @@ class OneStroke(Node):
         if z is None:
             raise RuntimeError(f"{name} 지도를 쓸 수 없음: {info['reason']}")
         return area, z, info, node.got
+
+    def aim(self, node):
+        """찍을 구역을 바꿀 자리 (region_node). 그대로 두면 파라미터 area, bed 를 쓴다."""
 
     def place(self, name, area, info):
         """찍은 벽이 bed 파일의 자리에 있는지. 아니면 RuntimeError."""
@@ -348,16 +356,13 @@ class OneStroke(Node):
         plt.close(fig)
 
 
-def main(kind=OneStroke):
-    rclpy.init(signal_handler_options=SignalHandlerOptions.NO)          # 끄는 도중에도 정지 명령을 보낼 수 있게 직접 처리한다
-    for s in (signal.SIGINT, signal.SIGTERM):
-        signal.signal(s, signal.default_int_handler)
-    node = kind()
-    code = 0
+def execute(node):
+    """노드를 끝까지 실행한다. 멈춘 이유는 node.why 에 남는다. 반환 종료 코드."""
+    node.why = None
     try:
         node.run()
-    except (Exception, KeyboardInterrupt) as e:
-        code = 1
+    except (Exception, KeyboardInterrupt, Halted) as e:
+        node.why = e
         node.log(f"중단 {type(e).__name__}: {e}")
         if node.moved:
             try:
@@ -365,8 +370,17 @@ def main(kind=OneStroke):
                 node.log("정지 명령을 보냄. 로봇은 그 자리에 있음")
             except Exception as again:
                 node.log(f"정지 명령 실패: {again}. 비상정지를 누를 것")
+    node.log(f"종료 code={int(node.why is not None)} 저장={node.out}")
+    return int(node.why is not None)
+
+
+def main(kind=OneStroke):
+    rclpy.init(signal_handler_options=SignalHandlerOptions.NO)          # 끄는 도중에도 정지 명령을 보낼 수 있게 직접 처리한다
+    for s in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(s, signal.default_int_handler)
+    node = kind()
+    try:
+        return execute(node)
     finally:
-        node.log(f"종료 code={code} 저장={node.out}")
         node.destroy_node()
         rclpy.try_shutdown()
-    return code

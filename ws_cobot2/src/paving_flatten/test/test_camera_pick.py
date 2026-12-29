@@ -54,13 +54,14 @@ pictures = lambda tmp_path: sorted(p.name for p in (tmp_path / "out").glob("*/pi
 lowest = lambda w: min(p[2] for p in w.path)
 
 
-def test_f7_9_whole_run_and_again(tmp_path, monkeypatch):
-    """틀어진 스크래퍼를 찾아 잡고 쓴다. 손 안에서 돌아가면 꽂은 뒤 그 자리 위에서만 다시 찾아, 달라진 자리에서 잡는다. 첫 사진에서 못 찾으면 다시 찍는다."""
-    measure, look, shots = flatten_node.Flatten.measure, camera_pick.FindScraper.run, []
+def test_f7_9_whole_run(tmp_path, monkeypatch):
+    """틀어진 스크래퍼를 찾아 잡고 쓴다. 손 안에서 돌아가도 다시 쥐지 않는다. 첫 사진에서 못 찾으면 다시 찍는다."""
+    measure, look, shots, tips = flatten_node.Flatten.measure, camera_pick.FindScraper.run, [], []
 
     def turned(self):
         tip, center, yaw = measure(self)
-        return tip + np.array([0, 0, 0, 9.0 if self.picks == 1 and not self.fresh else 0, 0, 0]), center, yaw
+        tips.append(1)
+        return tip + np.array([0, 0, 0, 9.0 if len(tips) > 1 else 0, 0, 0]), center, yaw
 
     def hidden(self, last=True):
         shots.append(1)
@@ -69,9 +70,9 @@ def test_f7_9_whole_run_and_again(tmp_path, monkeypatch):
     monkeypatch.setattr(camera_pick.FindScraper, "run", hidden)
     code, w, log = fly(tmp_path, monkeypatch, last=2, move=(3.0, -4.0, 4.0), after=(1.0, -2.0, 1.5))
     assert code == 0 and "손 안에서 +9도 돌아감" in log and "이 쓸기는" not in log, log
-    assert [got for got, _ in w.closed] == [True, True] and grips(w) == ["450", "c", "450", "450", "c", "450"], w.closed
-    assert pictures(tmp_path) == ["pick_1_far", "pick_1_far_2", "pick_1_near", "pick_2_near"]
-    grab, put = [p for c, p in w.hands if c == "c"][1], w.hands[-1][1]
+    assert [got for got, _ in w.closed] == [True] and grips(w) == ["450", "c", "450"], w.closed
+    assert pictures(tmp_path) == ["pick_1_far", "pick_1_far_2", "pick_1_near"]
+    grab, put = [p for c, p in w.hands if c == "c"][0], w.hands[-1][1]
     assert np.allclose(np.subtract(put, grab), [0, 0, 5, 0, 0, 0], atol=0.01) and np.allclose(w.pose, VIEW, atol=0.01)        # 잡은 자세보다 5 mm 위에 돌려놓는다
     assert not docked_low(w)
 

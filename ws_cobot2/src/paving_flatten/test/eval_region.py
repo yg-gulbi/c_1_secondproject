@@ -1,7 +1,7 @@
 """V2-8, V2-17, V2-18: 지정한 영역을 고르는 성적을 잰다. docs/parts/flatten/design-v2.md
 
-python3 test/eval_region.py --out 폴더 [--kinds whole half narrow crater real long] [--maps real.npz] [--first 3000] [--n 100] [--no-rules] [--greedy] [--seconds 60] [--workers 1] [--device auto] [--given] [--last 15]
---last 는 영역 보수 요청 전체의 쓸기 한도 (1~15회).
+python3 test/eval_region.py --out 폴더 [--kinds whole half narrow crater real long] [--maps real.npz] [--first 3000] [--n 100] [--no-rules] [--workers 1] [--given] [--last 10]
+--last 는 영역 보수 요청 전체의 쓸기 한도 (1~10회).
 자갈 성질은 계획이 모르게 바꾸고, 찍은 지도에는 칸마다 0.3 mm 잡음을 넣는다.
 """
 import argparse
@@ -110,9 +110,6 @@ def main():
     ap.add_argument("--first", type=int, default=3000)
     ap.add_argument("--n", type=int, default=100)
     ap.add_argument("--jobs", type=int, default=14)
-    ap.add_argument("--greedy", action="store_true", help="경로를 담금질하지 않고 한 번씩 골라 만든다")
-    ap.add_argument("--seconds", type=float, help="담금질 시간 (s). 비우면 route.SECONDS")
-    ap.add_argument("--device", default="auto", help="담금질 계산 장치: auto(GPU, 없으면 C), cuda, c, numpy")
     ap.add_argument("--workers", type=int, default=1, help="지형 하나에서 계산을 나눌 프로세스 수")
     ap.add_argument("--given", action="store_true", help="영역 평균 대신 지형을 만들 때 정한 목표로 고른다")
     ap.add_argument("--no-rules", action="store_true", help="규칙 후보를 뺀다")
@@ -125,7 +122,7 @@ def main():
             log.write(f"{datetime.now().astimezone().isoformat(timespec='seconds')} {s}\n")
         say(f"시작 {vars(a)} LIMIT={planner.LIMIT} STOP={planner.STOP} {region.Robot()} repair={ {k: getattr(repair, k) for k in dir(repair) if k.isupper()} }")
         try:
-            how, todo = dict(rules=not a.no_rules, given=a.given, method="greedy" if a.greedy else "anneal", seconds=a.seconds, workers=a.workers, device=a.device), []
+            how, todo = dict(rules=not a.no_rules, given=a.given, workers=a.workers), []
             for k in a.kinds:
                 if k == "real":
                     maps = np.load(a.maps)

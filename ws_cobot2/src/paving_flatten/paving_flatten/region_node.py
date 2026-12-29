@@ -1,22 +1,24 @@
-"""요청한 영역을 목표 높이로 고른다 (v2). 스크래퍼 잡기, 간격 맞추기, 쓸기, 다시 찍기, 멈추는 조건은 flatten 과 같다. docs/parts/flatten/design-v2.md
+"""요청한 영역을 목표 높이로 고른다 (v2). 스크래퍼 잡기, 간격 맞추기, 쓸기, 다시 찍기, 멈추는 조건은 flatten_node 에 있다. docs/parts/flatten/design-v2.md
 
-ros2 run paving_flatten flatten_region --ros-args -p request:=요청.json -p area:=lower -p bed:=bed.json -p handeye:=T_gripper2camera.npy [-p go:=true] [-p each:=false] [-p find:=true] [-p view:=...]
+ros2 run paving_flatten flatten_region --ros-args -p request:=요청.json -p handeye:=T_gripper2camera.npy [-p go:=true] [-p each:=false] [-p find:=true] [-p view:=...]
 요청 (HMI 와 합의하기 전의 제안): {"kind": "fix", "region": {"center": [508.2, -120.4], "length": 150, "width": 80, "yaw": 0.3}, "exclude": [{"center": [400, -120.4], "length": 75, "width": 24, "yaw": 0}]}
+요청에 "area": "upper" 나 "lower" 만 넣으면 그 인도 전체를 고른다. region 만 넣으면 그 가운데가 든 인도로 본다. 인도의 자리와 찍는 자세는 config/areas.json (파라미터 areas) 에 있다.
+bed 를 파라미터로 주면 areas.json 을 쓰지 않고 area, bed, view 파라미터의 인도 하나만 본다.
 목표 높이는 처음 찍은 지도에서 영역의 평균이며 끝날 때까지 바꾸지 않는다. 요청에 "d" (mm) 를 넣으면 연석 윗면 - d 로 고른다.
-지도 한 장으로 남은 횟수 안의 경로 전체를 12가지 자갈 성질의 평균 점수로 고르고, 다시 찍지 않고 끝까지 쓴 뒤 찍는다. 불합격이면 남은 횟수로 다시 고른다.
-method:=anneal (기본) 은 한 번씩 골라 만든 경로를 60초 동안 담금질로 바꿔 보고 (device:=auto 면 GPU, 없으면 C, 그것도 안 되면 numpy), method:=greedy 는 한 번씩 골라 만든 경로를 그대로 쓴다.
+지도 한 장으로 남은 횟수 안의 경로 전체를 12가지 자갈 성질의 평균 점수로 고르고, 5번(repair.EVERY)까지 이어 쓴 뒤 다시 찍는다. 불합격이면 남은 횟수로 다시 고른다.
+벽 옆이 낮으면 채우기 쓸기부터 한다 (route.fill). HMI 의 요청을 기다리며 쓰는 노드는 serve_node (flatten_serve) 다.
 kind 가 check 면 찍고 판정만 한다. go 를 주지 않으면 계획과 첫 쓸기만 저장하고 로봇을 움직이지 않는다. 답은 실행 폴더의 answer.json 에 남긴다.
 """
 import json
 import os
+import threading
 from dataclasses import replace
 
 import numpy as np
 from ament_index_python.packages import get_package_share_directory
 
-from . import fast, flatten_node, gripper, region, repair, stroke_node
-from .choose import DEPTH, cut_depth
-from .flatten_node import DEEP, NEAR, SURE, Refused
+from . import flatten_node, gripper, region, repair, site, stroke_node
+from .flatten_node import NEAR, Refused
 from .height_map import transform
 
 SAID = {"flat": "합격", "limit": "쓸기 횟수를 다 씀", "stuck": "더 나아지는 쓸기 없음", "no_room": "날이 들어갈 자리 없음", "short": "자갈이 모자라 합격할 수 없음", "extra": "자갈이 남아 합격할 수 없음"}
@@ -26,32 +28,101 @@ class FlattenRegion(flatten_node.Flatten):
     def __init__(self):
         super().__init__()
         p = lambda name, default: self.declare_parameter(name, default).value
-        self.method, self.device, self.goal = p("method", "anneal"), p("device", "auto"), None
-        if self.method not in ("anneal", "greedy"):
-            raise ValueError(f"method 는 anneal 또는 greedy: {self.method!r}")
-        self.device = fast.pick(self.device)                            # 계산 장치를 먼저 정해 둔다. C 는 여기서 컴파일한다
-        self.log(f"경로 고르기 {self.method}, 담금질 계산 장치 {self.device}")
+        self.goal, self.used = None, None
+        self.asked, self.tell, self.halt = None, lambda **_: None, threading.Event()       # serve_node 가 넣는 요청, 진행을 알리는 함수, 정지 요청
         self.asked_file, self.machine = p("request", ""), p("machine", "") or os.path.join(get_package_share_directory("paving_flatten"), "config", "robot.json")
+
+        share = os.path.join(get_package_share_directory("paving_flatten"), "config")
+        self.areas = None if p("bed", "") else p("areas", "") or os.path.join(share, "areas.json")
+        self.site, self.here, self.whole = p("site", "") or os.path.join(share, "site.json"), None, False      # here: 고른 인도의 (이름, bed 파일), whole: 인도 전체를 고르는 요청인지
+
+    # ---- 어느 인도인지
+    def run(self):
+        try:
+            self.choose()
+        except (OSError, ValueError) as e:                             # 움직이기 전에 거절한다
+            return self.answer("rejected", str(e))
+        super().run()
+
+    def ask_file(self):
+        if self.asked is None:
+            with open(self.asked_file) as f:
+                self.asked = json.load(f)
+        return self.asked
+
+    def choose(self):
+        """요청의 인도를 골라 그 자리와 찍는 자세, 보정값을 쓴다."""
+        d = self.ask_file()
+        if self.areas is None:
+            return
+        with open(self.areas) as f:
+            known = {k: v for k, v in json.load(f).items() if k != "note"}
+        name, want = d.get("area"), region.request(d)[0] if "region" in d or not d.get("area") else None
+        beds = {k: site.register(site.load(self.site, k), v["bed"]) for k, v in known.items()}
+        if name is None:
+            uv = {k: b.to_local(np.array([[*want.center, 0.0]]))[0] for k, b in beds.items()}
+            name = next((k for k, (u, v, _) in uv.items() if 0 <= u <= beds[k].length and 0 <= v <= beds[k].width), None)
+            if name is None:
+                raise ValueError("영역의 가운데가 어느 인도에도 없음 (인도 밖)")
+        if name not in known:
+            raise ValueError(f"area 는 {', '.join(known)} 가운데 하나: {name!r}")
+        c, bed = known[name], os.path.join(self.out, "bed.json")
+        with open(bed, "w") as f:
+            json.dump(c["bed"], f, indent=1)
+        self.here, self.joints = (name, bed), np.array(c["view"], float)
+        self.fixed = {int(k): tuple(v) for k, v in c["fixed"].items()} if "fixed" in c else None
+        if want is None:
+            self.whole, b = True, beds[name]
+            self.asked = dict(d, region=dict(center=list(b.center), length=b.length, width=b.width, yaw=b.yaw))
+        self.log(f"인도 {name} {beds[name]}{'' if c.get('measured') else '. 아직 재지 않은 추정값'}")
+
+    def aim(self, node):
+        if self.here:
+            node.area_name, node.bed = self.here
+
+    def found(self, info):
+        """찍은 벽으로 잰 인도의 자리를 bed_found.json 에 남긴다. areas.json 의 bed 를 고칠 때 쓴다."""
+        shift = np.array(info["bed_shift"])
+        if np.isnan(shift).any():
+            return self.log("벽 옆 자갈이 높아 인도의 자리를 재지 못함")
+        a = site.Area(*info["size"], tuple(info["center"]), info["yaw"])
+        (x, y), yaw = a.to_base([[a.length / 2 + shift[0], a.width / 2 + shift[1:].mean()]])[0], a.yaw + np.degrees((shift[2] - shift[1]) / (a.length / 2 - 10))
+        with open(os.path.join(self.out, "bed_found.json"), "w") as f:
+            json.dump({"x0": x - a.length / 2, "x1": x + a.length / 2, "y0": y - a.width / 2, "y1": y + a.width / 2, "yaw": yaw}, f, indent=1)
+        self.log(f"잰 인도의 자리: 가운데 ({x:.1f}, {y:.1f}), {yaw:.2f}도. 설정과 가운데 {np.hypot(shift[0], shift[1:].mean()):.1f} mm, {yaw - a.yaw:+.2f}도 다름. {self.out}/bed_found.json")
+
+    # ---- 정지 요청: 움직이는 동안은 힘을 볼 때마다, 멈춰 있을 때는 다음에 움직이기 전에 본다
+    def state(self):
+        self.stopped()
+        return super().state()
+
+    def grip(self, command):
+        self.stopped()
+        return super().grip(command)
+
+    def stopped(self):
+        if self.halt.is_set():
+            raise stroke_node.Halted("정지 요청을 받음")
 
     # ---- 요청과 답
     def read(self):
         """요청과 로봇 설정. 맞지 않으면 ValueError."""
-        with open(self.asked_file) as f:
-            d = json.load(f)
+        d = self.ask_file()
         if (kind := d.get("kind", "fix")) not in ("fix", "check"):
             raise ValueError(f"요청의 kind 가 fix 나 check 가 아님: {kind!r}")
         return kind, *region.request(d), region.robot(self.machine)
 
     def answer(self, state, reason, **more):
-        """HMI 에 줄 답을 파일로 남긴다."""
+        """HMI 에 줄 답을 파일로 남기고 알린다."""
         self.log(f"답: {state}, {reason}")
         with open(os.path.join(self.out, "answer.json"), "w") as f:
             json.dump(dict(state=state, reason=reason, **more), f, ensure_ascii=False, indent=1)
+        self.tell(state=state, reason=reason, **more)
 
     def told(self, z, n):
         """지금까지의 판정과 계획."""
         r = self.job.result(z)
-        return dict({"pass": r["flat"]}, strokes=n, curb_z=round(self.top, 2), d=self.depth, target_from="region_mean" if self.depth is None else "d", method=self.method, target_z=round(r["target"], 2), level_z=round(r["level"], 2),
+        return dict({"pass": r["flat"]}, strokes=n, curb_z=round(self.top, 2), d=self.depth, target_from="region_mean" if self.depth is None else "d", method="greedy", target_z=round(r["target"], 2), level_z=round(r["level"], 2),
                     **{k: r[k] for k in ("worst_mm", "spots", "fill_mL", "remove_mL", "short_mL", "extra_mL", "lost_mm2", "judged_mm2", "zones")})
 
     # ---- 지도에서 할 일로
@@ -62,11 +133,13 @@ class FlattenRegion(flatten_node.Flatten):
 
     def begin(self, area, z, used=0):
         """이 지도에서 할 일을 정한다. 인도가 옮겨져 찍혔으면 다시 불러 지금까지 쓴 횟수를 잇는다."""
+        if self.whole:                                                 # 벽에 맞춰 옮긴 인도 전체
+            self.want = area
         task = region.task(area, self.want, self.blocks, 0.0, self.limits)
         if self.goal is None:
             self.goal = region.goal(task, z, self.top, self.depth)
         task.target = self.goal
-        self.area, self.job = area, repair.Job(task, z, self.top, np.random.default_rng(0), used=used, method=self.method, workers=4, device=self.device)
+        self.area, self.job = area, repair.Job(task, z, self.top, np.random.default_rng(0), used=used, workers=4)
 
     def last_check(self, act, area):
         """벽을 피해 옮긴 뒤에도 블록과 NEAR 넘게 떨어져 있는지."""
@@ -89,10 +162,15 @@ class FlattenRegion(flatten_node.Flatten):
                     raise Refused(str(e)) from None
                 new = now.push(act)
                 worst = [float(self.job.task.worst(q)) for q in (z, new.z)]
-                self.note(self.save, f"plan_{n + 1}", {"act": act.tolist(), "gripper_poses": gripper.from_stroke(act, area, side=self.side), "blade_side": self.side, "clear": p.clear, "dig": p.dig, "push_mL": push, "lowest_blade": low,
+                act, self.used = repair.lower(act, push, p)            # 얇은 쓸기는 날을 낮춰 보낸다
+                try:
+                    low, _ = self.allow(z, act, self.used)
+                except RuntimeError as e:
+                    raise Refused(str(e)) from None
+                self.note(self.save, f"plan_{n + 1}", {"act": act.tolist(), "gripper_poses": gripper.from_stroke(act, area, side=self.side), "blade_side": self.side, "clear": p.clear, "dig": self.used.dig, "push_mL": push, "lowest_blade": low,
                                                        "worst_mm": worst, "spill_mL": sum(new.amount()) - sum(now.amount()), **note}, area, act, before=z, expect=new.z)
                 text = (f"{n + 1}번째 쓸기 ({note['kind']} 후보, 점수 {note['score'][0]} → {note['score'][1]}): {'길이' if act[4] == region.LENGTH else '폭'} 방향, 길이 {act[0]:.0f} → {act[2]:.0f} mm, 폭 {act[1]:.0f} → {act[3]:.0f} mm, "
-                        f"날끝 높이 {act[5]:.1f} → {act[6]:.1f} mm, 미는 양 {push:.1f} mL. 목표와의 최대 차이 {worst[0]:.2f} → {worst[1]:.2f} mm 예상. 그림 {self.out}/plan_{n + 1}.png")
+                        f"날끝 높이 {act[5]:.1f} → {act[6]:.1f} mm, 미는 양 {push:.1f} mL, 파임 {self.used.dig:.1f} mm. 목표와의 최대 차이 {worst[0]:.2f} → {worst[1]:.2f} mm 예상. 그림 {self.out}/plan_{n + 1}.png")
                 return self.do(n, act, area, text), new.z
             except Refused as e:
                 avoid.append(act)
@@ -106,6 +184,7 @@ class FlattenRegion(flatten_node.Flatten):
         except (OSError, ValueError) as e:
             return self.answer("rejected", str(e))
         area, z, info, got, self.first = self.look("map_0")
+        self.note(self.found, info)
         try:
             self.top = self.curb(self.first, area, info)
             self.begin(area, z)
@@ -116,9 +195,10 @@ class FlattenRegion(flatten_node.Flatten):
         self.note(self.plan_picture, z)
         if kind == "check":
             return self.answer("done", "판정만 함", **self.told(z, 0))
-        n, p, depth, shot, before = 0, job.task.robot.params(dig=DEPTH), [DEPTH] * SURE, 0, z
+        n, p, shot, before = 0, job.task.robot.params(dig=repair.FINE), 0, z
         while True:
-            self.log(f"{n}번 쓴 뒤 목표와의 최대 차이 {self.job.task.worst(z):.2f} mm {'(찍은 지도)' if n == shot else '(예상, 찍지 않음)'} (합격 {region.LIMIT} 이하)")
+            self.log(f"{n}번 쓴 뒤 목표와의 최대 차이 {self.job.task.worst(z):.2f} mm {'(찍은 지도)' if n == shot else '(예상, 찍지 않음)'} (합격 {repair.PASS} 이하)")
+            self.tell(state="running", reason="", strokes=n, worst_mm=round(float(self.job.task.worst(z)), 2), measured=n == shot)
             act, expect = self.one(n, z, area, p)
             if act is None:
                 why = self.job.why
@@ -129,15 +209,10 @@ class FlattenRegion(flatten_node.Flatten):
                 continue
             self.stage = "복귀"
             self.go(self.view)
-            used = p
+            used = self.used
             area, z, info, got, name = self.look(f"map_{n}", (info, got))
-            if n - shot == 1:                                          # 한 번만 쓰고 찍었을 때만 파임을 잰다
-                cut = cut_depth(before, z, act)
-                depth += [cut] if cut is not None else []
-                p = replace(p, dig=float(np.clip(np.mean(depth), *DEEP)))
-                self.log(f"자갈이 날끝보다 {'잴 수 없음' if cut is None else f'{cut:.1f} mm'} 더 파임 (믿은 깊이 {used.dig:.1f}). 다음에는 {p.dig:.1f} mm 로 봄")
-            else:
-                self.log(f"경로 {n - shot}번을 쓰고 찍음. 파임은 고치지 않음 ({p.dig:.1f} mm)")
+            p = replace(p, dig=repair.FINE)
+            self.log(f"{n - shot}번을 이어 쓰고 찍음. 예상한 최대 차이 {self.job.task.worst(expect):.2f} mm. 마지막 쓸기는 파임 {used.dig:.1f} mm 로 썼고, 다음에는 {p.dig:.1f} mm 로 봄")
             self.note(self.compare, f"result_{n}", before, z, expect, act, area, used)
             before, shot = z, n
             self.note(self.spilled, name, area)

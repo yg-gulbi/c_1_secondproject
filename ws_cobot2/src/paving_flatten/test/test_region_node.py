@@ -4,13 +4,15 @@ import threading
 
 import numpy as np
 import pytest
+import test_flatten_node
+import world
 
 rclpy = pytest.importorskip("rclpy")
 pytest.importorskip("dsr_msgs2.srv")
 pytest.importorskip("onrobot_rg_msgs.srv")
 from rclpy.executors import SingleThreadedExecutor
 
-from paving_flatten import flatten_node, region, region_node, repair, route, sand_sim as sim, stroke_node
+from paving_flatten import flatten_node, region, region_node, repair, route, sand_sim as sim, site, stroke_node
 from test_flatten_node import Robot, grips, low
 from test_height_map import PKG
 from world import AREA, BED, HANDEYE, VIEW, World
@@ -24,21 +26,24 @@ def at(u, v, long, wide, yaw=0.0):
     return dict(center=[float(x), float(y)], length=long, width=wide, yaw=AREA.yaw + yaw)
 
 
-def run(tmp_path, monkeypatch, ask, z=Z, last=2, go=True, method="greedy", **world):
+def run(tmp_path, monkeypatch, ask, z=Z, last=2, go=True, more=None, **how):
     """요청을 주고 노드를 처음부터 끝까지 실행한다. 반환 (종료 코드, 시험용 세계, 답, 기록)."""
     np.save(tmp_path / "he.npy", HANDEYE)
     (tmp_path / "bed.json").write_text(json.dumps(BED))
     (tmp_path / "ask.json").write_text(json.dumps(ask))
     args = dict(robot=World.robot, gripper=World.hand, topic=World.points, color_frame="f5_color", extrinsics="/f5/extrinsics", handeye=tmp_path / "he.npy", area="lower", site=PKG / "config/site.json", out=tmp_path / "out",
-                bed=tmp_path / "bed.json", image=Robot.image, info=Robot.info, frames=2, go=str(go).lower(), each="false", request=tmp_path / "ask.json", machine=PKG / "config/robot.json", method=method)
+                bed=tmp_path / "bed.json", image=Robot.image, info=Robot.info, frames=2, go=str(go).lower(), each="false", request=tmp_path / "ask.json", machine=PKG / "config/robot.json")
+    if more:                                                           # bed 대신 areas.json 을 쓴다
+        del args["bed"], args["area"]
+        args |= more
     rclpy.init(args=["--ros-args", *(x for k, v in args.items() for x in ("-p", f"{k}:={v}"))])
     monkeypatch.setattr(stroke_node.rclpy, "init", lambda **_: None)
     monkeypatch.setattr(stroke_node.rclpy, "try_shutdown", lambda: None)
     monkeypatch.setattr(repair, "LAST", last)
+    monkeypatch.setattr(flatten_node, "FIXED", {})
     monkeypatch.setattr(route, "CASES", route.CASES[::4])              # 시험 시간을 줄인다. 12조건 계산은 test_route 에서 본다
     monkeypatch.setattr(route, "LOOK", 3)
-    monkeypatch.setattr(route, "SECONDS", 3.0)
-    w, ex = Robot(z, **world), SingleThreadedExecutor()
+    w, ex = Robot(z, **how), SingleThreadedExecutor()
     ex.add_node(w)
     spin = threading.Thread(target=ex.spin)
     spin.start()
@@ -60,6 +65,7 @@ def plans(tmp_path):
 
 def test_region_with_a_block(tmp_path, monkeypatch):
     """블록 옆 영역만 두 번 쓴다. 스크래퍼는 한 번 집고 한 번 놓고, 블록에는 다가가지 않는다."""
+    monkeypatch.setattr(repair, "PASS", 1.5)                           # 두 번으로는 합격하지 않는 기준
     ask = dict(kind="fix", region=at(150, 40, 140, 80), exclude=[at(37, 40, 74, 80)], d=7.5)
     code, w, got, log = run(tmp_path, monkeypatch, ask)
     assert code == 0, log
@@ -74,7 +80,7 @@ def test_region_with_a_block(tmp_path, monkeypatch):
 
 
 def test_region_stroke_limit(tmp_path, monkeypatch):
-    """V2-19, V2-22. 지형이 그대로면 경로를 끝까지 쓸 때만 찍고, 15번 쓴 뒤 실패를 알리고 반납한다."""
+    """V2-19, V2-22. 지형이 그대로면 5번까지 이어 쓴 뒤에만 찍고, 15번 쓴 뒤 실패를 알리고 반납한다."""
     look = region_node.FlattenRegion.look
     frames = []
 
@@ -87,9 +93,10 @@ def test_region_stroke_limit(tmp_path, monkeypatch):
     monkeypatch.setattr(region_node.FlattenRegion, "look", unchanged)
     code, w, got, log = run(tmp_path, monkeypatch, dict(kind="fix", region=at(150, 40, 140, 80)), last=repair.LAST)
     assert code == 0 and got["state"] == "failed" and got["reason"] == region_node.SAID["limit"], log
-    assert not got["pass"] and got["strokes"] == len(plans(tmp_path)) == repair.LAST == 15
+    assert not got["pass"] and got["strokes"] == len(plans(tmp_path)) == repair.LAST == 10
     assert frames[0] == "map_0" and frames[-1] == f"map_{repair.LAST}" and 2 <= len(frames) <= repair.LAST + 1 and grips(w) == ["450", "c", "450"]
     shots = [int(f[4:]) for f in frames]
+    assert max(np.diff(shots)) <= repair.EVERY and f"다음에는 {repair.FINE:.1f} mm 로 봄" in log
     assert shots == sorted(set(shots)) and log.count("(예상, 찍지 않음)") == repair.LAST - (len(shots) - 1)
 
 
@@ -140,18 +147,67 @@ def test_region_takes_another_stroke(tmp_path, monkeypatch):
     assert np.abs(first[:5] - second[:5]).max() > repair.SAME - 1
 
 
-def test_v2_22_anneal_on_the_robot(tmp_path, monkeypatch):
-    """경로 전체를 고르고 찍지 않고 끝까지 쓴 뒤 찍는다. 목표는 처음 지도에서 정한 값 그대로다 (V2-21)."""
+def test_v2_22_route_on_the_robot(tmp_path, monkeypatch):
+    """경로 전체를 고르고 이어 쓴 뒤 찍는다. 목표는 처음 지도에서 정한 값 그대로다 (V2-21)."""
     plan, goals = route.plan, []
-    monkeypatch.setattr(route, "plan", lambda *a, **k: (goals.append(a[1].target), plan(*a, **k))[1])
-    code, w, got, log = run(tmp_path, monkeypatch, dict(kind="fix", region=at(150, 40, 140, 80)), method="anneal", last=3)
-    assert code == 0 and got["method"] == "anneal" and grips(w) == ["450", "c", "450"], log
+    monkeypatch.setattr(route, "plan", lambda *a, **k: (goals.append(a[1].target) if k.get("wall") != 1 else None, plan(*a, **k))[1])      # 1: 채우기 쓸기 뒤를 이어 고르는 안쪽 호출
+    code, w, got, log = run(tmp_path, monkeypatch, dict(kind="fix", region=at(150, 40, 140, 80)), last=3)
+    assert code == 0 and got["method"] == "greedy" and grips(w) == ["450", "c", "450"], log
     acts = plans(tmp_path)
     assert len(acts) == got["strokes"] >= 1 and all(a[4] in (region.LENGTH, region.WIDTH) for a in acts)
     assert len(set(goals)) == 1 and got["target_z"] == round(goals[0], 2)
-    assert len(list((tmp_path / "out").glob("*/map_*"))) == len(goals) + 1 and "담금질 경로 1/" in log
+    assert len(list((tmp_path / "out").glob("*/map_*"))) == len(goals) + 1 and " 경로 1/" in log
 
 
-def test_unknown_method_is_refused(tmp_path, monkeypatch):
-    with pytest.raises((ValueError, StopIteration)):
-        run(tmp_path, monkeypatch, dict(kind="check", region=at(150, 40, 140, 80)), method="other")
+HOME = {"lower": (AREA, VIEW), "upper": (site.Area(304.79, 80.21, (506.8, 152.3), 0.3), [537.0, 63.7, 274.7, *VIEW[3:]])}
+
+
+def both(tmp_path, monkeypatch, name, off=(0.0, 0.0)):
+    """두 인도의 자리를 적은 areas.json 을 만들고, 시험용 세계를 name 인도로 옮긴다. off: 적은 자리보다 실제가 옮겨진 양."""
+    d = {}
+    for k, (a, view) in HOME.items():
+        (x, y), u, v = a.center, a.length / 2, a.width / 2
+        d[k] = dict(measured=k == "lower", bed=dict(x0=x - u, x1=x + u, y0=y - v, y1=y + v, yaw=a.yaw), view=view, fixed={})
+    (tmp_path / "areas.json").write_text(json.dumps(d))
+    a = HOME[name][0]
+    real = site.Area(a.length, a.width, (a.center[0] + off[0], a.center[1] + off[1]), a.yaw)
+    for m in (world, test_flatten_node):
+        monkeypatch.setattr(m, "AREA", real)
+    return dict(areas=tmp_path / "areas.json")
+
+
+@pytest.mark.parametrize("name, off", [("upper", (0.0, 0.0)), ("upper", (4.0, -3.0)), ("lower", (0.0, 0.0))])
+def test_v2_25_either_sidewalk(tmp_path, monkeypatch, name, off):
+    """area 만 주면 그 인도의 찍는 자세로 가서 전체를 고른다. 적은 자리가 몇 mm 틀려도 벽에 맞춰 쓴다. 받침은 같은 곳을 쓴다."""
+    more = both(tmp_path, monkeypatch, name, off)
+    code, w, got, log = run(tmp_path, monkeypatch, dict(kind="fix", area=name), more=more, start=HOME["lower"][1])
+    assert code == 0 and f"인도 {name}" in log and got["strokes"] >= 1 and grips(w) == ["450", "c", "450"], log
+    assert got["judged_mm2"] == 304 * 80 and np.allclose(w.pose, HOME[name][1], atol=0.05)
+    a, b = np.array(w.act[:4]), sim.Params()
+    half = np.array([b.half_thick, b.blade / 2] if abs(w.act[4]) < 45 else [b.blade / 2, b.half_thick])
+    assert (np.minimum(a[:2], a[2:]) - half > 0.9).all() and (np.maximum(a[:2], a[2:]) + half < np.array([304.79, 80.21]) - 0.9).all(), w.act      # 실제 벽과의 거리
+    seen = json.loads(next((tmp_path / "out").glob("*/bed_found.json")).read_text())
+    real = np.array(HOME[name][0].center) + off
+    assert np.allclose([(seen["x0"] + seen["x1"]) / 2, (seen["y0"] + seen["y1"]) / 2], real, atol=0.7) and abs(seen["yaw"] - HOME[name][0].yaw) < 0.25
+
+
+def test_v2_25_finds_the_sidewalk_from_the_region(tmp_path, monkeypatch):
+    more = both(tmp_path, monkeypatch, "upper")
+    a = HOME["upper"][0]
+    x, y = a.to_base([150, 40])
+    code, w, got, log = run(tmp_path, monkeypatch, dict(kind="check", region=dict(center=[float(x), float(y)], length=140, width=80, yaw=a.yaw)), more=more, start=HOME["lower"][1])
+    assert code == 0 and got["state"] == "done" and "인도 upper" in log and got["judged_mm2"] < 304 * 80 and np.allclose(w.pose, HOME["upper"][1], atol=0.05), log
+
+
+@pytest.mark.parametrize("ask, why", [(dict(area="side"), "area 는"), (dict(region=dict(center=[508, 20], length=100, width=80)), "인도 밖"), (dict(), "region")])
+def test_v2_25_rejects_before_moving(tmp_path, monkeypatch, ask, why):
+    code, w, got, log = run(tmp_path, monkeypatch, ask, more=both(tmp_path, monkeypatch, "lower"))
+    assert code == 0 and got["state"] == "rejected" and why in got["reason"] and w.calls == [], log
+
+
+def test_v2_25_config_of_both():
+    """설치하는 areas.json: 두 인도가 도면 간격만큼 떨어져 있고, 찍는 자세가 그 인도 위다."""
+    d = json.loads((PKG / "config/areas.json").read_text())
+    a, b = (site.register(site.load(PKG / "config/site.json", k), d[k]["bed"]) for k in ("lower", "upper"))
+    assert np.hypot(*np.subtract(b.center, a.center)) == pytest.approx(272.7, abs=0.1) and all(len(d[k]["view"]) == 6 for k in ("lower", "upper"))
+    assert region.Robot().reaches(b.to_base(np.array([[37.4 + 2.4, 5], [265, 5], [40, 75], [265, 75]]))).all()
