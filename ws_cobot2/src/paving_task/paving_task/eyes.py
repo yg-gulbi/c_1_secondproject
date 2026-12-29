@@ -33,6 +33,9 @@ def judge(r):
     return dict(r, usable=bool(r["ok"] and r["count"] and r.get("pick") and r.get("defect") is not True))
 
 
+SHOTS = 10      # 한 번 볼 때 찍는 깊이 장수 (12-28 사용자: 10번 정도. 전 8)
+
+
 class Eyes:
     def __init__(self, logger):
         import rclpy
@@ -74,7 +77,7 @@ class Eyes:
 
     def _depth(self, m):
         d = self.depths
-        if d is not None and len(d) < 8:
+        if d is not None and len(d) < SHOTS:
             d.append(self.bridge.imgmsg_to_cv2(m, "passthrough").astype(np.float32))
 
     def ready(self):
@@ -124,11 +127,14 @@ class Eyes:
     def _grab(self):
         time.sleep(0.5)
         self.color, self.depths, t = None, [], time.monotonic()
-        while len(self.depths) < 8 or self.color is None:
+        while len(self.depths) < SHOTS or self.color is None:
             if time.monotonic() - t > 5:
                 raise EyeError("카메라 영상이 들어오지 않음")
             time.sleep(0.02)
-        frames, self.depths = self.depths, None
+        frames, self.depths = [np.array(f) for f in self.depths], None
+        few = sum((f > 0).astype(np.uint8) for f in frames) * 2 < len(frames)       # 절반도 안 잡힌 화소는 못 믿음: 없는 것으로
+        for f in frames:
+            f[few] = 0
         return frames, self.bridge.imgmsg_to_cv2(self.color, "bgr8")
 
     def depth_shots(self, n, gap):
@@ -178,8 +184,21 @@ class Eyes:
         else:
             self.last_rack = (frames, bgr, K, T)                # 불량 버릴 보라 판도 이 사진에서
             found = TR.find_stacks(bgr, d, K, T)
+        self._keep(bgr, d, K, T, road)
         inspect = self.defect.inspector(bgr, K, T)
         return PI.describe(found, inspect, "road" if road else "rack")
+
+    def _keep(self, bgr, d, K, T, road, n=60):
+        """잘못 잡았을 때 되짚어 볼 수 있게 최근 사진 n 장을 남김 (~/c1_logs/piles)."""
+        try:
+            folder = os.path.expanduser("~/c1_logs/piles")
+            os.makedirs(folder, exist_ok=True)
+            np.savez_compressed(os.path.join(folder, time.strftime("%Y%m%d_%H%M%S") + ("_road" if road else "_rack") + ".npz"),
+                                depth=np.asarray(d, np.float32).round(1), bgr=bgr, K=K, T=T)
+            for f in sorted(f for f in os.listdir(folder) if f.endswith(("_road.npz", "_rack.npz")))[:-n]:
+                os.remove(os.path.join(folder, f))
+        except Exception as e:  # noqa: BLE001                  기록 때문에 멈추지 않음
+            self.log.warn(f"적재대 사진 저장 실패: {e}")
 
     def put_spot(self, kind, near, road=False):
         """방금 piles() 로 찍은 사진에서 꺼낸 묶음을 내려놓을 빈 곳 {x, y, angle, z} 또는 None. near: 가까우면 좋은 곳 (x, y, 각도)."""

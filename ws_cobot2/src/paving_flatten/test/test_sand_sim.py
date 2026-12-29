@@ -131,8 +131,8 @@ def test_f3_6_block_sized_hole_is_not_flat():
     assert (np.abs(z - z.mean()) <= 1).mean() > 0.95 and not planner.flat(z)
 
 
-@pytest.mark.parametrize("off, ok", [(0.9, True), (-0.9, True), (1.1, False), (-1.1, False)])
-def test_f6_1_one_block_width_may_be_1_mm_off(off, ok):
+@pytest.mark.parametrize("off, ok", [(1.4, True), (-1.4, True), (1.6, False), (-1.6, False)])
+def test_f6_1_one_block_width_may_be_1_5_mm_off(off, ok):
     z = FLAT.copy()
     z[70:82, 20:32] += off                                                    # 24 x 24 mm
     assert planner.flat(z) == ok

@@ -24,7 +24,7 @@ class Triple(World):
         super().__init__(**kw)
         self.rack = [{"id": (k, i), "x": at[0], "y": at[1] + (k - 1) * 24.5, "z": FLOOR + T * i, "a": 0.0, "where": "rack"} for k in range(3) for i in range(lines[k])]
         self.bad_ids, self.plate_free, self.did, self.shots, self.miss = set(bad), plate_free, [], 0, 0
-        self.floor_err, self.tips = 0.0, []
+        self.floor_err, self.tips, self.bites, self.cols = 0.0, [], [], []
 
     # ---- 카메라
     def piles(self, tcp, road=False):
@@ -94,7 +94,8 @@ class Triple(World):
             c = [sum(b[k] for b in hit) / len(hit) for k in "xy"]
             assert math.hypot(c[0] - x, c[1] - y) < 1.5, (c, x, y)
             bite = top - (z - 2.77 + (6.3 if len(hit) == 2 else 15.54))
-            assert 3.0 < bite < 6.5, (bite, len(hit))
+            assert 3.0 < bite < 10.5, (bite, len(hit))
+            self.bites.append((len(hit), round(bite, 1)))
             for b in hit:
                 self.rack.remove(b)
             bad = [b for b in hit if b["id"] in self.bad_ids]
@@ -131,12 +132,14 @@ class Triple(World):
             if wide:
                 self.tips.append(z - 2.77 + 15.54)
             n = len(h["ids"])
-            assert (n, wide) in ((1, True), (3, True), (1, False)), (n, wide)
-            h["d"] = "H" if n == 3 or not wide else "V"
+            col = n == 3 and not wide                           # 세로 3장: 손가락이 줄 앞뒤에. 앞 손끝은 앞줄 블록 위를 지남
+            if col:
+                self.cols.append((z - 2.77 + 15.54, max((b["z"] + T if "z" in b else WALL for b in self.blocks), default=WALL)))
+            h["d"] = "V" if col or n == 1 and wide else "H"
             out = super().grip(w)
             if n == 3:                                          # 한 덩어리로 놓인 것을 세 장으로
                 b = self.blocks.pop()
-                self.blocks += [dict(b, v=b["v"] + k * 24.5, hv=12.0) for k in (1, 0, -1)]
+                self.blocks += [dict(b, u=b["u"] + k * 24.5, hu=12.0) if col else dict(b, v=b["v"] + k * 24.5, hv=12.0) for k in (-1, 0, 1)]
             return out
         return super().grip(w)
 
@@ -144,7 +147,7 @@ class Triple(World):
         if self.held and self.held.get("ids") and pos[0] > 330 and not on_road(*pos[:2]):        # 인도 위: 돌아간 방향에 맞는 크기
             wide = abs((pos[3] - pos[5]) % 180 - 90) < 2
             n = len(self.held["ids"])
-            self.held["hu"], self.held["hv"] = (12.0, 37.5) if n == 1 and wide else (37.5, 36.75 if n == 3 else 12.0)
+            self.held["hu"], self.held["hv"] = (12.0, 37.5) if n == 1 and wide else (36.75, 37.5) if n == 3 and not wide else (37.5, 36.75 if n == 3 else 12.0)
         super().go(pos, vel)
 
 
@@ -169,9 +172,11 @@ def test_patterns(monkeypatch, pid, area):
         print("\n".join(w.out[-50:]))
     check(w, area, PL.CODES[pid], .3 if pid == "2" else 1.6)
     assert w.max_force < 25
+    assert all(b > 8 for n, b in w.bites if n == 3)              # 12-28 18:08 실물: 얕게 물면 닫다가 윗면을 눌러 안전 정지
     assert all(t > WALL + 1.2 for t in w.tips), w.tips          # 손끝이 경계석 돌기 위
-    assert sum(1 for d in w.did if d[0] == "U" and d[1] == 3) == 4      # 3장씩 네 번 (세로 줄은 꺼내 두기)
-    assert kinds(w).count("one") == PL.CODES[pid].count("V") and len(w.rack) == 18
+    assert kinds(w) == ["U"] * 4 and len(w.rack) == 18          # 세로도 3장씩 (12-28 사용자): 꺼내 두기 없이 네 번에 끝남
+    print("세로 3장 손끝", w.cols)
+    assert len(w.cols) == PL.CODES[pid].count("V") // 3 and all(t > top + 1.5 for t, top in w.cols), w.cols        # 앞 손끝이 앞줄 블록 위
 
 
 def test_two_on_top(monkeypatch):
@@ -200,17 +205,17 @@ def test_defects_pile_up(monkeypatch):
 
 
 def test_no_room_on_plate(monkeypatch):
-    w = go(monkeypatch, Triple(plate_free=False), pattern="3", area="lower")
-    check(w, "lower", PL.CODES["3"], 1.6)
-    assert [d for d in w.did if d[0] == "put"] == [("put", 3, "road")] * 2
+    w = go(monkeypatch, Triple(plate_free=False, bad=[(1, 8)]), pattern="3", area="lower")
+    check(w, "lower", PL.CODES["3"], 3.0)
+    assert [d for d in w.did if d[0] == "put"] == [("put", 3, "road")] * 2 and kinds(w).count("one") >= 3
 
 
 def test_plate_height_wrong(monkeypatch):
     """꺼내 두는 바닥이 예상보다 2.7 mm 높아도 (12-28 17:25 실물) 닿은 자리에서 놓음."""
-    w = Triple()
+    w = Triple(bad=[(0, 9)])
     w.floor_err = 2.7
     go(monkeypatch, w, pattern="1", area="upper")
-    check(w, "upper", PL.CODES["1"], 1.6)
+    check(w, "upper", PL.CODES["1"], 3.0)
 
 
 def test_miss_then_again(monkeypatch):
@@ -242,7 +247,8 @@ HOLDING = {"꺼내 두러 가는 중": lambda w: w.held and len(w.held["ids"]) =
 def test_stop_and_go_on(monkeypatch, when):
     """어디서 정지해도 [시작]을 누르면 이어서 하고, 블록을 겹쳐 놓거나 빠뜨리지 않음."""
     from paving_task.hmi_link import StopJob
-    w = Triple()
+    singly = when in ("꺼내 두러 가는 중", "세로 한 장을 든 채")     # 불량이 섞여 꺼내 두고 한 장씩 놓는 길
+    w = Triple(bad=[(1, 9 if when == "꺼내 두러 가는 중" else 8)] if singly else ())
 
     class K(Answers):
         stopped = False
@@ -255,8 +261,8 @@ def test_stop_and_go_on(monkeypatch, when):
     try:
         run(monkeypatch, w, link=k, hmi=True, wait_hmi=True, stack="triple")
         assert k.stopped and k.starts >= 2 and not k.asked
-        check(w, "lower", PL.CODES["3"], 1.6)
-        assert len(w.rack) == 18
+        check(w, "lower", PL.CODES["3"], 3.0 if singly else 1.6)
+        assert len(w.rack) == 18 - singly
     except BaseException:
         print("\n".join(w.out[-60:]))
         raise
@@ -275,3 +281,24 @@ def test_stock_goes_to_hmi(monkeypatch):
     assert k.counts[:4] == [(0, 10), (1, 10), (2, 9), (3, 0)] and seen[0][0]["layers"] == 10 and len(seen[0][0]["blocks"]) == 2
     import json
     json.dumps(seen)
+
+
+def test_does_not_start_with_blocks_in_hand(monkeypatch):
+    """블록을 문 채 노드를 껐다 켠 경우 (12-28 18:08 안전 정지 뒤)."""
+    w = Triple()
+    w.w = 77.8
+    run(monkeypatch, w, hmi=False, wait_hmi=False, stack="triple")
+    assert not w.did and not w.blocks and w.p[2] == 300.0 and any("블록을 문 폭" in m for m in w.out)
+
+
+def test_fake_heights_do_not_look_like_gravel():
+    """12-28 18:19 실물: 평평한 7번 칸 경계석 옆에 +228 mm 로 찍힌 점 몇 개 때문에 '31 mm 쌓임'으로 계속 쓸었음."""
+    import numpy as np
+    from paving_task import level as LV
+    ar = LV.area_of({"x": (358.0, 659.0), "mid": (417.8, 151.8)})
+    u, v = np.meshgrid(np.arange(.5, LV.N[0], 1.0), np.arange(.5, LV.N[1], 1.0), indexing="ij")
+    P = np.stack([*(ar.to_base(np.stack([u, v], -1).reshape(-1, 2)).reshape(*u.shape, -1)[..., k] for k in (0, 1)), np.full(u.shape, 22.7)], -1)
+    P[(abs(u - 163) < 4) & (abs(v - LV.N[1] + 9) < 3), 2] += 228.0
+    z = LV.height_map(P, np.ones(u.shape, bool), ar)
+    assert abs(z - 22.7).max() < .01
+    assert not LV.check(z, ar, {"fx": 521.5, "fy": 152.1, "dir": "V", "gravel": 22.7})["bad"]

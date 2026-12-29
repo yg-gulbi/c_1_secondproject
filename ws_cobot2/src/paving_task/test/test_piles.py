@@ -74,3 +74,28 @@ def test_grab():
     assert PI.grab(pile(3)["blocks"][:2])["kind"] == "D"
     g = PI.grab(pile(3)["blocks"][:1])
     assert g["kind"] == "H" and g["across"] == 0.0
+
+
+def test_grab_with_real_callback():
+    """받는 쪽(_depth)과 기다리는 쪽(_grab)의 장수가 같아야 끝난다 (12-29 실제: 8장만 받고 10장을 기다려 늘 '카메라 영상이 들어오지 않음')."""
+    import threading
+    import time
+    import types
+    import numpy as np
+    from paving_task import eyes as E
+    e = E.Eyes.__new__(E.Eyes)
+    e.depths = e.color = None
+    e.bridge = types.SimpleNamespace(imgmsg_to_cv2=lambda m, enc: np.full((4, 4), 500.0))
+    stop = threading.Event()
+
+    def camera():
+        while not stop.wait(0.01):
+            e._color("사진")
+            e._depth("깊이")
+    threading.Thread(target=camera, daemon=True).start()
+    t = time.monotonic()
+    try:
+        frames, _ = e._grab()
+    finally:
+        stop.set()
+    assert len(frames) == E.SHOTS and time.monotonic() - t < 3
