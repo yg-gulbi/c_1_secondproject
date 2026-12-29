@@ -20,8 +20,10 @@ from .region import AROUND, LENGTH, WIDTH, apart
 
 LAST = 10                                                              # 영역 보수 요청 하나의 전체 쓸기 한도 (2026-12-29 사용자 결정, 전 15)
 PASS = 2.0                                                             # 찍은 지도의 합격 기준 (mm, 2026-12-29 사용자 결정, 전 1.5). 경로는 그대로 STOP 을 목표로 고른다. 실제가 예상보다 0.2~0.9 mm 나쁘게 나온다
+MAX_LAST = 50                                                          # 요청의 "last" 로 줄 수 있는 쓸기 한도의 최대 (12-29 chan, 사용자 "1~50 으로 우선 설정")
 EVERY = 5                                                              # 한 번에 고르는 경로의 최대 쓸기 수. 다 쓰면 다시 찍고 새로 고르기를 LAST 까지 되풀이한다 (2026-12-28, 29 사용자 결정: 12~14번을 이어 쓰면 예상과 1.4~1.8 mm 벌어졌고, 6번째부터는 계산만 하고 버렸다)
 FINE = 2.9                                                             # 파임 (mm). 처음부터 이 값으로 고른다 (2026-12-29 사용자 결정, 전에는 처음 찍을 때까지 3.2). 기록을 다시 계산하면 많이 미는 구간은 3.0 근처가 가장 잘 맞는다
+DEEP = (2.5, 2.7, 2.9, 3.3, 3.8)                                       # 찍을 때마다 다시 맞출 파임의 후보 (mm). 범위는 예전 v2 와 같음 (2026-12-29 jhk, 사용자 "덜 쓸리면 더 깊게")
 THIN = (1.5, 2.5)                                                      # 이보다 적게 (mL) 미는 쓸기는 날이 떠서 거의 쓸리지 않으므로 파임을 이 값 (mm) 으로 보고 날을 그만큼 낮춘다. 폭 방향만이다: 235 mm 를 길이 방향으로 밀며 낮췄더니 끝에 9 mL 가 쌓였다 (2026-12-29 실기, 사용자 결정)
 ROUGH = 4.0                                                            # 처음 찍은 지도의 최대 차이가 이보다 크면 (mm) 벽 옆 채우기(route.fill) 보다 큰 더미를 먼저 옮긴다
 WIDE = (11, 21)                                                        # 점수에서 둘레 평균을 보는 크기 22, 42 mm (칸)
@@ -188,6 +190,28 @@ def ground(z, task, top, p):
     return bed
 
 
+def refit(before, after, did, task, top, p):
+    """이어서 쓴 쓸기 전체를 다시 계산해, 찍은 결과와 가장 맞는 파임. 작으면 덜 파인 것이라 다음 날이 그만큼 내려간다.
+
+    did: [(실제로 쓴 쓸기, 그때 믿은 파임)]. 반환 (파임, 전 오차, 새 오차). 바뀐 칸이 적거나 거의 안 나아지면 그대로 둔다.
+    """
+    def end(dig):
+        z = before
+        for act, was in did:
+            z = ground(z, task, top, replace(p, dig=was + dig - p.dig)).push(act).z
+        return z
+
+    maps = {d: end(d) for d in sorted({*DEEP, p.dig})}
+    m = (np.max([np.abs(z - before) for z in maps.values()], axis=0) > 0.5) & np.isfinite(after) & task.ground
+    if m.sum() < 300:
+        return p.dig, None, None
+    miss = {d: float(np.sqrt(((z - after)[m] ** 2).mean())) for d, z in maps.items()}
+    best = min(miss, key=miss.get)
+    if miss[best] > 0.97 * miss[p.dig]:
+        best = p.dig
+    return float(best), miss[p.dig], miss[best]
+
+
 def lower(act, push, p):
     """로봇에 보낼 쓸기와 그 파임. 얇게 (THIN) 미는 폭 방향 쓸기는 덜 파이므로 날을 낮춘다. 예상 지도는 그대로다."""
     if act[4] != WIDTH or push >= THIN[0] or p.dig <= THIN[1]:
@@ -255,14 +279,16 @@ def choose(bed, task, plan, rng, avoid=(), ahead=True, **how):
 class Job:
     """요청 하나를 끝까지 끌고 가는 순서: 계획, 구역마다 되풀이, 마지막 점검. 찍은 지도를 줄 때마다 다음 쓸기를 낸다. 로봇과 시뮬레이션이 같이 쓴다."""
 
-    def __init__(self, task, z, top, rng, *, used=0, workers=1, **how):
-        """z: 처음 찍은 지도, top: 연석 윗면, workers: 계산을 나눌 프로세스 수, how: search 에 넘기는 값."""
+    def __init__(self, task, z, top, rng, *, used=0, workers=1, last=None, **how):
+        """z: 처음 찍은 지도, top: 연석 윗면, workers: 계산을 나눌 프로세스 수, how: search 에 넘기는 값.
+        last: 이 요청의 쓸기 한도 (12-29 chan, 사용자 "평탄화 횟수 제한만 걸 수 있게", "1~50"). None 이면 LAST, 많아도 MAX_LAST 까지."""
+        self.limit = LAST if last is None else max(1, min(int(last), MAX_LAST))
         self.way = dict(workers=workers)
         self.queue = []                                                # 고른 경로에서 아직 쓰지 않은 [(쓸기, 그 앞의 예상 지형)]
         self.task, self.top, self.rng, self.how, self.u = task, top, rng, how, (np.arange(z.shape[0]) + 0.5) * sim.CELL
         self.plan, self.zones, self.done, self.last, self.fixed, self.bad, self.why = flow.plan(z, task), [], None, False, 0, "limit", None
         self.used = self.shot = used                                   # shot: 마지막으로 찍었을 때까지 쓴 횟수
-        if used >= LAST:
+        if used >= self.limit:
             self.finish(z)
         elif task.flat(z, PASS):
             self.why = "flat"
@@ -319,7 +345,7 @@ class Job:
         if len(avoid) and self.why is None:                            # 앞에서 준 쓸기를 하지 못했으므로 횟수에서 빼고, 그 지형에서 다시 고른다
             self.used -= 1
             self.queue = []
-        if self.waiting and self.used < LAST:
+        if self.waiting and self.used < self.limit:
             (act, zp), self.queue = self.queue[0], self.queue[1:]
             self.used += 1
             self.note = dict(self.note, kind=f"{self.note['kind'].split(' 경로 ')[0]} 경로 {self.k + 2}/{self.n}")
@@ -329,11 +355,11 @@ class Job:
         if not len(avoid):                                             # 경로를 다 쓰고 새로 찍은 지도다
             self.shot = self.used
         while self.why is None:
-            why = "limit" if self.used >= LAST else "flat" if self.part.flat(z, STOP if len(avoid) else PASS) else None      # avoid 가 있으면 z 는 예상 지도다
+            why = "limit" if self.used >= self.limit else "flat" if self.part.flat(z, STOP if len(avoid) else PASS) else None      # avoid 가 있으면 z 는 예상 지도다
             if not why:
                 from . import route
                 self.plan = flow.plan(z, self.left)
-                acts, note, zs = route.plan(bed(z, p), self.part, self.plan, self.rng, avoid, min(LAST, self.shot + EVERY) - self.used,
+                acts, note, zs = route.plan(bed(z, p), self.part, self.plan, self.rng, avoid, min(self.limit, self.shot + EVERY) - self.used,
                                             wall=2 if not len(avoid) and (self.used > 0 or self.part.worst(z) <= ROUGH) else 0, **self.way, **self.how)
                 if acts:
                     self.queue, self.note, self.k, self.n = list(zip(acts[1:], zs[1:])), note, 0, len(acts)

@@ -118,3 +118,45 @@ def test_f1_8_bed_moved(moved):
     assert hm.bed_shift(wide, 30, UP.length, UP.width) == pytest.approx([moved[0], moved[1] - turn, moved[1] + turn], abs=0.6)
     flat = hm.build(UP.to_local(cloud(lambda x, y: np.full_like(x, 30.0))) + [30, 30, 0], UP.length + 60, UP.width + 60, margin=0, cell=1.0)
     assert np.isnan(hm.bed_shift(flat, 30, UP.length, UP.width)).all()                # 벽과 자갈 높이가 같으면 모른다고 한다
+
+
+def spot(u, v, du, dv, z):
+    """인도 좌표 (u, v) 를 가운데로 하는 du x dv 네모, 높이 z 의 점들."""
+    a, b = np.meshgrid(np.arange(u - du / 2, u + du / 2, 0.4), np.arange(v - dv / 2, v + dv / 2, 0.4))
+    return np.column_stack([a.ravel(), b.ravel(), np.full(a.size, z)])
+
+
+@pytest.mark.parametrize("extra, ok", [
+    (spot(169, 62, 6, 6, 251.0), True),             # 허공에 작게 뜬 점 (12-29 실제): 버리고 잰다
+    (spot(169, 62, 30, 20, 251.0), False),          # 손만 한 것
+    (spot(169, 40, 6, 90, 251.0), False),           # 가로질러 지나가는 줄
+    (spot(169, 4, 6, 6, 251.0), False),             # 가장자리로 들어온 손끝
+    (spot(169, 62, 6, 6, 80.0), False),             # 자갈 위에 놓인 작은 물건
+])
+def test_ghost_points(extra, ok):
+    flat = UP.to_local(cloud(lambda x, y: np.full_like(x, 14.0)))
+    m = hm.build(np.concatenate([flat, extra]), UP.length, UP.width)
+    if ok:
+        assert np.allclose(plan(m), plan(hm.build(flat, UP.length, UP.width)))       # 점이 없을 때와 같은 지도
+    else:
+        with pytest.raises(ValueError):
+            plan(m)
+
+
+def test_gaps_between_blocks_do_not_reject():
+    """12-29: 놓인 블록 틈은 못 재는 칸이 있어도 피할 블록 안이면 넘어가고, 밖이거나 가린 것이면 전처럼 거절."""
+    from paving_flatten import height_map as H
+    from paving_flatten.site import Area
+    hm = H.HeightMap(np.full((40, 30), 22.0), np.zeros((40, 30), int), (0.0, 80.0, 0.0, 60.0), 2.0, 0.8)
+    hm.z[8:12, 8:12], hm.state[8:12, 8:12] = np.nan, H.MISSING
+    area = Area(80.0, 60.0, (0.0, 0.0), 0.0)
+    near, far = [H.under(hm, area, [Area(40.0, 60.0, (x, 0.0), 0.0)]) for x in (-20.0, 20.0)]
+    assert np.isfinite(H.plan_grid(hm, (40, 30), 2.0, near)).all()
+    for skip in (None, far):
+        with pytest.raises(ValueError, match="재측정"):
+            H.plan_grid(hm, (40, 30), 2.0, skip)
+    hm.state[8:12, 8:12] = H.OCCLUDED                             # 64 mm²: 허깨비 점
+    assert np.isfinite(H.plan_grid(hm, (40, 30), 2.0, near)).all()
+    hm.z[6:14, 6:14], hm.state[6:14, 6:14] = np.nan, H.OCCLUDED      # 256 mm²: 손
+    with pytest.raises(ValueError, match="재측정"):
+        H.plan_grid(hm, (40, 30), 2.0, near)

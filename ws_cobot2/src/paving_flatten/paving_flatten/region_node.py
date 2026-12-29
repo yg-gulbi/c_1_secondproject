@@ -12,12 +12,14 @@ kind 가 check 면 찍고 판정만 한다. go 를 주지 않으면 계획과 �
 import json
 import os
 import threading
+import warnings
 from dataclasses import replace
 
 import numpy as np
 from ament_index_python.packages import get_package_share_directory
 
 from . import flatten_node, gripper, region, repair, site, stroke_node
+from . import sand_sim as sim
 from .flatten_node import NEAR, Refused
 from .height_map import transform
 
@@ -28,7 +30,7 @@ class FlattenRegion(flatten_node.Flatten):
     def __init__(self):
         super().__init__()
         p = lambda name, default: self.declare_parameter(name, default).value
-        self.goal, self.used = None, None
+        self.goal, self.used, self.blocks = None, None, []
         self.asked, self.tell, self.halt = None, lambda **_: None, threading.Event()       # serve_node 가 넣는 요청, 진행을 알리는 함수, 정지 요청
         self.asked_file, self.machine = p("request", ""), p("machine", "") or os.path.join(get_package_share_directory("paving_flatten"), "config", "robot.json")
 
@@ -79,6 +81,7 @@ class FlattenRegion(flatten_node.Flatten):
     def aim(self, node):
         if self.here:
             node.area_name, node.bed = self.here
+        node.skip = self.blocks
 
     def found(self, info):
         """찍은 벽으로 잰 인도의 자리를 bed_found.json 에 남긴다. areas.json 의 bed 를 고칠 때 쓴다."""
@@ -119,6 +122,26 @@ class FlattenRegion(flatten_node.Flatten):
             json.dump(dict(state=state, reason=reason, **more), f, ensure_ascii=False, indent=1)
         self.tell(state=state, reason=reason, **more)
 
+    MAP_STEP = 4                                                       # HMI 로 보낼 지도: CELL 2 mm 의 4칸 = 8 mm 칸
+
+    def map_msg(self, z, area):
+        """12-29 chan (사용자 "평탄화 AR 2D 3D 화면 구성 반영"): HMI 가 그릴 지도. 목표와의 차이 [mm] 를 8 mm 칸 평균으로 줄이고
+        인도 자리(BASE 가운데·크기·각도)를 같이 보냄. 칸 [i][j] 의 가운데 = to_base(((i + 0.5) * cell, (j + 0.5) * cell))."""
+        k, t = self.MAP_STEP, self.job.task.target
+        nu, nv = z.shape[0] // k, z.shape[1] // k
+        d = np.asarray(z[:nu * k, :nv * k], float).reshape(nu, k, nv, k)
+        with np.errstate(invalid="ignore"), warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)          # 못 찍은 칸만 있는 8 mm 칸 = None
+            m = np.nanmean(np.nanmean(d, axis=3), axis=1) - t
+        return {"cell": sim.CELL * k, "d": [[None if not np.isfinite(x) else round(float(x), 1) for x in row] for row in m],
+                "geom": {"center": [round(float(c), 2) for c in area.center], "length": float(area.length),
+                         "width": float(area.width), "yaw": round(float(area.yaw), 3)}}
+
+    def stroke_msg(self, act, area):
+        """12-29 chan: 다음 쓸기의 BASE 시작·끝 [x0, y0, x1, y1] (act 0·1 = 시작 길이·폭, 2·3 = 끝)."""
+        a, b = area.to_base([[act[0], act[1]], [act[2], act[3]]])
+        return [round(float(a[0]), 1), round(float(a[1]), 1), round(float(b[0]), 1), round(float(b[1]), 1)]
+
     def told(self, z, n):
         """지금까지의 판정과 계획."""
         r = self.job.result(z)
@@ -139,7 +162,8 @@ class FlattenRegion(flatten_node.Flatten):
         if self.goal is None:
             self.goal = region.goal(task, z, self.top, self.depth)
         task.target = self.goal
-        self.area, self.job = area, repair.Job(task, z, self.top, np.random.default_rng(0), used=used, workers=4)
+        self.area, self.job = area, repair.Job(task, z, self.top, np.random.default_rng(0), used=used, workers=4,
+                                                last=(self.asked or {}).get("last"))       # 12-29 chan: 요청의 쓸기 한도
 
     def last_check(self, act, area):
         """벽을 피해 옮긴 뒤에도 블록과 NEAR 넘게 떨어져 있는지."""
@@ -169,6 +193,9 @@ class FlattenRegion(flatten_node.Flatten):
                     raise Refused(str(e)) from None
                 self.note(self.save, f"plan_{n + 1}", {"act": act.tolist(), "gripper_poses": gripper.from_stroke(act, area, side=self.side), "blade_side": self.side, "clear": p.clear, "dig": self.used.dig, "push_mL": push, "lowest_blade": low,
                                                        "worst_mm": worst, "spill_mL": sum(new.amount()) - sum(now.amount()), **note}, area, act, before=z, expect=new.z)
+                self.tell(state="running", reason="", strokes=n, phase="sweep", next=self.stroke_msg(act, area),     # 12-29 chan: HMI 화살표
+                          expect=self.map_msg(new.z, area),                     # 12-29 jhk: 이 쓸기 뒤의 예상 지도 (HMI 가 날이 지나간 칸부터 바꿔 그림)
+                          worst_mm=round(worst[0], 2), expect_mm=round(worst[1], 2), measured=False)
                 text = (f"{n + 1}번째 쓸기 ({note['kind']} 후보, 점수 {note['score'][0]} → {note['score'][1]}): {'길이' if act[4] == region.LENGTH else '폭'} 방향, 길이 {act[0]:.0f} → {act[2]:.0f} mm, 폭 {act[1]:.0f} → {act[3]:.0f} mm, "
                         f"날끝 높이 {act[5]:.1f} → {act[6]:.1f} mm, 미는 양 {push:.1f} mL, 파임 {self.used.dig:.1f} mm. 목표와의 최대 차이 {worst[0]:.2f} → {worst[1]:.2f} mm 예상. 그림 {self.out}/plan_{n + 1}.png")
                 return self.do(n, act, area, text), new.z
@@ -176,6 +203,23 @@ class FlattenRegion(flatten_node.Flatten):
                 avoid.append(act)
                 self.log(f"이 쓸기는 하지 않음: {e}")
         raise RuntimeError("고른 쓸기 네 개를 모두 할 수 없음")
+
+    def learn(self, before, after, did, area, p):
+        """방금 이어 쓴 쓸기들에서 실제 파임을 다시 맞춘다 (2026-12-29 jhk). 덜 파였으면 다음부터 날이 더 내려간다. 못 맞추면 그대로."""
+        if area != self.area or before.shape != after.shape:           # 인도가 옮겨져 찍히면 두 지도의 칸이 안 맞음
+            self.log(f"파임은 고치지 않음 ({p.dig:.1f} mm): 인도 자리가 옮겨짐")
+            return p.dig
+        try:
+            dig, was, now = repair.refit(before, after, did, self.job.task, self.top, p)
+        except Exception as e:                                         # 계산이 안 돼도 쓸기는 계속한다
+            self.log(f"파임은 고치지 않음 ({p.dig:.1f} mm): {e!r}")
+            return p.dig
+        if was is None:
+            self.log(f"파임은 고치지 않음 ({p.dig:.1f} mm): 바뀐 칸이 적음")
+        else:
+            self.log(f"파임 {p.dig:.1f} → {dig:.1f} mm (예상과 실제의 차이 {was:.2f} → {now:.2f} mm). "
+                     + (f"덜 파여서 다음 날을 {p.dig - dig:.1f} mm 더 내림" if dig < p.dig else f"더 파여서 다음 날을 {dig - p.dig:.1f} mm 올림" if dig > p.dig else "날 높이 그대로"))
+        return dig
 
     # ---- 순서
     def loop(self):
@@ -195,15 +239,18 @@ class FlattenRegion(flatten_node.Flatten):
         self.note(self.plan_picture, z)
         if kind == "check":
             return self.answer("done", "판정만 함", **self.told(z, 0))
-        n, p, shot, before = 0, job.task.robot.params(dig=repair.FINE), 0, z
+        n, p, shot, before, did = 0, job.task.robot.params(dig=repair.FINE), 0, z, []
         while True:
             self.log(f"{n}번 쓴 뒤 목표와의 최대 차이 {self.job.task.worst(z):.2f} mm {'(찍은 지도)' if n == shot else '(예상, 찍지 않음)'} (합격 {repair.PASS} 이하)")
-            self.tell(state="running", reason="", strokes=n, worst_mm=round(float(self.job.task.worst(z)), 2), measured=n == shot)
+            self.tell(state="running", reason="", strokes=n, worst_mm=round(float(self.job.task.worst(z)), 2), measured=n == shot,
+                      phase="judge", target_z=round(float(self.job.task.target), 2), limit=self.job.limit,   # 12-29 chan: HMI 지도·한도
+                      **({"map": self.map_msg(z, area)} if n == shot else {}))
             act, expect = self.one(n, z, area, p)
             if act is None:
                 why = self.job.why
                 return self.answer("done" if why in ("flat", "short", "extra") else "failed" if why else "running", SAID.get(why, "계획만 했거나 작업자가 끝냄"), **self.told(z, n))
             n += 1
+            did.append((np.array(act, float), self.used.dig))
             if self.job.waiting:                                       # 고른 경로가 남았다. 찍지 않고 예상 지도로 다음 쓸기를 확인한다
                 z = expect
                 continue
@@ -211,10 +258,10 @@ class FlattenRegion(flatten_node.Flatten):
             self.go(self.view)
             used = self.used
             area, z, info, got, name = self.look(f"map_{n}", (info, got))
-            p = replace(p, dig=repair.FINE)
+            p = replace(p, dig=self.learn(before, z, did, area, p))
             self.log(f"{n - shot}번을 이어 쓰고 찍음. 예상한 최대 차이 {self.job.task.worst(expect):.2f} mm. 마지막 쓸기는 파임 {used.dig:.1f} mm 로 썼고, 다음에는 {p.dig:.1f} mm 로 봄")
             self.note(self.compare, f"result_{n}", before, z, expect, act, area, used)
-            before, shot = z, n
+            before, shot, did = z, n, []
             self.note(self.spilled, name, area)
             if area != self.area:
                 self.begin(area, z, used=n)

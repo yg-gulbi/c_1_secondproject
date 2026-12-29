@@ -96,7 +96,8 @@ def test_region_stroke_limit(tmp_path, monkeypatch):
     assert not got["pass"] and got["strokes"] == len(plans(tmp_path)) == repair.LAST == 10
     assert frames[0] == "map_0" and frames[-1] == f"map_{repair.LAST}" and 2 <= len(frames) <= repair.LAST + 1 and grips(w) == ["450", "c", "450"]
     shots = [int(f[4:]) for f in frames]
-    assert max(np.diff(shots)) <= repair.EVERY and f"다음에는 {repair.FINE:.1f} mm 로 봄" in log
+    assert max(np.diff(shots)) <= repair.EVERY and f"다음에는 {repair.DEEP[0]:.1f} mm 로 봄" in log       # 쓸어도 안 변하는 땅이므로 파임을 가장 작게 본다
+    assert all(json.loads(f.read_text())["dig"] >= repair.DEEP[0] for f in (tmp_path / "out").glob("*/plan_*.json"))
     assert shots == sorted(set(shots)) and log.count("(예상, 찍지 않음)") == repair.LAST - (len(shots) - 1)
 
 
@@ -215,8 +216,36 @@ def test_v2_25_rejects_before_moving(tmp_path, monkeypatch, ask, why):
 
 
 def test_v2_25_config_of_both():
-    """설치하는 areas.json: 두 인도가 도면 간격만큼 떨어져 있고, 찍는 자세가 그 인도 위다."""
+    """설치하는 areas.json: 두 인도가 도면 간격 (잰 값이라 2 mm 까지 다름) 만큼 떨어져 있고, 찍는 자세가 그 인도 위다."""
     d = json.loads((PKG / "config/areas.json").read_text())
     a, b = (site.register(site.load(PKG / "config/site.json", k), d[k]["bed"]) for k in ("lower", "upper"))
-    assert np.hypot(*np.subtract(b.center, a.center)) == pytest.approx(272.7, abs=0.1) and all(len(d[k]["view"]) == 6 for k in ("lower", "upper"))
+    assert np.hypot(*np.subtract(b.center, a.center)) == pytest.approx(272.7, abs=2.0) and all(len(d[k]["view"]) == 6 for k in ("lower", "upper"))
     assert region.Robot().reaches(b.to_base(np.array([[37.4 + 2.4, 5], [265, 5], [40, 75], [265, 75]]))).all()
+
+
+def test_map_and_stroke_for_hmi():
+    """12-29 chan: HMI 로 보내는 지도(8 mm 칸, 목표와 차이)·인도 자리·다음 쓸기 BASE 좌표."""
+    from types import SimpleNamespace as NS
+    me = NS(MAP_STEP=4, job=NS(task=NS(target=22.4)))
+    z = Z.copy()
+    z[:4, :4] = np.nan
+    m = region_node.FlattenRegion.map_msg(me, z, AREA)
+    assert m["cell"] == sim.CELL * 4 and len(m["d"]) == sim.SHAPE[0] // 4 and len(m["d"][0]) == sim.SHAPE[1] // 4
+    assert m["d"][0][0] is None and abs(m["d"][5][3] - (float(Z[20:24, 12:16].mean()) - 22.4)) < 0.06
+    assert m["geom"]["length"] == AREA.length and m["geom"]["yaw"] == pytest.approx(AREA.yaw, abs=1e-3)
+    s = region_node.FlattenRegion.stroke_msg(me, np.array([10.0, 40.0, 200.0, 40.0, 0, 0, 0, 0]), AREA)
+    assert s[:2] == pytest.approx(list(AREA.to_base([10, 40])), abs=0.1) and s[2:] == pytest.approx(list(AREA.to_base([200, 40])), abs=0.1)
+
+
+@pytest.mark.parametrize("real", [2.5, 2.9, 3.8])
+def test_depth_is_learned_from_the_strokes_just_done(real):
+    """덜 파인 세계에서는 파임이 작아져 다음 날이 내려가고, 더 파인 세계에서는 올라간다 (2026-12-29 사용자)."""
+    task = region.task(AREA, AREA, [], 22.5)
+    p = task.robot.params(dig=repair.FINE)
+    did = [(np.array([60.0, 40.0, 200.0, 40.0, 0.0, 25.0, 25.0, 0.0]), 2.9), (np.array([240.0, 40.0, 100.0, 40.0, 0.0, 24.5, 24.5, 0.0]), 2.9)]
+    z = Z.copy()
+    for act, _ in did:
+        z = repair.ground(z, task, 30.0, repair.replace(p, dig=real)).push(act).z
+    dig, was, now = repair.refit(Z, z, did, task, 30.0, p)
+    assert dig == real and now <= was
+    assert repair.refit(Z, Z, [], task, 30.0, p)[0] == p.dig              # 바뀐 것이 없으면 그대로

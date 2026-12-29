@@ -219,7 +219,8 @@ class Flatten(CameraPick):
         points = np.load(os.path.join(self.out, folder, "raw.npz"))["points"].astype(float)
         local = area.to_local(transform(points, np.array(info["T_base_cloud"])))
         self.log(f"벽이 {np.round(info['bed_shift'], 1).tolist()} mm 옮겨져 찍힘. 구역을 {np.round(move, 1).tolist()} mm 옮겨 맞춤")
-        return area, hmap.plan_grid(hmap.build(local, area.length, area.width, z_max=info["z_max"]), sim.SHAPE, sim.CELL)
+        hm, skip = hmap.build(local, area.length, area.width, z_max=info["z_max"]), getattr(self, "blocks", None)
+        return area, hmap.plan_grid(hm, sim.SHAPE, sim.CELL, hmap.under(hm, area, skip) if skip else None)
 
     def spilled(self, name, area):
         """벽 위에 새로 쌓인 자갈을 기록한다. 실제 쓸기 한 번에 0.05~0.09 mL 였다."""

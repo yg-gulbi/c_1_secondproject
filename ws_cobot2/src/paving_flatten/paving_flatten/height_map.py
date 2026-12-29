@@ -2,12 +2,14 @@
 
 높이는 실제 BASE 높이다. 1차 기록의 TCP Z 가 아니며 로봇 명령으로 바로 쓰지 않는다.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
+from scipy.ndimage import distance_transform_edt, label
 from scipy.spatial.transform import Rotation
 
 OK, MISSING, OCCLUDED = 0, 1, 2
+GHOST_Z, GHOST_MM2 = 150.0, 100.0        # 허깨비 점: 모두 이보다 높고, 이보다 좁고, 지도 가장자리에 안 닿은 덩어리 (12-29 실제: 위쪽 인도 자갈 위 250 mm 에 56 mm2)
 
 
 def posx_to_matrix(p):
@@ -61,6 +63,11 @@ def build(points, length, width, margin=3.0, cell=2.0, z_max=45.0, min_points=3,
     high = p[:, 2] > z_max
     total = np.bincount(k, minlength=nx * ny)
     n_high = np.bincount(k[high], minlength=nx * ny)
+    ghost = ghosts(k[high], p[high, 2], nx, ny, cell)
+    if ghost.any():                                  # 카메라가 잘못 잰 점은 없던 것으로 하고, 그 칸은 나머지 점으로 잰다
+        drop = high & ghost[k]
+        k, p, high = k[~drop], p[~drop], high[~drop]
+        total, n_high = np.bincount(k, minlength=nx * ny), np.bincount(k[high], minlength=nx * ny)
 
     k, z = k[~high], p[~high, 2]
     order = np.lexsort((z, k))                        # 칸별로 모으고 높이순 -> 중앙값을 한 번에
@@ -75,14 +82,50 @@ def build(points, length, width, margin=3.0, cell=2.0, z_max=45.0, min_points=3,
     return HeightMap(out.reshape(nx, ny), state.reshape(nx, ny), area, cell, min_known)
 
 
-def plan_grid(hm, shape, cell):
+def ghosts(k, z, nx, ny, cell):
+    """높은 점 (칸 번호 k, 높이 z) 가운데 허공에 작게 따로 뜬 덩어리의 칸. 손이나 줄은 넓거나 가장자리까지 이어져 있어 남는다."""
+    low = np.full(nx * ny, np.inf)
+    np.minimum.at(low, k, z)
+    low, out = low.reshape(nx, ny), np.zeros((nx, ny), bool)
+    spots, n = label(np.isfinite(low), np.ones((3, 3)))
+    for i in range(1, n + 1):
+        m = spots == i
+        edge = m[0].any() or m[-1].any() or m[:, 0].any() or m[:, -1].any()
+        out |= m & (not edge and m.sum() * cell ** 2 <= GHOST_MM2 and low[m].min() > GHOST_Z)
+    return out.ravel()
+
+
+def small(mask, cell):
+    """mask 가운데 GHOST_MM2 이하로 작은 덩어리만."""
+    spots, n = label(mask, np.ones((3, 3)))
+    size = np.bincount(spots.ravel(), minlength=n + 1) * cell ** 2
+    return mask & (size[spots] <= GHOST_MM2)
+
+
+def under(hm, area, rects, more=2.0):
+    """BASE 네모 (피할 블록) 들이 둘레 more mm 까지 덮는 칸."""
+    U, V = np.meshgrid(hm.u, hm.v, indexing="ij")
+    p, m = area.to_base(np.stack([U, V], -1).reshape(-1, 2)), np.zeros(U.size, bool)
+    for r in rects:
+        q = r.to_local(np.column_stack([p[:, :2], np.zeros(len(p))]))
+        m |= (q[:, 0] > -more) & (q[:, 0] < r.length + more) & (q[:, 1] > -more) & (q[:, 1] < r.width + more)
+    return m.reshape(U.shape)
+
+
+def plan_grid(hm, shape, cell, skip=None):
     """쓸기 계획에 넘길 인도 전체 지도. 모르는 곳이 있으면 ValueError.
 
     한 칸짜리 빈 곳만 둘레 칸의 중앙값으로 메우고, 재지 않은 벽 옆은 가장 가까운 칸의 값을 쓴다.
+    skip: 피할 블록이 덮은 칸. 블록 사이 틈은 못 재는 칸이 늘 있어 (12-29 저장 사진 14장 모두) 가까운 칸의 값으로 둔다.
+    블록 위에 작게 뜬 허깨비 점(실제 사진에서 4~40 mm²)도 같다. 손처럼 넓게 가린 곳은 그대로 거절.
     """
     if not hm.valid:
         raise ValueError(f"높이 지도 무효: 확인된 칸 {hm.known:.0%}")
     z = hm.z.copy()
+    if skip is not None and (lost := skip & ((hm.state == MISSING) | small(hm.state == OCCLUDED, hm.cell))).any():
+        near = distance_transform_edt(~np.isfinite(hm.z), return_distances=False, return_indices=True)
+        z[lost] = hm.z[tuple(near)][lost]
+        hm = replace(hm, z=z.copy(), state=np.where(lost, OK, hm.state))
     pad = np.pad(hm.z, 1, constant_values=np.nan)
     for i, j in np.argwhere(~np.isfinite(hm.z)):
         near = pad[i:i + 3, j:j + 3]
