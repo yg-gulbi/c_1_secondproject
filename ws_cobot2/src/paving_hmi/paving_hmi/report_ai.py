@@ -11,12 +11,22 @@ import datetime
 import os
 import re
 import sqlite3
+import time
 
 from paving_hmi import db_view as DV
 
 from paving_hmi import gemini as _G
 
 MODEL = _G.REPORT
+TIMEOUT_S = 60.0        # 모델 한 번 기다리는 시간 (12-29: 30 s 에서 504 시간 초과)
+RETRY = 3               # 서버 혼잡(503·429)이면 같은 모델로 최대 3번
+BACKOFF_S = 2.0         # 다시 보내기 전 기다림 2 s, 4 s
+
+
+def busy(e):
+    """서버가 잠깐 바쁜 오류 (다시 보내면 될 수 있음). 시간 초과(504)·키 오류는 아님 → 다음 모델로."""
+    t = f"{type(e).__name__} {e}"
+    return any(k in t for k in ("503", "UNAVAILABLE", "overloaded", "429", "RESOURCE_EXHAUSTED"))
 REPORT_DIR = os.path.expanduser(os.environ.get("PAVING_REPORT_DIR", "~/c1_logs/reports"))
 ROWS_PER_PART = 15
 CELL_MAX = 80
@@ -84,10 +94,12 @@ class Reporter:
     """write(facts_text) → (본문 Markdown | None, how). 12-28 chan: gemini.Gemini 로 (REPORT 모델, 실패하면 FAST 로 한 번 더).
     client 를 넘기면 그걸 씀 (시험용 가짜: models.generate_content)."""
 
+    sleep = staticmethod(time.sleep)
+
     def __init__(self, key=None, client=None):
         from paving_hmi import gemini as G
         self.key = key
-        self.g = G.Gemini(key, client, timeout_s=30)   # 모델당 30 s (무료 티어 혼잡 때 오래 기다리지 않게)
+        self.g = G.Gemini(key, client, timeout_s=TIMEOUT_S)   # 12-29: 30 → 60 s (보고서 모델 504 시간 초과)
 
     def ready(self):
         return self.g.ready()
@@ -98,13 +110,18 @@ class Reporter:
             return None, "GEMINI_API_KEY 없음"
         why = ""
         for model in dict.fromkeys((MODEL, G.FAST)):      # 같은 모델이면 한 번만
-            try:
-                text = self.g.ask("사실 목록:\n" + facts_text, system=SYSTEM, model=model)
-                if text:
-                    return text, f"gemini ({model})"
-                why = "Gemini 빈 답"
-            except Exception as e:      # 네트워크·키·시간 초과 → 다음 모델, 끝나면 규칙 보고서
-                why = f"Gemini 실패: {mask(e, self.key)[:200]}"
+            for k in range(RETRY):
+                try:
+                    text = self.g.ask("사실 목록:\n" + facts_text, system=SYSTEM, model=model)
+                    if text:
+                        return text, f"gemini ({model})"
+                    why = "Gemini 빈 답"
+                    break
+                except Exception as e:      # 네트워크·키·시간 초과 → 다음 모델, 끝나면 규칙 보고서
+                    why = f"Gemini 실패: {mask(e, self.key)[:200]}"
+                    if not busy(e) or k == RETRY - 1:
+                        break
+                    self.sleep(BACKOFF_S * 2 ** k)   # 12-29: 503·429 (서버 혼잡) 은 2 s → 4 s 뒤 같은 모델로 다시
         return None, why
 
 
