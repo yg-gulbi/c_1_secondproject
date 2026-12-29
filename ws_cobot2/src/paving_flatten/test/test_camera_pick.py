@@ -88,7 +88,7 @@ def test_f7_9_stroke_limit(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("params", [
     dict(max_strokes=0), dict(max_strokes=16), dict(max_strokes=1.5),
-    dict(descent_speed=4.9), dict(descent_speed=10.1), dict(descent_speed=5.0, find="false"),
+    dict(descent_speed=4.9), dict(descent_speed=20.1), dict(descent_speed=5.0, find="false"),
 ])
 def test_f7_9_settings_guard(tmp_path, monkeypatch, params):
     code, w, log = fly(tmp_path, monkeypatch, last=15, more=params, view=VIEW, start=[*VIEW[:2], 80., *VIEW[3:]])

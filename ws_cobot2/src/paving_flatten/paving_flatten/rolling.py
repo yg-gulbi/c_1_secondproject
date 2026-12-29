@@ -8,7 +8,8 @@ from . import height_map as hmap, sand_sim as sim
 from .lookahead import LiveSweep
 from .moving_map import MIN_DEPTH, TTL
 
-LAST, EVERY = 10, 5
+LAST, EVERY = 15, 5
+STOP = 1.95                      # 최대 편차가 이 이하면 정상 종료 (mm, 2026-12-29 사용자 결정. 이전 planner.STOP 1.45). 다른 모드와 학습은 그대로
 MARGIN = 2 * sim.CELL
 U, V = (np.indices(sim.SHAPE) + .5) * sim.CELL
 
@@ -24,6 +25,33 @@ def stopped(folder, info, area):
         points = data["points"].astype(float)
     local = area.to_local(hmap.transform(points, np.asarray(info["T_base_cloud"])))
     return hmap.build(local, area.length, area.width, margin=MARGIN, z_max=info["z_max"])
+
+
+# 벽에서 0~2, 2~4 mm 칸에 벽 윗면이 섞여 찍히는 비율과 벽 윗면 높이 (mm). 순서: 로봇 쪽 끝, 먼 쪽 끝, -Y, +Y
+# 2026-12-29 실기 지도 52장에서 6~12 mm 안쪽 높이와 비교해 구했다. 카메라, 찍는 자세, 벽을 바꾸면 다시 구한다.
+MIX = np.array([[.40, .20], [.42, .21], [.28, .12], [.56, .34]])
+WALL = np.array([29.3, 30.7, 29.0, 29.9])
+FLOOR = 14.                      # 이보다 낮게 나오면 이 값으로 본다. 바닥 돌기 윗면 약 16
+
+
+def unmix(raw, z):
+    """벽 옆 4 mm 를 복사한 값 대신 실측으로 바꾼다. raw: 벽까지 그대로 만든 지도, z: 계획용 지도. 실측이 없는 칸은 z 를 둔다."""
+    keep, mixed = np.ones(sim.SHAPE), np.zeros(sim.SHAPE)
+    for k in range(4):
+        w = np.zeros(sim.SHAPE)
+        line = np.moveaxis(w, k // 2, 0)[::1 if k % 2 == 0 else -1]
+        line[:2] = MIX[k][:, None]
+        mixed, keep = mixed * (1 - w) + w * WALL[k], keep * (1 - w)      # 구석에서는 두 벽이 차례로 섞인 것으로 본다
+    edge = (keep < 1) & np.isfinite(raw)
+    return np.where(edge, np.clip((raw - mixed) / keep, FLOOR, WALL.max()), z)
+
+
+def to_walls(folder, info, area, z):
+    """정지 촬영의 점군에서 벽 옆 4 mm 까지 실측을 넣은 계획용 지도."""
+    with np.load(Path(folder) / "raw.npz") as data:
+        points = data["points"].astype(float)
+    local = area.to_local(hmap.transform(points, np.asarray(info["T_base_cloud"])))
+    return unmix(hmap.build(local, area.length, area.width, margin=0, z_max=info["z_max"]).z, z)
 
 
 def track(act):
@@ -63,6 +91,28 @@ def fit(before, after, act, maximum):
     if errors[best] >= np.mean(abs(before[pairs] - after[pairs])) or np.isclose(errors, errors[best]).sum() != 1:
         return None
     return float(candidates[best])
+
+
+SURE = 1.2                       # 예상한 파임이 이보다 얕으면 지도 잡음과 구별되지 않아 판단하지 않는다 (mm)
+LESS, LEAST_DIG = .7, 1.5         # 덜 파였을 때 한 번에 줄이는 한도와 가장 작은 파임 (mm). 작게 볼수록 날이 더 내려간다. 1.5 면 실제로 2.7 파여도 미는 양이 한도 10 mL 안 (20:09 실기 지형)
+
+
+def shallow(before, after, act, dig):
+    """파일 것으로 본 자리가 예상의 절반도 낮아지지 않았으면 줄인 파임, 아니면 None.
+
+    fit 은 실제로 낮아진 쓸기에서만 값을 낸다. 파임을 크게 잡으면 날을 들게 되어 닿지 않고, 닿지 않으니 값도 고치지 못했다 (2026-12-29 20:09 실기, 8번 내내 2.9).
+    """
+    middle, tip = track(act)
+    cut = middle & np.isfinite(before) & np.isfinite(after) & (before > tip - dig + .5)
+    if cut.sum() <= 150:
+        return None
+    expected, real = (before - tip + dig)[cut].mean(), (before - after)[cut].mean()
+    if expected < SURE or real >= expected / 2:
+        return None
+    tries = np.arange(0, dig + 1e-6, .1)
+    errors = [np.abs(np.minimum(before[cut], tip[cut] - d) - after[cut]).mean() for d in tries]
+    new = float(max(tries[np.argmin(errors)], dig - LESS, LEAST_DIG))
+    return new if new < dig - 1e-6 else None
 
 
 class RollingSweep(LiveSweep):

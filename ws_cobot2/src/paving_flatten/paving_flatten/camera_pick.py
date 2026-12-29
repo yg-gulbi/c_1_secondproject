@@ -27,9 +27,9 @@ TOUCH = 15.0                     # 힘이 이만큼 넘게 변하면 닿은 것�
 TRIES = 3                        # 찾지 못하면 이만큼까지 찍는다 (팀 노션 03-11)
 
 
-def check_speed(speed):
-    if not np.isfinite(speed) or not 5.0 <= speed <= 10.0:
-        raise ValueError("descent_speed는 5.0~10.0 mm/s 범위의 실수여야 함")
+def check_speed(speed, top=10.0):
+    if not np.isfinite(speed) or not 5.0 <= speed <= top:
+        raise ValueError(f"descent_speed는 5.0~{top} mm/s 범위의 실수여야 함")
     return speed
 
 
@@ -131,7 +131,7 @@ class CameraPick(OneStroke):
         """마지막 45 mm. 속도를 비교할 때도 기존 가속도와 힘 정지 기준을 유지한다."""
         return self.move(pose, speed, rest, stop=TOUCH, accel=20.0, vertical_from=vertical_from)
 
-    def grab(self, pose, *, descent_speed=10.0):
+    def grab(self, pose, *, descent_speed=10.0, lift_speed=10.0):
         """pose 로 곧게 내려가 잡고 3 cm 들어 올린다. 반환 (잡은 폭, 들어 올린 뒤의 폭)."""
         self.stage, self.pick_pose = "잡기", list(pose)
         self.grip("450")
@@ -141,7 +141,7 @@ class CameraPick(OneStroke):
         width = self.grip("c")
         if abs(width - HELD) > LOOSE:
             raise RuntimeError(f"스크래퍼를 제대로 잡지 못해 들어 올리지 않음: 폭 {width:.1f} mm (정상 {HELD})")
-        self.move(self.dock(30), 10)
+        self.move(self.dock(30), lift_speed)
         self.still()                                                      # 그리퍼 신호를 새로 받는다
         if abs(self.width - HELD) > LOOSE:
             raise RuntimeError(f"들어 올리는 동안 놓침: 폭 {self.width:.1f} mm")

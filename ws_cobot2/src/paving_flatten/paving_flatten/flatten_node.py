@@ -1,5 +1,7 @@
 """평탄화 실행. 이동과 반납은 one_stroke 와 같다.
 
+edges:=true 면 rolling에서 벽 옆 4 mm 에 안쪽 값을 복사하지 않고, 섞여 찍힌 벽 높이를 뺀 실측을 넣는다 (기본 false).
+measure:=true 면 rolling에서 날을 내리기 전에 색 영상으로 벽 간격을 재고 맞춘다 (approach.py, 기본 false).
 mode:=robust는 정책 파일 없이 한 지도에서 12조건 평균 비용으로 쓸기 순서를 담금질한다. go:=false면 묶음 전체를 저장한다.
 묶음 중간에는 재측정과 손·물체 가림 판정이 없다. 묶음 끝에 재측정하고 남은 횟수 안에서만 다시 계획한다.
 mode:=rolling은 PPO로 한 번씩 다시 고른다. 상한 기본 10회, 5회마다 및 종료 시 전체 촬영.
@@ -20,7 +22,7 @@ go:=true 여도 쓸 때마다 이 터미널에서 y 를 눌러야 움직인다. 
 go:=true each:=false 면 묻지 않고 평평해질 때까지 이어서 쓴다 (2026-12-24 사용자 결정). 비상정지에 손을 두고 실행할 것.
 find:=true 면 스크래퍼를 카메라로 찾아 잡는다 (camera_pick.py). 주지 않으면 one_stroke 처럼 정해진 자리 pick 에서 잡는다. each:=true 면 내려가기 전에 한 번 더 묻는다.
 스크래퍼를 쥔 채 멈췄으면 held:=true 를 더해 이어서 한다. 집지 않고 시작하고, 끝나면 반납한다. 카메라로 잡았으면 run.log 의 잡을 자세를 pick 에 준다.
-find:=true일 때 descent_speed는 잡기의 마지막 45 mm 하강 속도다 (실수 5.0~10.0 mm/s, 기본 10.0).
+find:=true일 때 descent_speed는 잡기의 마지막 45 mm 하강 속도다 (실수 5.0~20.0 mm/s, 기본 10.0). 잡은 뒤 30 mm 는 30 mm/s 로 올린다 (2026-12-29 사용자 결정).
 sweep_speed는 날을 내린 뒤 시작에서 끝까지 쓰는 속도다 (실수 10.0~30.0 mm/s, 기본 30.0).
 rolling의 날 하강·상승은 10·200 mm/s, 쓸기 시작점 위와 전체 촬영 위치로 가는 공중 이동은 200 mm/s다.
 adaptive·robust는 하강 2, 상승 50, 공중 이동 100 mm/s다. 잡기·반납 속도는 기존 설정을 쓴다.
@@ -49,6 +51,7 @@ from dsr_msgs2 import srv
 
 from . import bed_reference, blade, gripper, height_map as hmap, lookahead, planner, rim, robust, rolling, sand_sim as sim, stroke_node
 from .accelerator import Accelerator
+from .approach import Approach, Refused
 from .camera_pick import CameraPick, check_speed
 from .choose import cut_depth, gentle
 from .evaluate import WALLS
@@ -60,6 +63,7 @@ CLEAR = 2.4                      # 계획에서 날과 벽 사이 (mm). 폭 80 m
 WAIT, CALM = 60.0, 5.0           # 지도를 쓸 수 없으면 (사람 손 등) 이만큼 기다리며 다시 찍는다. 쓸 수 있게 된 뒤 이만큼 그대로여야 움직인다 (초)
 SPIN = 10.0                      # 처음에 찍는 자리로 도는 속도 (도/초)
 MAX_DIG = 3.8                    # 날끝 아래로 더 파이는 깊이의 추정 상한 (mm)
+PICK_LIFT = 30.0                 # 스크래퍼를 잡은 뒤 들어 올리는 속도 (mm/s)
 ROLLING_DOWN, ROLLING_UP, ROLLING_AIR = 10.0, 200.0, 200.0  # mm/s. 잡기용 descent_speed와 별개
 
 FACE = 1.3                       # 벽이 제자리에 있을 때 마주 보는 두 벽이 안쪽으로 들어와 보이는 양의 합 (mm). 2026-12-24 실제 지도 39장의 가운데 값, 가장 큰 것 2.8
@@ -99,11 +103,7 @@ def settle(faces, last):
     return np.array([move[0], move[1:].mean()])
 
 
-class Refused(RuntimeError):
-    """이 쓸기만 할 수 없다. 날을 내리지 않았으므로 다른 쓸기를 고르면 된다."""
-
-
-class Flatten(CameraPick):
+class Flatten(Approach, CameraPick):
     wall_edges = True            # 지도를 찍을 때 색 영상도 받는다 (stroke_node.see)
     force = 20.0                 # 힘이 이만큼 넘게 변하면 멈춘다 (N)
     sweep_speed = 30.0           # 쓰는 속도 (mm/s). 1차의 마지막 실기 설정과 같음 (2026-12-28 사용자 요청. 이전 10)
@@ -118,6 +118,8 @@ class Flatten(CameraPick):
         self.joints = np.array(p("view", [0.0] * 6), float)
         self.pipeline = p("pipeline", False)
         self.rolling = False
+        self.edges = p("edges", False)                                   # rolling에서 벽 옆 4 mm 도 실측으로 넣을지 (rolling.unmix)
+        self.measuring, self.known, self.wall = p("measure", False), {}, None      # rolling에서 내리기 전에 벽 간격을 잴지 (approach.py)
         self.topic = p("topic", "/camera/depth/color/points")
         self.worker = self.live = self.records = self.pending = self.reference = None
         self.options = {}
@@ -225,7 +227,7 @@ class Flatten(CameraPick):
         if self.each and not self.approved(f"{text}\nfile://{near['picture']} 에서 초록 네모가 손잡이 윗면의 네 변에 맞으면 내려가 잡습니다.", high=False):
             self.log("작업자가 끝냄. 잡지 않고 스크래퍼 위에 멈춰 있음")
             return False
-        width, lifted = self.grab(near["pose"], descent_speed=self.descent_speed)
+        width, lifted = self.grab(near["pose"], descent_speed=self.descent_speed, lift_speed=PICK_LIFT)
         self.log(f"카메라로 잡음. 폭 {width:.1f} mm, 들어 올린 뒤 {lifted:.1f} mm")
         self.move(self.dock(70), 50)
         return True
@@ -290,7 +292,12 @@ class Flatten(CameraPick):
             area = replace(area, length=sim.SHAPE[0] * sim.CELL, width=sim.SHAPE[1] * sim.CELL)
             grid = rolling.stopped(os.path.join(self.out, folder), info, area)
             self.measured = rolling.measured(grid)
-            return area, hmap.plan_grid(grid, sim.SHAPE, sim.CELL)
+            z = hmap.plan_grid(grid, sim.SHAPE, sim.CELL)
+            if self.edges:
+                copied, z = z, rolling.to_walls(os.path.join(self.out, folder), info, area, z)
+                self.log(f"벽 옆 4 mm 실측 사용. 복사한 값보다 평균 {(z - copied)[z != copied].mean() if (z != copied).any() else 0:+.2f} mm, "
+                         f"최대 편차 {planner.score(copied)[1]:.3f} → {planner.score(z)[1]:.3f} mm")
+            return area, z
         points = np.load(os.path.join(self.out, folder, "raw.npz"))["points"].astype(float)
         local = area.to_local(transform(points, np.array(info["T_base_cloud"])))
         # 정책 칸 중심이 측정 칸 경계에 걸리지 않게 양쪽 두 칸씩 뺀다.
@@ -373,14 +380,35 @@ class Flatten(CameraPick):
         try:
             above = [*start[:2], start[2] + stroke_node.UP - act[5], *start[3:]]
             if self.rolling:
+                if self.measuring:
+                    return self.measured_sweep(act, area, plan)
                 self.go(above, speed=ROLLING_AIR)
             else:
                 self.go(above)
         except stroke_node.Late as e:                                    # 공중에서 닿지 못했다. 로봇이 멀쩡하면 다른 쓸기를 고른다
-            self.check(self.holding, high=False)
+            self.expected = self.check(self.holding, high=False)
             self.fault = False
             raise Refused(str(e)) from None
         return self.execute_stroke(plan, area, act)
+
+    def measured_sweep(self, act, area, plan):
+        """벽 간격을 재고 맞춘 자리에서 쓴다. 취소하면 지금 자리를 다음 쓸기의 출발 자리로 삼는다."""
+        step, z, p, _ = self.observation
+        try:
+            real, ends = self.approach(act, area, plan, ROLLING_AIR)
+            if np.abs(real - act).max() > .1:                            # 옮긴 쓸기로 예측 지도를 다시 만든다
+                bed, self.stages = sim.Bed(z, WALLS, p), [z]
+                new = bed.push(real, see=lambda s, _: self.stages.append(s.z.copy()))
+                self.stages[-1] = new.z
+                spill = new.amount()[1] - bed.amount()[1]
+                if not np.isfinite(new.z).all() or not spill <= 0.11:
+                    raise Refused(f"벽을 피해 옮기면 밖으로 {spill:.2f} mL 흘릴 것으로 계산됨")
+        except Refused:
+            self.expected = self.state()[0]
+            raise
+        self.log(f"실제로 쓸 자리 (mm, 도) 시작·끝 {np.round(ends, 3).tolist()}, 계획에서 옮긴 양 {np.round(real[:4] - act[:4], 1).tolist()}")
+        plan[:] = ends                                                   # 다음 출발 자리 확인에도 쓴다
+        return self.execute_stroke(ends, area, real)
 
     def execute_stroke(self, ends, real, command):
         """시작·끝 자세로 하강, 쓸기, 상승한다."""
@@ -526,8 +554,8 @@ class Flatten(CameraPick):
         for n in range(self.max_strokes + 1):
             source = "전체 실측" if full else "부분 실측과 예측"
             self.log(f"rolling {n}회 후 {source} 최대 편차 {planner.score(z)[1]:.3f} mm")
-            if full and planner.flat(z, planner.STOP):
-                return self.log(f"평평함. 쓸기 {n}번 실측 합격")
+            if full and planner.flat(z, rolling.STOP):
+                return self.log(f"평평함. 쓸기 {n}번 실측 합격 (기준 {rolling.STOP} mm)")
             if n == self.max_strokes:
                 return self.log(f"쓸기 {n}번 상한 도달. 실측 미달")
 
@@ -543,7 +571,7 @@ class Flatten(CameraPick):
             predicted = self.live.prediction
             fused = rolling.merge(predicted, partial, act)
             reason = ("종료" if step == self.max_strokes else "정기" if step % rolling.EVERY == 0
-                      else "부분 관측 부족" if fused is None else "평탄 확인" if planner.flat(fused, planner.STOP) else "")
+                      else "부분 관측 부족" if fused is None else "평탄 확인" if planner.flat(fused, rolling.STOP) else "")
             full = bool(reason)
             if full:
                 self.stage = "복귀"
@@ -566,8 +594,12 @@ class Flatten(CameraPick):
             if estimated is not None:
                 depth.append(estimated)
                 p = replace(p, dig=min(float(np.mean(depth)), MAX_DIG))
+            less = rolling.shallow(before, after, act, p.dig) if estimated is None else None
+            if less is not None:                                         # 앞의 값과 맞지 않으므로 평균하지 않고, 다음에 제대로 파이면 그 값부터 새로 모은다
+                depth.clear()
+                p = replace(p, dig=less)
             pairs = int((np.isfinite(before) & np.isfinite(after)).sum())
-            value = "근거 부족, 유지" if estimated is None else f"{estimated:.3f} mm"
+            value = "예상보다 덜 파임, 줄임" if less is not None else "근거 부족, 유지" if estimated is None else f"{estimated:.3f} mm"
             self.log(f"rolling {step}회 {time.monotonic()-started:.2f}초, 이동 {self.live.frames}장, "
                      f"전후 실측 {pairs}칸, 추가 파임 {value}, 보정 {old:.3f} → {p.dig:.3f} mm")
             self.note(np.savez_compressed, os.path.join(self.out, f"rolling_{step}.npz"),
@@ -709,7 +741,7 @@ class Flatten(CameraPick):
                 raise ValueError("clear는 유한한 0 이상의 간격이어야 함")
         limit = rolling.LAST if self.rolling else LAST
         self.max_strokes = self.declare_parameter("max_strokes", limit).value
-        self.descent_speed = check_speed(self.declare_parameter("descent_speed", 10.0).value)
+        self.descent_speed = check_speed(self.declare_parameter("descent_speed", 10.0).value, 20.0)
         if not 1 <= self.max_strokes <= limit:
             raise ValueError(f"max_strokes는 1~{limit} 범위의 정수여야 함")
         self.sweep_speed = self.declare_parameter("sweep_speed", Flatten.sweep_speed).value
@@ -721,6 +753,7 @@ class Flatten(CameraPick):
             self.log("mode=robust BASE 절대좌표. 묶음 중간에는 촬영과 손·물체 가림 판정이 없음. 작업 구역을 계속 확인할 것")
         elif self.rolling:
             self.log("mode=rolling 매회 PPO 선택, 상승 후 부분 관측, 5회마다 전체 촬영. 부분 시야 밖의 작업 구역을 확인할 것")
+            self.log(f"내리기 전 벽 간격 측정 {'켬' if self.measuring else '끔'}. 날의 앞뒤 기울기는 재지 않음")
             self.log(f"rolling 속도(mm/s) 공중 {ROLLING_AIR}, 날 하강 {ROLLING_DOWN}, 쓸기 {self.sweep_speed}, 날 상승 {ROLLING_UP}")
         else:
             self.log("정책이 고른 쓸기를 BASE 절대좌표로 바로 실행. 내리기 전 벽 간격·날 측정과 재정렬 없음")
