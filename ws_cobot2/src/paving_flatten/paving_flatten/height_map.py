@@ -96,7 +96,13 @@ def plan_grid(hm, shape, cell):
 
 
 def bed_shift(wide, pad, length, width):
-    """찍은 벽이 구역의 네모에서 옮겨진 양 mm (u, 로봇 쪽 절반의 v, 먼 쪽 절반의 v). 벽 옆 자갈이 높아 알 수 없으면 nan.
+    """찍은 벽이 구역의 네모에서 옮겨진 양 mm (u, 로봇 쪽 절반의 v, 먼 쪽 절반의 v). 벽 옆 자갈이 높아 알 수 없으면 nan. wide 는 bed_faces 와 같다."""
+    f = bed_faces(wide, pad, length, width)
+    return (f[:, 0] - f[:, 1]) / 2
+
+
+def bed_faces(wide, pad, length, width):
+    """찍은 벽이 구역의 네모보다 안쪽에 있는 양 mm [[u=0 벽, u 끝 벽], 로봇 쪽 절반의 [v=0 벽, v 끝 벽], 먼 쪽 절반의 [v=0 벽, v 끝 벽]]. 알 수 없으면 nan.
 
     wide: 구역 둘레 pad mm 까지 넣어 margin=0 으로 build 한 지도. 벽은 바깥 6~12 mm, 자갈은 안쪽 9~15 mm 높이로 본다.
     """
@@ -117,7 +123,7 @@ def bed_shift(wide, pad, length, width):
         return np.median(t[k - 1] + 1.5 * (a - half) / (a - b))
 
     inner = (v > 10) & (v < width - 10)
-    out = [(face(wide.z[:, inner].T, u) - face(wide.z[:, inner].T, length - u)) / 2]
+    out = [[face(wide.z[:, inner].T, u), face(wide.z[:, inner].T, length - u)]]
     for part in ((u > 10) & (u < length / 2), (u > length / 2) & (u < length - 10)):
-        out.append((face(wide.z[part], v) - face(wide.z[part], width - v)) / 2)
+        out.append([face(wide.z[part], v), face(wide.z[part], width - v)])
     return np.array(out)

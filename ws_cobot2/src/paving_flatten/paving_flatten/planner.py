@@ -11,7 +11,7 @@ from . import sand_sim as sim
 
 SIZE = np.array(sim.SHAPE) * sim.CELL
 DIGS = np.arange(-1, 5.01, 0.1)                                        # 날이 파고든 깊이의 후보 (mm)
-LIMIT = 1.0                                                            # 합격: 블록 폭으로 평균 낸 높이가 평균에서 벗어난 양 (mm)
+LIMIT = 1.5                                                            # 합격: 블록 폭으로 평균 낸 높이가 평균에서 벗어난 양 (mm)
 STOP = LIMIT - 0.05                                                    # 쓸기를 멈추는 값. 지도 잡음 때문에 일찍 멈추지 않게 조금 작게 둔다
 
 

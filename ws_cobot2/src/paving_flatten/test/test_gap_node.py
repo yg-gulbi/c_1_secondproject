@@ -2,6 +2,7 @@
 import json
 import os
 import threading
+from dataclasses import replace
 
 import cv2
 import numpy as np
@@ -15,7 +16,7 @@ from sensor_msgs.msg import CameraInfo, CompressedImage, Image
 import scene
 from paving_flatten import blade, gap_node, gripper
 from paving_flatten.height_map import posx_to_matrix
-from test_gap import DRAWN, PLANS, UP
+from test_gap import DRAWN, PLANS, UP, case
 from test_height_map import PKG
 
 P = f"/f8_{os.getpid()}"                                             # 실제 로봇이나 다른 시험과 겹치지 않는 이름
@@ -75,3 +76,24 @@ def test_f8_4_node(tmp_path, monkeypatch, kind):
     new[:2, 3] += got["move_mm"]
     assert 0 < blade.gaps((*tip[:3], 0, 0, 0), new, DRAWN)[2] < 2 and abs(got["turn_deg"] - .5) < 0.3
     assert (out / "gap.png").stat().st_size > 100_000 and (out / "color_0.png").exists()
+
+
+@pytest.mark.parametrize("seed", range(8))
+def test_f8_9_wall_from_a_moment_ago(seed):
+    """돌기가 모자라면 같은 쓸기에서 먼저 잰 벽의 자리를 쓰되, 보이는 옆벽 경계선이 그때와 같을 때만 쓴다."""
+    image, pose, _, _, area, _, info, _ = case(seed)
+    hide = blade.cover(scene.K, scene.HANDEYE)
+    T, last = pose @ scene.HANDEYE, (area, info, gap_node.sides(image, scene.K, pose @ scene.HANDEYE, area, hide))
+    if np.isnan(last[2]).all():                                          # 옆벽이 보이지 않는 자리에서는 앞의 자리도 쓰지 않는다
+        assert seed % 4 == 0
+        with pytest.raises(ValueError, match="보이지 않음"):
+            gap_node.again(image, scene.K, T, last, hide)
+        return
+    found, off = gap_node.again(image, scene.K, T, last, hide)
+    assert found is area and off == 0
+    for dv in (-1.0, 1.0):                                               # 그 사이 벽이 옆으로 1 mm 옮겨진 것과 같다
+        moved = replace(area, center=tuple(area.to_base([area.length / 2, area.width / 2 + dv]).tolist()))
+        with pytest.raises(ValueError, match="다름"):
+            gap_node.again(image, scene.K, T, (moved, info, last[2]), hide)
+    with pytest.raises(ValueError, match="보이지 않음"):
+        gap_node.again(np.full_like(image, 90), scene.K, T, last, hide)
