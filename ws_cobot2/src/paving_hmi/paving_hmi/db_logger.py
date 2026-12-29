@@ -27,6 +27,8 @@ HMI·작업 노드와 독립적으로 토픽만 듣고 기록한다 → 실물/�
   repairs       07 부분 보수 1회마다 (12-28 chan, 사용자 "부분 보수 DB 저장도 추가해", /paving/repair_state):
                 시작·끝 시각, 인도, 요청 칸, 뺀 칸, 단계 기록(JSON), 밀기 횟수, 마지막 판정, 결과, 다시 깐 칸 합격, 쥔 채 멈춤
                 run_id = 그 보수 직전의 시공 (보수는 시공이 끝난 뒤에 하므로)
+  stock_photos  재고 측정 사진 (12-29 chan, 사용자 "평탄화 빼고 전부 반영"): 측정이 끝난 순간 손목 카메라 압축 영상 한 장을
+                ~/c1_logs/stock_photos/ 에 jpg 로 저장하고 경로·찍힌 시각을 남김 (영상이 3초 넘게 없으면 이유만)
   inspect_rounds 단차 검사 회차별 칸 결과 (검사 끝날 때마다, 재검사 전후 비교용. block_results 는 최종값만)
   events 의 kind (2026-12-14 추가): hmi (HMI 로그), node (모든 노드 로그, message 앞에 [노드 이름]),
                 flat (평탄화 상태), inspect (검사 끝 결과 JSON)
@@ -85,6 +87,10 @@ CREATE TABLE IF NOT EXISTS block_defects (
   ts TEXT, run_id INTEGER, slot INTEGER, layer INTEGER, judge TEXT, method TEXT, score REAL, action TEXT,
   image TEXT, msg TEXT, raw TEXT
 );
+CREATE TABLE IF NOT EXISTS stock_photos (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts TEXT, run_id INTEGER, meas INTEGER, path TEXT, img_age_s REAL, msg TEXT
+);
 CREATE TABLE IF NOT EXISTS stock_counts (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   ts TEXT, run_id INTEGER, meas INTEGER, slot INTEGER, count INTEGER, height_mm REAL, measured INTEGER, failed INTEGER
@@ -136,6 +142,8 @@ SAMPLE_COLS = (["ts", "run_id", "state", "stage", "j1", "j2", "j3", "j4", "j5", 
                + [c.split()[0] for c in NEW_SAMPLE_COLS])
 MONITOR_STALE = 1.0      # HMI 로봇 값이 이 시간보다 오래되면 비워 둠 [s]
 LINK_TIMEOUT = 1.0
+CAM_TOPICS = ("/camera/camera/color/image_raw/compressed", "/camera/color/image_raw/compressed")   # ar_view.TOPICS 와 같음
+PHOTO_MAX_AGE = 3.0      # 재고 사진: 이보다 오래된 영상은 안 남김 [s]
 
 
 def now():
@@ -186,6 +194,13 @@ class DbLogger(Node):
         self.create_subscription(String, P.DEFECT_TOPIC, self.on_defect, 50)     # 12-24 chan
         self.create_subscription(JointState, P.JOINT_TOPIC, self.on_joint, 10)
         self.create_subscription(String, P.REPAIR_TOPIC, self.on_repair, latched)  # 12-28 chan: 07 부분 보수
+        # 12-29 chan: 재고 측정 사진. 손목 D435 압축 영상 (HMI AR 과 같은 토픽, best effort)
+        self.photo_dir = os.path.expanduser(self.declare_parameter("photo_dir", "~/c1_logs/stock_photos").value)
+        self.cam_jpeg, self.cam_t = None, 0.0
+        from sensor_msgs.msg import CompressedImage
+        from rclpy.qos import qos_profile_sensor_data
+        for t in CAM_TOPICS:
+            self.create_subscription(CompressedImage, t, self.on_cam, qos_profile_sensor_data)
         self.rep = None                               # 진행 중인 보수 줄 {"id", "seq", "t0", "stages", ...}
         self.create_timer(self.sample_period, self.sample)
         self.create_timer(1.0, self.check_link)
@@ -502,6 +517,26 @@ class DbLogger(Node):
                         (now(), {"reset": "비상정지 해제"}.get(action, P.ACTIONS.get(action, action)), self.alarm_row))
         self.alarm_row = None
 
+    def on_cam(self, msg):
+        self.cam_jpeg, self.cam_t = bytes(msg.data), time.time()
+
+    def save_stock_photo(self, t):
+        """12-29 chan: 재고 측정이 끝난 순간 마지막 카메라 영상을 jpg 로. 경로를 stock_photos 에."""
+        age = time.time() - self.cam_t if self.cam_jpeg else None
+        path, msg = None, ""
+        if age is None or age > PHOTO_MAX_AGE:
+            msg = "카메라 영상 없음" if age is None else f"영상이 {age:.0f}초 전 것이라 안 남김"
+        else:
+            try:
+                os.makedirs(self.photo_dir, exist_ok=True)
+                path = os.path.join(self.photo_dir, f"stock_{time.strftime('%Y%m%d_%H%M%S')}_{self.stock_meas}.jpg")
+                with open(path, "wb") as f:
+                    f.write(self.cam_jpeg)
+            except OSError as e:
+                path, msg = None, f"저장 실패: {e}"
+        self.db.execute("INSERT INTO stock_photos (ts, run_id, meas, path, img_age_s, msg) VALUES (?,?,?,?,?,?)",
+                        (t, self.run_id, self.stock_meas, path, None if age is None else round(age, 2), msg))
+
     def log_stock(self, s, p):
         """12-28 chan: 재고 측정이 끝난 순간(measuring True → False) 칸별 개수·높이 한 벌."""
         st, pst = s.get("stock") or {}, p.get("stock") or {}
@@ -512,6 +547,7 @@ class DbLogger(Node):
         pick = lambda v, i: v[i] if i < len(v) else None      # noqa: E731
         self.stock_meas += 1
         t = now()
+        self.save_stock_photo(t)                               # 12-29 chan
         for i in range(max(len(counts), len(heights))):
             self.db.execute("INSERT INTO stock_counts (ts, run_id, meas, slot, count, height_mm, measured, failed) "
                             "VALUES (?,?,?,?,?,?,?,?)",

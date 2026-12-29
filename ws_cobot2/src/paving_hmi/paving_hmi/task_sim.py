@@ -279,6 +279,8 @@ class PavingTaskSim(Node):
             self.manual = self.manual_job("홈 위치로 이동", 2.0)
         elif command == "gripper_open":
             self.manual = self.manual_job("그리퍼 열기", 0.6, grip=False)
+        elif command == "move_line":                     # 12-29 chan: HMI 직교 이동
+            self.manual = self.manual_job("직교 이동", 1.0)
         elif command == "move_joint":                    # HMI 관절 조작 창 (2026-12-14): 가상은 시간만 보냄
             self.manual = self.manual_job("관절 이동", 1.5)
         elif command == "gripper_close":

@@ -23,6 +23,15 @@ import sys
 USERS_FILE = os.path.expanduser("~/.config/paving_hmi/users.json")
 ROLE_TEXT = {"admin": "관리자", "operator": "작업자"}
 ITER = 100_000
+# 12-29 chan (사용자 "평탄화 빼고 전부 반영"): 이 시간 동안 마우스·키보드·음성 입력이 없으면 자동 로그아웃 [분].
+#   환경 변수 PAVING_IDLE_LOGOUT_MIN 으로 바꿈, 0 이면 끔. 로그아웃은 권한만 내려놓음 (로봇·작업은 그대로)
+IDLE_LOGOUT_MIN = float(os.environ.get("PAVING_IDLE_LOGOUT_MIN", "60"))   # 12-29 사용자 "1시간으로"
+
+
+def idle_logout_due(role, idle_s, limit_min=None):
+    """로그인한 상태로 limit_min 분 넘게 입력이 없으면 True."""
+    lim = IDLE_LOGOUT_MIN if limit_min is None else limit_min
+    return bool(role) and lim > 0 and idle_s >= lim * 60.0
 
 # 기본 계정: admin (관리자). 해시는 hash_pw(비밀번호, salt) 결과
 DEFAULT_USERS = {

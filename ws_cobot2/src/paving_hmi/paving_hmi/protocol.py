@@ -505,8 +505,29 @@ def check_stock(d):
         return "dict 아님"
     return None
 
+# 12-29 chan (사용자 "평탄화 빼고 전부 반영"): 수동 직교(X·Y·Z) 이동. 한 번에 축마다 JOG_LINE_STEP_MAX mm 까지, 자세(RX·RY·RZ)는 그대로.
+#   작업 노드가 목표를 JOG_LINE_BOX (BASE mm) 안으로 자름: Z 60 = 놓인 블록 윗면(약 42) 위, X 640 = 4줄 끝(628) 바깥 조금
+JOG_LINE_STEP_MAX = 50.0
+JOG_LINE_BOX = {"x": (150.0, 640.0), "y": (-450.0, 450.0), "z": (60.0, 450.0)}
+JOG_LINE_VEL = 20.0       # [mm/s] (x HMI 속도 % 는 작업 노드 속도 설정을 따름)
+
+
+def clip_line_target(cur, delta, box=None, step=None):
+    """현재 TCP (x, y, z) + delta → (목표 x, y, z, 잘렸는지). delta 는 축마다 ±step 로, 목표는 box 안으로."""
+    box, step = box or JOG_LINE_BOX, JOG_LINE_STEP_MAX if step is None else step
+    out, cut = [], False
+    for c, d, k in zip(cur[:3], delta[:3], "xyz"):
+        dd = max(-step, min(step, float(d)))
+        lo, hi = box[k]
+        t = max(lo, min(hi, float(c) + dd))
+        cut = cut or dd != float(d) or abs(t - (float(c) + dd)) > 1e-9
+        out.append(t)
+    return out[0], out[1], out[2], cut
+
+
 # 12-23 chan (리뷰 7): 작업 노드(paving_task)가 아직 못 하는 것 → HMI 버튼을 임시로 끔. 구현되면 True 로
 CAPS = {
+    "move_line": True,        # 12-29 chan: 수동 직교 이동 (control move_line {"delta": [dx, dy, dz] mm}, block_place_stock manual() movel)
     "move_joint": True,       # 수동 관절 조작 (control move_joint). 12-24 chan (사용자 "관절 조작 살려라"): block_place_stock manual() 에 movej 있음
     "run_flat": False,        # ② 평탄화만 (run_stage 1)
     "flat_in_start": False,   # [시작] 전체 공정에 평탄화 포함

@@ -98,6 +98,24 @@ def overlay_items(kind, s, blocks=None, cell_color=None, judge_color=None):
         return out
     if kind == "stock":
         st = s.get("stock") or {}
+        if st.get("piles"):
+            # 12-29 chan (사용자 "평탄화 빼고 전부 반영"): 3장 적재(stack:=triple)면 4칸 대신 더미 하나.
+            #   맨 위 블록마다 윗면 테두리 (불량 빨강, 정상 초록), 더미 가운데에 층수, 꺼내 둔 더미에는 장수
+            m = P.main_pile(st["piles"])
+            for pl in st["piles"]:
+                lines = P.pile_lines(pl)
+                for b in pl.get("blocks") or []:
+                    z = RACK_BASE_Z + THICK * max(lines or [int(pl.get("layers") or 1)])
+                    out.append(("poly", block_corners(b["x"], b["y"], b.get("angle", pl.get("angle", 0.0)), z),
+                                "#e74c3c" if b.get("defect") is True else "#58d68d", 2, ""))
+                top = RACK_BASE_Z + THICK * max(lines or [0])
+                if pl is m:
+                    out.append(("label", (pl["x"], pl["y"], top), f"{max(lines)}",
+                                "#f7dc6f", f"{max(lines)}층 · 줄별 {'·'.join(map(str, lines))}"))
+                else:
+                    out.append(("label", (pl["x"], pl["y"], top), f"{int(pl.get('total') or 0)}",
+                                "#85c1e9", "꺼내 둔 블록" if pl.get("where", "rack") == "rack" else "도로에 둠"))
+            return out
         counts, failed = st.get("counts") or [None] * 4, st.get("failed") or [False] * 4
         for i, (x, y) in RACK_SLOTS.items():
             n = counts[i - 1] if i - 1 < len(counts) else None
@@ -289,7 +307,7 @@ class ArView(QWidget):
                 p.drawText(QRectF(pt.x() - r, pt.y() - r, 2 * r, 2 * r), Qt.AlignCenter, it[2])
                 p.setPen(QColor("white"))
                 p.setFont(QFont(FONT, 9, QFont.Bold))
-                p.drawText(QRectF(pt.x() - 40, pt.y() + r, 80, 18), Qt.AlignCenter, it[4])
+                p.drawText(QRectF(pt.x() - 80, pt.y() + r, 160, 18), Qt.AlignCenter, it[4])   # 12-29: 3장 적재 글자가 길어 넓힘
 
     def paint_depth(self, p, depth, K, T_bc, tf, now):
         """12-28 chan: 깊이 단차 칸 윤곽·줄눈. 문제 줄눈(넘음·애매)은 굵게 깜빡이고 글자를 크게, 합격은 얇게."""
