@@ -688,7 +688,8 @@ def tamp_heights(st):
     (판이 닿을 때 TCP ≈ bed_z −25.5 + 31.2 = 5.7 ≈ 바닥 5.79). 지금 인도 것만."""
     off = float(st.get("plate_offset_mm") or P.TAMP_PLATE_OFFSET)
     out = []
-    for d in st.get("done") or []:
+    done = st.get("done")                      # 12-29 (jhk 0149b46): 작업 노드가 직접 다질 때 TampTrack 은 개수(숫자)를 넣음
+    for d in done if isinstance(done, list) else []:
         if d.get("area") != st.get("area") or d.get("z_before") is None:
             continue
         za = d.get("z_after")
@@ -891,7 +892,7 @@ if V3.HAVE_3D:
                 return None
             st, tcp = self.tamp
             return (st.get("state"), st.get("spot"), st.get("phase"), st.get("press_k"), bool(st.get("holding")),
-                    len(st.get("done") or []), tcp and (round(tcp[0]), round(tcp[2])))
+                    str(st.get("done")), tcp and (round(tcp[0]), round(tcp[2])))
 
         def _draw_tamp(self):
             """사용자 "3D 높이 지도에는 탬핑하는 게 안 뜸": 자리마다 누르기 전 높이(보라 테)·누른 뒤(초록 판) + ↓mm, 손의 다짐판.
