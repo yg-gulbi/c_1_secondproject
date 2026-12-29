@@ -55,6 +55,11 @@ PLATE_OPEN = 60.0       # 집고 놓을 때 벌리는 폭
 PLATE_HELD = (8.0, 50.0)                # 쥐었을 때 손끝 폭 (손잡이 폭은 안 재 봄. 비면 0~2)
 PLATE_TCP = 35.0        # 판 바닥이 카메라 높이 h 에 닿을 때 TCP Z = h + 이 값 (ycs: 바닥 -25.5 에서 TCP 57.7, 그 바닥은 카메라로 약 22.7)
 PLATE_ORI = (0.0, 180.0, 0.0)
+# 판 가운데를 댈 Y: 부분 보수(paving_inspect tamp_flat.yaml areas)와 같은 값. 사진으로 잰 가운데는 같은 자리도 2 mm 씩 흔들리고
+# 로봇과 1.4 mm 어긋나 아래쪽에서 경계석에 걸렸음 (12-29 사용자 "다지는 것도 보수와 같이")
+PLATE_Y = {"upper": 153.11, "lower": -118.15}
+CAM_DY = 1.4               # 카메라가 본 Y + 이 값 = 로봇 Y (repair_scrap.yaml pose.offset_xy)
+PLATE_Y_WARN = 2.0         # 사진과 이보다 다르면 로그로 알림 (repair_tamp.yaml y_tol_mm)
 TAPS, TAP_LIFT, TAP_DEPTH, TAP_VEL, TAP_ACC = 5, 10.0, 3.0, 50.0, 1000.0      # 유찬 tamp_flat.yaml 값 그대로 (12-24 사용자)
 # 12-24 X 620 에서 강성 10000 으로 3.6 mm 눌려(약 36 N) 2번 관절 20.12 Nm -> 충돌 감지로 안전 정지. 20 Nm / 0.62 m = 32 N 이 한계
 TAP_STIFF, TAP_ABORT = 10000, 30.0      # 강성은 유찬 값 [N/m]. 멈춤은 80 대신 30 N: X 620 에서는 약 32 N 이면 안전 정지. 안 걸린 자리의 최대가 28 N
@@ -81,8 +86,7 @@ def tamp_spots(bed, jobs, front_x):
     if end - lo <= 10.0:                # 자리가 빠듯하면 (마지막 줄) 블록과 벽 사이 가운데 한 번
         lo = end = (lo + end) / 2
     n = math.ceil((end - lo) / PLATE_STEP - 1e-9) + 1 if end - lo > 1.0 else 1
-    t = math.tan(math.radians(PL.YAW))
-    return [(x, bed["mid"][1] + (x - bed["mid"][0]) * t) for x in np.linspace(lo, end, n).tolist()]
+    return [(x, PLATE_Y[jobs[0]["area"]]) for x in np.linspace(lo, end, n).tolist()]
 
 
 def tap_low(hit, sand, gravel):

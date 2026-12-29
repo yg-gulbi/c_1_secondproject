@@ -10,7 +10,7 @@ import numpy as np
 
 from paving_stock import triple as TR
 from paving_stock.free_spot import find_free
-from paving_stock.stock_depth import median_depth
+from paving_stock.stock_depth import median_depth, points_in_base
 
 from .repair_lift import tool_rz
 
@@ -58,15 +58,18 @@ def stack_top(bgr, depths, K, T):
     return max(tops) if tops else None
 
 
-def plan_plate(bgr, depths, K, T, plan, near, cfg):
-    """놓을 자리 (run_lift 의 spot) 또는 None. plan: 집을 계획. near: 가까우면 좋은 곳 (x, y, 각도). bgr, depths, K, T: 적재대 사진."""
+def plan_plate(bgr, depths, K, T, plan, near, cfg, placed=()):
+    """놓을 자리 (run_lift 의 spot) 또는 None. plan: 집을 계획. near: 가까우면 좋은 곳 (x, y, 각도). bgr, depths, K, T: 적재대 사진.
+    placed: 앞서 판에 놓은 (plan, spot) 들. 그 블록을 다시 집을 손가락 자리를 비워 둔다 (12-29: 3.5 mm 옆에 놓아 못 집음)."""
     c, f, p = cfg['place'], cfg['finger'], cfg['pose']
+    end, side = cfg['grip']['open_mm'] / 2 + f['thick_mm'] + c['margin_mm'], f['half_u_mm'] + c['margin_mm']
+    keep = [(*q['xy'], q['angle'], (-side, side, -end, end)) for _, q in placed if 'angle' in q]
     s = find_free(bgr, middle(depths), k4(K), T, c['size_mm'][plan['kind']], near, cfg['grip']['open_mm'],
-                  (f['half_u_mm'], f['thick_mm']), c['body_half_mm'], c['tall_mm'], c['margin_mm'])
+                  (f['half_u_mm'], f['thick_mm']), c['body_half_mm'], c['tall_mm'], c['margin_mm'], keep=keep)
     if s is None:
         return None
     down = s['z'] - (plan['touch_expect_z'] - K_TOP)        # 손끝을 댈 블록의 윗면에서 바닥까지
-    return {'xy': [round(s['x'], 1), round(s['y'], 1)], 'place': '판' if s['on_plate'] else '판 옆', 'road_mm': round(s['z'], 1),
+    return {'xy': [round(s['x'], 1), round(s['y'], 1)], 'place': '판' if s['on_plate'] else '판 옆', 'road_mm': round(s['z'], 1), 'angle': round(s['angle'], 1),
             'road_from_top_mm': round(down, 2), 'tcp_from_grip_mm': round(down + c['block_mm'] - min(plan['dev_mm'].values()), 2),
             'orient': [*p['orient_xy'], round(tool_rz(p['orient_xy'][0], s['angle'], p['rz_near']), 2)]}
 
@@ -76,3 +79,20 @@ def find_put(bgr, depths, K, T, spot):
     x, y = spot['xy']
     near = [(math.hypot(g['x'] - x, g['y'] - y), i, g) for i, g in enumerate(TR.find_groups(bgr, middle(depths), k4(K), T)) if g['ok'] and g['layers'] == 1]
     return min(near)[2] if near and min(near)[0] < FOUND_MM else None
+
+
+def still_there(depths, K, T, plan, spot, cfg):
+    """놓은 자리에 묶음이 그대로 있으면 True. 자리를 이미 아니까 그 네모가 블록 높이로 차 있는지만 본다 (옆 블록과 붙어 보여도 됨. 12-29).
+    네 변 안쪽 띠도 차 있어야 해서 약 5 mm 넘게 옮겨졌으면 False."""
+    su, sw = cfg['place']['size_mm'][plan['kind']]
+    d = middle(depths)
+    P, t = points_in_base(d, k4(K), T), math.radians(spot['angle'])
+    dx, dy = P[..., 0] - spot['xy'][0], P[..., 1] - spot['xy'][1]
+    u, w = dx * math.cos(t) + dy * math.sin(t), -dx * math.sin(t) + dy * math.cos(t)
+    ok, top = d > 0, abs(P[..., 2] - spot['road_mm'] - cfg['place']['block_mm']) < 6.0
+    a, b = su / 2 - 2.0, sw / 2 - 2.0
+    whole = (abs(u) < a) & (abs(w) < b)
+    for m in (whole, whole & (u > a - 4), whole & (u < 4 - a), whole & (w > b - 4), whole & (w < 4 - b)):
+        if (m & ok).sum() < 0.5 * max(m.sum(), 1) or (m & ok).sum() < 20 or top[m & ok].mean() < 0.75:
+            return False
+    return True

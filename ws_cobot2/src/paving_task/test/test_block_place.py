@@ -129,7 +129,7 @@ class World:
         h = self.p[2] - LV.PLATE_TCP
         if h > 40:
             return
-        c, over = v + self.plate_off, 0.0
+        c, over = self.p[1] - LV.PLATE_Y[a] + self.plate_off, 0.0      # 홈 가운데 = 부분 보수가 다지는 Y (12-29)
         if h > GRAVEL + 9:                                      # 경계석 윗면보다 위: 다음에 내려올 때 다시 봄
             self.inside = None
         elif self.inside is None:
@@ -1876,6 +1876,18 @@ def test_tamp_spots_fit(area):
     assert not LV.tamp_spots(b, js[9:], js[8]["fx"] + 20)
 
 
+def test_plate_y_is_the_same_as_the_repair():
+    """다지는 Y 는 두 인도 모두 부분 보수와 같음 (2026-12-29 사용자)."""
+    import yaml
+    from ament_index_python.packages import get_package_share_directory
+    with open(os.path.join(get_package_share_directory("paving_inspect"), "config", "tamp_flat.yaml"), encoding="utf-8") as f:
+        areas = yaml.safe_load(f)["areas"]
+    for a in ("upper", "lower"):
+        b = CL.bed(a)
+        got = LV.tamp_spots(b, CL.cells(CL.CODES["1"], b), b["x"][0])
+        assert len(got) == 5 and {y for _, y in got} == {areas[a]["y"]}
+
+
 def test_tamp_spot_last_row_real_numbers():
     """2026-12-24 실제: 뒷면 579.5, 끝 벽 658.7. 두 번 나눠 대다 블록을 건드림 -> 가운데 한 번."""
     b = CL.bed("lower", (357.5, 658.7), -1.3, 22.5)
@@ -2299,13 +2311,16 @@ def test_crooked_grip_is_redone(monkeypatch):
     assert any("비뚤게" in m for m in w.out) and not w.taps and not w.tool and k.ended[-1][0] == "DONE", k.ended
 
 
-def test_each_spot_uses_the_photo_center(monkeypatch):
-    """인도가 조금 틀어져 있으면 자리마다 다른 가운데로 내려감."""
+@pytest.mark.parametrize("off, warned", [(0.5, False), (-3.0, True)])
+def test_photo_only_checks_the_plate_y(monkeypatch, off, warned):
+    """사진으로 잰 가운데가 달라도 부분 보수와 같은 Y 에 대고, 많이 다르면 알리기만 함 (12-29 17:12 에 3 mm 다르게 봄)."""
     w, k = World(droop=10.56), FlatLink("start")
-    w.line = lambda x: PL.BEDS["lower"]["mid"][1] + (x - 510) * .004
+    w.line = lambda x: LV.PLATE_Y["lower"] - LV.CAM_DY + off
     monkeypatch.setattr(LV, "PROBE_STIFF", 500.0)
     run(monkeypatch, w, link=k, area="lower", **FLAT)
-    assert any("다짐판 자리의 가운데" in m for m in w.out) and "5자리 중 5자리" in k.said[0] and not w.on_curb
+    m = [m for m in w.out if "사진으로 본 가운데와의 차이" in m]
+    assert len(m) == 1 and ("warn" in m[0]) == warned and "5자리 중 5자리" in k.said[0] and not w.on_curb, m
+    assert not any("옮겨서 다시" in q for q in w.out)
 
 
 def test_side_line_follows_a_turned_sidewalk():

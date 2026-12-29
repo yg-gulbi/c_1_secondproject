@@ -32,11 +32,12 @@ import numpy as np
 
 from .depth_step import measure_aligned, view_pose
 from .depth_step_node import capture, go_home, load_hand_eye, param_text, plan_view, scene, wait_camera
-from .plate_spot import color_shot, find_put, plan_plate, plate_cfg, stack_top
+from .plate_spot import color_shot, plan_plate, plate_cfg, stack_top, still_there
 from .repair_lift import LiftAbort, compare, lift_level, lift_units, plan_lift, plan_line as lift_line, quick, run_lift, run_reinstall
 from .repair_lift_node import change_lines, go_look
 from .repair_next import NAMES, next_step
 from .repair_place import PlaceError, placed_height, plan_place
+from .repair_pry import SIDES, plan_pry, run_pry
 from .repair_scrap import ForceWatch, PushAbort, compare_push, merge, plan_lines, plan_push, rates, run_push, see_bed, view_line
 from .repair_scrap_node import result_lines as push_lines
 from .repair_tamp import curb_mid, plan_line as tamp_line, plan_tamp, result_lines as tamp_lines, run_tamp, tamp_result, why_not, x_range
@@ -246,14 +247,43 @@ def main(args=None):
         plate, road = None if only_road else shoot_plate('plate'), None
         carry = plate_cfg(lift, stack_top(*plate) if plate else None)      # 더미 위로 지나갈 수 있는 높이. 닿으면 바로 놓음
         record['travel_z'] = carry['move']['travel_z']
+
+        def dig_out(plan, err, tried):
+            """얕게 물다 빠진 블록 (12-29 사용자): 사진에 그대로 있으면 벌려서 기울인 손가락으로 밀고, 다시 찍어 새 계획을 돌려준다."""
+            cell = plan['cells'][0]
+
+            def look(name):
+                shot = shoot(name)
+                res, placed = measure(shot)
+                if next(c['status'] for c in res['cells'] if c['cell_id'] == cell) == 'MISSING':
+                    raise RunStop(f'{cell}번 블록이 자리에 안 보임 ({err}) → 어디에 있는지 확인')
+                return lambda ex: plan_lift(*shot, placed, res, frame, block, cell, lift, unseen_ok, ex)
+            now = look_again(look(f'lift_missed{len(tried) + 1}'), [])
+            left = [q for q in (plan_pry(now, s, lift) for s in SIDES if s not in tried) if q]
+            if not left:
+                raise LiftAbort(f'{err}. 손가락이 블록 옆에 안 닿아 밀 수도 없음 → 손으로 빼 주세요')
+            p = max(left, key=lambda q: q['reach_mm'])
+            tried.append(p['side'])
+            log.info(f"{cell}번 블록이 그대로 있음 → {p['side']} 끝을 밀어 올림 (걸치는 깊이 {p['reach_mm']:.1f} mm)")
+            st.set(msg=f'{cell}번 블록이 깊이 박혀 옆으로 미는 중')
+            record.setdefault('pries', []).append({'plan': p, 'result': run_pry(robot, hand, ForceWatch(robot), p, lift, log)})
+            new = look_again(look(f'lift_pried{len(tried)}'), [])
+            log.info(lift_line(new))
+            return new
+
+        def find_place(plan, k):
+            nonlocal road
+            spot = plan_plate(*plate, plan, PLATE_NEAR, carry, list(zip(plans, spots[:k]))) if plate else None      # 앞서 놓은 블록은 사진에 보여 피한다
+            if spot is None:
+                road = road or shoot('road', True)
+                spot = plan_place(*road, frame, plan, res0['level']['coef'], shot[2], carry, dcfg['level'])
+            return spot
+
         for k, plan in enumerate(plans):
             if many:
                 log.info(f"{k + 1}/{len(plans)}번째 묶음 {plan['cells']}번")
             lift_rec['plan'] = plan
-            spot = plan_plate(*plate, plan, PLATE_NEAR, carry) if plate else None      # 앞서 놓은 블록은 사진에 보여 피한다
-            if spot is None:
-                road = road or shoot('road', True)
-                spot = plan_place(*road, frame, plan, res0['level']['coef'], shot[2], carry, dcfg['level'])
+            spot = find_place(plan, k)
             spots.append(spot)
             where = spot.get('place', '도로')
             log.info(f"놓을 자리: {where} X {spot['xy'][0]:.1f}, Y {spot['xy'][1]:.1f} (바닥이 블록 윗면보다 {spot['road_from_top_mm']:+.1f} mm)"
@@ -262,7 +292,17 @@ def main(args=None):
             lifts.append(out)
             stage = 'lift'
             try:
-                run_lift(robot, hand, plan, carry, insp['probe'], log, False, out=out, spot=spot)
+                tried = []
+                while True:
+                    try:
+                        run_lift(robot, hand, plan, carry, insp['probe'], log, False, out=out, spot=spot)
+                        break
+                    except LiftAbort as e:
+                        if not (e.missed and plan['kind'] == 'V' and (plan.get('shallow') or tried)):
+                            raise
+                        plan = lift_rec['plan'] = plans[k] = dig_out(plan, str(e), tried)
+                        spot = spots[-1] = find_place(plan, k)
+                        out.clear()
             except (LiftAbort, PlaceError) as e:            # 앞서 뺀 묶음이 밖에 있음을 알린다
                 if not k:
                     raise
@@ -282,8 +322,8 @@ def main(args=None):
                          + ('' if up is not None and abs(up - lift['place']['block_mm']) < 4 else '  ← 확인'))
             else:
                 plate = shoot_plate('plate_after' + tail)
-                n = out['seen'] = (find_put(*plate, spot) or {'count': 0})['count']
-                log.info(f"{where}에 놓음. 사진에서 {n}장" + ('' if n == len(plan['cells']) else f"  ← 확인 ({len(plan['cells'])}장이어야 함)"))
+                seen_put = out['seen'] = still_there(*plate[1:], plan, spot, lift)
+                log.info(f"{where}에 놓음. " + ('사진에서도 그 자리에 있음' if seen_put else '사진에서 그 자리에 안 보임  ← 확인'))
         record.update(lift_plan=plans[0], spot=spots[0], lift=lifts[0])
         if stop_after == 'lift':
             raise RunStop('stop_after:=lift → 블록을 빼 놓고 끝')
@@ -349,9 +389,8 @@ def main(args=None):
         plate = shoot_plate('plate_back') if any(at_plate) else None
         for plan, spot in zip(plans, spots):
             if 'place' in spot:
-                n = (find_put(*plate, spot) or {'count': 0})['count']
-                if n != len(plan['cells']):
-                    raise RunStop(f"{spot['place']}에 둔 {plan['cells']}번 블록이 {len(plan['cells'])}장이 아니라 {n}장으로 보임: 블록이 옮겨졌는지 볼 것")
+                if not still_there(*plate[1:], plan, spot, lift):
+                    raise RunStop(f"{spot['place']}에 둔 {plan['cells']}번 블록이 놓은 자리에 안 보임: 블록이 옮겨졌는지 볼 것")
                 continue
             up = placed_height(*road, frame, spot, dcfg['level'])
             if up is None or abs(up - lift['place']['block_mm']) > 4:

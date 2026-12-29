@@ -10,6 +10,7 @@ import time
 import numpy as np
 
 from .pattern_cells import cell_size
+from .repair_lean import lean
 from .repair_place import PlaceError, put_on_road
 from .repair_scrap import height_map
 from .rg2 import tip_rise
@@ -18,8 +19,9 @@ from .rg2 import tip_rise
 class LiftAbort(RuntimeError):
     """시험 중단. holding 이면 블록을 쥔 채 멈춘 것."""
 
-    def __init__(self, msg, holding=False, look=None):
+    def __init__(self, msg, holding=False, look=None, missed=False):
         super().__init__(msg)
+        self.missed = missed        # 손은 비었고 블록은 자리에 남음
         self.holding = holding
         self.look = look            # 깊이가 안 보인 손가락 자리의 BASE [x, y]. 카메라를 그 위로 옮겨 다시 찍을 때 씀
 
@@ -119,13 +121,18 @@ def plan_lift(depths, K, T, cells, res, frame, block, cell_id, cfg, unseen_ok=Fa
         raise LiftAbort(f"블록 윗면 기준을 못 찾음 ({res['level']['reason']})")
     kind, group = unit_cells(cells, cell_id, block)
     info = {c['cell_id']: c for c in res['cells']}
+    ref, tilt = np.array(res['level']['coef']), None
+    if kind == 'V' and info[group[0].cell_id]['status'] != 'OK' and info[group[0].cell_id]['reason'] in ('blocked', 'not_flat') and cfg['grip'].get('lean_bite_mm'):
+        tilt = find_lean(depths, K, T, group[0], frame, ref, block, cfg)      # 기운 블록 (12-29)
     for c in group:
-        if info[c.cell_id]['status'] != 'OK':
+        if info[c.cell_id]['status'] != 'OK' and not tilt:
             raise LiftAbort(f"{c.cell_id}번 칸을 볼 수 없거나 비어 있음 ({info[c.cell_id]['status']}, {info[c.cell_id]['reason']})")
     if kind == 'H' and len(group) != 3:
         raise LiftAbort(f'가로 줄이 3장이 아님 ({len(group)}장)')
-    g, f, ref = cfg['grip'], cfg['finger'], np.array(res['level']['coef'])
+    g, f = cfg['grip'], cfg['finger']
     u, v = (float(np.mean([c.center_uv[i] for c in group])) for i in (0, 1))
+    if tilt:
+        u = tilt['u']
     half = g['width_mm'] / 2
     reach = half + (g['open_mm'] - g['width_mm']) / 2 + f['thick_mm'] + 2
     rect = (math.floor(u - f['half_u_mm'] - 2), math.ceil(u + f['half_u_mm'] + 2), math.floor(v - reach), math.ceil(v + reach))
@@ -136,9 +143,12 @@ def plan_lift(depths, K, T, cells, res, frame, block, cell_id, cfg, unseen_ok=Fa
         z2 = height_map(*shot, frame, ref, rect, 0.0)
         if z2 is not None:
             z = np.where(np.isfinite(z), z, z2)
-    dev = {c.cell_id: info[c.cell_id]['dev_mm'] for c in group}
-    low = min(dev[group[0].cell_id], dev[group[-1].cell_id])             # 손끝이 직접 닿는 블록 중 낮은 쪽
-    tip, sides = low - g['bite_mm'], {}
+    if tilt:                                                # 눕혔을 때 바닥 높이가 같은 평평한 블록으로 친다. 무는 높이는 기운 블록의 가운데 위에서
+        dev, low, want = {group[0].cell_id: round(tilt['low'] + cfg['place']['block_mm'], 2)}, tilt['top'], g['lean_bite_mm']
+    else:
+        dev, want = {c.cell_id: info[c.cell_id]['dev_mm'] for c in group}, g['bite_mm']
+        low = min(dev[group[0].cell_id], dev[group[-1].cell_id])         # 손끝이 직접 닿는 블록 중 낮은 쪽
+    tip, sides = low - want, {}
     for name, side in (('안쪽(도로)', -1), ('바깥쪽', 1)):
         need, empty = finger_room(z, (rect[0], rect[2]), u, v + side * half, side, g['width_mm'], g['open_mm'], f)
         sides[name] = {'tip_above_mm': None if not math.isfinite(need) else round(need, 2), 'empty': round(empty, 2)}
@@ -153,11 +163,12 @@ def plan_lift(depths, K, T, cells, res, frame, block, cell_id, cfg, unseen_ok=Fa
             sides[name].update(tip_above_mm=round(need, 2), assumed=True)
         tip = max(tip, need)
     bite = low - tip
-    if bite < g['min_bite_mm']:
+    shallow = not tilt and g.get('try_bite_mm', 99) <= bite < g['min_bite_mm']      # 깊이 박힘: 얕게라도 한 번 집어 본다 (12-29)
+    if bite < g['min_bite_mm'] and not shallow:
         raise LiftAbort(f"경계석이나 물건이 높아 {bite:.1f} mm 밖에 못 묾 (최소 {g['min_bite_mm']} mm): {sides}")
     touch = group[len(group) // 2]
     p, (ox, oy) = cfg['pose'], cfg['pose']['offset_xy']
-    (x, y), (tx, ty) = frame.to_base(u, v), frame.to_base(*touch.center_uv)
+    (x, y), (tx, ty) = frame.to_base(u, v), frame.to_base(*((u, v) if tilt else touch.center_uv))
     rx, ry = p['orient_xy']
     seen_top = float(ref[0] * tx + ref[1] * ty + ref[2]) + dev[touch.cell_id]       # 카메라로 잰 그 블록 윗면 BASE Z
     return {'kind': kind, 'cells': [c.cell_id for c in group], 'xy': [round(x + ox, 2), round(y + oy, 2)],
@@ -165,7 +176,20 @@ def plan_lift(depths, K, T, cells, res, frame, block, cell_id, cfg, unseen_ok=Fa
             'touch_expect_z': round(seen_top + cfg['touch']['cam_offset_mm'], 2),     # 닿을 TCP Z 예상 (접촉 측정 시작 높이를 정함)
             'tip_mm': round(tip, 2), 'bite_mm': round(bite, 2), 'sides': sides,
             'tcp_from_touch_mm': round(tip - dev[touch.cell_id] - tip_rise(g['width_mm']), 2),      # 닿은 TCP Z + 이 값 = 무는 TCP Z
-            'orient': [rx, ry, round(tool_rz(rx, p['yaw_deg'] + frame.yaw_deg, p['rz_near']), 2)]}
+            'orient': [rx, ry, round(tool_rz(rx, p['yaw_deg'] + frame.yaw_deg, p['rz_near']), 2)],
+            'cell_xy': [round(q + d, 2) for q, d in zip(frame.to_base(*[float(np.mean([c.center_uv[i] for c in group])) for i in (0, 1)]), (ox, oy))],      # 다시 깔 자리 (기운 블록은 xy 와 다름)
+            **({'tilt_deg': tilt['deg']} if tilt else {}), **({'shallow': True} if shallow else {}),
+            # 판에 평평하게 놓인 뒤에는 보통 깊이로 다시 잡도록 낮출 양 (기운 블록과 얕게 문 블록)
+            **({'regrip_mm': round(min(0.0, dev[touch.cell_id] - g['bite_mm'] - tip), 2)} if tilt or shallow else {})}
+
+
+def find_lean(depths, K, T, cell, frame, ref, block, cfg):
+    """기운 세로 블록이면 repair_lean.lean 의 결과, 아니면 None."""
+    (u, v), (w, long) = cell.center_uv, cell_size(cell, block)
+    half = long / 2 - cfg['finger']['edge_skip_mm']
+    rect = (math.floor(u - w), math.ceil(u + w), math.floor(v - half), math.ceil(v + half))
+    z = height_map(depths, K, T, frame, ref, rect, 0.0)
+    return None if z is None else lean(z, rect[0], w, cfg['place']['block_mm'])
 
 
 def plan_line(plan):
@@ -269,8 +293,10 @@ def run_lift(robot, hand, plan, cfg, probe, log, dry_run=False, sleep=time.sleep
         why, _ = descend_check(robot, x, y, z, o, cfg, log, '빈손')
         if not why:
             return _grab(robot, hand, plan, z, cfg, log, sleep, out, spot)
-        log.warn(f'손가락이 막힘 ({why}) → 윗면을 눌러 높이를 다시 잼')
         robot.movel([x, y, m['travel_z'], *o], *fast)
+        if plan.get('tilt_deg') or plan.get('shallow'):     # 기울거나 깊이 박힌 블록은 누르면 더 나빠짐
+            raise LiftAbort(f'내려가는 길이 막힘 ({why}): 손가락이 경계석이나 옆 블록에 닿음')
+        log.warn(f'손가락이 막힘 ({why}) → 윗면을 눌러 높이를 다시 잼')
         hand.close()
         robot.movel([tx, ty, m['travel_z'], *o], *fast)
     r = robot.probe_z(tx, ty, e + up, e - down, o, pr)
@@ -304,7 +330,7 @@ def _grab(robot, hand, plan, z, cfg, log, sleep, out, spot):
     if not g['held_mm'][0] <= w <= g['held_mm'][1]:
         hand.open(g['open_mm'])
         robot.movel([x, y, m['travel_z'], *o], *slow)
-        raise LiftAbort(f"잡지 못함 (폭 {w:.1f} mm, 정상 {g['held_mm']})")
+        raise LiftAbort(f"잡지 못함 (폭 {w:.1f} mm, 정상 {g['held_mm']})", missed=True)
 
     robot.movel([x, y, z + m['lift_mm'], *o], *slow)
     log.info(f"{m['lift_mm']:.0f} mm 듦. {m['hold_s']:g}초 동안 몇 장이 들렸는지 볼 것")
@@ -312,6 +338,11 @@ def _grab(robot, hand, plan, z, cfg, log, sleep, out, spot):
     w2 = hand.width()
     out['lift_width'] = round(w2, 1)
     lost = abs(w2 - w) > g['slip_mm']
+    if lost and plan.get('shallow'):                        # 얕게 물어 빠짐: 남은 것을 제자리에 내려놓고 놓음
+        robot.movel([x, y, z, *o], *slow)
+        hand.open(g['open_mm'])
+        robot.movel([x, y, m['travel_z'], *o], *slow)
+        raise LiftAbort(f'깊이 박혀 얕게 물었더니 빠짐 (폭 {w:.1f} → {w2:.1f} mm)', missed=True)
     if lost:
         raise LiftAbort(f'드는 동안 폭이 {w:.1f} → {w2:.1f} mm 로 변함: 블록이 빠졌을 수 있음', holding=True)
     if spot:
@@ -321,6 +352,8 @@ def _grab(robot, hand, plan, z, cfg, log, sleep, out, spot):
             if abs(w3 - w) > g['slip_mm']:
                 raise PlaceError(f'올리는 동안 폭이 {w:.1f} → {w3:.1f} mm 로 변함')
             out.update(put_on_road(robot, hand, spot, z, spot.get('orient', o), cfg, log), where='road')
+            if plan.get('regrip_mm'):                       # 다시 깔 때는 평평한 블록을 보통 깊이로
+                out.update({k: round(out[k] + plan['regrip_mm'], 2) for k in ('grip_z', 'place_z')})
             return out
         except PlaceError as e:
             out['road_error'] = str(e)
@@ -342,7 +375,7 @@ def run_reinstall(robot, hand, plan, lifted, spot, bed_off, cfg, log):
     """
     r, m, g = cfg['reinstall'], cfg['move'], cfg['grip']
     fast, slow = (m['vel'], m['acc']), (m['slow_vel'], m['slow_acc'])
-    o, (x, y) = plan['orient'], plan['xy']
+    o, (x, y) = plan['orient'], plan.get('cell_xy', plan['xy'])
     ro = spot.get('orient', o)                              # 판에는 돌려 놓았을 수 있음. 그 자세로 다시 집음
     (rx, ry), rz = lifted['place_xy'], lifted['place_z']
     out = {}

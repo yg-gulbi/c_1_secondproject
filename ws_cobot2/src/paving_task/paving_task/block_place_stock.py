@@ -2665,23 +2665,6 @@ def main(args=None):
             release_compliance_ctrl()
         return peak, hits, overs, True
 
-    def photo_lines(area):
-        """인도 가운데를 카메라로만 잼: 조금씩 옮겨 3장 찍고 자리마다 가운데값 (한 장은 1.6 mm 까지 흔들림, 12-29).
-        벽에 대 보지 않음: 손 안에서 판이 비틀어짐 (12-29 사용자). 반환: X -> Y 함수. 못 재면 None."""
-        got = [eyes.side_line(area)]
-        for dx in (-20, 20):
-            vx, vy = PL.BEDS[area]["view"]
-            move(vx + dx, vy, RACK_VIEW[2], ori=PLACE_ORI)
-            wait(0.3)
-            eyes.look(None, [], list(get_current_posx(ref=DR_BASE)[0])[:6])
-            got.append(eyes.side_line(area))
-        got = [f for f in got if f]
-        if len(got) < 2:
-            return None
-        x = np.mean(PL.BEDS[area]["x"])
-        log.info(f"{AREA_KO[area]}: 사진 {len(got)}장의 가운데 Y " + ", ".join(f"{f(x):.1f}" for f in got))
-        return lambda q: float(np.median([f(q) for f in got]))
-
     def tamp_ground(spots, z, ar, gravel, whole=False, count=(0, None)):
         """다짐판으로 자리마다 두드리고 판을 돌려놓음. 예상보다 높은 데서 닿으면 (경계석·블록에 걸침) 두드리지 않고 그만둠.
         whole: 인도 전체 (② 평탄화 뒤). 이미 설계 높이여도 고르게 두드리고, 못 두드리는 자리는 건너뛰고 다음 자리로.
@@ -2696,7 +2679,7 @@ def main(args=None):
             link.action(f"다지기 {count[0] + i}/{count[1] or len(spots)}")
             u, v = ar.to_local(np.array([[x, y, 0.0]]))[0, :2]
             want = float(np.median(z[LV.box(u - 30, u + 30, v - 32, v + 32)])) + LV.PLATE_TCP
-            cam = y                                             # 사진으로 잰 인도 가운데
+            cam = y                                             # 정해 둔 자리
             y += float(np.median(prog["plate_dy"])) if prog["plate_dy"] else 0.0
             carry([x, y, 0.0, *LV.PLATE_ORI])
             top = want + LV.PROBE_FROM                          # 순응을 켜면 10 mm 쯤 처지므로 넉넉히 위에서
@@ -3296,14 +3279,16 @@ def main(args=None):
                 log.warn(f"{AREA_KO[a]}: 놓인 블록이 있어 다지지 않음")
                 note[a] = None
                 continue
-            z, line = eyes.ground(LV.area_of(beds[a])), photo_lines(a)
+            z, line = eyes.ground(LV.area_of(beds[a])), eyes.side_line(a)
             if z is None:
                 note[a] = "땅 높이를 못 재서 다지지 않음"
                 continue
             spots = LV.tamp_spots(beds[a], [jobs[k] for k in ks], beds[a]["x"][0])
-            if line:                                            # 자리마다 그 X 에서 잰 가운데
-                log.info(f"{AREA_KO[a]}: 다짐판 자리의 가운데 (한 줄 기준에서) " + ", ".join(f"{line(x) - y:+.1f}" for x, y in spots) + " mm")
-                spots = [(x, line(x)) for x, _ in spots]
+            log.info(f"{AREA_KO[a]}: 다짐판을 Y {LV.PLATE_Y[a]:.2f} 에 댐 (부분 보수와 같은 자리)")
+            if line and spots:                                  # 사진은 확인만 함. 자리는 안 옮김
+                gap = [line(x) + LV.CAM_DY - y for x, y in spots]
+                (log.warn if max(map(abs, gap)) > LV.PLATE_Y_WARN else log.info)(
+                    "  사진으로 본 가운데와의 차이 " + ", ".join(f"{q:+.1f}" for q in gap) + " mm")
             todo[a] = (spots, z, jobs[ks[0]]["gravel"])
         total, n = sum(len(t[0]) for t in todo.values()), 0
         for a, (spots, z, gravel) in todo.items():

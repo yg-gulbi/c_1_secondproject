@@ -46,11 +46,12 @@ def _share(mask, boxes, deg):
 
 
 def find_free(bgr, depth, K, T, size, stack, open_mm, finger, body=(70.0, 90.0), tall=40.0, margin=4.0,
-              span=(X, Y), center=(CENTER_X, None), surface=SURFACE, again=False):
+              span=(X, Y), center=(CENTER_X, None), surface=SURFACE, again=False, keep=()):
     """놓을 자리 하나 {x, y, angle, z (놓을 바닥의 실제 높이 짐작), on_plate} 또는 None.
     size: (손가락이 벌어지는 방향의 직각 u, 벌어지는 방향 w) 크기. angle = u 방향.
     stack: 더미 가운데 (x, y) 와 각도. 가까운 자리, 덜 돌리는 자리를 고름. finger: (반폭, 두께).
     again: 놓은 것을 90도 돌려 한 장씩 다시 집을 것 -> 그때의 손 몸통 자리도 비어 있어야 함. span, center, surface: 찾는 곳 (ROAD 를 풀어 넣으면 도로).
+    keep: 비워 둘 네모들 (x, y, 각도, (u0, u1, w0, w1)). 앞서 놓은 블록을 다시 집을 손가락 자리.
     body: 그리퍼 몸통의 반폭 (u, w), tall: 바닥에서 이보다 높은 것은 몸통에 걸림 (repair_lift.yaml place 와 같은 값)."""
     import cv2
     P, valid = points_in_base(depth, K, T), depth > 0
@@ -69,6 +70,11 @@ def find_free(bgr, depth, K, T, size, stack, open_mm, finger, body=(70.0, 90.0),
     if center[1]:
         inside &= (gy > center[1][0]) & (gy < center[1][1])
     level = seen & (hz > surface[0]) & (hz < surface[1])
+    lane = np.zeros(h.shape, bool)
+    for kx, ky, deg, (u0, u1, w0, w1) in keep:
+        t = np.radians(deg)
+        u, w = (gx - kx) * np.cos(t) + (gy - ky) * np.sin(t), -(gx - kx) * np.sin(t) + (gy - ky) * np.cos(t)
+        lane |= (u >= u0) & (u <= u1) & (w >= w0) & (w <= w1)
     best = None
     for turn in range(-90, 90, 10):
         a = stack[2] + turn
@@ -76,6 +82,8 @@ def find_free(bgr, depth, K, T, size, stack, open_mm, finger, body=(70.0, 90.0),
         mean = _share(np.where(level, hz, 0), block, a) / n
         rough = np.sqrt(np.maximum(_share(np.where(level, hz ** 2, 0), block, a) / n - mean ** 2, 0))
         good = (n > 0.97) & (rough < FLAT / 2) & inside & (_share(seen, tips, a) > 0.85)
+        if keep:
+            good &= _share(lane, block, a) < 1e-4
         if not good.any():
             continue
         for z in np.arange(surface[0] + 1, surface[1], 2.0):              # 바닥 높이별로 물건 자리를 나눔
