@@ -19,6 +19,9 @@ GRAVEL, WALL, T = 23.2, 33.0, 15.0
 YAW = math.radians(PL.YAW)
 
 
+PLATE_ROOM = 1.3        # 다짐판을 홈에 넣었을 때 한쪽 여유
+
+
 class World:
     """TCP 와 블록. 인도 좌표 u(길이), v(폭)."""
     def __init__(self, counts=(6, 6, 6, 6), defects=(), droop=0.0, tcp_len=228.0, slip=0, askew=0.0, off=0.0, stuck=False, extra=0, blind=0,
@@ -126,13 +129,25 @@ class World:
         h = self.p[2] - LV.PLATE_TCP
         if h > 40:
             return
-        assert abs(v) + 38 < 40 and u - 35 > 0 and u + 35 < self.end(a), "판이 벽에 닿음"
+        c, over = v + self.plate_off, 0.0
+        if h > GRAVEL + 9:                                      # 경계석 윗면보다 위: 다음에 내려올 때 다시 봄
+            self.inside = None
+        elif self.inside is None:
+            self.inside = abs(c) <= PLATE_ROOM
+        elif self.inside and abs(c) > PLATE_ROOM:               # 홈 안에서 옆으로: 경계석에 막힘
+            over = c - math.copysign(PLATE_ROOM, c)
+            self.p[1] -= over
+            self.f[1] = -over * (self.stx or [3000] * 3)[1] / 1000.0
+            if not self.stx and abs(over) > .3:
+                self.bad.append(f"순응 없이 판으로 경계석을 {over:.1f} mm 밂")
+        assert abs(v) + 38 < 45 and u - 35 > 0 and u + 35 < self.end(a), "판이 벽에 닿음"
         assert all(b["a"] != a or u - 35 > b["u"] + b["hu"] for b in self.blocks), "판이 놓인 블록에 닿음"
         m = LV.box(u - 35, u + 35, 0, 90)
-        ground = float(np.mean(self.sand.setdefault(a, np.full(sim.SHAPE, GRAVEL))[m])) + self.plate_err
+        ground = float(np.mean(self.sand.setdefault(a, np.full(sim.SHAPE, GRAVEL))[m])) + self.plate_err + (2.4 if self.inside is False else 0.0)      # 2.4: 12-29 14:39 경계석에 걸친 높이
         if h < ground:
             assert self.stx, "순응 없이 누름"
-            self.f = [0.0, 0.0, (ground - h) * self.stx[2] / 1000.0 * self.hard]
+            self.on_curb += self.inside is False and self.stx[2] > 5000      # 경계석 위에서 두드림
+            self.f = [0.0, self.f[1], (ground - h) * self.stx[2] / 1000.0 * self.hard]
             self.p[2] = ground + LV.PLATE_TCP
             self.max_force = max(self.max_force, 0.0)
             if self.f[2] > 0.5:
@@ -159,6 +174,11 @@ class World:
     def ground(self, ar):
         a = "upper" if ar.center[1] > 0 else "lower"
         return self.sand.setdefault(a, np.full(sim.SHAPE, GRAVEL)).copy()
+
+    plate_off, inside, on_curb, line = 0.0, None, 0, None
+
+    def side_line(self, area):
+        return self.line
 
     def curb_top(self, ar):
         return self.curb
@@ -1736,24 +1756,11 @@ def test_tamp_trouble_goes_on_with_sweeping(monkeypatch, kw):
 
 def test_plate_on_curb_moves_sideways(monkeypatch):
     """12-28 사용자: 다지다가 가끔 경계석을 누름. 걸치면 두드리지 않고 옆으로 옮겨 다시 내림."""
-    class Curb(World):
-        ys = []
-
-        @property
-        def plate_err(self):
-            y = round(self.p[1], 1)
-            if self.tool == "tamp" and self.p[2] < 90 and y not in self.ys:
-                self.ys.append(y)
-            return 8.0 if self.ys and abs(y - self.ys[0]) < .5 else 0.0
-
-        @plate_err.setter
-        def plate_err(self, v):
-            pass
-    w = Curb()
+    w = World()
     w.dent("lower", "1", 4, 3.0)
-    w.heals, w.hard = [0.73], 2.0                               # 땅이 실제처럼 단단해야 닿음을 느낌
+    w.heals, w.hard, w.plate_off = [0.73], 2.0, 1.8             # 땅이 실제처럼 단단해야 닿음을 느낌
     no_hmi(monkeypatch, w, area="lower")
-    assert len(w.blocks) == 12 and not w.tool and w.taps > 0, w.out[-6:]
+    assert len(w.blocks) == 12 and not w.tool and w.taps > 0 and not w.on_curb, w.out[-6:]
     assert sum("경계석에 걸친 듯, 앞뒤 +0.0, 옆 +0.0" in m for m in w.out) == 1 and any("5번 두드림" in m for m in w.out), [m for m in w.out if "다지" in m or "걸친" in m]
 
 
@@ -1776,7 +1783,7 @@ def test_plate_moves_along_when_sideways_fails(monkeypatch):
     w.heals, w.hard = [0.73], 2.0
     no_hmi(monkeypatch, w, area="lower")
     assert len(w.blocks) == 12 and not w.tool and w.taps > 0, w.out[-6:]
-    assert sum("옮겨서 다시" in m for m in w.out) == 3 and any("5번 두드림" in m for m in w.out), [m for m in w.out if "다지" in m]
+    assert sum("옮겨서 다시" in m for m in w.out) == 5 and any("5번 두드림" in m for m in w.out), [m for m in w.out if "다지" in m]
 
 
 class PatchLink(Answers):
@@ -2268,9 +2275,40 @@ def test_whole_sidewalk_is_tamped_before_blocks(monkeypatch, area):
     monkeypatch.setattr(LV, "PROBE_STIFF", 500.0)               # 가짜 땅은 200 N/m 로 10 mm 눌러도 2 N 뿐. 실제로는 닿자마자 3.8 N (12-28)
     run(monkeypatch, w, link=k, area=area, **FLAT)
     text, n = [m for m in w.out if "번 두드림" in m], 2 if area == "both" else 1
-    assert k.did == ["flat", "ask"] and w.plates == n and len(text) == 5 * n and all("5번 두드림" in m for m in text), text
+    assert k.did == ["flat", "ask"] and w.plates == 1 and len(text) == 5 * n and all("5번 두드림" in m for m in text), text
     assert "5자리 중 5자리" in k.said[0] and "불합격" not in k.said[0] and "고르지 않은 칸 없음" in k.said[0], k.said
     assert k.ended[-1][0] == "DONE" and len(w.blocks) == 12 * n and not w.tool and not w.bad and w.max_force < 25, (k.ended, w.max_force)
+
+
+@pytest.mark.parametrize("off", [0.0, 1.1, -2.0, 2.5])
+def test_plate_is_centered_before_tapping(monkeypatch, off):
+    """12-29 사용자: 가끔 경계석을 두드림. 두드리기 전에 양옆 벽에 대 보고 가운데로. 손 안에서 판이 치우쳐도 경계석을 안 두드림."""
+    w, k = World(droop=10.56), FlatLink("start")
+    w.plate_off = off
+    monkeypatch.setattr(LV, "PROBE_STIFF", 500.0)
+    run(monkeypatch, w, link=k, area="lower", **FLAT)
+    mids = [m for m in w.out if "자리 맞춤" in m]
+    assert "5자리 중 5자리" in k.said[0] and not w.on_curb and not w.bad and w.max_force < 25, (k.said, w.bad, w.max_force)
+    assert len(mids) == 5 and all(abs(float(m.split("판 치우침 ")[1].split()[0]) + off) < .5 for m in mids), mids
+    assert sum("옮겨서 다시" in m for m in w.out) <= 4            # 치우침은 첫 자리에서만 찾음
+
+
+def test_each_spot_uses_the_photo_center(monkeypatch):
+    """인도가 조금 틀어져 있으면 자리마다 다른 가운데로 내려감."""
+    w, k = World(droop=10.56), FlatLink("start")
+    w.line = lambda x: PL.BEDS["lower"]["mid"][1] + (x - 510) * .004
+    monkeypatch.setattr(LV, "PROBE_STIFF", 500.0)
+    run(monkeypatch, w, link=k, area="lower", **FLAT)
+    assert any("다짐판 자리의 가운데" in m for m in w.out) and "5자리 중 5자리" in k.said[0] and not w.on_curb
+
+
+def test_side_line_follows_a_turned_sidewalk():
+    X, Y = np.meshgrid(np.arange(350, 665, 1.0), np.arange(-185, -55, 1.0))
+    mid = lambda x: PL.BEDS["lower"]["mid"][1] + (x - PL.BEDS["lower"]["mid"][0]) * math.tan(math.radians(PL.YAW)) + .8 + (x - 510) * .004
+    P = np.dstack([X, Y, np.where(abs(Y - mid(X)) > 38.9, 31.0, 22.0)])
+    f = CL.side_line(P, np.ones(X.shape, bool), "lower")
+    assert all(abs(f(x) - mid(x)) < .4 for x in (395, 510, 620))
+    assert CL.side_line(P, X < 420, "lower") is None
 
 
 def test_retry_sweeps_and_tamps_again(monkeypatch):
