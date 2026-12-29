@@ -21,7 +21,7 @@ def boxes(pick, move, scraper=True, roller=True):
         out.append((at + R @ [x, y, 47.3 - (low + high) / 2], R, np.array([*half, (high - low) / 2]), shade))
     add(0, 0, -8, 27.5, (47, 28), 50)
     if scraper:
-        add(0, 0, 27.5, 69, (11.8, 15), 58)
+        add(0, 0, 27.5, 69, (11.45, 14.5), 58)                                 # grasp.FACE 의 반
     if roller:
         R0 = posx_to_matrix(pick)[:3, :3]
         place = np.array([508.2, -201.0, pick[2]])

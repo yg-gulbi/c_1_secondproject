@@ -15,7 +15,7 @@ from scipy.spatial.transform import Rotation
 from .gripper import BLADE, CAMERA_HIGH
 from .height_map import posx_to_matrix
 
-FACE = 23.6, 30.0                # 손잡이 윗면. 공구 x (날을 따라, 손가락이 닫히는 방향), 공구 y (앞뒤). 1차 V5 도면
+FACE = 22.9, 29.0                # 손잡이 윗면. 공구 x (날을 따라, 손가락이 닫히는 방향), 공구 y (앞뒤). 카메라 경계로 잰 값 (2026-12-26 실기, 바로 위 2회 20장 22.93 x 29.02). 1차 V5 도면 23.6 x 30.0 의 둥근 모서리 안쪽
 TALL = 69.0 - BLADE              # 그리퍼 기준점에서 윗면까지
 REACH = 20.0                     # pick 에서 이만큼 옮겨진 것까지 찾는다. 롤러는 약 69 mm 떨어져 있다
 BAND = 4.0                       # 윗면 높이가 예상과 이만큼까지 달라도 된다. 실제로 잰 값은 예상보다 1.6 낮은 것부터 0.2 낮은 것까지

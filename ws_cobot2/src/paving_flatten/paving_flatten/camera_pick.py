@@ -90,11 +90,21 @@ class FindScraper(Node):
 
 class CameraPick(OneStroke):
     def search(self, name, last=True):
-        """지금 자리에서 찍어 잡을 자세를 구한다. 못 찾으면 TRIES 번까지 찍는다. 다른 방법으로 찾게 바꿀 때 여기만 바꾼다."""
+        """지금 자리에서 찍어 잡을 자세를 구한다. 못 찾으면 TRIES 번까지 찍는다. 다른 방법으로 찾게 바꿀 때 여기만 바꾼다.
+
+        찍는 동안 로봇이 STILL 넘게 흔들렸으면 그 사진은 쓰지 않고, 0.5 초 더 기다려 다시 찍는다 (같은 TRIES 안에서).
+        2026-12-26 실기: 받침에 꽂은 뒤 올라가 0.5 초 기다리고 찍었는데 0.16 mm 흔들려 쓸기 전체가 멈췄음.
+        """
         for k in range(1, TRIES + 1):
             node = FindScraper(os.path.join(self.out, name if k == 1 else f"{name}_{k}"))
             try:
                 got = node.run(last)
+            except RuntimeError as e:
+                if "찍는 동안 그리퍼가" not in str(e) or k == TRIES:
+                    raise
+                self.log(f"{e}. 0.5 초 기다려 다시 찍음 ({k}/{TRIES})")
+                time.sleep(0.5)
+                continue
             finally:
                 node.destroy_node()
             if got["found"]:
