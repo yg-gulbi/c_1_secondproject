@@ -1,4 +1,4 @@
-"""F15-1 ~ F15-12: docs/branches/flatten.md 의 flatten_node.py 줄. 정책 대신 정해 둔 쓸기를 준다."""
+"""F15 쓸기 동작의 안전과 예외: 정해 준 쓸기를 차례로 쓰는 시험용 노드로 본다 (docs/parts/flatten/verification.md)"""
 import json
 import threading
 import time
@@ -13,8 +13,7 @@ from rclpy.executors import SingleThreadedExecutor
 from sensor_msgs.msg import CameraInfo, Image
 
 import scene
-from paving_flatten import choose, flatten_node, planner, sand_sim as sim, stroke_node
-from paving_flatten.evaluate import WALLS
+from paving_flatten import blade, choose, flatten_node, gripper, gap_node, planner, sand_sim as sim, stroke_node, walkway
 from paving_flatten.height_map import posx_to_matrix
 from test_height_map import PKG
 from world import AREA, BED, HANDEYE, HIGH, P, VIEW, World, reach
@@ -22,6 +21,45 @@ from world import AREA, BED, HANDEYE, HIGH, P, VIEW, World, reach
 Z = sim.terrain(np.random.default_rng(3), 22.5)
 EDGE = sim.limit([[304.0, 40.0, 60.0, 40.0, 3.0, 26.0, 26.0, 0.0], [0.0, 40.0, 240.0, 40.0, 3.0, 26.0, 26.0, 0.0]],           # 양 끝 벽에 계획 규칙이 허락하는 만큼 붙은 쓸기. 둘째는 카메라가 인도 바깥을 본다
                  p=sim.Params(clear=flatten_node.CLEAR))
+
+
+def flipped(act, flip):
+    """길이(1), 폭(2) 방향으로 뒤집은 쓸기."""
+    a, size = np.array(act, float), np.array(sim.SHAPE) * sim.CELL
+    if flip & 1:
+        a[[0, 2]], a[4] = size[0] - a[[0, 2]], -a[4]
+    if flip & 2:
+        a[[1, 3]], a[4], a[7] = size[1] - a[[1, 3]], -a[4], -a[7]
+    return a
+
+
+class Drive(flatten_node.Flatten):
+    """acts 를 차례로 쓰고 한 번마다 찍는다. 할 수 없는 쓸기면 뒤집어 다시 한다."""
+    acts, last = (), 2
+
+    def one(self, n, z, area, p):
+        for flip in range(4):
+            try:
+                act = choose.gentle(z, flipped(self.acts[n], flip), p)
+                self.note(self.save, f"plan_{n + 1}", {"act": act.tolist(), "gripper_poses": gripper.from_stroke(act, area, side=self.side)}, area, act, before=z, expect=z)
+                return self.do(n, act, area, f"{n + 1}번째 쓸기")
+            except flatten_node.Refused as e:
+                self.log(f"이 쓸기는 하지 않음: {e}")
+        raise RuntimeError("고른 쓸기 네 개를 모두 할 수 없음")
+
+    def loop(self):
+        area, z, info, got, self.first = self.look("map_0")
+        p = sim.Params(clear=self.clear)
+        for n in range(self.last):
+            act = self.one(n, z, area, p)
+            if act is None:                                            # 작업자가 끝냈다
+                return
+            self.stage, before = "복귀", z
+            self.go(self.view)
+            area, z, info, got, name = self.look(f"map_{n + 1}", (info, got))
+            self.note(self.compare, f"result_{n + 1}", before, z, before, act, area, p)
+            self.note(self.spilled, name, area)
+        self.log(f"{self.last}번 쓸어도 평평하지 않음")
 
 
 class Robot(World):
@@ -47,7 +85,7 @@ class Robot(World):
         self.infos.publish(CameraInfo(k=scene.K.ravel().tolist()))
 
 
-def run(tmp_path, monkeypatch, acts=EDGE, last=2, each=False, view=None, kind=Robot, more={}, **world):
+def run(tmp_path, monkeypatch, acts=EDGE, last=2, each=False, view=None, kind=Robot, more={}, fixed={}, **world):
     """노드를 처음부터 끝까지 실행한다. acts: n 번째 쓸기, more: 더 줄 파라미터. 반환 (종료 코드, 시험용 세계, 기록)."""
     np.save(tmp_path / "he.npy", HANDEYE)
     (tmp_path / "bed.json").write_text(json.dumps(BED))
@@ -57,14 +95,15 @@ def run(tmp_path, monkeypatch, acts=EDGE, last=2, each=False, view=None, kind=Ro
     rclpy.init(args=["--ros-args", *(x for k, v in args.items() for x in ("-p", f"{k}:={v}"))])
     monkeypatch.setattr(stroke_node.rclpy, "init", lambda **_: None)
     monkeypatch.setattr(stroke_node.rclpy, "try_shutdown", lambda: None)
-    monkeypatch.setattr(flatten_node, "LAST", last)
-    monkeypatch.setattr(flatten_node.Flatten, "choose", lambda self, z, n, p, flip=0: choose.flipped(acts[n], flip))
+    monkeypatch.setattr(Drive, "acts", acts)
+    monkeypatch.setattr(Drive, "last", last)
+    monkeypatch.setattr(flatten_node, "FIXED", fixed)                   # 실제 로봇의 보정값은 가상 로봇에 맞지 않는다
     w, ex = kind(Z, **world), SingleThreadedExecutor()
     ex.add_node(w)
     spin = threading.Thread(target=ex.spin)
     spin.start()
     try:
-        code = flatten_node.main()
+        code = stroke_node.main(Drive)
     finally:
         ex.shutdown()
         spin.join()
@@ -187,13 +226,9 @@ def test_f15_10_gravel_is_not_a_wall():
     assert np.allclose(settle([[0.0, 0.2], *side], [0, 0]), [-0.1, 0])
 
 
-def test_f15_11_real_depth_and_gentle():
-    """파인 깊이를 전후 지도에서 바로 재고, 많이 미는 쓸기는 날끝을 올린다."""
+def test_f15_11_gentle():
+    """많이 미는 쓸기는 날끝을 올린다."""
     z = planner.rough(Z, 6.0)
-    for dig, act in ((2.2, [280.0, 40.0, 28.0, 40.0, -3.0, 25.5, 25.5, 0.0]), (3.4, [20.0, 40.0, 276.0, 40.0, 5.0, 25.0, 24.8, 0.0]), (3.0, [60.0, 25.0, 250.0, 50.0, 20.0, 25.5, 25.0, 0.0])):
-        after = sim.Bed(z, WALLS, sim.Params(dig=dig)).push(np.array(act)).z + np.random.default_rng(0).normal(0, 0.3, z.shape)
-        assert abs(choose.cut_depth(z, after, np.array(act)) - dig) < 0.25
-    assert choose.cut_depth(z, z, np.array([100.0, 40.0, 140.0, 40.0, 0.0, 25.0, 25.0, 0.0])) is None      # 짧은 쓸기는 재지 않는다
     p, act = sim.Params(dig=3.2), np.array([20.0, 40.0, 276.0, 40.0, 0.0, 24.0, 24.4, 0.5])
     new = choose.gentle(z, act, p)
     assert sim.sweep(z, act, p)[1][0] > choose.GENTLE >= sim.sweep(z, new, p)[1][0] > choose.LEAST - 2
@@ -202,30 +237,89 @@ def test_f15_11_real_depth_and_gentle():
     assert np.allclose(np.delete(new - act, [5, 6]), 0) and new[5] - act[5] == pytest.approx(new[6] - act[6]) and np.allclose(choose.gentle(z, new, p), new)
 
 
-def test_f15_12_turned_in_the_hand(tmp_path, monkeypatch):
-    """쓸다가 스크래퍼가 손 안에서 돌아가면 받침에 꽂았다가 다시 쥐고 같은 쓸기를 이어서 한다. 갓 쥔 것이 기울었으면 그대로 쓴다."""
+def test_f15_13_no_regrip_when_not_measured(tmp_path, monkeypatch):
+    """쓴 뒤 간격을 재지 못하면 다시 쥐지 않고 날도 내리지 않은 채 다른 쓸기를 고른다."""
     real, seen = flatten_node.Flatten.measure, []
 
     def measure(self):
-        tip, center, yaw = real(self)
-        seen.append(grips(w_calls[0]).count("c"))
-        return tip + np.array([0, 0, 0, 9.0 if seen[-1] == 1 and not self.fresh else -4.0 if seen[-1] == 2 else 0, 0, 0]), center, yaw
-    w_calls = []
-    make = Robot.__init__
-    monkeypatch.setattr(Robot, "__init__", lambda self, *a, **k: (w_calls.append(self), make(self, *a, **k))[1])
+        seen.append(self.stage)
+        if len(seen) == 2:                                               # 둘째 쓸기의 첫 측정
+            raise flatten_node.Refused("간격을 재지 못함: 벽 돌기를 5개만 찾음 (7개 필요)")
+        return real(self)
     monkeypatch.setattr(flatten_node.Flatten, "measure", measure)
     code, w, log = run(tmp_path, monkeypatch)
-    assert code == 0 and "손 안에서 +9도 돌아감" in log and grips(w) == ["450", "c", "450", "450", "c", "450"] and "이 쓸기는" not in log, log
+    assert len(seen) > 2 and code == 0 and "이 쓸기는 하지 않음: 간격을 재지 못함" in log and grips(w) == ["450", "c", "450"], log
+
+
+def test_f15_14_studs_run_out_after_the_first_look(tmp_path, monkeypatch):
+    """첫 사진에서 벽을 잰 뒤 돌기가 모자라면 그 자리로 이어서 쓴다."""
+    real, seen = walkway.find, []
+
+    def find(*a, **k):
+        seen.append(1)
+        if len(seen) in (3, 4):                                          # frames 2 장. 두 번 재는 첫 쓸기의 둘째 측정
+            raise walkway.Few("벽 돌기를 5개만 찾음 (7개 필요)")
+        return real(*a, **k)
+    monkeypatch.setattr(walkway, "find", find)
+    monkeypatch.setattr(flatten_node, "SAME", 0.5)                       # 첫 쓸기에서 두 번 재게 한다
+    monkeypatch.setattr(gap_node, "sides", lambda *a: np.array([np.nan, -0.2]))      # 가상 사진의 이 자리에서는 옆벽 경계선이 보이지 않는다. 경계선은 test_gap_node 에서 본다
+    code, w, log = run(tmp_path, monkeypatch)
+    assert code == 0 and "먼저 잰 벽의 자리를 씀" in log and "이 쓸기는" not in log and grips(w) == ["450", "c", "450"], log
+
+
+def test_f15_15_blade_not_read_after_the_first_look(tmp_path, monkeypatch):
+    """같은 쓸기에서 날끝을 한 번 쟀으면, 다음 사진에서 날 윤곽을 재지 못해도 그 날끝으로 이어서 쓴다."""
+    real, seen = blade.find, []
+
+    def find(*a, **k):
+        seen.append(1)
+        if len(seen) in (3, 4):
+            raise ValueError("날의 윤곽이 도면과 0.63 화소 어긋남")
+        return real(*a, **k)
+    monkeypatch.setattr(blade, "find", find)
+    monkeypatch.setattr(flatten_node, "SAME", 0.5)
+    code, w, log = run(tmp_path, monkeypatch)
+    assert code == 0 and "먼저 잰 날끝을 씀" in log and "이 쓸기는" not in log and grips(w) == ["450", "c", "450"], log
+
+
+@pytest.mark.parametrize("same, ok", [(True, True), (False, False)])
+def test_f15_16_studs_not_found_in_the_next_stroke(tmp_path, monkeypatch, same, ok):
+    """다음 쓸기의 첫 사진부터 벽을 찾지 못해도, 옆벽 경계선이 그대로면 앞 쓸기에서 잰 벽으로 이어서 쓴다. 다르면 앞에서 잰 보정으로 절대좌표로 내린다. 어느 쪽도 취소하지 않는다."""
+    real, went, strokes = walkway.find, flatten_node.Flatten.sweep, []
+
+    def sweep(self, *a):
+        strokes.append(1)
+        return went(self, *a)
+
+    def find(*a, **k):
+        if len(strokes) == 2:
+            raise ValueError("벽마다 보여야 할 돌기 [5, 4, 5, 0]개 중 [5, 1, 4, 0]개만 맞음")
+        return real(*a, **k)
+    monkeypatch.setattr(flatten_node.Flatten, "sweep", sweep)
+    monkeypatch.setattr(walkway, "find", find)
+    monkeypatch.setattr(gap_node, "sides", lambda *a: np.array([np.nan, -0.2 if same or len(strokes) < 2 else 0.6]))
+    code, w, log = run(tmp_path, monkeypatch, acts=[EDGE[0], EDGE[0]])
+    assert code == 0 and ("먼저 잰 벽의 자리를 씀" in log) is ok and ("절대좌표로 내림" in log) is not ok and "이 쓸기는" not in log, log
+
+
+def test_f15_17_never_sees_the_walls(tmp_path, monkeypatch):
+    """벽을 한 번도 찾지 못해도 취소하지 않고 절대좌표로 쓴다. 미는 방향의 끝은 벽에서 EDGE 만큼 띄운다."""
+    def find(*a, **k):
+        raise ValueError("벽마다 보여야 할 돌기 [11, 11, 5, 0]개 중 [9, 10, 0, 0]개만 맞음")
+    monkeypatch.setattr(walkway, "find", find)
+    code, w, log = run(tmp_path, monkeypatch, fixed={k: (0.0, 0.0) for k in range(4)})
+    assert code == 0 and log.count("취소하지 않고 절대좌표로 내림") == 2 and "이 쓸기는" not in log and grips(w) == ["450", "c", "450"], log
+    assert 7.0 <= w.act[0] <= 11.0 and abs(w.act[2] - 240) < 3 and abs(w.act[1] - 40) < 1.5, w.act     # 둘째 쓸기는 로봇 쪽 끝 벽에서 시작한다
+
+
+def test_f15_18_far_from_the_walls(tmp_path, monkeypatch):
+    """어느 벽에서도 먼 쓸기는 사진을 찍지 않고 절대좌표로 내린다."""
+    act = np.array([150.0, 30.0, 150.0, 55.0, 90.0, 26.0, 26.0, 0.0])
+    code, w, log = run(tmp_path, monkeypatch, acts=[act, act], last=1, fixed={k: (0.0, 0.0) for k in range(4)})
+    assert code == 0 and "재지 않고 절대좌표로 내림" in log and "벽 간격" not in log and "이 쓸기는" not in log, log
+    assert np.abs(np.array(w.act[:4]) - act[:4]).max() < 2.5, w.act
 
 
 def test_f15_6_inward_and_flipped():
     assert np.allclose(flatten_node.inward([1.0, 292.0, 2.4, 2.6]), [1.0, 0.0])                   # 로봇 쪽 벽에서 2 mm 로
     assert np.allclose(flatten_node.inward([290.0, 0.5, 1.0, 1.6]), [-1.5, 0.3])                  # 폭은 양쪽이 다 좁아 가운데로
-    p = sim.Params(clear=1.0)
-    for flip in (1, 2, 3):                                                                       # 뒤집은 지도에서 쓴 결과와, 답을 되돌려 원래 지도에서 쓴 결과가 같다
-        act, z, walls = np.array([60.0, 25.0, 200.0, 45.0, -40.0, 23.0, 23.5, 0.8]), Z, WALLS
-        turn = lambda m: m[::-1 if flip & 1 else 1, ::-1 if flip & 2 else 1]
-        walls = walls[[1, 0, 2, 3]] if flip & 1 else walls
-        walls = walls[[0, 1, 3, 2]] if flip & 2 else walls
-        assert np.abs(turn(sim.Bed(turn(z).copy(), walls, p).push(act).z) - sim.Bed(z, WALLS, p).push(choose.flipped(act, flip)).z).max() < 1e-6
-        assert np.allclose(choose.flipped(choose.flipped(act, flip), flip), act)

@@ -16,6 +16,24 @@ PAD, RES = 26, 4                 # 위에서 본 그림에 넣는 인도 둘레 
 REACH = 7.0                      # 알고 있는 자리에서 이만큼까지 찾는다. 돌기 간격의 절반(8)을 넘으면 옆 돌기와 헷갈린다
 TURN, SCALE = 0.5, 0.003         # 알고 있는 각도 (도)와 크기가 틀릴 만한 정도
 FEW, LONG, ROUGH = 7, 64.0, 0.8  # 돌기가 이보다 적거나, 보이는 줄이 이보다 짧거나, 맞춘 뒤에도 이보다 어긋나면 (mm) 쓰지 않는다
+CLOSE = 0.4                      # 벽 하나의 돌기가 모자랄 때는 이만큼까지만 어긋나도 된다 (mm)
+
+
+def matched(want, got, miss):
+    """벽마다 보여야 할 돌기 want 와 맞은 돌기 got (-Y, +Y, 로봇, 먼 쪽) 로 이 자리를 믿을 수 있는지. 3개 이상 보여야 할 벽은 60 % 가 맞아야 한다.
+
+    벽 하나만 모자라면, 그 벽도 2개는 맞고 나머지 벽(옆벽과 끝 벽이 하나씩은 있어야 함)이 80 % 넘게 맞고 어긋남이 CLOSE 이하일 때 믿는다.
+    2026-12-29 실기에서 +Y 노란 벽이 빛에 번져 4개 중 2개만 맞아 같은 자리의 쓸기가 모두 취소됐다. 저장된 사진 408장으로 확인했다.
+    """
+    wide = want >= 3
+    weak = wide & (got < 0.6 * want)
+    rest = wide & ~weak
+    return not weak.any() or bool(weak.sum() == 1 and got[weak][0] >= 2 and rest[:2].any() and rest[2:].any()
+                                  and (got[rest] >= 0.8 * want[rest]).all() and miss <= CLOSE)
+
+
+class Few(ValueError):
+    """벽 돌기가 모자라 자리를 맞출 수 없다."""
 
 
 def studs(area):
@@ -95,7 +113,7 @@ def find(image, K, T, area, reach=REACH, top=TOP, hide=None):
                 at.append((np.array([x, y]) - r + q[::-1]) / RES - PAD - half)
                 ref.append(p)
         if len(at) < FEW:
-            raise ValueError(f"벽 돌기를 {len(at)}개만 찾음 ({FEW}개 필요)")
+            raise Few(f"벽 돌기를 {len(at)}개만 찾음 ({FEW}개 필요)")
         at, ref = np.array(at), np.array(ref)
 
         def miss(q):                                                   # 옮긴 양, 돌아간 각도, 높이를 잘못 잡아 생기는 크기 차이
@@ -111,7 +129,7 @@ def find(image, K, T, area, reach=REACH, top=TOP, hide=None):
     info = {"studs": int(good.sum()), "seen": len(view), "walls": want.tolist(), "miss": float(np.median(off)), "scale": float(q[3]),
             "moved": float(np.hypot(*np.subtract(area.center, first.center))), "at": at[good].tolist()}
     spread = np.ptp(ref[good], 0) if good.any() else np.zeros(2)
-    for bad, why in ((good.sum() < FEW or (got[want >= 3] < 0.6 * want[want >= 3]).any(), f"벽마다 보여야 할 돌기 {want.tolist()}개 중 {got.tolist()}개만 맞음"), (info["miss"] > ROUGH, f"맞춘 뒤에도 {info['miss']:.2f} mm 어긋남"),
+    for bad, why in ((good.sum() < FEW or not matched(want, got, info["miss"]), f"벽마다 보여야 할 돌기 {want.tolist()}개 중 {got.tolist()}개만 맞음"), (info["miss"] > ROUGH, f"맞춘 뒤에도 {info['miss']:.2f} mm 어긋남"),
                      (spread.max() < LONG, f"보이는 돌기 줄이 {spread.max():.0f} mm 로 짧음"), (info["moved"] > 1.5 * REACH, f"알고 있는 자리에서 {info['moved']:.1f} mm 벗어남")):
         if bad:
             raise ValueError(why)

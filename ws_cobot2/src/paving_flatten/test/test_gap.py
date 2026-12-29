@@ -26,7 +26,7 @@ def case(seed):
     E = np.eye(4)
     E[:3, :3] = Rotation.from_rotvec(np.radians(r.uniform(-.3, .3, 3))).as_matrix()
     E[:3, 3] = [*r.uniform(-1.5, 1.5, 2), gripper.CAMERA_HIGH + r.uniform(-.5, .5)]
-    tip = np.array([r.uniform(-1.5, 1.5), r.uniform(-5, 0), gripper.BLADE + r.uniform(-1, 3), r.uniform(-4, 4), r.uniform(-.5, .5), r.uniform(-1, 1)])
+    tip = np.array([r.uniform(-1.5, 1.5), r.uniform(-5, 0), gripper.BLADE + r.uniform(-1, 3), blade.TILT + r.uniform(-2, 2), r.uniform(-.5, .5), r.uniform(-1, 1)])
     u, v, yaw = PLANS[seed % 4]
     pose = posx_to_matrix(gripper.from_stroke((u, v, u, v, yaw, UP, UP, 0.0), DRAWN)[0])
     image = scene.draw(real, pose, scene.HANDEYE @ E, tip, high=gripper.CAMERA_HIGH, seed=seed)
@@ -58,7 +58,7 @@ def test_f7_5_tip_from_one_photo():
     """F7-5 (가상): 카메라 장착값이 맞을 때 날끝의 옆 위치 오차 0.5 mm 이하."""
     E = np.eye(4)
     E[2, 3] = gripper.CAMERA_HIGH
-    for seed, tip in enumerate(((0, -2.5, 47.3, 0, 0, 0), (1, -4, 49.3, 3, .3, .5), (-1, 0, 46.3, -3, -.3, -.5))):
+    for seed, tip in enumerate(((0, -2.5, 47.3, -4, 0, 0), (1, -4, 49.3, -2, .3, .5), (-1, 0, 46.3, -6, -.3, -.5))):
         pose = posx_to_matrix(gripper.from_stroke((U, V, U, V, 90.0, UP, UP, 0.0), DRAWN)[0])
         p, _ = blade.find(scene.draw(DRAWN, pose, scene.HANDEYE @ E, np.array(tip, float), high=gripper.CAMERA_HIGH, seed=seed), scene.K, scene.HANDEYE)
         assert np.abs(p[:2] - tip[:2]).max() < 0.5, np.round(p, 2)
@@ -75,14 +75,14 @@ def test_f8_4_studs_behind_the_scraper(u, yaw):
 
 @pytest.mark.parametrize("tilt", [-13.5, -9.0, 9.0])
 def test_f8_4_turned_scraper(tilt):
-    """많이 밀어 스크래퍼가 손 안에서 돌아가도 (2026-12-24 20:28 에 -13.5도) 날끝을 찾는다."""
+    """많이 밀어 스크래퍼가 손 안에서 돌아가도 날끝을 찾는다. 기울기는 재지 않으므로 (blade.TILT) 10도쯤 돌아가면 자리가 1 mm 남짓 틀린다."""
     E = np.eye(4)
     E[2, 3] = gripper.CAMERA_HIGH
     for seed in range(3):
         pose = posx_to_matrix(gripper.from_stroke((60.0 + 80 * seed, 40.0, 200.0, 40.0, -2.0, UP, UP, 0.0), DRAWN)[0])
         tip = np.array([-0.8, 3.9 if tilt < -10 else -2.0, 47.3, tilt, 0.1, 0.8])
         p, _ = blade.find(scene.draw(DRAWN, pose, scene.HANDEYE @ E, tip, high=gripper.CAMERA_HIGH, seed=seed), scene.K, scene.HANDEYE)
-        assert np.hypot(*(p - tip)[:2]) < 0.8 and abs(p[3] - tilt) < 5                                 # 기울기는 화면에 조금만 드러난다. 날끝의 자리가 중요하다
+        assert np.hypot(*(p - tip)[:2]) < 1.5, np.round(p - tip, 2)
 
 
 def test_f8_4_refuses_gravel_as_blade():
@@ -106,3 +106,42 @@ def test_f8_4_refuses_what_it_cannot_see():
     for du, dv in ((0, 12), (0, -12), (0, 40)):                      # 저장된 자리가 크게 틀렸을 때 옆 돌기 줄을 인도로 착각하지 않는다
         with pytest.raises(ValueError):
             walkway.find(empty, scene.K, pose @ scene.HANDEYE, Area(DRAWN.length, DRAWN.width, (DRAWN.center[0] + du, DRAWN.center[1] + dv), 0.0))
+
+
+@pytest.mark.parametrize("want, got, miss, ok", [
+    ([5, 4, 5, 0], [5, 2, 4, 0], 0.25, True),                        # 2026-12-29 실기. +Y 노란 벽이 빛에 번짐
+    ([5, 4, 5, 0], [5, 3, 3, 0], 0.7, True),                         # 벽마다 60 % 면 전과 같이 통과
+    ([5, 4, 5, 0], [5, 2, 4, 0], 0.5, False),                        # 모자란 벽이 있는데 어긋남이 큼
+    ([5, 4, 5, 0], [5, 1, 5, 0], 0.2, False),
+    ([5, 4, 5, 0], [5, 2, 3, 0], 0.2, False),                        # 나머지 벽도 넉넉하지 않음
+    ([5, 5, 5, 0], [2, 2, 5, 0], 0.2, False),                        # 벽 두 개가 모자람
+    ([8, 8, 0, 0], [8, 4, 0, 0], 0.2, False),                        # 끝 벽이 보이지 않아 길이 방향을 확인할 수 없음
+    ([10, 10, 5, 0], [10, 10, 0, 0], 0.2, False)])                   # 벽 하나가 통째로 빔
+def test_f8_4_one_wall_washed_out(want, got, miss, ok):
+    """F8-4: 벽 하나의 돌기가 빛에 번져도 나머지 벽이 잘 맞으면 믿고, 그 밖에는 전과 같이 거절한다."""
+    assert walkway.matched(np.array(want), np.array(got), miss) is ok
+
+
+@pytest.mark.parametrize("left, ok", [(2, True), (0, False)])
+def test_f8_4_washed_out_photo(left, ok):
+    """F8-4 (가상): 로봇 쪽 끝에서 +Y 벽의 돌기를 left 개만 남기고 지운 사진. 2개면 자리를 0.5 mm 안으로 찾고, 하나도 없으면 거절한다."""
+    pose = posx_to_matrix([403.1, -118.8, 82.4, 88.8, -179.1, -1.5])    # 실기에서 찍은 자세
+    T, hide = pose @ scene.HANDEYE, blade.cover(scene.K, scene.HANDEYE)
+    image = scene.draw(DRAWN, pose, scene.HANDEYE, np.array([-.5, -2.5, 47.3, 0, 0, .5]))
+    _, seen = walkway.find(image, scene.K, T, DRAWN, hide=hide)
+    n, grid = seen["walls"][1], walkway.studs(DRAWN)
+    assert n >= 4, seen["walls"]
+    wall = grid[grid[:, 1] >= grid[:, 1].max()]
+    p = (np.column_stack([DRAWN.to_base(wall + [U, V]), np.full(len(wall), walkway.TOP)]) - T[:3, 3]) @ T[:3, :3] @ scene.K.T
+    p = p[:, :2] / p[:, 2:]
+    h, w = image.shape[:2]
+    p = p[(p > 0).all(1) & (p[:, 0] < w) & (p[:, 1] < h)]
+    p = p[np.argsort(p[:, 1])]                                       # 화면 위쪽부터. 아래쪽은 스크래퍼에 가린다
+    for x, y in np.round(p[left:]).astype(int):
+        image[max(y - 26, 0):y + 27, max(x - 26, 0):x + 27] = 250
+    if ok:
+        found, seen = walkway.find(image, scene.K, T, DRAWN, hide=hide)
+        assert np.hypot(*np.subtract(found.center, DRAWN.center)) < 0.5
+    else:
+        with pytest.raises(ValueError):
+            walkway.find(image, scene.K, T, DRAWN, hide=hide)

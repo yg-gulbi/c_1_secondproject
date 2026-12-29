@@ -1,13 +1,10 @@
 """영역 보수의 쓸기 경로 전체를 지도 한 장으로 고른다. 길이 방향과 폭 방향으로만 민다. 로봇 명령은 만들지 않는다. docs/parts/flatten/design-v2.md
 
 자갈 성질을 모르므로 v1 robust.CASES 처럼 12가지 조건에서 모두 쓸어 보고 평균 점수로 견준다.
-greedy: 한 번씩 고르기를 시뮬레이션 안에서 되풀이해 경로를 만든다 (정밀 계산). anneal: 그 경로에서 시작해 SECONDS 동안 빠른 계산으로
-경로 전체를 담금질로 바꿔 보고, 좋은 경로 몇 개만 정밀 계산으로 다시 재서 고른다.
+한 번씩 고르기를 시뮬레이션 안에서 되풀이해 경로를 만든다 (그리디).
 로봇은 고른 경로를 다시 찍지 않고 끝까지 쓴 뒤 찍는다. 불합격이면 남은 횟수로 다시 고른다 (repair.Job).
 """
 import copy
-import math
-import time
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import nullcontext
 from dataclasses import replace
@@ -16,18 +13,16 @@ from multiprocessing import get_context
 
 import numpy as np
 
-from . import fast, flow, repair, sand_sim as sim
+from . import flow, repair, sand_sim as sim
 from .planner import STOP
-from .region import LENGTH, WIDTH
+from .region import WIDTH
 
 CASES = tuple(product((-0.3, 0.0, 0.3), (12.0, 16.0), (2.0, 3.0)))   # 파임 차이 (mm, 지금 믿는 깊이에 더함), 옮긴 자갈의 비탈 (도), 닿는 면이 날 중심보다 앞선 양 (mm). v1 robust.CASES 와 같은 12조건
-SECONDS = 60.0                                                         # 담금질 시간 (s). 협동1, v1 robust 와 같다
-BATCH, BATCH_GPU = 32, 256                                             # 한 번에 빠른 계산으로 견주는 바꾼 경로 수 (CPU, GPU)
-KEEP = 3                                                               # 담금질 하나에서 정밀 계산으로 다시 잴 좋은 경로 수
 LOOK = 6                                                               # 한 번씩 고를 때 12조건으로 견주는 후보 수
-HOT, COLD = 0.6, 0.03                                                  # 처음과 마지막 온도 (점수의 단위)
 COST = 0.5                                                             # 쓸기 한 번을 점수 얼마로 볼지. 비슷하게 평평하면 적게 쓴다 (12-28 1.5 → 0.5: 쓸기를 줄이려 합격선을 넘는 경로를 골랐다)
 MISS = 20.0                                                            # 멈춤 기준(STOP)을 넘은 양 1 mm 를 점수 얼마로 볼지 (12-28 3 → 20: 합격이 쓸기 수보다 먼저)
+LOW, FILL = 1.5, 3.0                                                   # 벽 옆 24 x 14 mm 의 평균이 LOW (mm) 넘게 낮으면 채우기 쓸기를 먼저 한다. 적어도 FILL mL 를 민다 (2026-12-29 실기: 1.6~1.9 mL 는 벽까지 가지 않았고 7.7 mL 는 채워졌다. 3 은 시작값)
+REACH = 8.0                                                            # 채우기 쓸기의 날이 벽에서 이만큼 (mm) 안까지 가야 한다
 
 
 def cases(bed):
@@ -136,163 +131,76 @@ class Planner:
             r = q
         return r
 
-    def shortest(self, r):
-        """앞에서 끊은 것까지 견줘 가장 좋은 순서."""
-        return min((self.cut(r, n) for n in range(len(r.acts) + 1)), key=lambda q: q.cost)
 
-    def anneal(self, r, rng, seconds, workers, device="auto"):
-        """r 에서 시작해 빠른 계산으로 seconds 동안 담금질하고, 좋은 경로 몇 개만 12조건 정밀 계산으로 다시 재서 고른다. 반환 (경로, 통계). r 보다 나쁘지 않다."""
-        z = r.z(0)
-        rule = flow.strokes(flow.plan(z, self.task), self.task, self.p, self.most)
-        pool = np.concatenate([q for way in (LENGTH, WIDTH) for q in (repair.straight(rule[rule[:, 4] == way], way, self.shape, self.p), repair.candidates(rng, way, self.task, self.level + self.p.dig, self.p, 200))])
-        pool = self.fit(z, pool)
-        pool = pool[self.usable(pool, False)]
-        device = fast.pick(device)
-        search = Fast(self.task, self.level, self.p, z, self.left, pool, self.avoid, device)
-        seeds = [int(s) for s in rng.integers(2 ** 31, size=max(workers, 1))]
-        if device not in ("cuda", "torch_cpu") and self.pool is not None and workers > 1:  # GPU 는 한 프로세스에서 한꺼번에 많이 계산한다
-            got = list(self.pool.map(_chain, [(search, r.done, s, seconds) for s in seeds]))
-        else:
-            got = [_chain((search, r.done, seeds[0], seconds))]
-        stats = {k: sum(g[1][k] for g in got) for k in ("evaluated", "accepted", "uphill")}
-        stats["chains"], stats["seconds"], stats["device"] = len(got), round(max(g[1]["seconds"] for g in got), 1), device
-        found = sorted((x for g in got for x in g[0]), key=lambda x: x[0])
-        best, seen = min(self.shortest(r), r, key=lambda q: q.cost), set()
-        for _, acts in found:
-            key = np.round(np.array(acts), 1).tobytes()
-            if key in seen or not len(acts):
-                continue
-            seen.add(key)
-            q = self.extend(self.empty, [np.array(a) for a in acts])
-            if q is not None:
-                best = min(best, self.shortest(q), key=lambda x: x.cost)
-            if len(seen) >= KEEP:
-                break
-        stats["checked"] = len(seen)
-        return best, stats
+def fill(planner):
+    """폭 쪽 벽 옆의 가장 낮은 곳을 반대쪽에서 밀어 채우는 쓸기 하나의 Route. 낮은 곳이 없거나 할 수 있는 쓸기가 없으면 None.
 
-
-class Fast:
-    """빠른 계산(fast.Engine: GPU, C, numpy)으로 12조건을 한꺼번에 쓰는 담금질. 프로세스로 보낼 수 있게 가볍게 둔다. 날을 올리는 계산(lift)은 하지 않고, 미는 양을 넘으면 버린다."""
-
-    def __init__(self, task, level, p, z, left, pool, avoid, device="numpy"):
-        self.task, self.p, self.left, self.pool, self.avoid = task, p, left, pool, avoid
-        self.shape, self.most = task.region.shape, task.robot.push
-        self.engine = fast.Engine(task, level, p, CASES, device)
-        self.z0 = self.engine.start(z)
-
-    def step(self, Z, acts):
-        """Z [M, 조건, u, v] 에 acts [M, 8] 를 조건마다 쓴다. 반환 (새 Z, 조건 평균 미는 양 [M])."""
-        return self.engine.step(Z, acts)
-
-    def cost(self, Z, n):
-        """경로마다 조건 평균 점수와 쓸기 비용 [M]."""
-        return self.engine.cost(Z, n, MISS, COST)
-
-    def states(self, acts, start=None, i=0):
-        """acts 를 차례로 쓴 지형들 [처음, 1번 뒤, ...]. start 를 주면 i 번째 지형부터 다시 계산한다."""
-        S = list(start[:i + 1]) if start is not None else [self.z0]
-        for a in acts[len(S) - 1:]:
-            S.append(self.step(S[-1], np.asarray(a)[None])[0])
-        return S
-
-    def ok(self, a, first):
-        return bool((repair.allowed(a[None], self.task, self.p, self.avoid if first else ()) & (np.abs(a[2:4] - a[:2]).max() >= 5))[0])
-
-    def propose(self, acts, rng):
-        """바꾼 경로 (바뀐 첫 번호, 새 경로). 만들 수 없으면 None."""
-        n, op = len(acts), rng.random()
-        if not n or (op >= 0.85 and n < self.left):                    # 넣는다
-            if not len(self.pool):
-                return None
-            i = int(rng.integers(n + 1))
-            a = self.pool[rng.integers(len(self.pool))].copy()
-            new = acts[:i] + [a] + acts[i:]
-        elif op < 0.55:                                                # 쓸기 하나를 조금 바꾼다
-            i = int(rng.integers(n))
-            a, kind = acts[i].copy(), rng.integers(4)
-            go = 0 if a[4] == LENGTH else 1                            # 움직이는 축
-            if kind == 0:                                              # 한 끝을 민다
-                a[go + 2 * int(rng.integers(2))] += rng.choice((-20.0, -10.0, -5.0, 5.0, 10.0, 20.0))
-            elif kind == 1:                                            # 옆으로 옮긴다
-                a[[1 - go, 3 - go]] += rng.choice((-8.0, -4.0, -2.0, 2.0, 4.0, 8.0))
-            elif kind == 2:                                            # 날 높이
-                a[5:7] += rng.choice((-0.5, -0.2, 0.2, 0.5))
-            else:                                                      # 한쪽 끝의 날 높이
-                a[5 + int(rng.integers(2))] += rng.choice((-0.5, -0.2, 0.2, 0.5))
-            a = repair.straight(a[None], a[4], self.shape, self.p)[0]
-            new = acts[:i] + [a] + acts[i + 1:]
-        elif op < 0.7:                                                 # 뺀다
-            i = int(rng.integers(n))
-            new = acts[:i] + acts[i + 1:]
-        else:                                                          # 이웃한 두 쓸기의 순서를 바꾼다
-            if n < 2:
-                return None
-            i = int(rng.integers(n - 1))
-            new = acts[:i] + [acts[i + 1], acts[i]] + acts[i + 2:]
-        if i < len(new) and not self.ok(new[i], i == 0) or len(new) > self.left:
-            return None
-        return i, new
-
-
-def _chain(job):
-    """담금질 하나. 반환 ([(빠른 계산 점수, 경로)] 좋은 순서 KEEP 개, 통계)."""
-    fast, start, seed, seconds = job
-    rng, t0 = np.random.default_rng(seed), time.monotonic()
-    acts = [np.asarray(a, float) for a in start]
-    S = fast.states(acts)
-    cur = float(fast.cost(S[-1], [len(acts)])[0])
-    top, stats = [(cur, acts)], dict(evaluated=0, accepted=0, uphill=0)
-    while (f := (time.monotonic() - t0) / seconds) < 1:
-        props = [q for q in (fast.propose(acts, rng) for _ in range(BATCH_GPU if fast.engine.tdev else BATCH)) if q is not None]
-        if not props:
+    계산은 조금만 밀어도 벽까지 흘러 채워진다고 보지만 실제로는 가지 않는다. 그래서 점수에 맡기지 않고, FILL 넘게 밀며 벽 옆까지 가는 쓸기 가운데서 고른다.
+    """
+    task, p, z = planner.task, planner.p, planner.empty.z()
+    ok, e = task.region & task.ground, planner.level - z
+    found = []
+    for side in (0, 1):                                                # v = 0 쪽 벽, 반대쪽 벽
+        if not task.curbs[2 + side]:
             continue
-        Z = fast.engine.cat([S[i] for i, _ in props])
-        L = np.array([len(new) - i for i, new in props])
-        good = np.ones(len(props), bool)
-        for k in range(int(L.max(initial=0))):
-            on = np.nonzero(L > k)[0]
-            at = fast.engine.at(on)
-            Z[at], peak = fast.step(Z[at], np.array([props[j][1][props[j][0] + k] for j in on]))
-            good[on] &= peak <= fast.most + 0.1
-        c = np.where(good, fast.cost(Z, [len(new) for _, new in props]), np.inf)
-        stats["evaluated"] += len(props)
-        T = HOT * (COLD / HOT) ** f
-        if not np.isfinite(c).any():
-            continue
-        w = np.exp(-(c - c.min()) / T)                                 # 한꺼번에 잰 것 가운데 하나를 온도에 따라 뽑는다. 나쁜 것도 가끔 뽑힌다
-        j = int(rng.choice(len(c), p=w / w.sum()))
-        if c[j] >= cur and rng.random() >= math.exp((cur - c[j]) / T):
-            continue
-        i, acts = props[j]
-        stats["accepted"] += 1
-        stats["uphill"] += int(c[j] > cur)
-        S, cur = fast.states(acts, S, i), float(c[j])
-        if cur < top[-1][0] or len(top) < KEEP:
-            top = sorted(top + [(cur, [a.copy() for a in acts])], key=lambda x: x[0])[:KEEP]
-    stats["seconds"] = time.monotonic() - t0
-    return top, stats
+        good, low = (m if side == 0 else m[:, ::-1] for m in (ok, e))
+        mean = np.where(repair.region.boxes(good[:, 1:8], 12, 7)[:, 0] == 84, repair.region.boxes(low[:, 1:8], 12, 7)[:, 0] / 84, 0.0)
+        if len(mean) and mean.max() > LOW:
+            i = int(mean.argmax())
+            found.append((float(mean[i]), side, (i + 6) * sim.CELL, np.where(good, np.maximum(low, 0), 0.0)[:, :8].sum(1) * sim.CELL ** 2 / 1000))
+    size, half = np.array(z.shape) * sim.CELL, p.blade / 2
+    for _, side, at, need in sorted(found, key=lambda f: -f[0]):
+        u = (np.arange(len(need)) + 0.5) * sim.CELL
+        spots = np.clip(at + np.arange(-24, 25, 6), half + p.clear, size[0] - half - p.clear)
+        amount = np.array([need[np.abs(u - x) < half].sum() for x in spots])
+        x, want = spots[amount.argmax()], min(max(FILL, 1.3 * float(amount.max())), planner.most)
+        acts = []
+        for much in sorted({FILL, (FILL + want) / 2, want}):
+            for up in (0.0, 0.7, 1.4):                                 # 끝에서 날을 조금 들면 날 앞의 자갈이 벽 옆에 펴진다
+                a = np.array([x, size[1], x, 0, WIDTH, 0, up, 0]) if side == 0 else np.array([x, 0, x, size[1], WIDTH, 0, up, 0])
+                a = repair.straight(a[None], WIDTH, planner.shape, p)[0]
+                high = z.max() + p.dig + 1
+                lo, hi = task.robot.low, high                          # 미는 양이 much 가 되는 날 높이
+                for _ in range(10):
+                    mid = (lo + hi) / 2
+                    lo, hi = (mid, hi) if sim.sweep(z, a + np.eye(8)[5] * mid + np.eye(8)[6] * mid, p)[1][0] > much else (lo, mid)
+                a[5:7] += lo
+                b = planner.fit(z, a[None])[0]
+                end = b[3] if side == 0 else size[1] - b[3]
+                if end - p.half_thick <= REACH and sim.sweep(z, b, p)[1][0] >= FILL - 0.1:
+                    acts.append(a)
+        got = [r for r in (planner.extend(planner.empty, [a]) for a in acts) if r is not None and task.worst(r.z()) <= task.worst(z) + 0.5]      # 다른 곳을 더 망치는 것은 뺀다
+        if got:
+            return min(got, key=lambda r: r.cost)
+    return None
 
 
-def plan(bed, task, plan, rng, avoid=(), left=1, method="anneal", seconds=None, workers=1, device="auto", **how):
+def plan(bed, task, plan, rng, avoid=(), left=1, workers=1, wall=0, **how):
     """경로 전체. 반환 (쓸기 목록, 설명 dict, 쓸기마다 그 앞의 예상 지형 목록). 쓸 것이 없으면 ([], dict(why=...), []).
 
-    left: 남은 횟수, method: greedy 또는 anneal, seconds: 담금질 시간 (비우면 SECONDS), workers: 계산을 나눌 프로세스 수이자 CPU 담금질 수, device: 담금질 계산 장치 (auto, cuda, c, numpy. fast.pick), how: repair.search 에 넘기는 값.
+    left: 남은 횟수, workers: 계산을 나눌 프로세스 수, wall: 벽 옆이 낮으면 먼저 할 채우기 쓸기의 최대 수 (fill), how: repair.search 에 넘기는 값.
     """
-    if method not in ("greedy", "anneal"):
-        raise ValueError(f"method 는 greedy 또는 anneal: {method!r}")
+    if wall and left > 0:
+        before = Planner(bed, task, plan.level, left, avoid, **how)
+        r = fill(before)
+        if r is not None:
+            acts, note, zs = [], {}, []
+            if left > 1 and not task.flat(r.z(), STOP):
+                b = before.middle(r.beds[-1])
+                acts, note, zs = globals()["plan"](b, task, flow.plan(b.z, task), rng, (), left - 1, workers, wall - 1, **how)
+            if not acts:
+                note = dict(cases=len(CASES), route=[], route_worst=round(float(task.worst(r.z())), 2), score=[0, round(r.cost, 2)])
+            return [r.done[0], *acts], dict(note, kind="벽 옆 채우기", score=[round(before.now, 2), note["score"][1]], route=[np.round(r.done[0], 2).tolist(), *note["route"]]), [r.z(0), *zs]
     pool = ProcessPoolExecutor(workers, mp_context=get_context("spawn")) if workers > 1 else nullcontext()
     with pool as ex:
         planner = Planner(bed, task, plan.level, left, avoid, ex, **how)
-        first = planner.greedy(rng)
-        best, stats = (first, {}) if method == "greedy" else planner.anneal(first, rng, SECONDS if seconds is None else seconds, workers, device)
+        best = planner.greedy(rng)
         if not best.acts and planner.room:                             # 하나도 고르지 않았으면 날이 들어갈 자리가 있는지 본다
             planner.careful(planner.empty, rng)
     if not planner.room:
         return [], dict(why="no_room"), []
     if not best.acts or best.gain >= planner.now - 1e-3:
-        return [], dict(why="stuck", **stats), []
+        return [], dict(why="stuck"), []
     zs = [best.z(k) for k in range(len(best.acts))]
-    note = dict(kind="담금질" if method == "anneal" else "한 번씩", score=[round(planner.now, 2), round(best.cost, 2)], greedy_score=round(first.cost, 2), cases=len(CASES),
-                route=[np.round(a, 2).tolist() for a in best.done], route_worst=round(float(task.worst(best.z())), 2), **stats)
+    note = dict(kind="한 번씩", score=[round(planner.now, 2), round(best.cost, 2)], cases=len(CASES), route=[np.round(a, 2).tolist() for a in best.done], route_worst=round(float(task.worst(best.z())), 2))
     return list(best.done), note, zs

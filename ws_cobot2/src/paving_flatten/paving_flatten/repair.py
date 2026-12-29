@@ -2,7 +2,7 @@
 목표 높이는 처음 찍은 지도에서 영역의 평균이다. 요청에 d 가 있으면 연석 윗면 - d 를 쓴다.
 
 2차원 옮길 양(flow)을 따르는 규칙 후보와 무작위 표본 후보를 함께 시뮬레이션해 고른다 (search). Job 은 지도 한 장으로 경로 전체를 고르고 (route.plan),
-다시 찍지 않고 끝까지 쓴 뒤 찍는다. 불합격이면 남은 횟수로 다시 고른다.
+앞의 EVERY 번만 쓴 뒤 다시 찍는다. 불합격이면 남은 횟수로 다시 고른다.
 찍어 둔 지도로 미리 해 보기: python3 -m paving_flatten.repair --request 요청.json --map 높이지도폴더 --out 폴더 [--robot robot.json] [--top 연석윗면] [--seed 0]
 """
 import argparse
@@ -13,12 +13,17 @@ from datetime import datetime
 
 import numpy as np
 
-from . import flow, planner, region, sand_sim as sim
+from . import flow, region, sand_sim as sim
 from .choose import gentle
 from .planner import LIMIT, STOP
 from .region import AROUND, LENGTH, WIDTH, apart
 
-LAST = 15                                                              # 영역 보수 요청 하나의 전체 쓸기 한도
+LAST = 10                                                              # 영역 보수 요청 하나의 전체 쓸기 한도 (2026-12-29 사용자 결정, 전 15)
+PASS = 2.0                                                             # 찍은 지도의 합격 기준 (mm, 2026-12-29 사용자 결정, 전 1.5). 경로는 그대로 STOP 을 목표로 고른다. 실제가 예상보다 0.2~0.9 mm 나쁘게 나온다
+EVERY = 5                                                              # 한 번에 고르는 경로의 최대 쓸기 수. 다 쓰면 다시 찍고 새로 고르기를 LAST 까지 되풀이한다 (2026-12-28, 29 사용자 결정: 12~14번을 이어 쓰면 예상과 1.4~1.8 mm 벌어졌고, 6번째부터는 계산만 하고 버렸다)
+FINE = 2.9                                                             # 파임 (mm). 처음부터 이 값으로 고른다 (2026-12-29 사용자 결정, 전에는 처음 찍을 때까지 3.2). 기록을 다시 계산하면 많이 미는 구간은 3.0 근처가 가장 잘 맞는다
+THIN = (1.5, 2.5)                                                      # 이보다 적게 (mL) 미는 쓸기는 날이 떠서 거의 쓸리지 않으므로 파임을 이 값 (mm) 으로 보고 날을 그만큼 낮춘다. 폭 방향만이다: 235 mm 를 길이 방향으로 밀며 낮췄더니 끝에 9 mL 가 쌓였다 (2026-12-29 실기, 사용자 결정)
+ROUGH = 4.0                                                            # 처음 찍은 지도의 최대 차이가 이보다 크면 (mm) 벽 옆 채우기(route.fill) 보다 큰 더미를 먼저 옮긴다
 WIDE = (11, 21)                                                        # 점수에서 둘레 평균을 보는 크기 22, 42 mm (칸)
 AGAIN = 3                                                              # 좋은 후보 둘레를 다시 뽑는 횟수
 OVER = 6.0                                                             # 후보를 뽑을 때 날 앞 더미가 연석이나 블록 윗면보다 높아도 되는 양 (mm). 실제로 넘치는 양은 정밀 계산에서 SPILL 로 센다
@@ -183,6 +188,15 @@ def ground(z, task, top, p):
     return bed
 
 
+def lower(act, push, p):
+    """로봇에 보낼 쓸기와 그 파임. 얇게 (THIN) 미는 폭 방향 쓸기는 덜 파이므로 날을 낮춘다. 예상 지도는 그대로다."""
+    if act[4] != WIDTH or push >= THIN[0] or p.dig <= THIN[1]:
+        return act, p
+    act = np.array(act, float)
+    act[5:7] -= p.dig - THIN[1]
+    return act, replace(p, dig=THIN[1])
+
+
 # ---- 고르기
 def search(bed, task, plan, rng, score, avoid=(), look=6, rules=True, n=300):
     """좋은 쓸기들 [(점수, 쓸기, 쓸고 난 Bed, 어디서 나왔는지)] 을 점수 순서로. 날이 들어갈 자리가 하나도 없으면 None."""
@@ -241,16 +255,16 @@ def choose(bed, task, plan, rng, avoid=(), ahead=True, **how):
 class Job:
     """요청 하나를 끝까지 끌고 가는 순서: 계획, 구역마다 되풀이, 마지막 점검. 찍은 지도를 줄 때마다 다음 쓸기를 낸다. 로봇과 시뮬레이션이 같이 쓴다."""
 
-    def __init__(self, task, z, top, rng, *, used=0, method="anneal", workers=1, seconds=None, device="auto", **how):
-        """z: 처음 찍은 지도, top: 연석 윗면, method: 경로를 고르는 방법 (route.plan), workers: 계산을 나눌 프로세스 수, seconds: 담금질 시간, device: 담금질 계산 장치 (fast.pick), how: search 에 넘기는 값."""
-        self.way = dict(method=method, workers=workers, seconds=seconds, device=device)
+    def __init__(self, task, z, top, rng, *, used=0, workers=1, **how):
+        """z: 처음 찍은 지도, top: 연석 윗면, workers: 계산을 나눌 프로세스 수, how: search 에 넘기는 값."""
+        self.way = dict(workers=workers)
         self.queue = []                                                # 고른 경로에서 아직 쓰지 않은 [(쓸기, 그 앞의 예상 지형)]
         self.task, self.top, self.rng, self.how, self.u = task, top, rng, how, (np.arange(z.shape[0]) + 0.5) * sim.CELL
         self.plan, self.zones, self.done, self.last, self.fixed, self.bad, self.why = flow.plan(z, task), [], None, False, 0, "limit", None
-        self.used = used
+        self.used = self.shot = used                                   # shot: 마지막으로 찍었을 때까지 쓴 횟수
         if used >= LAST:
             self.finish(z)
-        elif task.flat(z, STOP):
+        elif task.flat(z, PASS):
             self.why = "flat"
         elif abs(self.plan.level - task.target) > LIMIT:               # 다 옮겨도 평균이 합격 기준 밖
             self.why = "short" if self.plan.short > self.plan.extra else "extra"
@@ -272,7 +286,7 @@ class Job:
 
     def finish(self, z):
         """한도에 도달하면 마지막 관측으로 요청 영역 전체의 합격 여부를 확정한다."""
-        self.why = "flat" if self.task.flat(z) else "limit"
+        self.why = "flat" if self.task.flat(z, PASS) else "limit"
 
     def leave(self, z, why):
         """구역을 끝냄. 구역이 여럿이면 다 끝난 뒤 불합격 자리와 둘레만 한 번씩 고친다."""
@@ -283,13 +297,13 @@ class Job:
             return
         self.done = None if self.last else (min(a, self.done[0]), max(b, self.done[1])) if self.done else (a, b)
         if not self.rest and len(self.zones) > 1 and not self.last:
-            self.last, self.done, spots = True, None, self.task.judge(z, STOP)["spots"]
+            self.last, self.done, spots = True, None, self.task.judge(z, PASS)["spots"]
             at = self.task.area.to_local(np.array([[s["x"], s["y"], 0.0] for s in spots]).reshape(-1, 3))[:, 0]
             self.rest = [(u - AROUND, u + AROUND) for u in at]
         if self.rest:
             self.enter()
         else:
-            self.why = "flat" if self.task.flat(z, STOP) else self.bad
+            self.why = "flat" if self.task.flat(z, PASS) else self.bad
 
     @property
     def waiting(self):
@@ -299,7 +313,7 @@ class Job:
     def next(self, z, p, avoid=()):
         """다음 쓸기와 설명. 다 끝났으면 (None, {}) 이고 이유는 self.why. avoid: 이 지도에서 로봇이 할 수 없던 쓸기들.
 
-        경로가 남아 있으면 z 는 보지 않고 다음 쓸기를 낸다. 경로를 다 쓰면 다시 찍은 지도로 판정하고, 남은 횟수로 다시 고른다.
+        경로가 남아 있으면 z 는 보지 않고 다음 쓸기를 낸다. 경로 (EVERY 번까지) 를 다 쓰면 다시 찍은 지도로 판정하고 새로 고른다. 도중에 못 한 쓸기가 있어 다시 골라도 찍지 않고 쓰는 것은 모두 EVERY 번까지다.
         """
         bed = lambda z, p: ground(z, self.task, self.top, p)
         if len(avoid) and self.why is None:                            # 앞에서 준 쓸기를 하지 못했으므로 횟수에서 빼고, 그 지형에서 다시 고른다
@@ -308,16 +322,19 @@ class Job:
         if self.waiting and self.used < LAST:
             (act, zp), self.queue = self.queue[0], self.queue[1:]
             self.used += 1
-            self.note = dict(self.note, kind=f"{self.note['kind']} 경로 {self.k + 2}/{self.n}")
+            self.note = dict(self.note, kind=f"{self.note['kind'].split(' 경로 ')[0]} 경로 {self.k + 2}/{self.n}")
             self.k += 1
             return gentle(zp, act, p, bed), self.note
         self.queue = []
+        if not len(avoid):                                             # 경로를 다 쓰고 새로 찍은 지도다
+            self.shot = self.used
         while self.why is None:
-            why = "limit" if self.used >= LAST else "flat" if self.part.flat(z, STOP) else None
+            why = "limit" if self.used >= LAST else "flat" if self.part.flat(z, STOP if len(avoid) else PASS) else None      # avoid 가 있으면 z 는 예상 지도다
             if not why:
                 from . import route
                 self.plan = flow.plan(z, self.left)
-                acts, note, zs = route.plan(bed(z, p), self.part, self.plan, self.rng, avoid, LAST - self.used, **self.way, **self.how)
+                acts, note, zs = route.plan(bed(z, p), self.part, self.plan, self.rng, avoid, min(LAST, self.shot + EVERY) - self.used,
+                                            wall=2 if not len(avoid) and (self.used > 0 or self.part.worst(z) <= ROUGH) else 0, **self.way, **self.how)
                 if acts:
                     self.queue, self.note, self.k, self.n = list(zip(acts[1:], zs[1:])), note, 0, len(acts)
                     self.used += 1
@@ -328,30 +345,26 @@ class Job:
 
     def result(self, z):
         """요청에 답할 내용."""
-        return dict(self.task.judge(z), why=self.why, target=self.task.target, level=self.plan.level, short_mL=round(self.plan.short, 2), extra_mL=round(self.plan.extra, 2),
+        return dict(self.task.judge(z, PASS), why=self.why, target=self.task.target, level=self.plan.level, short_mL=round(self.plan.short, 2), extra_mL=round(self.plan.extra, 2),
                     zones=[(round(a), round(b)) for a, b in self.zones], fixed=int(self.fixed))
 
 
 def run(world, see, task, top, rng, **how):
-    """시뮬레이션: 경로를 고르고 다시 찍지 않고 끝까지 쓴 뒤 찍기를 되풀이한다. 로봇(region_node)과 같다. 반환 (쓸기 목록, 끝난 world, 결과).
+    """시뮬레이션: 경로를 고르고 EVERY 번까지 이어 쓴 뒤 찍기를 되풀이한다. 로봇(region_node)과 같다. 반환 (쓸기 목록, 끝난 world, 결과).
 
     world.push(쓸기) 는 쓸고 난 뒤의 world, see(world) 는 찍은 높이 지도다. 자갈 성질은 모르는 채 시작한다. top: 연석 윗면.
-    파임은 한 번만 쓰고 찍었을 때만 고친다. 여러 번 쓴 뒤의 지도로는 한 쓸기의 파임을 가를 수 없다.
+    파임은 FINE 으로 본다. 얇은 쓸기에서 날을 낮추는 것 (lower) 은 로봇에서만 한다.
     """
-    p, z, acts, steps, err = task.robot.params(), see(world), [], [], 0.0
+    p, z, acts, steps = task.robot.params(), see(world), [], []
     job, first = Job(task, z, top, rng, **how), z
-    before, since = z, 0
     while (got := job.next(z, p))[0] is not None:
         act, note = got
-        world, since = world.push(act), since + 1
+        world = world.push(act)
         acts.append(act)
         looked = not job.waiting
         if looked:
             z = see(world)
-            if since == 1:
-                err = err + planner.dig_error(before, z, act, p)
-                p = replace(p, dig=float(planner.DIGS[np.argmin(err)]))
-            before, since = z, 0
+            p = replace(p, dig=FINE)
         steps.append(dict(note, act=np.round(act, 2).tolist(), worst=round(float(task.worst(world.z)), 2), looked=looked, dig=round(p.dig, 1)))
     return acts, world, dict(job.result(z), strokes=len(acts), steps=steps, before=float(task.worst(first)), after=float(task.worst(z)))
 
@@ -398,7 +411,6 @@ def main():
     ap.add_argument("--robot", help="로봇 설정 JSON. 비우면 기본값")
     ap.add_argument("--top", type=float, help="연석 윗면 (mm). 비우면 raw.npz 에서 잰다")
     ap.add_argument("--seed", type=int, default=0)
-    ap.add_argument("--greedy", action="store_true", help="경로를 담금질하지 않고 한 번씩 골라 만든다")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     with open(os.path.join(a.out, "run.log"), "a", buffering=1) as log:
@@ -418,7 +430,7 @@ def main():
             task, rng = region.task(area, want, blocks, 0.0, robot), np.random.default_rng(a.seed)
             task.target = region.goal(task, z, top, depth)
             say(f"{robot} 연석 윗면 {top:.2f} mm, d {'없음 (영역 평균)' if depth is None else f'{depth:g} mm'}, 목표 {task.target:.2f} mm, 닿지 않는 넓이 {int(task.lost.sum() * sim.CELL ** 2)} mm²")
-            acts, end, r = run(ground(z, task, top, robot.params()), lambda b: b.z + rng.normal(0, NOISE, z.shape), task, top, rng, method="greedy" if a.greedy else "anneal")
+            acts, end, r = run(ground(z, task, top, robot.params()), lambda b: b.z + rng.normal(0, NOISE, z.shape), task, top, rng)
             for i, (s, note) in enumerate(zip(acts, r["steps"])):
                 say(f"{i + 1}번 {'길이' if s[4] == LENGTH else '폭'} 방향 ({s[0]:.0f}, {s[1]:.0f}) → ({s[2]:.0f}, {s[3]:.0f}) mm, 날끝 높이 {s[5]:.1f} → {s[6]:.1f} mm, {note['kind']}, 점수 {note['score'][0]} → {note['score'][1]}, 뒤의 최대 차이 {note['worst']} mm")
             say(f"결과 { {k: v for k, v in r.items() if k != 'steps'} }")
