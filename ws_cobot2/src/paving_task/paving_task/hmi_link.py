@@ -23,9 +23,9 @@ DSR_ROBOT2 노드와 섞이지 않게 **별도 노드를 별도 스레드**에�
   - HMI 연결 신호(heartbeat, E14), 알람 선택(재시도/건너뛰기)은 아직 안 받음
 
 2단계 (2026-12-13, 통합)
-  - ② 평탄화: run_flat() 이 평탄화 노드(paving_scraper scraper_node)에 요청하고 끝날 때까지 기다림
-      /paving/flat_request {"id", "mode", "passes", "areas"} → /paving/flat_status, 정지·일시정지는 /paving/flat_cmd 로 전달
-      mode (12-15): 계획의 flat_mode "fast"(빠른, 기본) | "precise"(정밀: 높이 재기 → 계획 → 쓸기 → 다시 재기)
+  - ② 평탄화: run_flat() 이 평탄화 노드(paving_flatten flatten_serve, 영광 v2)에 인도 전체를 요청하고 끝날 때까지 기다림 (12-29)
+      /paving/flat_request {"req_id", "kind": "fix", "area": "lower"|"upper"|"both"} → /paving/flat_result {"req_id", "state", "pass", ...}
+      정지는 같은 토픽에 {"req_id", "kind": "stop"}. 일시정지는 v2 에 없어서 평탄화 중에는 받지 않음. 계획의 passes·flat_mode 는 안 씀
       다지기 (12-16 chan, 사용자 "슥삭하고 그다음에 탕탕"): 긁기가 끝나면 run_tamp() 가 다짐판 노드
       (paving_inspect tamp_flat wait_request:=true)에 맡김. /paving/tamp_request {"id", "areas"} → /paving/tamp_status,
       정지·일시정지는 /paving/tamp_cmd. 고속·정밀 모두 무조건 (사용자 "다지기 그냥 평탄화에 무조건 포함"). 상태는 HMI st["flat"]["tamp"] 에 옮겨 담음
@@ -41,8 +41,10 @@ DSR_ROBOT2 노드와 섞이지 않게 **별도 노드를 별도 스레드**에�
   - 속도: set_speed 를 받아 두었다가 다음 checkpoint 에서 작업 스크립트가 change_operation_speed 로 적용
 """
 import json
+import os
 import threading
 import time
+from collections import deque
 
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.qos import DurabilityPolicy, QoSProfile
@@ -55,8 +57,9 @@ CMD_TOPIC = "/paving/cmd"
 STATUS_TOPIC = "/paving/status"
 INSTALL_TOPIC = "/paving/install_result"     # 작업 -> 검사 노드
 FLAT_REQ_TOPIC = "/paving/flat_request"      # 작업 -> 평탄화 노드
-FLAT_CMD_TOPIC = "/paving/flat_cmd"
-FLAT_STATUS_TOPIC = "/paving/flat_status"    # 평탄화 노드 -> 작업 (transient_local)
+FLAT_RESULT_TOPIC = "/paving/flat_result"    # 평탄화 노드 -> 작업 (transient_local)
+FLAT_LAST = 10                                # v2 가 인도 하나에서 쓰는 횟수의 상한 (paving_flatten repair.LAST), 진행 표시용
+FLAT_STOP_WAIT = 120.0                        # 정지를 보낸 뒤 답을 기다리는 시간 [s]. v2 는 쓸 길을 계산하는 동안(약 40 s)에는 정지를 늦게 봄
 TAMP_REQ_TOPIC = "/paving/tamp_request"      # 작업 -> 다짐판 노드 (12-16 chan)
 TAMP_CMD_TOPIC = "/paving/tamp_cmd"
 TAMP_STATUS_TOPIC = "/paving/tamp_status"    # 다짐판 노드 -> 작업 (transient_local)
@@ -97,11 +100,21 @@ def install_order(rows, cols, n_areas=1):
     return order
 
 
+def flat_unmeasured(areas):
+    """v2 설정에서 자리를 아직 재지 않은(추정값) 인도들."""
+    from ament_index_python.packages import get_package_share_directory
+    with open(os.path.join(get_package_share_directory("paving_flatten"), "config", "areas.json"), encoding="utf-8") as f:
+        known = json.load(f)
+    return [a for a in areas if not known.get(a, {}).get("measured")]
+
+
 class StopJob(Exception):
     """HMI 에서 정지/비상정지/안전 정지가 와서 작업을 끝냄."""
 
 
 class HmiLink:
+    flat_only = False                            # HMI [② 바닥 평탄화만] 으로 시작했는지
+    flat_busy = False                            # v2 평탄화 노드가 로봇을 움직이는 중 (일시정지를 못 받음)
     insp, insp_cancel = None, False             # 이 노드가 직접 재는 ④ (InspectState), 취소 요청
 
     def __init__(self, robot_id, n_cells, rows, cols, stock_rows, stock_cols, max_stack,
@@ -115,11 +128,10 @@ class HmiLink:
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.install_pub = self.node.create_publisher(String, INSTALL_TOPIC, 10)
         self.flat_req_pub = self.node.create_publisher(String, FLAT_REQ_TOPIC, 10)
-        self.flat_cmd_pub = self.node.create_publisher(String, FLAT_CMD_TOPIC, 10)
         self.insp_req_pub = self.node.create_publisher(String, INSPECT_REQ_TOPIC, 10)
         self.insp_dec_pub = self.node.create_publisher(String, INSPECT_DECISION_TOPIC, 10)
-        self.flat_msg, self.insp_msg, self.insp_time = None, None, 0.0
-        self.node.create_subscription(String, FLAT_STATUS_TOPIC, self._on_flat, latched)
+        self.flat_msgs, self.insp_msg, self.insp_time = deque(maxlen=50), None, 0.0
+        self.node.create_subscription(String, FLAT_RESULT_TOPIC, self._on_flat, latched)
         # 12-16 chan: 다짐판 다지기 (② 평탄화 안, 긁기 뒤)
         self.tamp_req_pub = self.node.create_publisher(String, TAMP_REQ_TOPIC, 10)
         self.tamp_cmd_pub = self.node.create_publisher(String, TAMP_CMD_TOPIC, 10)
@@ -211,7 +223,7 @@ class HmiLink:
 
     def _on_flat(self, msg):
         try:
-            self.flat_msg = json.loads(msg.data)
+            self.flat_msgs.append(json.loads(msg.data))
         except json.JSONDecodeError:
             pass
 
@@ -331,10 +343,10 @@ class HmiLink:
             stage = c.get("stage")
             if stage == 0:
                 cmd, c = "control", {"cmd": "control", "command": "stock_measure"}
-            elif stage == 2:
+            elif stage in (1, 2):                   # ② 도 [시작] 과 같은 길로: 정지·CCTV·안전 정지가 똑같이 먹게 (12-29)
                 cmd = "start"
             else:
-                self.action("아직 연결되지 않은 공정입니다 (② 평탄화, ④ 단차 검사)")
+                self.action("아직 연결되지 않은 공정입니다 (④ 단차 검사)")
                 return
         self.log.info(f"[HMI] 명령: {cmd} {c.get('name', c.get('command', ''))}")
         with self.lock:
@@ -351,18 +363,21 @@ class HmiLink:
                 self.hb = time.monotonic() if self.hb else None
                 s["alarm"] = None
                 s["state"] = RUNNING
+                self.flat_only = c.get("cmd") == "run_stage" and c.get("stage") == 1
                 self.started.set()
             elif cmd == "start" and s["state"] == DONE:
                 s["action"] = "모두 끝났습니다. 새로 하려면 [계획 적용]을 다시 누르세요"
+            elif cmd == "pause" and s["state"] == RUNNING and self.flat_busy and c.get("reason") == "cctv":
+                self._request_stop("작업구역에 사람이 있음 (CCTV). 평탄화는 일시정지가 안 돼 정지")
+            elif cmd == "pause" and s["state"] == RUNNING and self.flat_busy:
+                s["action"] = "평탄화 중에는 일시정지가 안 됩니다. 멈추려면 [정지]를 누르세요"
             elif cmd == "pause" and s["state"] == RUNNING:
                 s["state"] = PAUSED
                 s["action"] = "일시정지: 지금 동작이 끝나면 멈춥니다"
-                self._pub(self.flat_cmd_pub, {"cmd": "pause"})
                 self._pub(self.tamp_cmd_pub, {"cmd": "pause"})
             elif cmd == "resume" and s["state"] == PAUSED:
                 self.hb = time.monotonic() if self.hb else None
                 s["state"] = RUNNING
-                self._pub(self.flat_cmd_pub, {"cmd": "resume"})
                 self._pub(self.tamp_cmd_pub, {"cmd": "resume"})
             elif cmd == "stop" and s["state"] in (READY, RUNNING, PAUSED, ALARM):
                 self._request_stop("HMI [정지]")
@@ -719,46 +734,107 @@ class HmiLink:
             return self.stop_reason
 
     def run_flat(self):
-        """② 평탄화를 평탄화 노드에 맡기고 끝날 때까지 기다림. 정지면 취소를 보내고 반납을 기다린 뒤 StopJob."""
-        self.req_id += 1
-        rid, passes = self.req_id, self.plan["passes"]
-        mode = self.plan.get("flat_mode", "fast")    # 12-15: fast(빠른) | precise(정밀)
-        areas = area_list(self.plan["area"])         # 12-14: 설치 구역의 인도만 긁음
-        old = (self.flat_msg or {}).get("seq", 0)
-        self._pub(self.flat_req_pub, {"id": rid, "mode": mode, "passes": passes, "areas": areas})
-        self.log.info(f"[HMI] 평탄화 요청 {', '.join(AREA_KO[a] for a in areas)} "
-                      f"{'정밀 모드' if mode == 'precise' else f'{passes}회씩'} (id {rid})")
-        t0, cancel_t = time.monotonic(), None
+        """② 평탄화를 v2 평탄화 노드에 맡기고 합격할 때까지. 불합격이거나 거절되면 작업자에게 물음. 정지면 StopJob."""
+        area = self.plan["area"]
+        if guess := flat_unmeasured(area_list(area)):        # 추정한 자리에 날을 내리지 않음 (12-29)
+            left = [a for a in area_list(area) if a not in guess]
+            self.ask("FLAT_AREA", f"{', '.join(AREA_KO[a] for a in guess)} 자리가 추정값이라 평탄화할 수 없습니다 (check 로 재고 areas.json 을 고친 뒤 가능). "
+                     + (f"[건너뛰기]는 {AREA_KO[left[0]]}만 평탄화" if left else "[건너뛰기]는 평탄화 없이 진행"), ["skip", "stop"])
+            if not left:
+                return
+            area = left[0]
         while True:
-            stop = self._stop_now()
-            if stop and cancel_t is None:
-                self._pub(self.flat_cmd_pub, {"id": rid, "cmd": "cancel"})
-                cancel_t = time.monotonic()
-            m = self.flat_msg
-            mine = m and m.get("id") == rid and m.get("seq", 0) > old
-            if mine:
-                with self.lock:
-                    f = self.st["flat"]
-                    f.update(pass_done=m["pass_done"], passes=m["passes"], progress=m.get("progress", 0.0),
-                             tool=m.get("tool", f["tool"]), mode=m.get("mode") or mode,
-                             **{k: m.get(k) for k in ("phase", "step", "steps", "before_sd", "predict_sd", "after_sd")})
-                    if m.get("msg") and not stop:
-                        self.st["action"] = "② " + m["msg"]
-                if m["state"] == "done":
-                    return
-                if m["state"] in ("stopped", "failed"):
-                    if stop:
-                        raise StopJob(stop)
-                    self.alarm("FLAT_FAIL", f"평탄화 실패: {m.get('msg')}. 스크래퍼 상태를 확인한 뒤 [정지] → [시작]")
-                    raise StopJob("평탄화 실패")
-            elif time.monotonic() - t0 > LINK_WAIT:
-                if stop:
+            self.flat_busy = True
+            try:
+                self.checkpoint()                    # 요청 직전에 눌린 일시정지·정지
+                m = self._ask_flat(area)
+            finally:
+                self.flat_busy = False
+            if m["state"] == "done" and m.get("pass"):
+                self.log.info(f"[HMI] 평탄화 합격 ({AREA_KO[area]})")
+                return
+            why = m.get("reason") or "이유 없음"
+            if m.get("holding"):                     # 쥔 채 끝남: v2 는 노드를 다시 켤 때까지 요청을 안 받음
+                self.alarm("FLAT_FAIL", f"평탄화 실패: {why}. 스크래퍼를 쥔 채 멈췄습니다. 스크래퍼를 치우고 HMI 를 껐다 켜세요 (평탄화 노드도 같이 다시 켜짐)")
+                raise StopJob("평탄화 실패")
+            parts = m.get("areas") or {area: m}
+            text = ", ".join(f"{AREA_KO.get(a, a)} 최대 차이 {d['worst_mm']:+.1f} mm" for a, d in parts.items() if d.get("worst_mm") is not None)
+            # 끝까지 재 본 결과가 있을 때만 그대로 쓸 수 있음. both 는 두 인도 모두
+            known = all("judged_mm2" in (parts.get(a) or {}) for a in area_list(area))
+            choice = self.ask("FLAT_FAIL", f"평탄화 불합격: {why}" + (f" ({text})" if text else ""),
+                              ["retry", "use", "stop"] if known else ["retry", "stop"])
+            if choice == "use":
+                self.log.warn("[HMI] 평탄화 불합격, 작업자가 그대로 사용 선택")
+                return
+            if choice != "retry":
+                raise StopJob("평탄화 불합격")
+
+    def _ask_flat(self, area):
+        """v2 에 인도 전체를 한 번 요청하고 마지막 답을 돌려줌. 정지면 정지를 보내고 답을 기다린 뒤 StopJob."""
+        self.req_id += 1
+        rid = f"paving-{time.time_ns() // 1000000}-{self.req_id}"        # v2 는 같은 번호에 지난 답을 다시 주므로 노드를 껐다 켜도 안 겹치게
+        names = ["lower", "upper"] if area == "both" else [area]          # v2 의 both 는 아래쪽부터
+        self.flat_msgs.clear()
+        self._pub(self.flat_req_pub, {"req_id": rid, "kind": "fix", "area": area})
+        self.log.info(f"[HMI] 평탄화 요청 {AREA_KO[area]} ({rid})")
+        with self.lock:
+            self.st["flat"].update(pass_done=0, passes=FLAT_LAST * len(names), progress=0.0, tool="보관", mode="fast")
+        t0, heard, stop, stop_t, sent = time.monotonic(), False, None, 0.0, 0.0
+        while True:
+            now = time.monotonic()
+            if stop is None and (stop := self._stop_now()):
+                stop_t = now
+            if stop and now - sent > 2.0:                                 # 한 번은 놓칠 수 있으므로 답이 올 때까지 되풀이
+                self._pub(self.flat_req_pub, {"req_id": rid + "-stop", "kind": "stop"})
+                sent = now
+            while self.flat_msgs:
+                m = self.flat_msgs.popleft()
+                if not isinstance(m, dict):
+                    continue
+                if stop and m.get("req_id") == rid + "-stop" and m.get("state") == "done":      # 이미 끝나 있음
                     raise StopJob(stop)
-                self.alarm("FLAT_LINK", "평탄화 노드 응답 없음 (ros2 run paving_scraper scraper_node 확인)")
+                if m.get("req_id") != rid:
+                    continue
+                heard = True
+                self._show_flat(m, names, stop)
+                if m.get("state") in ("done", "rejected", "failed"):
+                    if stop:
+                        raise StopJob(stop + (". 스크래퍼를 쥔 채 멈춤: 치우고 HMI 를 껐다 켜세요 (평탄화 노드도 같이 다시 켜짐)" if m.get("holding") else ""))
+                    return m
+            if stop and now - stop_t > (FLAT_STOP_WAIT if heard else LINK_WAIT):
+                raise StopJob(f"{stop}. 평탄화 노드가 멈췄다는 답이 없음: 로봇을 확인하세요")
+            if not stop and not heard and now - t0 > LINK_WAIT:
+                self.alarm("FLAT_LINK", "평탄화 노드 응답 없음 (paving.launch.py real_robot:=true 로 켰는지 확인. 따로 켜려면 ros2 run paving_flatten flatten_serve)")
                 raise StopJob("평탄화 노드 없음")
-            if cancel_t is not None and time.monotonic() - cancel_t > 300.0:
-                raise StopJob(stop)
+            if not stop and heard and self._flat_gone():
+                self.alarm("FLAT_LINK", "평탄화 도중 평탄화 노드가 꺼짐. 로봇과 스크래퍼를 확인하세요")
+                raise StopJob("평탄화 노드 꺼짐")
             time.sleep(0.1)
+
+    def _flat_gone(self):
+        """v2 는 쓸 길을 계산하는 동안 조용하므로 소식이 아니라 노드가 있는지로 봄."""
+        return self.node.count_publishers(FLAT_RESULT_TOPIC) == 0
+
+    def _show_flat(self, m, names, stop):
+        """v2 의 답을 HMI 의 flat 상태로 옮겨 담음."""
+        parts, n = m.get("areas") or {}, m.get("strokes")
+        at = names.index(m["area"]) if m.get("area") in names else 0
+        with self.lock:
+            f = self.st["flat"]
+            if parts:
+                f["pass_done"] = sum((d or {}).get("strokes") or 0 for d in parts.values())
+            elif n is not None:
+                f["pass_done"] = at * FLAT_LAST + n
+            if m.get("state") == "running":
+                f.update(progress=min((at + (n or 0) / FLAT_LAST) / len(names), 1.0), tool="사용 중" if n else "보관")
+                if not stop:
+                    worst = m.get("worst_mm")
+                    self.st["action"] = f"② {AREA_KO[names[at]]} 평탄화 {n or 0}번 쓺" + (f", 목표와 최대 {abs(worst):.1f} mm 차이" if worst is not None else "")
+            elif m.get("state") in ("done", "rejected", "failed"):
+                f.update(tool="집음" if m.get("holding") else "보관", progress=1.0 if m.get("pass") else f["progress"])
+
+    def tamp_alive(self):
+        return time.monotonic() - self.tamp_time <= LINK_WAIT
 
     def run_tamp(self):
         """② 평탄화 뒤 다짐판 다지기 (12-16 chan, 사용자 "슥삭하고 그다음에 탕탕 치는거"). 다짐판 노드에 맡기고 기다림.
@@ -911,7 +987,10 @@ class HmiLink:
     def publish(self):
         with self.lock:
             if self.st["state"] == RUNNING and self.hb and time.monotonic() - self.hb > HEARTBEAT_TIMEOUT:
-                self.st["state"], self.st["action"] = PAUSED, "[E14] HMI 연결 끊김 -> 일시정지"
+                if self.flat_busy:                   # v2 는 일시정지가 없고, HMI 가 없으면 [정지] 도 못 누름
+                    self._request_stop("[E14] HMI 연결 끊김. 평탄화는 일시정지가 안 돼 정지")
+                else:
+                    self.st["state"], self.st["action"] = PAUSED, "[E14] HMI 연결 끊김 -> 일시정지"
             s = dict(self.st)
             s["robot_state"] = {RUNNING: "MOVING", ESTOP: "EMERGENCY_STOP"}.get(s["state"], "STANDBY")
             data = json.dumps(s, ensure_ascii=False)

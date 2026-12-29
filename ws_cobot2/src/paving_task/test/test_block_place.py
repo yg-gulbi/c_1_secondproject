@@ -1323,7 +1323,7 @@ def make_link():
     k.can_reset = k.on_reset = k.stop_reason = k.ask_answer = k.area_codes = k.hb = k.speed_req = k.on_speed = None
     k.reset_req = k.waiting = k.area_locked = False
     k.controls, k.steps, k.alarm_id, k.cells_per_area = [], [True] * 4, 0, 12
-    k.flat_cmd_pub = k.tamp_cmd_pub = None
+    k.tamp_cmd_pub = None
     k._pub = lambda pub, d: got.pub.append(d)
     k.pub = types.SimpleNamespace(publish=lambda m: got.pub.append(json.loads(m.data)))
     k.plan = {"area": "upper", "rows": 4, "cols": 3, "passes": 4, "flat_force": 20.0, "tol": 1.5, "flat_mode": "fast"}
@@ -1727,6 +1727,29 @@ def test_tamp_trouble_goes_on_with_sweeping(monkeypatch, kw):
     assert any("다지지 않" in m for m in w.out)
 
 
+def test_plate_on_curb_moves_sideways(monkeypatch):
+    """12-28 사용자: 다지다가 가끔 경계석을 누름. 걸치면 두드리지 않고 옆으로 옮겨 다시 내림."""
+    class Curb(World):
+        ys = []
+
+        @property
+        def plate_err(self):
+            y = round(self.p[1], 1)
+            if self.tool == "tamp" and self.p[2] < 90 and y not in self.ys:
+                self.ys.append(y)
+            return 8.0 if self.ys and abs(y - self.ys[0]) < .5 else 0.0
+
+        @plate_err.setter
+        def plate_err(self, v):
+            pass
+    w = Curb()
+    w.dent("lower", "1", 4, 3.0)
+    w.heals, w.hard = [0.73], 2.0                               # 땅이 실제처럼 단단해야 닿음을 느낌
+    no_hmi(monkeypatch, w, area="lower")
+    assert len(w.blocks) == 12 and not w.tool and w.taps > 0, w.out[-6:]
+    assert sum("경계석에 걸친 듯, 옆으로 +0.0" in m for m in w.out) == 1 and any("5번 두드림" in m for m in w.out), [m for m in w.out if "다지" in m or "걸친" in m]
+
+
 def test_low_ground_is_not_tamped(monkeypatch):
     w = World()
     w.heals = [0.6]                                             # -3.0 -> -1.8
@@ -2037,3 +2060,56 @@ def test_restart_resumes_from_file_and_trusts_photo(monkeypatch, tmp_path):
     log = "\n".join(w2.out)
     assert "진행 기록 불러옴" in log and "기록 4개인데 사진에는 0개" in log
     assert len(w2.blocks) == 12 and J.load(open(f))["finished"], "\n".join(l for l in w2.out if " warn " in l or " error " in l or "기록" in l)[-3000:]
+
+
+class FlatLink(Answers):
+    """[시작] 과 [② 바닥 평탄화만] 을 order 차례로 누름."""
+    def __init__(self, *order, tamp=False):
+        super().__init__()
+        self.order, self.tamp, self.did, self.ended = order, tamp, [], []
+
+    def wait_start(self, manual):
+        super().wait_start(manual)
+        if self.starts > len(self.order):
+            raise KeyboardInterrupt
+        self.flat_only = self.order[self.starts - 1] == "flat"
+
+    def step_on(self, i):
+        return True
+
+    def tamp_alive(self):
+        return self.tamp
+
+    def run_flat(self):
+        self.did.append("flat")
+
+    def run_tamp(self):
+        self.did.append("tamp")
+
+    def finish(self, state, text):
+        self.ended.append((state, text, len(self.did)))
+
+
+@pytest.mark.parametrize("tamp", [False, True])
+def test_flat_only_then_start(monkeypatch, tamp):
+    """② 만 하면 블록은 안 놓고, 이어서 [시작] 하면 다시 평탄화하지 않고 놓는다."""
+    w, k = World(), FlatLink("flat", "start", tamp=tamp)
+    run(monkeypatch, w, link=k, hmi=True, wait_hmi=True, area="lower", flat=True)
+    assert k.did == (["flat", "tamp"] if tamp else ["flat"])
+    assert "② 바닥 평탄화 끝" in k.ended[0][1] and k.ended[1][0] == "DONE", k.ended
+    check(w, "lower", PL.CODES["3"], 1.6)
+
+
+def test_flat_only_refused_after_blocks(monkeypatch):
+    """블록이 놓인 인도는 전체를 쓸지 않는다."""
+    w, k = World(), FlatLink("start", "flat")
+    run(monkeypatch, w, link=k, hmi=True, wait_hmi=True, area="lower")
+    assert k.did == [] and "이미 놓은 블록" in k.ended[-1][1], k.ended
+
+
+@pytest.mark.parametrize("tamp", [False, True])
+def test_start_flattens_first(monkeypatch, tamp):
+    """다짐판 노드가 없어도 멈추지 않고 다지기만 건너뛴다."""
+    w, k = World(), FlatLink("start", tamp=tamp)
+    run(monkeypatch, w, link=k, hmi=True, wait_hmi=True, area="lower", flat=True)
+    assert k.did == (["flat", "tamp"] if tamp else ["flat"]) and k.ended[-1][0] == "DONE", k.ended
