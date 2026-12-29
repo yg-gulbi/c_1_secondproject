@@ -359,7 +359,7 @@ class HmiNode(Node):
         if stamp > 0:
             best = min(h, key=lambda e: abs(e[0] - stamp))
             if abs(best[0] - stamp) <= near:
-                return best[2], h[-1][1]
+                return best[2], best[1]          # 12-29 chan (버그 28): 고른 표본의 받은 시각 (최신 표본 시각이 아님)
         return h[-1][2], h[-1][1]
 
 
@@ -1060,7 +1060,8 @@ class MainWindow(QMainWindow):
         self.alarm_key = None
         # 12-23 chan (리뷰 1~5·10·12~16): 공통 잠금·요청 대기 상태
         self.closing = False      # 창 닫는 중: 새 명령·팝업 안 만듦
-        self.plan_req = 0         # 계획 요청 번호 (작업 노드가 plan_result.req 로 돌려줌)
+        # 계획 요청 번호 (작업 노드가 plan_result.req 로 돌려줌). 12-29 chan (버그 11): HMI 를 다시 켜도 지난 번호와 안 겹치게 시각에서 시작
+        self.plan_req = int(time.time() * 1000) % 10**9
         self.plan_wait = None     # {"req", "t", "then": None|"start"|"fresh", "sent_pr"} 계획 답 기다리는 중
         self.insp_pending = None  # {"area", "t", "seq0"} 검사 요청을 보냈고 검사 노드가 아직 시작 안 함
         self.insp_manual = False
@@ -1508,7 +1509,9 @@ class MainWindow(QMainWindow):
 
     def stock_busy(self):
         m = self.node.stock_meas or {}
-        return (time.time() - self.stock_sent_t < 5.0 and not (self.stock_alive() and m.get("state") == "done")) \
+        # 12-29 chan (버그 20): 요청 뒤에는 '이번 요청의' 끝(요청 때와 다른 seq 의 done)이 와야 풀림. 지난 done 은 안 침
+        fresh_done = m.get("state") == "done" and m.get("seq") != getattr(self, "stock_seq0", None)
+        return (time.time() - self.stock_sent_t < 5.0 and not (self.stock_alive() and fresh_done)) \
             or (self.stock_alive() and m.get("state") == "measuring")
 
     def interlock(self, kind):
@@ -1530,6 +1533,19 @@ class MainWindow(QMainWindow):
             return False, "작업 노드 연결 없음 (로봇을 같이 쓰는지 알 수 없어 막음)"
         if s.get("manual"):
             return False, f"수동 동작 중: {s['manual']}"
+        # 12-29 chan (버그 07): 실물 작업 노드는 수동 이동 중에도 manual 을 안 보냄 → 관절이 실제로 움직이면 막음
+        if kind != "repair" and s.get("state") in P.MANUAL_STATES and self.robot_moving():
+            return False, "로봇이 움직이는 중 (수동 동작이 끝난 뒤 다시)"
+        # 12-29 chan (버그 03): 부분 보수 요청부터 끝 확인까지는 다른 동작을 안 받음
+        if kind != "repair" and self.repair_running():
+            return False, "부분 보수 중"
+        if kind == "repair":
+            if getattr(self, "cctv_on", False):
+                return False, f"CCTV 접근 경고 중 ({P.CCTV_ALARM})"
+            if self.robot_moving():
+                return False, "로봇이 움직이는 중"
+            if s.get("state") not in P.MANUAL_STATES:
+                return False, "작업 노드가 일하는 중"
         if kind in ("manual", "inspect", "stock") and s.get("state") not in P.MANUAL_STATES:
             return False, "작업 노드가 일하는 중"
         if kind != "inspect" and self.insp_busy():
@@ -1541,6 +1557,12 @@ class MainWindow(QMainWindow):
         if kind == "stock" and self.stock_busy():
             return False, "재고 측정 중"
         return True, ""
+
+    def robot_moving(self):
+        """12-29 chan (버그 07): 관절 속도가 0.5 °/s 넘으면 움직이는 중 (관절 값이 1초 안에 들어올 때만 판단)."""
+        jv = self.node.guard.jvel
+        fresh = self.node.joint_deg is not None and time.time() - self.node.joint_time < LINK_TIMEOUT
+        return bool(fresh and jv and max(abs(x) for x in jv) > 0.5)
 
     def check_lock(self, kind, what):
         ok, why = self.interlock(kind)
@@ -1557,6 +1579,10 @@ class MainWindow(QMainWindow):
             self.plan_wait["then"] = None
         self.stock_sent_t = 0.0
         self.node.cancel_helpers(estop=estop)
+        if self.repair_running():                      # 12-29 chan (버그 02): 보수 요청 대기·진행 중이면 보수 노드에도 멈춤
+            self.node.repair_req_pub.publish(String(data=json.dumps({"cmd": "stop", "seq": self.repair.get("seq")})))
+            self.repair["stop_t"] = time.time()
+            self.log("WARN", f"부분 보수 멈춤 요청 ({why}) → 보수 노드의 멈춤 확인을 기다림")
 
     def request_stock(self):
         if not self.require("재고 측정"):
@@ -1570,6 +1596,7 @@ class MainWindow(QMainWindow):
         else:
             self.node.send("control", command="stock_measure")   # 없으면 작업 노드가 직접 잼
         self.stock_sent_t = time.time()
+        self.stock_seq0 = (self.node.stock_meas or {}).get("seq")      # 12-29 chan (버그 20)
         self.tabs.setCurrentIndex(0)
         self.log("INFO", "[사용자] 재고 측정 요청" + (f" (필요 {need}개)" if need else ""))
 
@@ -1582,9 +1609,17 @@ class MainWindow(QMainWindow):
             return
         if not self.check_lock("task", f"{P.STAGES[i]}만 실행"):
             return
-        if not (self.node.status or {}).get("plan"):
+        plan = (self.node.status or {}).get("plan")
+        if not plan:
             self.log("WARN", f"{P.STAGES[i]}: 시공 계획을 먼저 적용하세요")
             return
+        steps = plan.get("steps") or [True] * 4
+        if not steps[i]:                                  # 12-29 chan (버그 14): 계획에서 끈 공정은 단독 실행도 안 함
+            self.log("WARN", f"{P.STAGES[i]}: 계획에서 꺼져 있어 실행하지 않음 (계획에서 켠 뒤 다시)")
+            return
+        if i == 2:
+            self.log("INFO", "③만 실행: 작업 노드는 놓기 전에 ① 적재대 확인을 함께 합니다"
+                     + (" (계획에 ② 평탄화가 켜져 있으면 ② 도 함께)" if steps[1] else ""))
         self.cmd("run_stage", "INFO", f"{'①②③④'[i]} {P.STAGES[i]}만 실행", stage=i)
 
     def request_inspect(self, only=None):
@@ -1592,15 +1627,15 @@ class MainWindow(QMainWindow):
         [단차 검사]. 12-18: 설치 구역 콤보의 인도를 검사 (예전엔 area 를 안 보내 항상 위쪽 인도).
         양쪽이면 위쪽 → 아래쪽 순서로, 위쪽이 끝난 뒤 아래쪽 요청을 보냄 (검사 노드는 검사 중 요청을 무시)."""
         if not self.require("단차 검사"):
-            return
+            return False
         if not self.inspect_alive():
             self.log("WARN", "단차 검사 노드 연결 없음")
-            return
+            return False
         if not self.check_lock("inspect", "단차 검사"):
-            return
+            return False
         if getattr(self, "cctv_on", False):                  # 12-28 chan: CCTV 침입 중에는 ④ 도 막음 ([시작]·[재개] 와 같게)
             self.log("WARN", f"[CCTV] {P.CCTV_ALARM} 사람이 나간 뒤 다시 누르세요")
-            return
+            return False
         s = self.node.status
         plan = s["plan"] if s and s.get("plan") else {}
         tol = plan.get("tol")
@@ -1611,7 +1646,7 @@ class MainWindow(QMainWindow):
         sel = [a for a in areas if a == only] if only in ("upper", "lower") else []
         if only in ("upper", "lower") and not sel:
             self.log("WARN", f"단차 검사: 계획에 {P.AREAS.get(only, only)}이(가) 없습니다")
-            return
+            return False
         sel = sel or areas
         if len(sel) < len(areas):
             area = sel[0]
@@ -1623,6 +1658,7 @@ class MainWindow(QMainWindow):
         self.send_next_inspect(tol)
         self.tabs.setCurrentIndex(3)
         self.log("INFO", f"[사용자] 단차 검사 요청: {P.AREAS.get(area, area)}" + (f" (허용 ±{tol:.1f} mm)" if tol else ""))
+        return True
 
     def send_next_inspect(self, tol=None):
         if not self.insp_queue:
@@ -1633,7 +1669,8 @@ class MainWindow(QMainWindow):
             tol = plan.get("tol")
         self.insp_tol, self.insp_started = tol, False
         m = self.node.insp_meas or {}
-        self.insp_pending = {"area": area, "t": time.time(), "seq0": m.get("seq")}   # 12-23 chan (리뷰 10)
+        self.insp_pending = {"area": area, "t": time.time(), "seq0": m.get("seq"),   # 12-23 chan (리뷰 10)
+                             "count": [c + offset for c in cells] if cells else []}   # 12-29 chan (버그 16): 시작이 확인되면 셈
         self.node.request_inspect(tol, area, offset, keep, cells)
         self.log("INFO", f"단차 검사 시작 요청: {P.AREAS.get(area, area)}"
                  + (f" 칸 {', '.join(str(c + offset) for c in cells)}" if cells else ""))
@@ -1654,6 +1691,7 @@ class MainWindow(QMainWindow):
             if same_area and (m.get("seq") != pend["seq0"] or m.get("state") in ("measuring", "deciding")):
                 self.insp_pending = None
                 self.insp_started = True
+                self.reinsp_started(pend.get("count") or [])
             elif time.time() - pend["t"] > self.INSP_START_TIMEOUT:
                 self.insp_fail("검사 요청에 답이 없습니다 (요청 유실 또는 검사 노드 재시작)")
                 return
@@ -1687,6 +1725,13 @@ class MainWindow(QMainWindow):
                             ("불합격·실패 칸 재검사", lambda: self.request_reinspect(None)), ("닫기", None)])
                 return
             self.send_next_inspect(self.insp_tol)
+
+    def reinsp_started(self, nos):
+        """12-29 chan (버그 16): 재검사 횟수는 그 인도 검사가 실제로 시작된 것을 본 뒤에 셈 (요청이 막히거나 유실되면 안 셈)."""
+        if not hasattr(self, "reinsp_count"):
+            self.reinsp_count = {}
+        for n in nos:
+            self.reinsp_count[n] = self.reinsp_count.get(n, 0) + 1
 
     def insp_fail(self, msg):
         self.log("ERROR", f"단차 검사: {msg} → 남은 인도 검사 안 함")
@@ -1779,7 +1824,8 @@ class MainWindow(QMainWindow):
             return
         # 12-23 chan (리뷰 6): 예전엔 시작·재개·알람 선택이 사전 정지를 저절로 재무장했음 → 재무장은 [재무장]으로만.
         #   시작·재개는 두산 안전 정지·사전 정지·로봇 상태 응답 없음이면 안 보냄
-        if cmd in ("start", "resume", "run_stage") and getattr(self, "cctv_on", False):   # 12-28 chan: CCTV 침입 중
+        if (cmd in ("start", "resume", "run_stage") or (cmd == "action" and kw.get("name") != "stop")) \
+                and getattr(self, "cctv_on", False):   # 12-28 chan: CCTV 침입 중 (12-29 버그 06: 알람에서 계속하기도)
             self.log("WARN", f"[CCTV] 작업구역 근처에 아직 사람이 있어 {text} 안 함")
             self.popup("cctv", QMessageBox.Warning, "접근 경고 (CCTV)",
                        f"<b>{P.CCTV_ALARM}</b><br><br>사람이 작업구역 밖으로 나간 뒤 다시 누르세요.")
@@ -1952,6 +1998,9 @@ class MainWindow(QMainWindow):
             self.chat.status("알아들은 말이 없어요. 말풍선을 누르고 다시 말씀하세요")
             return
         self.chat.add("me", text)
+        if self.voice_stop_first(text):                # 12-29 chan (버그 09): 대화창에서도 멈추는 말은 모델을 안 기다림
+            self.chat.add("note", "멈춤 명령을 바로 보냈습니다")
+            return
         self.talk.heard("작업자", text)
         self.chat.status("알아듣는 중...")
         tid, talk = self.talk_id, self.talk
@@ -2001,8 +2050,9 @@ class MainWindow(QMainWindow):
                 if bad:
                     self.talk_say(f"적용할 수 없어요. {bad[0]}")
                     return
-                self.chat.add("note", "계획을 적용했습니다")
-                self.tts.say("계획을 적용했습니다.")
+                self.chat.add("note", "계획 적용을 요청했습니다. 작업 노드 답을 기다립니다")
+                self.tts.say("계획 적용을 요청했습니다.")
+                self.plan_voice_wait = True                # 12-29 chan (버그 10): 결과 안내는 plan_ack_tick 에서 한 번
                 self.talk_end()
                 dlg.voice_plan({"do": "apply"})
                 return
@@ -2047,6 +2097,8 @@ class MainWindow(QMainWindow):
             self.lbl_stt.setText(f"'{text}' → 녹음 뒤 화면·사용자가 바뀌어 실행 안 함")
             self.log("INFO", f"[음성] '{text}' → 녹음 뒤 상태가 바뀌어 버림")
             return
+        if self.voice_stop_first(text):                # 12-29 chan (버그 09): 계획 창이 떠 있어도 멈추는 말이 먼저
+            return
         if self.plan_dlg is not None and self.plan_dlg.isVisible():
             # 12-23 chan: 시공 계획 창이 떠 있으면 말 전체를 계획 키워드로 (LLM 은 느려서 뒤 스레드)
             self.lbl_stt.setText(f"'{text}' → 계획 키워드 찾는 중...")
@@ -2067,6 +2119,14 @@ class MainWindow(QMainWindow):
                              daemon=True).start()
             return
         self.voice_run(text, VA.rule_intent(text), "낱말")
+
+    def voice_stop_first(self, text):
+        """12-29 chan (버그 09): 비상정지·정지·일시정지 같은 말은 어느 음성 경로든 LLM 없이 바로."""
+        key, _ = STT.parse(text)
+        if key in STT.IMMEDIATE:
+            self.voice_run(text, {"kind": "command", "key": key, "area": None, "pct": None}, "낱말")
+            return True
+        return False
 
     def voice_ctx_ok(self):
         ctx = getattr(self, "stt_ctx", None)
@@ -2265,7 +2325,7 @@ class MainWindow(QMainWindow):
         s = self.node.status or {}
         warn = ("정지·완료 상태라 적용하면 처음부터 다시 합니다 (지금까지의 진행 기록·이어서 하기 파일이 지워짐)"
                 if s.get("state") in (P.STOPPED, P.DONE) else "")
-        dlg = PlanEditor(self, self.plan_draft, warn, mic=self.mic_clicked)
+        dlg = PlanEditor(self, getattr(self, "plan_edit", None) or self.plan_draft, warn, mic=self.mic_clicked)
         self.plan_dlg = dlg
         self.stt_token += 1                       # 12-23 chan (리뷰 17): 창을 열기 전 시작한 음성 결과는 이 창에 안 씀
         if getattr(self, "talk_after_plan", False):    # 12-28 chan: 대화로 연 계획 창은 계획 대화를 바로 시작
@@ -2319,19 +2379,36 @@ class MainWindow(QMainWindow):
         if not mine:
             if time.time() - w["t"] > self.PLAN_TIMEOUT:
                 self.plan_wait = None
+                self.plan_not_applied(s, "답 없음")
                 self.log("ERROR", "계획 적용 답이 없습니다 (작업 노드 확인). 시작하지 않음")
                 self.popup("plan", QMessageBox.Warning, "계획 적용 실패", "<b>작업 노드가 계획에 답하지 않았습니다</b><br>"
                            "화면의 계획은 아직 적용되지 않은 초안입니다. 작업 노드를 확인한 뒤 다시 [계획 적용]을 누르세요.")
             return
         self.plan_wait = None
         if not pr.get("accepted"):
+            self.plan_not_applied(s, "거절")
             return                                   # 거절 팝업은 refresh 의 plan_result 처리에서
+        self.plan_edit = None
+        if getattr(self, "plan_voice_wait", False):
+            self.plan_voice_wait = False
+            self.tts.say("계획을 적용했습니다.")
         self.reset_inspect_data()                    # 12-23 chan (리뷰 12): 승인된 새 계획 → 검사 결과·이력 새로
         then = w.get("then")
         if then == "start":
             self.cmd("start", "INFO", "자동 시공 시작")
         elif then == "fresh":
             self._start_if_reset(pr.get("msg") or "")
+
+    def plan_not_applied(self, s, why):
+        """12-29 chan (버그 10·13): 거절·답 없음 → 화면 요약은 지금 적용된 계획, 보낸 계획은 다음에 창을 열 때 초안으로."""
+        self.plan_edit = dict(self.plan_draft)
+        approved = (s or {}).get("plan")
+        if approved:
+            self.fill_plan_form(approved)
+            self.log("WARN", f"계획 {why}: 화면은 지금 적용된 계획으로 되돌림 (보낸 계획은 [계획 짜기] 창에 초안으로 남음)")
+        if getattr(self, "plan_voice_wait", False):
+            self.plan_voice_wait = False
+            self.tts.say("계획이 적용되지 않았습니다. 화면을 확인해 주세요.")
 
     def reset_inspect_data(self):
         m = self.node.insp_meas or {}
@@ -2636,6 +2713,8 @@ class MainWindow(QMainWindow):
         m = self.node.stock_meas
         if not m or (m.get("seq", 0) == 0 and m.get("state") != "measuring"):
             return None
+        if not self.stock_alive():                     # 12-29 chan (버그 20): 재고 노드가 끊기면 지난 값 대신 작업 노드 값
+            return None
         need = s["stock"]["need"] if s and s.get("plan") else m.get("need", 0)
         cur = m.get("current", -1)
         if self.changed("stock_seq_state", (m.get("seq"), m.get("state"))):
@@ -2862,6 +2941,7 @@ class MainWindow(QMainWindow):
             saved = bool(ok and not s.get("sim") and self.ieta.save())      # 실기만 저장 (설치 ETA 와 같은 규칙)
             self.log("INFO", f"④ 단차 검사 걸린 시간 {ETA.fmt(took)}" + (f" → 인도당 예상 {ETA.fmt(self.ieta.sec)}" if ok else " (학습 안 함)")
                      + (" 저장" if saved else ""))
+        self.auto_inspect_retry()
         if not (st == P.DONE and prev not in (None, P.DONE) and getattr(self, "run_full", False)):
             return
         if getattr(self, "auto_insp_sent", False):       # 12-28 jhk: [시작] 한 번에 자동 ④ 는 한 번만 (완료가 다시 와도 로봇이 또 안 움직이게)
@@ -2872,9 +2952,24 @@ class MainWindow(QMainWindow):
         if not self.inspect_alive():
             self.log("WARN", "④ 단차 검사: 검사하는 노드 소식이 없어 이어서 못 함 → 연결 뒤 [④ 단차 검사]")
             return
-        self.auto_insp_sent = True
+        # 12-29 chan (버그 19): 실제로 보냈을 때만 '보냄'. 막히면 10초 동안 2초마다 다시, 그래도 안 되면 사유를 남기고 수동으로
+        self.auto_insp_try = {"t0": time.time(), "t": 0.0}
+        self.auto_inspect_retry()
+
+    def auto_inspect_retry(self):
+        a = getattr(self, "auto_insp_try", None)
+        if not a or getattr(self, "auto_insp_sent", False):
+            return
+        now = time.time()
+        if now - a["t"] < 2.0:
+            return
+        a["t"] = now
         self.log("INFO", "[자동] ③ 설치가 끝나 ④ 단차 검사를 이어서 요청 (작업 노드가 깊이로 잼)")
-        self.request_inspect()
+        if self.request_inspect():
+            self.auto_insp_sent, self.auto_insp_try = True, None
+        elif now - a["t0"] > 10.0:
+            self.auto_insp_try = None
+            self.log("WARN", "[자동] ④ 단차 검사를 보내지 못함 (위 사유) → 준비되면 [④ 단차 검사]를 누르세요")
 
     def insp_eta_apply(self, r, s, plan):
         """설치 남은 시간 r 에 ④ 를 더한 표시용 값."""
@@ -2897,6 +2992,12 @@ class MainWindow(QMainWindow):
 
     CCTV_ACTIVE = (P.RUNNING, P.CALIB, P.PAUSED, P.ALARM)    # 작업이 진행 중인 상태 (이때만 알람창·안내)
     CCTV_REPEAT_S = 10.0                                     # 사람이 계속 있으면 안내를 이 간격으로 다시
+
+    def cctv_pause(self, why):
+        """12-29 chan (버그 06): 일시정지 요청 (확인은 상태가 PAUSED 로 바뀔 때 cctv_tick 이 로그)."""
+        self.cctv_pause_t = time.time()
+        self.node.send("pause", reason="cctv")                # 안전 정지는 권한과 관계없이 보냄
+        self.log("WARN", f"[CCTV] {P.CCTV_ALARM} ({why}) → 일시정지 요청")
 
     def cctv_tick(self):
         """12-28 chan (사용자 "사람이 로봇 근처를 지나가면 HMI 에 전송하고 일시정지, TTS '접근 제한 구역입니다',
@@ -2925,9 +3026,9 @@ class MainWindow(QMainWindow):
             self.cctv_on = True
             n = d.get("n_zone", 0)
             if st in (P.RUNNING, P.CALIB):
-                self.node.send("pause", reason="cctv")        # 안전 정지는 권한과 관계없이 보냄
-                self.log("WARN", f"[CCTV] {P.CCTV_ALARM} ({n}명) → 일시정지")
-                what = "작업을 일시정지했습니다.<br>사람이 작업구역 밖으로 나간 것을 확인한 뒤 [재개]를 누르세요."
+                self.cctv_pause(f"{n}명")
+                what = ("작업 노드에 일시정지를 요청했습니다 (멈추면 상태가 '일시정지'로 바뀝니다).<br>"
+                        "사람이 작업구역 밖으로 나간 것을 확인한 뒤 [재개]를 누르세요.")
             elif manual_job:
                 self.stop_all(f"CCTV 침입 ({manual_job})")
                 self.log("WARN", f"[CCTV] {P.CCTV_ALARM} ({n}명) → {manual_job} 멈춤")
@@ -2940,10 +3041,15 @@ class MainWindow(QMainWindow):
                 self.tts.say(P.CCTV_TTS, urgent=True)
                 self.cctv_said = now
             self.db_pub("cctv", level="WARN", text=P.CCTV_ALARM, event="in", n=n, state=st)
+        elif hit and st in (P.RUNNING, P.CALIB) and now - getattr(self, "cctv_pause_t", 0.0) > 2.0:
+            self.cctv_pause("사람이 있는 채로 운전 상태가 됨")      # 12-29 chan (버그 06)
         elif hit and (st in self.CCTV_ACTIVE or manual_job) and now - self.cctv_said > self.CCTV_REPEAT_S:
             self.tts.say(P.CCTV_TTS, urgent=True)             # 계속 있으면 다시 안내
             self.cctv_said = now
-        elif not hit and self.cctv_on:
+        if getattr(self, "cctv_pause_t", 0.0) and st == P.PAUSED:
+            self.cctv_pause_t = 0.0
+            self.log("INFO", "[CCTV] 작업 노드가 일시정지함 (확인)")
+        if not hit and self.cctv_on:
             self.cctv_on = False
             self.log("INFO", "[CCTV] 작업구역 근처에 사람 없음 → 확인 후 [재개]")
             self.db_pub("cctv", level="INFO", text="사람 나감", event="out", n=0, state=st)
@@ -3181,6 +3287,8 @@ class MainWindow(QMainWindow):
         if self.repair_running():
             self.log("WARN", "부분 보수: 이미 보수 중입니다")
             return
+        if not self.check_lock("repair", "부분 보수"):          # 12-29 chan (버그 03): 검사·재고·수동·CCTV·계획 대기와 겹치지 않게
+            return
         s, m = self.node.status, self.node.insp_meas or {}
         if s and s.get("state") not in P.MANUAL_STATES:
             self.log("WARN", "부분 보수는 대기·정지·완료 상태에서만 됩니다")
@@ -3222,7 +3330,13 @@ class MainWindow(QMainWindow):
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
         if ans != QMessageBox.Yes or self.repair_running():
             return
-        self.repair_seq = getattr(self, "repair_seq", 0) + 1
+        if not self.check_lock("repair", "부분 보수") or not self.require("부분 보수"):   # 12-29 chan (버그 03): 창을 띄운 사이 바뀐 상태
+            return
+        s = self.node.status
+        if self.insp_busy() or (s and s.get("state") not in P.MANUAL_STATES):
+            self.log("WARN", "부분 보수: 확인하는 사이 다른 작업이 시작돼 요청하지 않음")
+            return
+        self.repair_seq = max(getattr(self, "repair_seq", 0), int(time.time() * 1000) % 10**9) + 1   # 12-29: HMI 를 다시 켜도 안 겹치게
         self.repair = {"seq": self.repair_seq, "state": "starting", "area": area, "cell": cell, "gone": [cell],
                        "stage": None, "pushes": 0, "msg": "요청 보냄", "t_req": time.time()}
         self.node.repair_req_pub.publish(String(data=json.dumps(
@@ -3233,8 +3347,9 @@ class MainWindow(QMainWindow):
     def stop_repair(self):
         if not self.repair_running():
             return
-        self.node.repair_req_pub.publish(String(data=json.dumps({"cmd": "stop"})))
-        self.log("WARN", "[사용자] 부분 보수 멈춤 요청 (로봇 정지)")
+        self.node.repair_req_pub.publish(String(data=json.dumps({"cmd": "stop", "seq": self.repair.get("seq")})))
+        self.repair["stop_t"] = time.time()
+        self.log("WARN", "[사용자] 부분 보수 멈춤 요청 (로봇 정지) → 보수 노드의 멈춤 확인을 기다림")
 
     def repair_poll(self):
         """보수 상태 메시지 → self.repair, 단계 로그·음성, 끝나면 결과 팝업 + 그 칸 재검사 제안."""
@@ -3242,8 +3357,19 @@ class MainWindow(QMainWindow):
         q = self.node.repair_msgs
         while q:
             d = q.popleft()
+            if r and d.get("state") == "idle" and r.get("state") in self.REPAIR_RUN:
+                # 12-29 chan (버그 15·02): 보수 노드가 '쉬는 중'이라고 함 = 우리 요청을 안 받았거나 이미 끝남
+                if r.get("state") == "starting" and not r.get("accepted") and time.time() - r.get("t_req", 0) > 4.0:
+                    r.update(state="fail", msg="보수 노드가 요청을 받지 않음 (요청 유실). 상태를 확인하고 다시 요청하세요",
+                             t_end=time.time())
+                    self.repair_done(r)
+                elif r.get("stop_t") and time.time() - r["stop_t"] > 2.0:
+                    r.update(state="stopped", msg="보수 노드가 쉬는 중 (멈춤 확인)", t_end=time.time())
+                    self.repair_done(r)
+                continue
             if not r or d.get("seq") != r.get("seq") or d.get("state") == "idle":
                 continue
+            r["accepted"] = True                      # 12-29 chan (버그 15): 이 요청 번호로 답이 옴
             st = d.get("state")
             if st == "exited":                        # repair_serve: 자식이 끝남. 끝 상태를 못 받았으면 실패로
                 if r.get("state") in self.REPAIR_RUN:
@@ -3266,8 +3392,9 @@ class MainWindow(QMainWindow):
             if d.get("judge") and d.get("judge") != r.get("judge_logged"):
                 r["judge_logged"] = d["judge"]
                 self.log("INFO", f"부분 보수 판정: {d['judge']}")
-        if r and r.get("state") == "starting" and time.time() - r.get("t_req", 0) > 20 and not self.repair_alive():
-            r.update(state="fail", msg="보수 노드가 답하지 않음", t_end=time.time())
+        if r and r.get("state") == "starting" and not r.get("accepted") and time.time() - r.get("t_req", 0) > 20:
+            # 12-29 chan (버그 15): 노드가 살아 있어도 요청에 대한 답이 없으면 결과 미확인
+            r.update(state="fail", msg="보수 시작 답이 없음 (결과 미확인: 보수 노드 터미널에서 실행 여부 확인)", t_end=time.time())
             self.repair_done(r)
         run = self.repair_running()
         self.btn_repair.setEnabled(not run and self.role == "admin" and self.repair_alive())
@@ -3310,6 +3437,11 @@ class MainWindow(QMainWindow):
         if s and s.get("state") not in P.MANUAL_STATES:
             self.log("WARN", "재검사는 대기·정지·완료 상태에서만 됩니다")
             return
+        if self.insp_pending or not self.check_lock("inspect", "재검사"):    # 12-29 chan (버그 04): ④ 버튼과 같은 잠금
+            return
+        if getattr(self, "cctv_on", False):
+            self.log("WARN", f"[CCTV] {P.CCTV_ALARM} 사람이 나간 뒤 다시 요청하세요 (재검사 안 함)")
+            return
         g = self.plan_geom()
         if not g:
             self.log("WARN", "재검사: 적용된 계획이 없음")
@@ -3333,10 +3465,6 @@ class MainWindow(QMainWindow):
         if not nos:
             self.log("INFO", "재검사할 칸이 없음")
             return
-        if not hasattr(self, "reinsp_count"):
-            self.reinsp_count = {}
-        for n in nos:
-            self.reinsp_count[n] = self.reinsp_count.get(n, 0) + 1
         by_area = {}
         for n in nos:
             k = (n - 1) // rc
@@ -3346,7 +3474,8 @@ class MainWindow(QMainWindow):
         self.insp_started, self.insp_manual = False, True
         self.send_next_inspect(None)
         self.tabs.setCurrentIndex(3)
-        self.log("INFO", f"[사용자] 재검사 요청: {', '.join(f'{n}번' for n in nos)}")
+        self.log("INFO", f"[사용자] 재검사 요청: {', '.join(f'{n}번' for n in nos)} "
+                 "(작업 노드 깊이 검사는 그 인도 전체를 다시 재고 판정도 전체가 바뀜. 횟수는 고른 칸만 셈)")
 
     def update_depth(self, plan, m=None):
         """12-28 chan: 작업 노드가 깊이로 잰 결과 파일(inspect_result 의 csv = …/depth_시각.json)을 읽어 ④ 2D·3D 아래 칸과 AR 에.
@@ -3605,7 +3734,7 @@ class MainWindow(QMainWindow):
     def busy_for_exit(self):
         s = self.node.status
         return (bool(s) and (s.get("state") in (P.RUNNING, P.PAUSED, P.ALARM, P.CALIB) or bool(s.get("manual")))) \
-            or self.insp_busy() or self.stock_busy()
+            or self.insp_busy() or self.stock_busy() or self.repair_running() or self.robot_moving()      # 12-29 chan (버그 02·07)
 
     def shutdown(self, why):
         """12-23 chan (리뷰 5): 창 닫기·Ctrl+C·종료 신호 공통. 새 명령·팝업 금지 → 일하는 중이면 작업 노드·검사·재고 정지 +

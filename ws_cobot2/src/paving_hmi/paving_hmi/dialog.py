@@ -23,6 +23,11 @@ STEP_NAME = ("재고 확인", "평탄화", "블록 설치", "단차 검사")
 MAX_HIST = 12
 
 YES = ("응", "네", "예", "좋아", "적용", "그래", "맞아", "오케이", "ok")
+# 12-29 chan (버그 08): 대답 낱말은 말 전체가 그 낱말(+ 끝맺음)일 때만 동의. "예상", "안 되겠네" 같은 말 안의 글자로는 동의 안 함
+YES_FULL = ("응", "어", "네", "네네", "넹", "예", "넵", "좋아", "좋아요", "좋습니다", "적용", "적용해", "적용해줘", "적용해 줘", "적용해주세요",
+            "적용해 주세요", "그래", "그래요", "맞아", "맞아요", "맞습니다", "오케이", "ok", "okay", "확인", "진행", "진행해")
+YES_TAIL = "요.!~ "
+NEG = ("안", "않", "말고", "못", "싫")
 KEEP = ("그대로", "기본", "알아서", "패스", "넘어가", "상관없", "아무거나")
 CANCEL = ("취소", "그만", "닫아", "안 할래", "안할래")
 NO = ("아니", "잠깐", "아냐")
@@ -40,6 +45,16 @@ def _json(raw):
 def _has(text, words):
     t = (text or "").replace(" ", "").lower()
     return any(w.replace(" ", "") in t for w in words)
+
+
+def _yes(text):
+    """12-29 chan (버그 08): 낱말 방식 동의 = 말 전체가 대답 낱말 하나 (앞뒤 쉼표·마침표·요 정도만 허용), 부정어가 없을 때."""
+    t = re.sub(r"[\s,.!?~]+", " ", (text or "").lower()).strip()
+    if not t or any(n in t for n in NEG):
+        return False
+    parts = [p.strip(YES_TAIL) for p in re.split(r"[ ,]", t) if p.strip(YES_TAIL)]
+    full = {w.replace(" ", "") for w in YES_FULL}
+    return bool(parts) and all(p.replace(" ", "") in full for p in parts) or t.replace(" ", "") in full
 
 
 def _areas(area):
@@ -145,7 +160,7 @@ class PlanTalk:
         kw = PV.rule_keywords(text)
         kw.pop("do", None)
         return ({"kw": kw, "keep": _has(text, KEEP), "cancel": _has(text, CANCEL),
-                 "no": _has(text, NO), "yes": not _has(text, NO) and _has(text, YES)}, "rule")
+                 "no": _has(text, NO), "yes": not _has(text, NO) and _yes(text)}, "rule")
 
     def heard(self, who, text):
         self.hist.append((who, text))

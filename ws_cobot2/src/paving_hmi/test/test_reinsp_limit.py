@@ -16,8 +16,12 @@ def fake():
         node=types.SimpleNamespace(status={"state": P.DONE}, insp_meas={}),
         require=lambda *a, **k: True, inspect_alive=lambda: True,
         plan_geom=lambda: (2, 6, ["upper"], 12), log=lambda lv, t: logs.append(t),
-        send_next_inspect=lambda tol: (sent.append(list(o.insp_queue)), o.insp_queue.clear()),   # 검사가 바로 끝난 셈
+        insp_pending=None, cctv_on=False, check_lock=lambda *a: True,
+        send_next_inspect=lambda tol: (sent.append(list(o.insp_queue)),          # 검사가 바로 시작·끝난 셈
+                                       [o.reinsp_started([c + q[1] for c in q[3] or []]) for q in o.insp_queue],
+                                       o.insp_queue.clear()),
         tabs=types.SimpleNamespace(setCurrentIndex=lambda i: None))
+    o.reinsp_started = types.MethodType(H.MainWindow.reinsp_started, o)
     o.reinsp_left = types.MethodType(H.MainWindow.reinsp_left, o)
     o.request_reinspect = types.MethodType(H.MainWindow.request_reinspect, o)
     return o
@@ -42,3 +46,21 @@ def test_repair_resets():
     assert o.reinsp_left(5) == 0
     o.reinsp_count.pop(5)                                # repair_done 이 하는 것
     assert o.reinsp_left(5) == 3
+
+
+def test_not_counted_until_started():
+    """12-29 (버그 16): 보냈어도 검사 시작을 못 보면 횟수를 안 셈."""
+    o = fake()
+    o.send_next_inspect = lambda tol: (o.sent.append(list(o.insp_queue)), o.insp_queue.clear())
+    o.request_reinspect("5")
+    assert len(o.sent) == 1 and o.reinsp_left(5) == 3
+
+
+def test_blocked_by_lock_or_cctv():
+    """12-29 (버그 04): 재검사도 ④ 버튼과 같은 잠금·CCTV."""
+    o = fake()
+    o.check_lock = lambda *a: False
+    o.request_reinspect("5")
+    o.check_lock, o.cctv_on = (lambda *a: True), True
+    o.request_reinspect("5")
+    assert o.sent == []

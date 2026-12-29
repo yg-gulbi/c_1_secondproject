@@ -69,6 +69,7 @@ class Speaker:
         self.q = queue.Queue(maxsize=8)
         self.proc, self.lock = None, threading.Lock()     # 12-28 chan: 지금 재생 중인 aplay (급한 안내가 끊음)
         self.cut = False
+        self.urgent_n = 0                                  # 12-29 chan (버그 29): 급한 안내가 온 횟수 (소리 파일 만드는 중인 문장도 버림)
         (LOG_DIR / "cache").mkdir(parents=True, exist_ok=True)
         threading.Thread(target=self._run, daemon=True).start()
 
@@ -89,6 +90,7 @@ class Speaker:
                 except queue.Empty:
                     break
             with self.lock:
+                self.urgent_n += 1
                 if self.proc is not None and self.proc.poll() is None:
                     self.cut = True
                     self.proc.terminate()
@@ -156,8 +158,13 @@ class Speaker:
             self._record(text, False, "꺼짐" if self.ready else self.why_off)
             return
         try:
+            n0 = self.urgent_n
             wav = str(self._wav(text))
             with self.lock:
+                if self.urgent_n != n0:          # 12-29 chan (버그 29): 만드는 사이 급한 안내가 옴 → 이 문장은 버리고 급한 것 먼저
+                    self.proc = None
+                    self._record(text, False, "급한 안내가 끊음")
+                    return
                 self.cut = False
                 self.proc = subprocess.Popen(["aplay", "-q", wav], stderr=subprocess.PIPE)
             _, err = self.proc.communicate(timeout=60)

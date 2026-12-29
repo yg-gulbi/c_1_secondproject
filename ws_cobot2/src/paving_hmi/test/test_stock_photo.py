@@ -42,3 +42,16 @@ def test_no_photo_when_image_old_or_missing(tmp_path):
     assert rows[0][0] is None and "10초 전" in rows[0][1]
     assert rows[1] == (None, "카메라 영상 없음")
     assert o.db.execute("SELECT COUNT(*) FROM stock_counts").fetchone()[0] == 4     # 개수는 그대로 남음
+
+
+def test_aborted_measure_not_saved(tmp_path):
+    """12-29 (버그 26): 측정 중 정지·비상정지면 개수·사진을 남기지 않음. 정지 상태에서 시작한 측정은 그대로 남김."""
+    o = fake(tmp_path, b"\xff\xd8jpeg", 0.5)
+    o.log_stock({"state": L.P.READY, "stock": {"measuring": True}}, {"state": L.P.READY, "stock": {}})
+    o.log_stock({"state": L.P.ESTOP, "stock": {"measuring": False, "counts": [1]}},
+                {"state": L.P.READY, "stock": {"measuring": True}})
+    o.log_stock({"state": L.P.STOPPED, "stock": {"measuring": True}}, {"state": L.P.STOPPED, "stock": {}})
+    o.log_stock({"state": L.P.STOPPED, "stock": {"measuring": False, "counts": [3]}},
+                {"state": L.P.STOPPED, "stock": {"measuring": True}})
+    assert o.db.execute("SELECT COUNT(*) FROM stock_photos").fetchone()[0] == 1
+    assert o.db.execute("SELECT meas FROM stock_counts").fetchall() == [(1,)]

@@ -23,8 +23,10 @@ function render(d){
  const s=d.status;
  if(!s||!d.task_ok){$("state").textContent="작업 노드 연결 없음";$("state").style.background="#7f8c8d";}
  load_depth(d.depth_seq||0);          // 12-28 chan: ④ 깊이 높이 지도 (HMI 가 보낸 /paving/depth_view, 바뀔 때만 받음). 작업 노드가 없어도 보임
+ cctv((d.extra||{}).cctv);           // 12-29 chan (버그 22): 작업 노드가 없어도 CCTV 는 갱신
  if(!s)return;
- const [bg,fg]=SC[s.state]||["#7f8c8d","#fff"]; $("state").textContent=ST[s.state]||s.state; $("state").style.background=d.task_ok?bg:"#7f8c8d"; $("state").style.color=d.task_ok?fg:"#fff";
+ // 12-29 chan (버그 22): 작업 노드가 끊기면 상태 글자 뒤에 '연결 없음'을 붙여 둠 (예전엔 다음 줄이 덮어써 지워짐)
+ const [bg,fg]=SC[s.state]||["#7f8c8d","#fff"]; $("state").textContent=(ST[s.state]||s.state)+(d.task_ok?"":" (작업 노드 연결 없음 · 마지막 상태)"); $("state").style.background=d.task_ok?bg:"#7f8c8d"; $("state").style.color=d.task_ok?fg:"#fff";
  $("action").textContent=s.action||"-"; $("hint").textContent=d.hint||"";
  $("stages").innerHTML=STAGES.map((n,i)=>{const[b,f]=STG[s.stage_st[i]];return `<div style="background:${b};color:${f}">${"①②③④"[i]} ${n} <span class="pct">${(d.stage_pct||[])[i]??0}%</span><i class="sbar" style="width:${(d.stage_pct||[])[i]??0}%"></i></div>`}).join("")   // 공정별 진행도 (2026-12-14)
   +`<div style="background:${s.state=="DONE"?"#1e8449":"#eaecee"};color:${s.state=="DONE"?"#fff":"#5d6d7e"}">완료</div>`;
@@ -34,12 +36,11 @@ function render(d){
  // 칸 맵 (단차 검사 노드 결과가 있고 크기가 같으면 첫 인도에 그 값을 덮어 보여 줌)
  const im=d.insp_meas, IST={idle:"요청 대기",measuring:"측정 중",deciding:"작업자 선택 대기",done:"검사 끝"};
  $("inspinfo").textContent=im?`[단차 검사 노드 · ${IST[im.state]||im.state}${d.insp_ok?"":" · 연결 끊김"}] ${im.msg||""}`:(d.insp_ok?"단차 검사 노드 대기 중":"");
- if(!p&&im){render_map({rows:im.rows,cols:im.cols,area:"upper",pattern:"grid"},null,im);}
+ if(!p&&im){render_map({rows:im.rows,cols:im.cols,area:im.area||"upper",pattern:"grid"},null,im);}   // 12-29 chan: 계획 없으면 검사한 인도로
  else if(p)render_map(p,s,im&&im.rows==p.rows&&im.cols==p.cols?im:null);
  else{$("map").innerHTML='<p class="hint">시공 계획 없음</p>';$("legend").innerHTML="";}
  stock(d,s);
  extra(d.extra||{},s);                 // 12-28 chan
- cctv((d.extra||{}).cctv);
  if(d.cell2d)draw_sec(d.cell2d,s);   // 2026-12-15: 위에서 본 2D 는 뺌 (사용자 "단면도만")
 }
 // ---------------------------------------------------------------- CCTV (12-28 chan)
@@ -119,7 +120,9 @@ function render_map(p,s,im){
   const areas=p.area=="both"?["upper","lower"]:[p.area||"upper"], rc=p.rows*p.cols, no={};
   order(p.rows,p.cols,areas.length).forEach((idx,k)=>no[idx]=k+1);
   // 2026-12-16: 검사 중인 인도 자리에 덮음 (전엔 아래쪽을 검사해도 첫 인도에 덮었음). 번호는 1~24
-  const i0=im?Math.max(0,areas.indexOf(im.area||"upper"))*rc:0, has=i=>im&&i>=i0&&i<i0+rc;
+  // 12-29 chan (버그 21): 검사한 인도가 이 계획에 없으면(-1) 첫 인도에 덮지 않고 버림
+  const ai=im?areas.indexOf(im.area||"upper"):-1; if(im&&ai<0)im=null;
+  const i0=im?ai*rc:0, has=i=>im&&i>=i0&&i<i0+rc;
   const J=i=>has(i)?im.judge[i-i0]:s?s.inspect.judge[i]:0, DZ=i=>has(i)?im.dz[i-i0]:s?s.inspect.dz[i]:null;
   const insp=!s||im&&im.seq>0||s.stage>=3||s.state=="DONE"||s.inspect.judge.some(j=>j>0);
   // 2026-12-15 사용자 "칸맵 넘버가 이상함": HMI GridView 와 같게 — 가까운 줄(r=0)이 맨 아래, 줄 안에서 c 큰 칸(먼저 놓는 칸, 로봇 +Y)이 왼쪽,

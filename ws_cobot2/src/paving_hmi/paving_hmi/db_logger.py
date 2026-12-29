@@ -329,6 +329,10 @@ class DbLogger(Node):
         status, reasons = m.get("status") or [], m.get("reasons") or []
         plan = (self.status or {}).get("plan")
         order = {idx: n + 1 for n, idx in enumerate(P.plan_order(plan))} if plan else {}
+        # 12-29 chan (버그 24): 검사 노드 칸 번호는 인도마다 0부터 → 아래쪽 인도면 위쪽 칸 수만큼 더해 전체 번호로
+        areas = P.plan_areas(plan) if plan else []
+        rc = plan["rows"] * plan["cols"] if plan and plan.get("rows") and plan.get("cols") else 0
+        off = areas.index(m.get("area") or "upper") * rc if (m.get("area") or "upper") in areas else 0
         self.insp_round += 1
         pick = lambda v, i: v[i] if isinstance(v, list) and i < len(v) else None      # noqa: E731
         for i in range(max(len(dz), len(judge))):
@@ -338,7 +342,7 @@ class DbLogger(Node):
             r = pick(reasons, i)
             self.db.execute("INSERT INTO inspect_rounds (ts, run_id, seq, round, cell, install_no, dz_mm, judge, status, "
                             "reason) VALUES (?,?,?,?,?,?,?,?,?,?)",
-                            (now(), self.run_id, m.get("seq"), self.insp_round, i, order.get(i), d,
+                            (now(), self.run_for_result(), m.get("seq"), self.insp_round, i + off, order.get(i + off), d,
                              JUDGE_TEXT.get(j, "" if j is None else str(j)), None if pick(status, i) is None
                              else str(pick(status, i)), None if r is None else (r if isinstance(r, str)
                                                                                  else json.dumps(r, ensure_ascii=False))))
@@ -473,8 +477,10 @@ class DbLogger(Node):
         if st == P.RUNNING and (pst == P.READY or self.run_id is None):
             self.start_run(s)                           # 기록 노드가 중간에 켜진 경우도 새 시공으로 기록
         if st == P.DONE and pst != P.DONE:
+            self.update_blocks(s)                       # 12-29 chan (버그 23): 마지막 칸 상태를 먼저 적고 닫음
             self.end_run("완료", s)
-        if st in (P.IDLE, P.READY) and pst in (P.STOPPED, P.DONE, P.ALARM) and self.run_id is not None:
+        # 12-29 chan (버그 27): 운전·일시정지에서 바로 대기로 와도 (모의 노드 등) 시공을 닫음
+        if st in (P.IDLE, P.READY) and pst not in (None, P.IDLE, P.READY) and self.run_id is not None:
             self.end_run("중단 (새 계획)", p)
 
         if st != pst:
@@ -540,11 +546,18 @@ class DbLogger(Node):
     def log_stock(self, s, p):
         """12-28 chan: 재고 측정이 끝난 순간(measuring True → False) 칸별 개수·높이 한 벌."""
         st, pst = s.get("stock") or {}, p.get("stock") or {}
+        if st.get("measuring") and not pst.get("measuring"):
+            self.stock_state0 = s.get("state")          # 12-29 chan (버그 26): 측정을 시작할 때 상태
         if not (pst.get("measuring") and not st.get("measuring")):
             return
         counts, heights = st.get("counts") or [], st.get("heights") or []
         measured, failed = st.get("measured") or [], st.get("failed") or []
         pick = lambda v, i: v[i] if i < len(v) else None      # noqa: E731
+        cut = s.get("state") == P.ESTOP or (s.get("state") == P.STOPPED and getattr(self, "stock_state0", None) != P.STOPPED)
+        if cut:
+            # 12-29 chan (버그 26): 측정 중 정지·비상정지·알람 → 끝난 측정이 아님. 개수·사진을 남기지 않고 사건만
+            self.event("WARN", "stock", f"재고 측정 중단 ({P.STATE_TEXT.get(s.get('state'), s.get('state'))}) → 측정값 저장 안 함")
+            return
         self.stock_meas += 1
         t = now()
         self.save_stock_photo(t)                               # 12-29 chan
@@ -569,8 +582,13 @@ class DbLogger(Node):
                         (now(), self.run_id, s.get("state"),
                          P.STAGES[stg] if isinstance(stg, int) and 0 <= stg < 4 else str(stg), r.get("cell"), key))
 
+    def run_for_result(self):
+        """12-29 chan (버그 25): 완료 뒤 자동 ④ 처럼 새 시공이 시작되기 전 결과는 끝난 그 시공에 붙임."""
+        return self.run_id if self.run_id is not None else self.last_run
+
     def update_blocks(self, s):
-        if self.run_id is None or not s.get("plan"):
+        rid = self.run_id if self.run_id is not None else (self.last_run if s.get("state") == P.DONE else None)
+        if rid is None or not s.get("plan"):
             return
         order = {idx: n + 1 for n, idx in enumerate(P.plan_order(s["plan"]))}
         cells, dz, judge = s["place"]["cells"], s["inspect"]["dz"], s["inspect"]["judge"]
@@ -583,7 +601,7 @@ class DbLogger(Node):
                 "INSERT INTO block_results (run_id, cell, install_no, state, dz_mm, judge, updated_at) "
                 "VALUES (?,?,?,?,?,?,?) ON CONFLICT(run_id, cell) DO UPDATE SET "
                 "state=excluded.state, dz_mm=excluded.dz_mm, judge=excluded.judge, updated_at=excluded.updated_at",
-                (self.run_id, i, order.get(i), CELL_TEXT.get(c, str(c)), dz[i], JUDGE_TEXT.get(judge[i], ""), now()))
+                (rid, i, order.get(i), CELL_TEXT.get(c, str(c)), dz[i], JUDGE_TEXT.get(judge[i], ""), now()))
 
     # ------------------------------------------------------------------ 주기 작업
     def sample(self):

@@ -1,6 +1,8 @@
 """대화창 흐름 (dialog.py, 12-28 chan). 가짜 Gemini, API 호출 없음."""
 import json
 
+import pytest
+
 from paving_hmi import dialog as DL
 
 
@@ -76,3 +78,11 @@ def test_main_talk_gemini_and_fallback():
     assert r["intent"] == {"kind": "none"}                      # 목록 밖 명령은 버림
     r, how = t.turn("고마워 됐어")                               # JSON 아님 → 낱말
     assert how == "rule" and r["end"]
+
+
+@pytest.mark.parametrize("text,yes", [("네", True), ("응 적용해", True), ("좋아요.", True), ("예상 시간은?", False),
+                                      ("안 되겠네", False), ("적용 안 해", False), ("네 근데 속도는 몇이야", False)])
+def test_rule_yes_needs_whole_answer(text, yes):
+    """12-29 (버그 08): 낱말 방식은 말 전체가 대답일 때만 동의."""
+    r, how = DL.PlanTalk(None).parse(text, "confirm", vals())
+    assert how == "rule" and r["yes"] is yes
