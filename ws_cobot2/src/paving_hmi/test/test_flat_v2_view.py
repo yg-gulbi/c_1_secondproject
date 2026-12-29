@@ -304,3 +304,19 @@ def test_live_sand_plate_press_and_draw():
     w.set_data({"state": s, "areas": ["lower"], "limit": 10, "blade": None, "live": live.out,
                 "tamp_marks": [(400.0, 0.0)], "tamp_on": True, "plate": [400.0, 0.0, 20.5]})
     assert w.view.plate and not w.grab().toImage().isNull()
+
+
+def test_plate_press_snaps_to_ends_and_banner():
+    """12-29 사용자 "탬핑 양끝 남는다, 근처 눌리면 눌리게" / "AR·3D 에도 쓸기 횟수"."""
+    s = F.V2State()
+    geo = {"center": [400.0, 0.0], "length": 160.0, "width": 80.0, "yaw": 0.0}
+    s.feed({"req_id": "r", "state": "running", "area": "lower", "phase": "judge", "target_z": 20.0, "strokes": 3, "limit": 10,
+            "map": {"cell": 8, "d": [[1.5] * 10 for _ in range(20)], "geom": geo}}, "lower")
+    live = F.LiveSand()
+    live.update(s, None, [320.0 + 45.0, 0.0, 20.0])          # 판 가장자리 u = 10 mm (끝에서 20 mm 안) → u = 0 까지
+    d = live.out["lower"]["d"]
+    assert d[0][0] == 0.0 and d[0][9] == 0.0 and d[19][5] == 1.5      # 끝·양옆까지 눌림, 먼 쪽은 그대로
+    ban = F.stroke_banner(s, ["lower", "upper"], 10)
+    assert ban[0][0] == "아래쪽 인도 쓸기 3 / 최대 10회" and ban[1][0].startswith("위쪽 인도 쓸기 0")
+    items = F.ar_items(s, {}, ["lower"], 10)
+    assert items[-1][0] == "banner"

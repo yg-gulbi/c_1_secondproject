@@ -2821,13 +2821,18 @@ class MainWindow(QMainWindow):
         if not hasattr(self, "tamp_track"):                # 12-29 chan: jhk 찐막은 작업 노드가 직접 다짐 → 동작 글자 + 관절값으로
             from paving_hmi.flat_v2 import TampTrack
             self.tamp_track = TampTrack()
-        own = self.tamp_track.update(s.get("action", ""), blade)
+        tools = None
+        if nd.joint_deg and time.time() - nd.joint_time < LINK_TIMEOUT:
+            from paving_hmi.flat_v2 import v2_tools
+            tools = v2_tools(nd.joint_deg)                      # 12-29: v2 와 같은 기준 (날끝 275.3 mm, 카메라 높이) + 공구 방향
+        own = self.tamp_track.update(s.get("action", ""), tools and tools["plate"])
         tst = nd.tamp_st or f.get("tamp") or own or {}
         self.flat_view.view2d.set_tamp(tst, blade)
         v3 = getattr(self.flat_view, "view3d", None)            # 3D 는 처음 열 때 만들어짐
         if v3 is not None and hasattr(v3, "set_tamp"):
             v3.set_tamp(tst, blade)
-        self.plate_tcp = blade if self.tamp_track.on else None   # 12-29 chan: 다지는 동안 다짐판 = 관절값 TCP (판 밑면)
+        self.plate_tcp = tools["plate"] if tools and self.tamp_track.on else None   # 12-29 chan: 다지는 동안 다짐판 바닥 (카메라 높이)
+        self.v2_blade = tools["blade"] if tools else None
         if f.get("tool") not in ("집는 중", "집음", "사용 중", "반납 중") and not self.v2_scraper():
             blade = None          # 12-15: 스크래퍼를 안 쥐었으면 날 안 그림. 12-29: v2 는 인도를 쓰는 동안 쥠 (첫 쓸기 전 "보관" 이라 안 보이던 것)
         passes = max(f.get("passes") or 1, 1)
@@ -2869,6 +2874,7 @@ class MainWindow(QMainWindow):
     def flat_v2_snap(self, s, plan, blade, runs=None, fplan=None, legacy=None):
         """12-29 chan: v2 답을 모아 2D·3D·AR 가 같이 쓰는 한 벌. 인도 하나가 끝나면 음성."""
         from paving_hmi.flat_v2 import ENDED
+        blade = getattr(self, "v2_blade", None) if blade is not None else None     # 12-29: 쥔 동안만, v2 기준 날끝 + 방향
         areas = P.plan_areas(plan) if plan else []
         while self.node.flat_v2_msgs:
             m = self.node.flat_v2_msgs.popleft()
@@ -2892,10 +2898,12 @@ class MainWindow(QMainWindow):
                         self.log("WARN", f"② {name} 평탄화 불합격: {r.get('reason') or ''}")
         for k in self.flat_v2.set_tamped(s["flat"].get("tamped")):
             self.log("INFO", f"② {P.AREAS.get(k, k)} {self.flat_v2.status_text(k)}")
-        if not hasattr(self, "flat_live"):                  # 12-29 chan: 쓰는 중 실시간 쓸림 (찍은 지도 + 날 모델)
+        # 12-29 사용자 "날은 위에 있는데 밑에 모래가 사라짐": 쓸림 모델은 빼고 찍은 지도만 (날은 실제 위치만 움직임).
+        #   다짐판은 "눌리면 눌리게": 판 바닥(관절값, 카메라 높이)이 닿은 자리만 판 높이로 (끝 근처면 끝까지)
+        if not hasattr(self, "flat_live"):
             from paving_hmi.flat_v2 import LiveSand
             self.flat_live = LiveSand()
-        self.flat_live.update(self.flat_v2, blade, getattr(self, "plate_tcp", None))
+        self.flat_live.update(self.flat_v2, None, getattr(self, "plate_tcp", None))
         self.flat_snap = {"state": self.flat_v2, "areas": areas, "limit": (plan or {}).get("passes"), "blade": blade,
                           "beds": self.flat_beds, "runs": runs, "fplan": fplan, "legacy": legacy, "live": self.flat_live.out,
                           "tamp_marks": self.tamp_track.marks() if hasattr(self, "tamp_track") else [],

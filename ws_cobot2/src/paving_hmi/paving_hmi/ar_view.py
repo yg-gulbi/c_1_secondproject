@@ -301,6 +301,9 @@ class ArView(QWidget):
                 if self._flat_img[1] is not None:
                     draw_on_quad(p, self._flat_img[1], [tf(x) for x in q])
                 continue
+            if it[0] == "banner":                            # 12-29 사용자 "AR 에도 쓸기 횟수": 화면 아래 가운데 크게
+                self.flat_banner(p, it[1])
+                continue
             if it[0] == "arrow":                             # 12-29 chan: 평탄화 다음 쓸기
                 q = project([it[1], it[2]], K, T_bc)
                 if any(x is None for x in q):
@@ -349,6 +352,19 @@ class ArView(QWidget):
                 p.setPen(QColor("white"))
                 p.setFont(QFont(FONT, 9, QFont.Bold))
                 p.drawText(QRectF(pt.x() - 80, pt.y() + r, 160, 18), Qt.AlignCenter, it[4])   # 12-29: 3장 적재 글자가 길어 넓힘
+
+    def flat_banner(self, p, rows):
+        p.setFont(QFont(FONT, 15, QFont.Bold))
+        fm = p.fontMetrics()
+        w = max(fm.horizontalAdvance(t) for t, _ in rows) + 28
+        h = 30 * len(rows) + 10
+        r = QRectF((self.width() - w) / 2, 8, w, h)                        # 위 가운데 (인도 글 상자와 안 겹치게)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(0, 0, 0, 175))
+        p.drawRoundedRect(r, 6, 6)
+        for k, (t, c) in enumerate(rows):
+            p.setPen(QColor(c) if k == 0 else QColor("#d5d8dc"))
+            p.drawText(QRectF(r.left(), r.top() + 5 + 30 * k, r.width(), 30), Qt.AlignCenter, t)
 
     def flat_legend(self, p):
         """12-29: AR 평탄화 색 설명 (그라데이션 막대 −3 ~ +3 mm, 가운데 투명 = 목표, 선 = 0.5 mm 등고선)."""

@@ -11,6 +11,7 @@ v2 의 답 /paving/flat_result (TRANSIENT_LOCAL) 을 HMI 가 직접 받아 그�
   3D: 아래 칸 = 높이 지도 면(등각, 높이 sand_view.Z_EX 배, 색), 위 칸 = 지금 3D 작업장(로봇·스크래퍼, sand_view.RealFlat3D)
   AR: 인도 자리 상태색 테두리 + 지도 반투명 + 다음 쓸기 화살표 + 글 상자 (ar_items, ar_view 가 투영)
 """
+import html
 import json
 import math
 import re
@@ -408,6 +409,7 @@ class LiveSand:
                 self.out[name] = self.view(g)
 
     PLATE_DOWN = 3.0               # 판 밑면이 목표보다 이만큼 위 안이면 땅에 닿은 것으로 봄
+    SNAP_MM = 20.0                 # 판 가장자리가 인도 끝·옆에서 이만큼 안이면 끝까지 눌림 (그림)
 
     def press(self, g, r, plate):
         """12-29 사용자 "모래 눌리는 것도": 다짐판 밑면(TCP z) 아래 칸을 판 높이까지 누름. 판 밖은 그대로 (그림 모델)."""
@@ -421,8 +423,19 @@ class LiveSand:
             return
         hu, hv = TampTrack.PLATE[0] / 2, TampTrack.PLATE[1] / 2
         nu, nv = g["z"].shape
-        for i in range(max(0, int((u - hu) // c)), min(nu, int((u + hu) // c) + 1)):
-            for j in range(max(0, int((v - hv) // c)), min(nv, int((v + hv) // c) + 1)):
+        L, Wd = nu * c, nv * c
+        u0, u1, v0, v1 = u - hu, u + hu, v - hv, v + hv
+        # 12-29 사용자 "탬핑 양끝 남는다, 근처 눌리면 눌리게": 판이 끝·옆 가장자리 근처면 그 끝까지 눌린 것으로
+        if u0 < self.SNAP_MM:
+            u0 = 0.0
+        if u1 > L - self.SNAP_MM:
+            u1 = L
+        if v0 < self.SNAP_MM:
+            v0 = 0.0
+        if v1 > Wd - self.SNAP_MM:
+            v1 = Wd
+        for i in range(max(0, int(u0 // c)), min(nu, int(math.ceil(u1 / c)))):
+            for j in range(max(0, int(v0 // c)), min(nv, int(math.ceil(v1 / c)))):
                 if np.isfinite(g["z"][i, j]) and g["z"][i, j] > pz:
                     g["z"][i, j] = pz
                     g["touched"] = True
@@ -502,12 +515,38 @@ class LiveSand:
                 "d": [[None if not np.isfinite(x) else round(float(x), 2) for x in row] for row in z]}
 
 
+V2_TCP_MM = 228.0                  # 플랜지 → GripperDA_v1 (paving_flatten.gripper.LENGTH)
+V2_BLADE_MM = 47.3                 # 기준점 → 스크래퍼 날끝 (gripper.BLADE). 플랜지에서 275.3 mm
+V2_CAM_HIGH = 9.7                  # 카메라로 잰 높이 − 로봇 높이 (gripper.CAMERA_HIGH). v2 지도·target_z 는 카메라 높이
+PLATE_TCP_MM = 35.0                # 판 바닥이 카메라 높이 h 에 닿을 때 TCP z = h + 이 값 (paving_task level.PLATE_TCP)
+
+
+def v2_tools(q_deg):
+    """12-29 사용자 "스크래퍼 방향 제대로, 3D 에서 뚫고 들어감": 관절값 → v2 와 같은 기준의 날끝·판 바닥 (카메라 높이).
+    반환 {"blade": [x, y, z, ax, ay], "plate": [x, y, z, ax, ay]} (x, y 로봇 BASE mm, z 카메라 높이 mm,
+    (ax, ay) = 공구 x 축의 바닥 방향 = 날이 뻗은 방향, v2 gripper.from_stroke 와 같음). 못 구하면 None.
+    예전 HMI 는 플랜지 + 281 mm (TCP 280 시절) 와 로봇 높이로 그려서 날이 약 15 mm 낮게 (2배면 30 mm 파고듦) 보였음."""
+    if not q_deg or len(q_deg) < 6:
+        return None
+    from paving_hmi import robot_model
+    m = robot_model.load()
+    if m is None:
+        return None
+    F = m.fk(q_deg[:6])[m.flange]
+    ax, ay = float(F[0, 0]), float(F[1, 0])
+    n = math.hypot(ax, ay) or 1.0
+    tip = F @ np.array([0.0, 0.0, (V2_TCP_MM + V2_BLADE_MM) / 1000.0, 1.0])
+    tcp = F @ np.array([0.0, 0.0, V2_TCP_MM / 1000.0, 1.0])
+    return {"blade": [tip[0] * 1000.0, tip[1] * 1000.0, tip[2] * 1000.0 + V2_CAM_HIGH, ax / n, ay / n],
+            "plate": [tcp[0] * 1000.0, tcp[1] * 1000.0, tcp[2] * 1000.0 - PLATE_TCP_MM, ax / n, ay / n]}
+
+
 class TampTrack:
     """12-29 chan (jhk b80128a: ② 쓸기 뒤 작업 노드가 인도 전체를 직접 다짐. 다짐판 노드 상태 토픽이 없음):
     동작 글자 "다짐판 집기" / "다지기 i/n" / "다짐판 돌려놓기" 와 관절값 TCP 로 다지기 상태와 두드린 자리를 만듦.
     자리 = 그 "다지기 i/n" 동안 TCP 가 가장 낮았던 곳 (판이 땅에 닿은 곳). 다짐판 노드 상태와 같은 꼴로 돌려줌."""
     RE = re.compile(r"다지기 (\d+)/(\d+)")
-    PLATE = (60.0, 64.0)           # 판 자국 [mm] (block_place_stock 다지기 높이 재는 칸 u ±30, v ±32)
+    PLATE = (70.0, 76.0)           # 판 [mm] (06_tamper: 길이 방향 70, 폭 방향 76)
 
     def __init__(self):
         self.reset()
@@ -651,6 +690,21 @@ def ar_items(state, beds, plan_areas, limit=None):
         if r.get("next"):
             x0, y0, x1, y1 = r["next"]
             out.append(("arrow", (x0, y0, z), (x1, y1, z), "#d2b4de"))
+    if any(it[0] == "poly" for it in out):                      # 12-29 사용자 "AR 이든 3D 든 쓸기·평탄화 횟수 띄워": 화면 위 크게
+        out.append(("banner", stroke_banner(state, plan_areas, limit)))
+    return out
+
+
+def stroke_banner(state, plan_areas, limit=None):
+    """인도마다 "위쪽 인도 쓸기 3 / 최대 10회" 를 한 줄로 (지금 쓰는 인도 먼저). [(글, 색)]."""
+    names = [a for a in ORDER if a in plan_areas]
+    if state.cur in names:
+        names = [state.cur] + [a for a in names if a != state.cur]
+    out = []
+    for a in names:
+        r = state.areas.get(a) or {}
+        lim = r.get("limit") or limit
+        out.append((f"{P.AREAS.get(a, a)} 쓸기 {r.get('strokes') or 0}" + (f" / 최대 {lim}회" if lim else "회"), COL[r.get("state", "wait")]))
     return out
 
 
@@ -725,6 +779,19 @@ class Flat2DV2(QWidget):
 
     def draw_map(self, p, rc, m, nxt=None, big=False):
         self._draw_map(p, rc, m, nxt, big)
+        b = getattr(self, "blade", None)
+        if big and m and m.get("d") and b is not None and len(b) >= 5:     # 12-29: 날 (위에서 본 방향 그대로)
+            g = m["geom"]
+            sx, sy = rc.width() / max(g["length"], 1), rc.height() / max(g["width"], 1)
+            h = FlatMapIso.BLADE_MM / 2
+            ends = [to_local(g, b[0] + k * h * b[3], b[1] + k * h * b[4]) for k in (-1, 1)]
+            p.save()
+            p.setClipRect(rc)
+            p.setPen(QPen(QColor("#f1c40f"), 5, Qt.SolidLine, Qt.RoundCap))
+            p.drawLine(*[QPointF(rc.left() + u * sx, rc.bottom() - v * sy) for u, v in ends])
+            p.setPen(QPen(QColor("#7d6608"), 1.5))
+            p.drawLine(*[QPointF(rc.left() + u * sx, rc.bottom() - v * sy) for u, v in ends])
+            p.restore()
         if big and m and m.get("d") and getattr(self, "tmarks", None):   # 12-29 chan: 다짐판 자국
             g = m["geom"]
             sx, sy = rc.width() / max(g["length"], 1), rc.height() / max(g["width"], 1)
@@ -836,13 +903,15 @@ class Flat2DV2(QWidget):
                 p.fillRect(QRectF(rc.left() + u * sx - 3, rc.top() + 2, 6, max(yb - 6 - rc.top() - 2, 0)), QColor("#9a7d0a"))
                 p.setPen(QColor("#7d6608"))
                 p.drawText(QPointF(rc.left() + (u + hu) * sx + 4, yb - 2), "다짐판")
-        if self.blade is not None:
-            u, _ = to_local(g, self.blade[0], self.blade[1])
-            if 0 <= u <= g["length"]:
+        if self.blade is not None and tz is not None:          # 12-29: 날끝 높이 그대로 (그 전엔 늘 바닥까지 그려 파고든 것처럼 보임)
+            u, v = to_local(g, self.blade[0], self.blade[1])
+            if -20 <= u <= g["length"] + 20 and -40 <= v <= g["width"] + 40:
                 x = rc.left() + u * sx
-                p.fillRect(QRectF(x - 3, rc.top() + 2, 6, base - rc.top() - 2), QColor("#566573"))
+                yb = min(max(rc.top() + 14, base - (float(self.blade[2]) - tz) * sz), rc.bottom() - 2)
+                p.fillRect(QRectF(x - 2, rc.top() + 2, 4, yb - rc.top() - 2 - 10), QColor("#566573"))
+                p.fillRect(QRectF(x - 2.5, yb - 10, 5, 10), QColor("#f1c40f"))
                 p.setPen(QColor("#1c2833"))
-                p.drawText(QPointF(x + 5, rc.top() + 12), "날")
+                p.drawText(QPointF(x + 5, rc.top() + 12), f"날 {float(self.blade[2]) - tz:+.1f} mm")
 
     def draw_progress(self, p, rc, focus):
         p.setFont(QFont(FONT, 9, QFont.Bold))
@@ -937,6 +1006,9 @@ class Flat2DV2(QWidget):
             p.drawText(QPointF(box.left(), box.bottom() + 11), cap)
 
 
+TRAIL_NEAR_MM = 8.0                # 날 자취는 날끝이 목표에서 이만큼 안일 때만 (든 채 옮길 때는 안 남김)
+
+
 class FlatMapIso(QWidget):
     """3D 아래 칸: 높이 지도 면 (등각, 높이 1배, 색 = 목표와 차이, 보간한 부드러운 면) + 다음 쓸기 화살표
     + 스크래퍼 날 (관절값 순기구학) 과 지나간 자취. 12-29 chan (사용자 "3d 높이지도 각지게", "스크래퍼 움직이는 거 안 나옴")."""
@@ -1017,13 +1089,20 @@ class FlatMapIso(QWidget):
         if getattr(self, "tmarks", None):                      # 12-29 chan: 다짐판 자국
             draw_plate_marks(p, self.tmarks, lambda x, y: iso(x, y, 0.5), getattr(self, "tcur", False))
         self.draw_blade(p, iso, tz)
+        p.setFont(QFont(FONT, 12, QFont.Bold))                 # 12-29: 쓸기 횟수 (오른쪽 위)
+        for k, (t, c) in enumerate(stroke_banner(self.state, self.areas, self.limit)):
+            p.setPen(QColor(c))
+            p.drawText(QRectF(0, 24 + 20 * k, self.width() - 10, 20), Qt.AlignRight | Qt.AlignVCenter, t)
 
     def draw_blade(self, p, iso, tz):
         """날 끝 (BASE x, y, z) → 자취 (흐려지는 선) + 날 (인도 폭 방향 막대) + 손목까지 기둥. 높이 = 날 z − 목표 z (1배)."""
         ex = z_ex()                                              # 면과 같은 배율 (날이 면에 닿아 보이게)
         h = (lambda z: max(0.0, min(80.0, (z - tz) * ex))) if tz is not None else (lambda z: 0.0)
         tr = list(self.trail)
+        near = (lambda z: tz is not None and z - tz < TRAIL_NEAR_MM)                 # 든 채 옮긴 길은 안 그림
         for a, b, n in zip(tr, tr[1:], range(len(tr))):
+            if not (near(a[2]) and near(b[2])):
+                continue
             p.setPen(QPen(QColor(241, 196, 15, int(40 + 180 * n / max(len(tr), 1))), 2))
             p.drawLine(iso(a[0], a[1], h(a[2])), iso(b[0], b[1], h(b[2])))
         if self.blade is None:
@@ -1169,6 +1248,9 @@ if V3.HAVE_3D:
             self.leg = QLabel(self)
             self.leg.setStyleSheet("color: #424949; background: rgba(255,255,255,170); padding: 3px;")
             self.leg.setFont(QFont(FONT, 9))
+            self.cnt = QLabel(self)
+            self.cnt.setStyleSheet("background: rgba(255,255,255,200); padding: 4px 8px; border-radius: 4px;")
+            self.cnt.setFont(QFont(FONT, 13, QFont.Bold))
             self.msg = QLabel("아직 찍은 지도 없음", self)
             self.msg.setStyleSheet("color: #7f8c8d; background: transparent;")
             self.msg.setFont(QFont(FONT, 13))
@@ -1184,6 +1266,7 @@ if V3.HAVE_3D:
             self.msg.setGeometry(0, 0, self.width(), self.height())
             self.leg.adjustSize()
             self.leg.move(10, self.height() - self.leg.height() - 8)
+            self.cnt.move(self.width() - self.cnt.width() - 10, 6)
 
         def set_view(self, state, plan_areas, limit=None, blade=None, live=None, **_):
             self.state, self.areas, self.limit, self.blade, self.live = state, list(plan_areas), limit, blade, live or {}
@@ -1216,6 +1299,27 @@ if V3.HAVE_3D:
             it = V3.FaceMesh(c, opts)
             self._add(it)
             V3.put(it, (x0 + x1) / 2, (y0 + y1) / 2, z0, x1 - x0, y1 - y0, z1 - z0)
+            return it
+
+        def scene_angle(self, name, t):
+            """공구 x 축 (BASE ax, ay) → 그 인도 장면에서의 각 [deg]. 없으면 0 (장면 x = 인도 길이)."""
+            if len(t) < 5:
+                return 90.0
+            yaw = math.radians(self.lay[name]["geom"].get("yaw", 0.0))
+            u = t[3] * math.cos(yaw) + t[4] * math.sin(yaw)
+            v = -t[3] * math.sin(yaw) + t[4] * math.cos(yaw)
+            return math.degrees(math.atan2(v, u))
+
+        def rbox(self, c, x, y, z0, lx, ly, lz, ang):
+            """바닥 가운데 (x, y, z0), 크기 lx (각 ang 방향) x ly x lz 인 상자."""
+            from PyQt5.QtGui import QMatrix4x4
+            it = V3.FaceMesh(c)
+            self._add(it)
+            M = QMatrix4x4()
+            M.translate(x, y, z0)
+            M.rotate(ang, 0, 0, 1)
+            M.scale(lx, ly, max(lz, 1e-4))
+            it.setTransform(M)
             return it
 
         def line(self, pts, col, w=2, mode="line_strip"):
@@ -1252,6 +1356,10 @@ if V3.HAVE_3D:
             ex = z_ex()
             self.hud.setText(f"높이 지도 · 높이 차이 {ex:g}배" if ex != 1 else "높이 지도 · 실제 비율")
             self.hud.adjustSize()
+            ban = stroke_banner(self.state, self.areas, self.limit)            # 12-29 사용자 "3D 에도 쓸기 횟수": 오른쪽 위 크게
+            self.cnt.setText("<br>".join(f"<span style='color:{c}'>{html.escape(t)}</span>" for t, c in ban))
+            self.cnt.adjustSize()
+            self.cnt.move(self.width() - self.cnt.width() - 10, 6)
             self.leg.setText("색 = 목표와 차이: <span style='color:#2a6bb8'>■ 낮음(채울 곳)</span> "
                              "<span style='color:#b8a06e'>■ 목표 근처</span> <span style='color:#e67e22'>■ 높음(깎을 곳)</span>"
                              f" · 선 = {CONTOUR_MM:g} mm 등고선 · 주황 테 = 목표 높이 · 휠 = 확대·축소")
@@ -1375,22 +1483,28 @@ if V3.HAVE_3D:
             if a:
                 sx, sy = self.to_scene(a, pl[0], pl[1])
                 zp = min(self.sz(float(pl[2]) - tz), self.HW * 4.0)
-                self.box(V3.rgba("#7d6608"), sx - hu, sx + hu, sy - hv, sy + hv, zp, zp + 0.5)
-                self.box(V3.rgba("#9a7d0a"), sx - 0.4, sx + 0.4, sy - 0.4, sy + 0.4, zp + 0.5, zp + 6.0)
+                ang = self.scene_angle(a, pl)
+                self.rbox(V3.rgba("#7d6608"), sx, sy, zp, 2 * hu, 2 * hv, 0.8, ang)           # 판 (공구 x = 판 길이 70)
+                self.rbox(V3.rgba("#9a7d0a"), sx, sy, zp + 0.8, 0.8, 0.8, 6.5, ang)
                 self._add(gl.GLTextItem(pos=(sx + hu + 0.3, sy, zp + 1.0), text="다짐판", color=(125, 102, 8, 255), font=QFont(FONT, 9, QFont.Bold)))
             # 스크래퍼 자취·날
-            tr = [(t, self.area_at(t[0], t[1])) for t in self.trail]
-            pts = [(*self.to_scene(a, t[0], t[1]), self.sz(t[2] - tz)) for t, a in tr if a]
-            if len(pts) >= 2:
-                self.line(pts, (0.95, 0.77, 0.06, 0.8), 2)
+            seg, prev = [], None                               # 12-29 사용자 "노란 선 솟아있는 건": 날이 모래 근처일 때만, 든 동안은 끊음
+            for t in self.trail:
+                a = self.area_at(t[0], t[1])
+                cur = (*self.to_scene(a, t[0], t[1]), self.sz(t[2] - tz) + 0.05) if a and t[2] - tz < TRAIL_NEAR_MM else None
+                if cur and prev:
+                    seg += [prev, cur]
+                prev = cur
+            if seg:
+                self.line(seg, (0.95, 0.77, 0.06, 0.8), 2, "lines")
             b = self.blade
             a = b is not None and self.area_at(b[0], b[1])
             if a:
                 sx, sy = self.to_scene(a, b[0], b[1])
                 zb = min(self.sz(b[2] - tz), self.HW * 4.0)
-                half = FlatMapIso.BLADE_MM / 20.0
-                self.box(V3.rgba("#f1c40f"), sx - 0.15, sx + 0.15, sy - half, sy + half, zb, zb + 1.2)
-                self.box(V3.rgba("#5d6d7e"), sx - 0.3, sx + 0.3, sy - 0.3, sy + 0.3, zb + 1.2, zb + 7.0)
+                ang = self.scene_angle(a, b)                   # 날 = 공구 x 축 방향 (v2 가 쥐는 대로)
+                self.rbox(V3.rgba("#f1c40f"), sx, sy, zb, FlatMapIso.BLADE_MM / 10.0, 0.3, 3.0, ang)     # 날 판 75 x 3 x 30 mm
+                self.rbox(V3.rgba("#5d6d7e"), sx, sy, zb + 3.0, 0.6, 0.6, 5.0, ang)
                 self._add(gl.GLTextItem(pos=(sx + 0.6, sy, zb + 7.2), text="스크래퍼", color=(183, 149, 11, 255), font=QFont(FONT, 9, QFont.Bold)))
 else:
     FlatMapGL = None

@@ -81,7 +81,8 @@ FLAT_SURF_TOPIC = "/paving/flat_surface"
 #    "predict_z": [점마다 예상 z], "predict_sd", "before"/"after": {"mean","sd","min","max","n"}}
 FLAT_PLAN_TOPIC = "/paving/flat_plan"
 FLAT_X_NEAR, FLAT_X_FAR = 354.6, 659.4      # 인도 양 끝 벽 x (paving_flatten params: 실측 벽 354.6 · 659.4)
-FLAT_TCP_MM = 281.0     # 플랜지 → 평탄화 좌표 기준점 [mm] = TCP GripperDA_v1. 12-15 실측: 같은 자세에서 컨트롤러 TCP z 8.19,
+FLAT_TCP_MM = 275.3     # 12-29: 플랜지 → 스크래퍼 날끝 [mm] = v2 와 같음 (paving_flatten.gripper LENGTH 228 + BLADE 47.3). 그 전 281:
+                        #   플랜지 → 평탄화 좌표 기준점 [mm] = TCP GripperDA_v1. 12-15 실측: 같은 자세에서 컨트롤러 TCP z 8.19,
                         #   HMI 순기구학 플랜지 z 289.17 (툴 방향 거의 수직 아래) → 약 281 mm.
                         # 12-15: 평탄화를 GripperDA_v1 하나로 통합 (강사님: TCP 왕복은 오류 원인). 평탄화 노드 z(바닥 1.79,
                         #   빠른 모드 8.19 …)는 이 TCP 기준이라 HMI 도 같은 점을 그려야 바닥·모래와 맞는다.
