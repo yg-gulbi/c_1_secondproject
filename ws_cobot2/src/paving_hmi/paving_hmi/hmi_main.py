@@ -2613,12 +2613,13 @@ class MainWindow(QMainWindow):
         #   (다른 HMI 에서 바꾼 경우 포함). 계획 창이 떠 있거나 답을 기다리는 중이면 초안을 건드리지 않음
         if s and s.get("plan") and self.changed("approved_plan", json.dumps(s["plan"], sort_keys=True)) \
                 and self.plan_dlg is None and not self.plan_wait:
-            self.fill_plan_form(s["plan"])
-        self.plan_ack_tick(s)
-        self.update_buttons(s)
-        self.update_stock(s)                 # 재고 측정 노드 결과는 작업 노드 없이도 보여 줌
-        self.repair_poll()                   # 12-28 chan: 07 부분 보수 상태 (④ 그림보다 먼저)
-        self.update_inspect(s)               # 단차 검사 노드 결과도 작업 노드 없이 보여 줌
+            self.safe("계획 요약", self.fill_plan_form, s["plan"])
+        # 12-29 jhk: 알람보다 먼저 도는 화면도 따로 잡음 (여기서 멈추면 알람·팝업까지 못 갔음)
+        self.safe("계획 답", self.plan_ack_tick, s)
+        self.safe("버튼", self.update_buttons, s)
+        self.safe("① 적재대", self.update_stock, s)      # 재고 측정 노드 결과는 작업 노드 없이도 보여 줌
+        self.safe("부분 보수", self.repair_poll)          # 12-28 chan: 07 부분 보수 상태 (④ 그림보다 먼저)
+        self.safe("④ 단차", self.update_inspect, s)      # 단차 검사 노드 결과도 작업 노드 없이 보여 줌
         if not s:
             self.update_alarm(None, self.inspect_ask_alarm())
             self.lbl_state.setText("작업 노드 연결 없음")
@@ -2636,10 +2637,10 @@ class MainWindow(QMainWindow):
             self.close_popup("link")
 
         state = s["state"]
-        self.update_wait(s)                              # 12-23 chan (H-2)
+        self.safe("기다림", self.update_wait, s)          # 12-23 chan (H-2)
         st3 = (s.get("stage_st") or [0] * 4)[3] == P.S_DONE
         if self.changed("stage4_done", st3) and st3 and self.last.get("stage4_init"):
-            self.offer_reinspect()                       # 12-23 chan (P-2): 작업 흐름의 ④ 가 끝남 → 다음 조치
+            self.safe("재검사", self.offer_reinspect)     # 12-23 chan (P-2): 작업 흐름의 ④ 가 끝남 → 다음 조치
         self.last["stage4_init"] = True
         self.lbl_state.setText(P.STATE_TEXT.get(state, state))
         fg = "#17202a" if state == P.IDLE else "white"
@@ -2668,13 +2669,13 @@ class MainWindow(QMainWindow):
         area = (s.get("plan") or {}).get("area")
         if area in P.AREAS and self.changed("plan_area", area):
             self.plan_draft["area"] = area
-            self.update_need()
+            self.safe("필요 블록", self.update_need)
         prev_state = self.last.get("state")
         if self.changed("state", state):
             self.log("ERROR" if state == P.ESTOP else "INFO", f"상태: {P.STATE_TEXT.get(state, state)}")
             # 12-14: HMI 를 켰을 때 이미 완료 상태면 팝업 안 띄움 (작업 중 → 완료로 바뀔 때만)
             if state == P.DONE and prev_state is not None and not self.insp_follows(s):   # 12-28 jhk: ④ 를 이어서 재면 그 뒤에 띄움 (update_stages)
-                self.popup_done(s)
+                self.safe("시공 완료 창", self.popup_done, s)
         if self.changed("action", s["action"]) and s["action"]:
             self.log("WARN" if s["action"].startswith("[E") else "INFO", s["action"])
 

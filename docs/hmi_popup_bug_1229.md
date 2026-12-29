@@ -60,9 +60,9 @@ for f, x in ((self.update_stages, s), (self.update_flat, s), (self.update_place,
 
 ## 확인
 - 같은 실제 값으로 2D·3D 모두 팝업이 뜬다. 일부러 다른 그림에 오류를 넣어도 뜬다.
-- HMI 시험 134개 통과 (새 시험 `test_alarm_first.py` 2개 포함).
+- HMI 시험 모두 통과 (`test_flat_v2_view.py`, `test_alarm_first.py` 에 새 시험).
 - 실제 로봇을 켠 상태에서는 아직 확인 전.
 
 ## 현재 상태
-- 고친 코드는 준혁 PC 에 빌드돼 있고, **이 문서를 올린 때에는 아직 `jhkzzinmak` 에 없다.**
-- 그 전까지 다른 PC 에서는 다지는 동안 ② 를 **2D 로** 두면 피할 수 있다.
+- `jhkzzinmak` 에 반영함: CHAN `fbb8f38` 의 수정(위 방법을 `safe()` 로 넓힌 것)에, 알람보다 먼저 도는 화면(계획 답, 버튼, 적재대, 부분 보수, 단차)도 감싸는 것을 더함.
+- `CHAN` 에는 적재대 등을 감싸는 부분이 아직 없다. `refresh` 에서 `update_stock` 등이 오류를 내면 팝업이 안 뜬다.
