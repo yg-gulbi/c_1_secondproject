@@ -44,6 +44,8 @@ JOINT_SOURCE = None
 GRIP_SOURCE = None
 TAMPER_SOURCE = None     # 12-16: () → 다짐판을 쥐었나 (hmi_main 이 /paving/tamp_status holding 으로 정함)
 ROLLER_SOURCE = None     # 12-16: () → ④ 롤러를 쥐었나 (hmi_main 이 /paving/inspect_result roller.held 로 정함)
+PILES_SOURCE = None      # 12-28 chan: () → 작업 노드 stock.piles (3장씩 쌓는 적재대, 찾은 자리). 실좌표 3D 탭 모두에 그림
+ASIDE_SOURCE = None      # 12-28 chan: () → 07 부분 보수가 빼 둔 블록 [{xy, n, angle, where, cells}]
 SCRAPER_SOURCE = None    # 12-15: () → 스크래퍼를 쥐었나 (hmi_main 이 작업 노드 평탄화 tool 로 정함). 모든 3D 탭 팔에 그림
 
 if HAVE_3D:
@@ -314,6 +316,8 @@ if HAVE_3D:
             if self.arm:
                 self.arm.update(dt)
             self.animate(dt)
+            if hasattr(self, "world_tick"):    # 12-28 chan: 실좌표 탭 공통 (더미·보수로 뺀 블록)
+                self.world_tick()
             self._camera(dt)
             self.update()
 

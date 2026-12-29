@@ -47,7 +47,7 @@ try:
 except ImportError:
     HAVE_ROSLOG = False
 from std_msgs.msg import String
-from PyQt5.QtCore import QPointF, QRectF, Qt, QTimer
+from PyQt5.QtCore import QEvent, QPointF, QRectF, Qt, QTimer
 from PyQt5.QtGui import QColor, QFont, QPainter, QPen
 from PyQt5.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QGridLayout,
@@ -146,6 +146,7 @@ class HmiNode(Node):
                                  QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.repair_req_pub = self.create_publisher(String, P.REPAIR_REQ_TOPIC, 10)
         self.repair_msgs, self.repair_time = deque(maxlen=50), 0.0
+        self.repair_aside = None                      # 12-28 chan: 07 보수가 빼 둔 블록 [{xy, n, angle, where, cells}]
         self.insp_files = deque(maxlen=20)     # 12-28 chan: 깊이 결과 파일 (seq, 인도, 경로) 받은 차례
         # 평탄화 v2 높이 지도 (2026-12-14): surface_probe 가 점마다 보냄. 측정(run)마다 보관, 최근 2개 (쓸기 전·다시 잰 값)
         self.create_subscription(String, P.FLAT_SURF_TOPIC, self.on_flat_surface,
@@ -235,6 +236,10 @@ class HmiNode(Node):
         if isinstance(d, dict):
             self.repair_msgs.append(d)
             self.repair_time = time.time()
+            if d.get("state") == "starting":          # 12-28 chan: 빼 둔 블록 (3D). 새 보수가 시작되면 비움
+                self.repair_aside = None
+            if "aside" in d:
+                self.repair_aside = d["aside"]
 
     def on_inspect(self, msg):
         d = self._parse(msg, P.check_inspect, "단차 검사")
@@ -503,7 +508,8 @@ class GridView(QWidget):
                 rc = QRectF(cx - lx * s / 2 + 1, cy - ly * s / 2 + 1, lx * s - 2, ly * s - 2)
                 color, text = self.cells[i]
                 p.setBrush(QColor(color))
-                p.setPen(QPen(QColor("#1b4f72"), 4) if i == self.current else QPen(QColor("#909497"), 1))
+                # 12-28 chan: 3장 한 번에 놓으면 작업 중(주황) 칸 모두 굵은 테두리
+                p.setPen(QPen(QColor("#1b4f72"), 4) if i == self.current or color == ORANGE else QPen(QColor("#909497"), 1))
                 p.drawRoundedRect(rc, 4, 4)
                 p.setPen(QColor("#17202a"))
                 p.setFont(QFont(FONT, max(6, min(10, int(min(rc.width(), rc.height()) / 4)))))
@@ -518,6 +524,65 @@ class StockView(QWidget):
         self.setMinimumSize(420, 300)
         self.slots = []          # [(개수 또는 None, 높이 또는 None, 측정 실패)]
         self.current, self.max_stack, self.next = -1, 3, None
+        self.piles = None        # 12-28 chan: 3장씩 쌓는 적재대 (작업 노드 stock.piles). 있으면 적재대 하나를 층으로 그림
+
+    def set_extra(self, piles=None, **_):
+        self.piles = piles or None
+        self.update()
+
+    def paint_piles(self, p):
+        """12-28 chan (사용자 "적재대 하나로 3개 쌓아서 층으로 표시"): 앞에서 본 적재대 하나. 한 층 = 3장 나란히,
+        줄마다 쌓인 만큼. 맨 위 불량은 빨강. 오른쪽에 꺼내 둔 블록 (판·도로)."""
+        layers, lines, stack, rack, road, bad, total = P.piles_summary(self.piles)
+        m = P.main_pile(self.piles)
+        tops = P.pile_tops(m) if m else {}                 # 맨 위 블록 줄 → 불량
+        side_w, left = 150, 56
+        W, H = self.width() - side_w - left - 20, self.height() - 80
+        cap = max(layers, self.max_stack, 3)
+        bw = min(W / 3 - 6, 140)
+        bh = min((H - 20) / cap, bw * 0.5)
+        x0 = left + (W - 3 * (bw + 6)) / 2
+        bottom = 40 + H
+        p.setPen(QColor("#17202a"))
+        p.setFont(QFont(FONT, 12, QFont.Bold))
+        p.drawText(QRectF(left, 8, W, 26), Qt.AlignCenter,
+                   f"적재대  {layers}층 · {stack}장" + (" · 재는 중" if self.current >= 0 else ""))
+        p.setBrush(QColor("#aab7b8"))
+        p.setPen(Qt.NoPen)
+        p.drawRect(QRectF(x0 - 10, bottom, 3 * (bw + 6) + 14, 8))
+        for i, n in enumerate(lines[:3] if lines else []):
+            x = x0 + i * (bw + 6)
+            for k in range(n):
+                top = k == n - 1
+                col = RED if top and tops.get(i) is True else (GREEN if k % 2 == 0 else "#82e0aa")
+                p.setBrush(QColor(col))
+                p.setPen(QPen(QColor("#1e8449"), 1))
+                p.drawRoundedRect(QRectF(x, bottom - (k + 1) * bh + 2, bw, bh - 4), 4, 4)
+            p.setPen(QColor("#17202a"))
+            p.setFont(QFont(FONT, 10))
+            p.drawText(QRectF(x, bottom + 10, bw, 20), Qt.AlignCenter, f"{i + 1}줄 {n}장" + (" · 불량" if tops.get(i) is True else ""))
+        for k in range(cap):                               # 왼쪽 층 번호
+            p.setPen(QColor("#7f8c8d"))
+            p.setFont(QFont(FONT, 9))
+            p.drawText(QRectF(x0 - 48, bottom - (k + 1) * bh, 34, bh), Qt.AlignRight | Qt.AlignVCenter, f"{k + 1}층")
+        sx = self.width() - side_w - 10                    # 꺼내 둔 블록
+        p.setPen(QColor("#17202a"))
+        p.setFont(QFont(FONT, 10, QFont.Bold))
+        p.drawText(QRectF(sx, 40, side_w, 20), Qt.AlignLeft, "꺼내 둔 블록")
+        p.setFont(QFont(FONT, 10))
+        y = 66
+        for name, n in (("판", rack), ("도로", road)):
+            p.setPen(QColor("#17202a"))
+            p.drawText(QRectF(sx, y, side_w, 18), Qt.AlignLeft, f"{name} {n}장")
+            for k in range(min(n, 9)):
+                p.setBrush(QColor("#f5b041"))
+                p.setPen(QPen(QColor("#b9770e"), 1))
+                p.drawRoundedRect(QRectF(sx + (k % 3) * 30, y + 22 + (k // 3) * 16, 26, 12), 3, 3)
+            y += 22 + 16 * max(1, (min(n, 9) + 2) // 3) + 14
+        p.setPen(QColor("#c0392b") if bad else QColor("#17202a"))
+        p.setFont(QFont(FONT, 10, QFont.Bold))
+        p.drawText(QRectF(sx, y, side_w, 40), Qt.AlignLeft | Qt.TextWordWrap,
+                   f"모두 {total}장" + (f"\n맨 위 불량 {bad}장" if bad else ""))
 
     def set_data(self, slots, current, max_stack, nxt=None):
         self.slots, self.current, self.max_stack, self.next = slots, current, max(max_stack, 1), nxt
@@ -527,6 +592,9 @@ class StockView(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.fillRect(self.rect(), QColor("#f4f6f7"))
+        if self.piles:                                     # 12-28 chan: 3장씩 쌓는 적재대
+            self.paint_piles(p)
+            return
         n = len(self.slots)
         if not n:
             return
@@ -798,7 +866,7 @@ class JointDialog(QDialog):
     def __init__(self, win):
         super().__init__(win)
         self.win = win
-        self.setWindowTitle("관절 조작")
+        self.setWindowTitle("관절·직교 조작")
         self.t_sent = 0.0
         v = QVBoxLayout(self)
         v.addWidget(QLabel("슬라이더를 위아래로 끌고 <b>손을 떼면</b> 그 각도로 이동합니다 (한 관절씩, "
@@ -820,6 +888,26 @@ class JointDialog(QDialog):
             row.addLayout(col)
             self.sl.append(s); self.lbl_tgt.append(tgt); self.lbl_cur.append(cur)
         v.addLayout(row)
+        # 12-29 chan (사용자 "평탄화 빼고 전부 반영", H-11): 직교 X·Y·Z 이동. 누를 때마다 정한 mm 만큼 movel (자세 그대로)
+        #   작업 노드가 목표를 protocol.JOG_LINE_BOX 안으로 자름
+        box = QGroupBox("직교 이동 (BASE 좌표, 자세 그대로)")
+        gl = QGridLayout(box)
+        self.cb_step = QComboBox()
+        for mm in (1, 5, 10, 50):
+            self.cb_step.addItem(f"{mm} mm", float(mm))
+        self.cb_step.setCurrentIndex(2)
+        gl.addWidget(QLabel("한 번에"), 0, 0); gl.addWidget(self.cb_step, 0, 1)
+        self.lbl_tcp = QLabel("TCP -"); self.lbl_tcp.setFont(QFont("Monospace", 9))
+        gl.addWidget(self.lbl_tcp, 0, 2, 1, 4)
+        self.line_btns = []
+        for r, k in enumerate("XYZ", start=1):
+            gl.addWidget(QLabel(f"<b>{k}</b>"), r, 0)
+            for c, sgn in enumerate((-1, 1)):
+                b = QPushButton(f"{k} {'−' if sgn < 0 else '+'}")
+                b.clicked.connect(lambda _=False, i=r - 1, sg=sgn: self.send_line(i, sg))
+                gl.addWidget(b, r, 1 + c)
+                self.line_btns.append(b)
+        v.addWidget(box)
         self.lbl_msg = QLabel("")
         v.addWidget(self.lbl_msg)
         bb = QDialogButtonBox(); bb.addButton("닫기", QDialogButtonBox.RejectRole); bb.rejected.connect(self.reject)
@@ -848,6 +936,13 @@ class JointDialog(QDialog):
         ok, why = self.can_move()
         for s in self.sl:
             s.setEnabled(ok)
+        lok, lwhy = self.can_line(ok, why)
+        for b in getattr(self, "line_btns", []):
+            b.setEnabled(lok)
+        tcp = self.win.node.guard.tcp
+        if hasattr(self, "lbl_tcp"):
+            self.lbl_tcp.setText("TCP " + (" ".join(f"{k}{x:+.1f}" for k, x in zip("XYZ", tcp[:3])) if tcp else "-")
+                                 + (f"  ({lwhy})" if ok and not lok else ""))
         jd = self.win.node.joint_deg
         jv = self.win.node.guard.jvel
         moving = bool(jv) and max(abs(x) for x in jv) > 0.5
@@ -860,6 +955,35 @@ class JointDialog(QDialog):
                     self.lbl_tgt[i].setText(f"목표 {s.value():+d}")
         self.lbl_msg.setText(why or ("이동 중..." if moving else "준비"))
         self.lbl_msg.setStyleSheet("color: #c0392b;" if why else "")
+
+    def can_line(self, ok=None, why=""):
+        """12-29 chan: 직교 이동 = 관절 조작 조건 + 작업 노드 지원 + TCP 값이 새로움."""
+        if ok is None:
+            ok, why = self.can_move()
+        if not ok:
+            return False, why
+        if not P.CAPS.get("move_line"):
+            return False, "직교 이동은 작업 노드에 없어 꺼 두었습니다"
+        g = self.win.node.guard
+        if g.tcp is None or time.time() - (g.t_tcp or 0) > 2.0:
+            return False, "TCP 값이 안 들어옵니다 (직교 이동 안 됨)"
+        return True, ""
+
+    def send_line(self, i, sgn):
+        ok, why = self.can_line()
+        if not ok:
+            self.win.log("WARN", f"직교 이동 안 됨: {why}")
+            return
+        d = [0.0, 0.0, 0.0]
+        d[i] = sgn * float(self.cb_step.currentData())
+        cur = self.win.node.guard.tcp
+        x, y, z, cut = P.clip_line_target(cur, d)
+        if all(abs(a - b) < 0.05 for a, b in zip((x, y, z), cur[:3])):
+            self.win.log("WARN", f"직교 이동: {'XYZ'[i]} 가 작업 범위 끝이라 더 못 갑니다")
+            return
+        self.t_sent = time.time()
+        self.win.cmd("control", "INFO", f"수동: 직교 {'XYZ'[i]} {d[i]:+.0f} mm → X {x:.0f} Y {y:.0f} Z {z:.0f}"
+                     + (" (범위 끝으로 자름)" if cut else ""), command="move_line", delta=d)
 
     def send(self, i):
         ok, why = self.can_move()
@@ -900,9 +1024,22 @@ class MainWindow(QMainWindow):
             if "gripper_closed" in fs and tool in ("집는 중", "집음", "사용 중", "반납 중"):
                 return bool(fs["gripper_closed"])
             return tool in ("집음", "사용 중", "반납 중")
-        view3d.SCRAPER_SOURCE = _scraper_held
+        # 12-28 chan (사용자 "블록포설이랑 단차 보수 할때 집는 장비들 … 집는 모션"): 작업 노드가 설치 중 땅을 고르려고 직접
+        #   스크래퍼·다짐판을 쥘 때(동작 글자 + 그리퍼), 07 부분 보수가 밀기·다지기 할 때도 손에 그림 (팔은 실제 관절값을 따라감)
+        place_tool = P.ToolTrack()
+
+        def _job_tool():
+            st = getattr(node, "status", None) or {}
+            t = place_tool.update(st.get("action"), st.get("gripper_closed"))
+            r = node.repair_msgs[-1] if node.repair_msgs and time.time() - node.repair_time < 6.0 else None
+            return P.repair_tool(r) or t
+        view3d.SCRAPER_SOURCE = lambda: _scraper_held() or _job_tool() == "scraper"
         # 12-16 chan: 다짐판 = 다짐판 노드가 실제로 쥐었다고 알린 동안(holding)만 손에, 아니면 거치대에
-        view3d.TAMPER_SOURCE = lambda: bool(node.tamp_st.get("holding"))
+        view3d.TAMPER_SOURCE = lambda: bool(node.tamp_st.get("holding")) or _job_tool() == "tamp"
+        # 12-28 chan: 3장씩 쌓는 적재대 더미 (찾은 자리) / 07 부분 보수가 빼 둔 블록 → 실좌표 3D 탭 모두에
+        view3d.PILES_SOURCE = lambda: ((getattr(node, "status", None) or {}).get("stock") or {}).get("piles")
+
+        view3d.ASIDE_SOURCE = lambda: node.repair_aside
         # 12-16 ④ 롤러: 검사 노드가 보내는 roller.held (준혁 inspect_node, 찬형이 상태만 더함). 검사 소식이 끊기면 받침에
         view3d.ROLLER_SOURCE = lambda: bool(((node.insp_meas or {}).get("roller") or {}).get("held")) \
             and time.time() - node.insp_time < P.INSPECT_LINK_TIMEOUT
@@ -914,6 +1051,8 @@ class MainWindow(QMainWindow):
             fs = node.flat_st
             if "gripper_closed" in fs and fs.get("tool") not in (None, "보관"):
                 return bool(fs["gripper_closed"])
+            if _job_tool():                       # 12-28 chan: 작업 노드·보수가 도구를 쥔 동안은 다묾
+                return True
             return bool((getattr(node, "status", None) or {}).get("gripper_closed"))
         view3d.GRIP_SOURCE = _grip_closed
         self.role = None          # 로그인 역할 (None = 로그인 안 함)
@@ -959,6 +1098,11 @@ class MainWindow(QMainWindow):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.refresh)
         self.timer.start(100)
+        # 12-29 chan: 자동 로그아웃 (auth.IDLE_LOGOUT_MIN 분 동안 입력 없으면). 입력은 앱 전체 이벤트 필터로 봄
+        self.last_input = time.time()
+        self.idle_timer = QTimer(self)
+        self.idle_timer.timeout.connect(self.idle_check)
+        self.idle_timer.start(5000)
         self.guard_timer = QTimer(self)          # 사전 차단 감시 20 Hz
         self.guard_timer.timeout.connect(self.guard_tick)
         self.guard_timer.start(50)
@@ -1475,6 +1619,7 @@ class MainWindow(QMainWindow):
         self.insp_started = False
         self.insp_manual = True                              # 12-23 chan (P-2): 끝나면 불합격 칸 조치를 물음
         self.insp_local = None                               # 12-23 chan (A5): 새 검사 → 화면용 결과 모음도 새로
+        self.reinsp_count = {}                               # 12-29 chan (P-2): 새 전체 검사 → 칸별 재검사 횟수 처음부터
         self.send_next_inspect(tol)
         self.tabs.setCurrentIndex(3)
         self.log("INFO", f"[사용자] 단차 검사 요청: {P.AREAS.get(area, area)}" + (f" (허용 ±{tol:.1f} mm)" if tol else ""))
@@ -1649,7 +1794,7 @@ class MainWindow(QMainWindow):
             if g.available and g.enabled and not g.connected():
                 self.log("WARN", "로봇 상태 응답이 없어 안전 감시가 유효하지 않습니다. 연결을 확인하세요")
                 return
-        if cmd == "control" and kw.get("command") in ("home", "gripper_open", "gripper_close", "move_joint") \
+        if cmd == "control" and kw.get("command") in ("home", "gripper_open", "gripper_close", "move_joint", "move_line") \
                 and not self.check_lock("manual", text):
             return
         if cmd in ("start", "resume"):                   # 12-28 chan (P-1): [시작] 흐름이면 ③ 뒤 ④ 를 이어서 요청
@@ -1719,6 +1864,8 @@ class MainWindow(QMainWindow):
                 self.chat.set_mic_state(rec, busy)
         while self.stt_q:
             kind, val = self.stt_q.popleft()
+            if kind == "text":
+                self.last_input = time.time()             # 12-29 chan: 음성 명령도 입력으로 침 (자동 로그아웃)
             if kind == "plan":                          # 12-23 chan: 키워드 뽑기 끝 (뒤 스레드) → 창에 반영
                 text, kw, how, tok, dlg = val
                 if self.plan_dlg is None or dlg is not self.plan_dlg or tok != self.stt_token or self.role != "admin":
@@ -2517,6 +2664,7 @@ class MainWindow(QMainWindow):
             self.lbl_stock.setStyleSheet("color: #7f8c8d;")
             return
         failed = st.get("failed") or [False] * len(st["counts"])
+        self.stock_view.set_extra(piles=st.get("piles"))     # 12-28 chan: 3장씩 쌓는 적재대 (없으면 예전 네 칸)
         self.stock_view.set_data(list(zip(st["counts"], st["heights"], failed)), st["current"],
                                  st.get("max_stack", 3), st.get("next"))
         measured = [c for c in st["counts"] if c is not None]
@@ -2979,13 +3127,22 @@ class MainWindow(QMainWindow):
             return
         nos = ", ".join(f"{no}번" for no, _ in bad)
         self.log("WARN", f"단차 검사 끝: 다시 볼 칸 {nos}")
+        # 12-29 chan (사용자 "평탄화 빼고 전부 반영"): 같은 칸 재검사는 REINSP_MAX 번까지. 넘은 칸은 재검사 대신 보수·끝내기만
+        over = [no for no, _ in bad if self.reinsp_left(no) <= 0]
+        more = (f"<br><br><b>재검사 {self.REINSP_MAX}번을 넘은 칸: {', '.join(f'{n}번' for n in over)}</b> → "
+                "부분 보수를 하거나 이대로 끝내세요 (보수하면 그 칸 횟수는 처음부터)") if over else ""
+        btns = [("그 칸만 재검사", lambda: self.request_reinspect(None))] if len(over) < len(bad) else []
         self.popup("reinsp", QMessageBox.Question, "검사 결과: 다시 볼 칸 있음 (P-2)",
                    f"<b>불합격 {len(pc['불합격'])}칸 · 측정 실패 {len(pc['측정 실패'])}칸</b><br>{nos}<br><br>"
                    "로봇이 부분 보수(블록 빼기 → 밀기 → 다지기 → 다시 깔기)를 하거나, 손으로 고친 뒤 그 칸만 다시 검사하거나, "
-                   "이대로 끝낼 수 있습니다.",
-                   [("그 칸만 재검사", lambda: self.request_reinspect(None)),
-                    ("부분 보수 (로봇)", lambda: self.ask_repair(None)),         # 12-28 chan: 07 부분 보수
-                    ("이대로 끝", None)])
+                   "이대로 끝낼 수 있습니다." + more,
+                   btns + [("부분 보수 (로봇)", lambda: self.ask_repair(None)),         # 12-28 chan: 07 부분 보수
+                           ("이대로 끝", None)])
+
+    REINSP_MAX = 3      # 12-29 chan (P-2): 같은 칸 재검사 횟수 한도 (전체 ④ 검사·부분 보수 뒤 처음부터)
+
+    def reinsp_left(self, no):
+        return self.REINSP_MAX - getattr(self, "reinsp_count", {}).get(no, 0)
 
     # ---------------------------------------------------------------- 07 부분 보수 (12-28 chan)
     # 사용자: "추가 보수가 단차검사쪽에 추가 되었는데 그거 로직 보고 팝업창에 추가 보수 버튼 추가하고 그 처리 공정 2D 3D ar에",
@@ -3130,6 +3287,9 @@ class MainWindow(QMainWindow):
         g = self.plan_geom()
         k = g[2].index(r["area"]) if g and r.get("area") in g[2] else 0
         nos = [k * g[3] + int(c) for c in (r.get("gone") or [])] if g else []
+        if st == "done":                                   # 12-29 chan (P-2): 다시 깐 칸은 재검사 횟수 처음부터
+            for n in nos:
+                getattr(self, "reinsp_count", {}).pop(n, None)
         held = "<br><b>그리퍼에 무언가 쥔 채 멈췄습니다. 펜던트 알람을 확인하세요.</b>" if r.get("holding") else ""
         btns = [("그 칸 재검사", lambda: self.request_reinspect(", ".join(map(str, nos))))] if nos and st == "done" else []
         self.popup("repair", QMessageBox.Information if st == "done" and r.get("ok") else QMessageBox.Warning,
@@ -3165,9 +3325,18 @@ class MainWindow(QMainWindow):
                 self.log("WARN", f"재검사: 칸 번호를 못 읽음 '{text}' (예: 3, 7, 15)")
                 return
         nos = [n for n in nos if 1 <= n <= rc * len(areas)]
+        over = [n for n in nos if self.reinsp_left(n) <= 0]          # 12-29 chan (P-2): 횟수 한도
+        if over:
+            self.log("WARN", f"재검사 {self.REINSP_MAX}번을 넘어 뺌: {', '.join(f'{n}번' for n in over)} "
+                             "(부분 보수하거나 [④ 단차 검사]로 전체를 다시 재면 처음부터)")
+            nos = [n for n in nos if n not in over]
         if not nos:
             self.log("INFO", "재검사할 칸이 없음")
             return
+        if not hasattr(self, "reinsp_count"):
+            self.reinsp_count = {}
+        for n in nos:
+            self.reinsp_count[n] = self.reinsp_count.get(n, 0) + 1
         by_area = {}
         for n in nos:
             k = (n - 1) // rc
@@ -3466,6 +3635,17 @@ class MainWindow(QMainWindow):
         QApplication.instance().quit()
 
     # ---------------------------------------------------------------- 로그인 (2026-12-14)
+    def eventFilter(self, obj, ev):
+        if ev.type() in (QEvent.MouseButtonPress, QEvent.KeyPress, QEvent.Wheel, QEvent.TouchBegin):
+            self.last_input = time.time()
+        return False
+
+    def idle_check(self):
+        """12-29 chan: 입력 없이 auth.IDLE_LOGOUT_MIN 분이 지나면 로그아웃 (권한만, 로봇·작업은 그대로)."""
+        if auth.idle_logout_due(self.role, time.time() - self.last_input):
+            self.log("WARN", f"{auth.IDLE_LOGOUT_MIN:g}분 동안 입력이 없어 자동 로그아웃 (작업은 그대로)")
+            self.set_user(None, None)
+
     def login_toggle(self):
         if self.role:
             self.set_user(None, None)
@@ -3909,6 +4089,7 @@ def main(args=None):
     signal.signal(signal.SIGTERM, lambda *_: QTimer.singleShot(0, lambda: win.shutdown("종료 신호")))
     win.show()                                              # 12-23 chan: 일반 창으로 시작, 최대화·F11 전체화면 가능
     win.apply_role()                                        # 로그인 전: 비상정지·정지만
+    app.installEventFilter(win)                             # 12-29 chan: 자동 로그아웃용 입력 감지
     QTimer.singleShot(300, win.login_dialog)                # 켜자마자 로그인 창 (취소하면 보기만)
 
     # 12-23 chan (사용자 "왜 자꾸 작업노드가 뒤졌다고 뜸?"): 예전엔 10 ms 마다 spin_once 한 번 = 콜백 하나만 처리.

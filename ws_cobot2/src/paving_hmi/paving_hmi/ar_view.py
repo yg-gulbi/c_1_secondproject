@@ -16,6 +16,7 @@ import numpy as np
 from PyQt5.QtCore import QPointF, QRectF, Qt, QTimer
 from PyQt5.QtGui import QColor, QFont, QImage, QPainter, QPen, QPolygonF
 from PyQt5.QtWidgets import QWidget
+from paving_hmi import protocol as P
 
 FONT = "NanumSquare"
 TOPICS = ("/camera/camera/color/image_raw/compressed", "/camera/color/image_raw/compressed")
@@ -97,6 +98,24 @@ def overlay_items(kind, s, blocks=None, cell_color=None, judge_color=None):
         return out
     if kind == "stock":
         st = s.get("stock") or {}
+        if st.get("piles"):
+            # 12-29 chan (사용자 "평탄화 빼고 전부 반영"): 3장 적재(stack:=triple)면 4칸 대신 더미 하나.
+            #   맨 위 블록마다 윗면 테두리 (불량 빨강, 정상 초록), 더미 가운데에 층수, 꺼내 둔 더미에는 장수
+            m = P.main_pile(st["piles"])
+            for pl in st["piles"]:
+                lines = P.pile_lines(pl)
+                for b in pl.get("blocks") or []:
+                    z = RACK_BASE_Z + THICK * max(lines or [int(pl.get("layers") or 1)])
+                    out.append(("poly", block_corners(b["x"], b["y"], b.get("angle", pl.get("angle", 0.0)), z),
+                                "#e74c3c" if b.get("defect") is True else "#58d68d", 2, ""))
+                top = RACK_BASE_Z + THICK * max(lines or [0])
+                if pl is m:
+                    out.append(("label", (pl["x"], pl["y"], top), f"{max(lines)}",
+                                "#f7dc6f", f"{max(lines)}층 · 줄별 {'·'.join(map(str, lines))}"))
+                else:
+                    out.append(("label", (pl["x"], pl["y"], top), f"{int(pl.get('total') or 0)}",
+                                "#85c1e9", "꺼내 둔 블록" if pl.get("where", "rack") == "rack" else "도로에 둠"))
+            return out
         counts, failed = st.get("counts") or [None] * 4, st.get("failed") or [False] * 4
         for i, (x, y) in RACK_SLOTS.items():
             n = counts[i - 1] if i - 1 < len(counts) else None
@@ -109,6 +128,19 @@ def overlay_items(kind, s, blocks=None, cell_color=None, judge_color=None):
     # 12-24 사용자 "해당 위치만 반짝거리게 / 포설 위치 이렇게 정량적인 단어로": 지금 작업할 자리 하나만, 번호·좌표(·단차)
     pl, ins = s.get("place") or {}, s.get("inspect") or {}
     cur = (ins if kind == "inspect" else pl).get("current", -1)
+    if kind != "inspect":
+        # 12-28 chan (사용자 "3개 한번에 놓으니까 AR 에서 3개 깜빡거리게"): 작업 중인 칸 전부 (3장 한 번에 = 3칸). 글자는 가운데 한 칸에만
+        cells = pl.get("cells") or []
+        doing = [x for x in blocks if x["cell"] < len(cells) and cells[x["cell"]] == P.CELL_DOING]
+        if len(doing) > 1:
+            doing.sort(key=lambda x: x["no"])
+            mid = doing[len(doing) // 2]
+            nos = "·".join(str(x["no"]) for x in doing)
+            for x in doing:
+                txt = (f"포설 위치 {nos}번 ({len(doing)}장 한 번에)\nX {mid['x']:.1f}  Y {mid['y']:.1f}  {mid['angle']:.1f}°"
+                       if x is mid else "")
+                out.append(("poly", block_corners(x["x"], x["y"], x["angle"]), "#f5b041", 3, txt))
+            return out
     b = next((x for x in blocks if x["cell"] == cur), None)
     if b is None:
         return out
@@ -254,6 +286,8 @@ class ArView(QWidget):
                 col.setAlpha(170 if on else 40)
                 p.setBrush(col)
                 p.drawPolygon(poly)
+                if not it[4]:                              # 12-28 chan: 여러 칸이면 글자는 한 칸에만
+                    continue
                 box = poly.boundingRect()
                 p.setFont(QFont(FONT, 10, QFont.Bold))
                 r = QRectF(box.center().x() - 110, box.bottom() + 6, 220, 58)
@@ -273,7 +307,7 @@ class ArView(QWidget):
                 p.drawText(QRectF(pt.x() - r, pt.y() - r, 2 * r, 2 * r), Qt.AlignCenter, it[2])
                 p.setPen(QColor("white"))
                 p.setFont(QFont(FONT, 9, QFont.Bold))
-                p.drawText(QRectF(pt.x() - 40, pt.y() + r, 80, 18), Qt.AlignCenter, it[4])
+                p.drawText(QRectF(pt.x() - 80, pt.y() + r, 160, 18), Qt.AlignCenter, it[4])   # 12-29: 3장 적재 글자가 길어 넓힘
 
     def paint_depth(self, p, depth, K, T_bc, tf, now):
         """12-28 chan: 깊이 단차 칸 윤곽·줄눈. 문제 줄눈(넘음·애매)은 굵게 깜빡이고 글자를 크게, 합격은 얇게."""

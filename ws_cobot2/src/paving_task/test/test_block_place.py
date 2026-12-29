@@ -485,6 +485,11 @@ def run(monkeypatch, world, link=None, **params):
     home = tempfile.gettempdir() + "/paving_test_home"          # 크래시 기록이 실제 ~/.ros/log 에 섞이지 않게
     os.makedirs(home + "/.ros/log", exist_ok=True)
     monkeypatch.setenv("HOME", home)
+    if not params.pop("keep_progress", False):                  # 12-29 chan (P-4): 진행 기록 파일이 다른 시험으로 넘어가지 않게
+        fd, pf = tempfile.mkstemp(prefix="progress_", suffix=".json", dir=home)
+        os.close(fd)
+        os.remove(pf)
+        monkeypatch.setenv("PAVING_PROGRESS_FILE", pf)
     log = types.SimpleNamespace(**{k: (lambda m, k=k: W.out.append(f"{W.t:7.1f} {k} {m}")) for k in ("info", "warn", "error", "debug")})
     cli = types.SimpleNamespace(srv_name="x", wait_for_service=lambda timeout_sec=0: True,
                                 call_async=lambda r: types.SimpleNamespace(done=lambda: True, cancel=lambda: None,
@@ -1992,3 +1997,43 @@ def test_ground_target_from_the_curb(monkeypatch, sand, curb, tall, relevel, wan
     monkeypatch.setattr(CL, "side_shift", lambda *a: 0.0)
     bed, _ = E.read_bed("upper", PL.CODES["1"], None, P, np.ones(P.shape[:2], bool), None, None, relevel)
     assert bed["gravel"] == pytest.approx(want, abs=.15)
+
+
+# ---- 12-29 chan (P-4): 진행 기록 파일 → 노드를 다시 켜도 이어서, 다시 찍은 인도 사진과 비교
+def test_progress_file_roundtrip(tmp_path):
+    from paving_task import block_place_stock as B
+    f = str(tmp_path / "p.json")
+    B.save_progress(f, "upper", {"upper": "VVVV"}, [True, True, False, False], holding=False)
+    d, why = B.load_progress(f, "upper", {"upper": "VVVV"}, 4)
+    assert d["done"] == [True, True, False, False] and why == ""
+    assert B.load_progress(f, "lower", {"lower": "VVVV"}, 4)[0] is None           # 계획이 다르면 안 씀
+    B.save_progress(f, "upper", {"upper": "VVVV"}, [True] * 4, finished=True)
+    assert B.load_progress(f, "upper", {"upper": "VVVV"}, 4) == (None, "지난 작업은 끝났음")
+    assert B.load_progress(str(tmp_path / "x.json"), "upper", {}, 4) == (None, "기록 없음")
+
+
+def test_compare_photo():
+    from paving_task import block_place_stock as B
+    order = [2, 0, 1, 3]
+    assert B.compare_photo([True, False, True, False], 2, order)[0] == []             # 놓는 순서 앞 2칸 = 2, 0
+    undo, msg = B.compare_photo([True, True, True, False], 1, order)
+    assert undo == [0, 1] and "기록 3개인데 사진에는 1개" in msg
+    assert B.compare_photo([False] * 4, 2, order)[0] == [] 
+
+
+def test_restart_resumes_from_file_and_trusts_photo(monkeypatch, tmp_path):
+    """다 놓은 기록을 4칸만 끝난 것으로 바꿔 두고 새 노드(빈 인도)로 시작 → 사진 0개라 4칸도 다시 놓음."""
+    import json as J
+    f = str(tmp_path / "progress.json")
+    monkeypatch.setenv("PAVING_PROGRESS_FILE", f)
+    w = World()
+    no_hmi(monkeypatch, w, pattern="1", area="upper", keep_progress=True)
+    d = J.load(open(f))
+    assert d["finished"] and all(d["done"]) and len(w.blocks) == 12
+    d.update(finished=False, done=[k < 4 for k in range(d["n"])])
+    J.dump(d, open(f, "w"))
+    w2 = World()
+    no_hmi(monkeypatch, w2, pattern="1", area="upper", keep_progress=True)
+    log = "\n".join(w2.out)
+    assert "진행 기록 불러옴" in log and "기록 4개인데 사진에는 0개" in log
+    assert len(w2.blocks) == 12 and J.load(open(f))["finished"], "\n".join(l for l in w2.out if " warn " in l or " error " in l or "기록" in l)[-3000:]

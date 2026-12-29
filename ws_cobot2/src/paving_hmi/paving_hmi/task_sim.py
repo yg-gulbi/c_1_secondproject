@@ -279,6 +279,8 @@ class PavingTaskSim(Node):
             self.manual = self.manual_job("홈 위치로 이동", 2.0)
         elif command == "gripper_open":
             self.manual = self.manual_job("그리퍼 열기", 0.6, grip=False)
+        elif command == "move_line":                     # 12-29 chan: HMI 직교 이동
+            self.manual = self.manual_job("직교 이동", 1.0)
         elif command == "move_joint":                    # HMI 관절 조작 창 (2026-12-14): 가상은 시간만 보냄
             self.manual = self.manual_job("관절 이동", 1.5)
         elif command == "gripper_close":
@@ -850,15 +852,36 @@ class PavingTaskSim(Node):
         self.tool = "보관"
 
     # ③ 블록 설치
+    def place_units(self):
+        """12-28 chan (사용자 "task_sim도 실제처럼 3장 묶음으로"): 놓는 순서대로 한 번에 놓을 칸 묶음.
+        block_place_stock (stack:=triple) 과 같은 규칙: 같은 인도·같은 가로 줄에 남은 칸이 3개면 3장 한 번에,
+        세로 칸은 한 장, 가로 줄에 남은 칸이 3개가 아니면 (이어서 하기 등) 한 장씩. 패턴 배치가 없으면 한 장씩."""
+        order = P.plan_order(self.plan)
+        blocks = P.plan_blocks(self.plan)
+        left = [i for i in order if self.cells[i] not in (P.CELL_DONE, P.CELL_SKIP)]
+        units, used = [], set()
+        for i in left:
+            if i in used:
+                continue
+            b = blocks[i] if blocks else None
+            if b is None or b["dir"] != "H":
+                unit = [i]
+            else:
+                row = [k for k in left if k not in used and blocks[k]["dir"] == "H"
+                       and (blocks[k]["area"], round(blocks[k]["x"])) == (b["area"], round(b["x"]))]
+                unit = row if len(row) == 3 else [i]
+            used.update(unit)
+            units.append(unit)
+        return units
+
     def stage_place(self):
         t = self.calib["block_t"]
-        for k, idx in enumerate(P.plan_order(self.plan)):
-            no = k + 1
-            if self.cells[idx] in (P.CELL_DONE, P.CELL_SKIP):
-                continue
-            while True:
-                slot = self.next_slot()
-                if slot is None:
+        no_of = {idx: k + 1 for k, idx in enumerate(P.plan_order(self.plan))}
+        for unit in self.place_units():
+            n = len(unit)
+            what = f"{'·'.join(str(no_of[i]) for i in unit)}번 칸" + (" (가로 3장 한 번에)" if n == 3 else "")
+            while True:                                 # 한 번에 집을 장수만큼 적재대에 있어야 함
+                if sum(c for c in self.counts if c) < n:
                     need = self.need_blocks()
                     yield from self.raise_alarm(
                         "NO_STOCK", "적재대가 비었습니다. 로봇 정지 상태에서 블록을 채운 뒤 [보충 후 재측정]",
@@ -875,32 +898,36 @@ class PavingTaskSim(Node):
                     continue
                 break
 
-            self.place_cur = idx
-            self.cells[idx] = P.CELL_DOING
+            self.place_cur = unit[0]                    # 작업 노드처럼 묶음의 첫 칸 (HMI 는 작업 중 칸 전부를 깜빡임)
+            for i in unit:
+                self.cells[i] = P.CELL_DOING
+            slot = self.next_slot()
             self.stock_cur = slot
             self.phase = "집기"
-            self.action = f"{no}번 칸: 적재대 {slot + 1}번 기둥에서 집기"
+            self.action = f"{what}: 적재대에서 집기"
             yield from self.wait(1.2)
             self.gripper_closed = True
-            self.pick_next = (slot + 1) % len(self.counts)
-            self.stock_true[slot] -= 1                  # 집기에 성공한 기둥에서만 한 장 차감 (SR-F05)
-            self.counts[slot] -= 1
-            self.heights[slot] = round(self.counts[slot] * t, 1)
+            for _ in range(n):                          # 집은 장수만큼 차감 (SR-F05)
+                sl = self.next_slot()
+                self.stock_true[sl] -= 1
+                self.counts[sl] -= 1
+                self.heights[sl] = round(self.counts[sl] * t, 1)
+                self.pick_next = (sl + 1) % len(self.counts)
             self.stock_cur = -1
             if self.chance(0.02):                       # 이동 전 좌표 검사 실패 (E10): 움직이지 않음
                 x = random.choice([float("nan"), WORK_X_MM[1] + random.uniform(20, 80)])
                 yield from self.raise_alarm(
-                    "TARGET_INVALID", f"{no}번 칸 목표 좌표 이상 (x = {x:.1f} mm, 작업 영역 {WORK_X_MM[0]:.0f}~"
-                    f"{WORK_X_MM[1]:.0f} mm). 이동하지 않았습니다. 계획·보정 값을 확인하세요", [], cell=no)
+                    "TARGET_INVALID", f"{what} 목표 좌표 이상 (x = {x:.1f} mm, 작업 영역 {WORK_X_MM[0]:.0f}~"
+                    f"{WORK_X_MM[1]:.0f} mm). 이동하지 않았습니다. 계획·보정 값을 확인하세요", [], cell=no_of[unit[0]])
             self.phase = "이동"
-            self.action = f"{no}번 칸: 설치 위치로 이동"
+            self.action = f"{what}: 설치 위치로 이동"
             yield from self.wait(1.0)
             while True:
                 self.phase = "내려놓기"
-                self.action = f"{no}번 칸: 내려놓기"
+                self.action = f"{what}: 내려놓기"
                 yield from self.wait(0.8, lambda x: setattr(self, "height", 30.0 * (1 - x) + t))
                 self.phase = "누르기"
-                self.action = f"{no}번 칸: 밀착 (힘 제어)"
+                self.action = f"{what}: 밀착 (힘 제어)"
                 self.force_limit = PLACE_LIMIT_N
                 bad = self.chance(0.10)
                 peak = PLACE_LIMIT_N + random.uniform(0.5, 3.0)
@@ -910,20 +937,24 @@ class PavingTaskSim(Node):
                         + random.uniform(-0.6, 0.6)
                 yield from self.wait(1.2 if not bad else 0.9, press)
                 if bad:
-                    self.cells[idx] = P.CELL_FAIL
-                    self.fail += 1
+                    for i in unit:
+                        self.cells[i] = P.CELL_FAIL
+                    self.fail += n
                     act = yield from self.raise_alarm(
-                        "INSERT_FAIL", f"{no}번 칸 밀착 반력 {peak:.1f} N > 한계 {PLACE_LIMIT_N:.0f} N (옆 블록과 간섭)",
-                        ["retry", "skip"], cell=no, value=peak, limit=PLACE_LIMIT_N, unit="N")
+                        "INSERT_FAIL", f"{what} 밀착 반력 {peak:.1f} N > 한계 {PLACE_LIMIT_N:.0f} N (옆 블록과 간섭)",
+                        ["retry", "skip"], cell=no_of[unit[0]], value=peak, limit=PLACE_LIMIT_N, unit="N")
                     if act == "skip":
-                        self.cells[idx] = P.CELL_SKIP
-                        self.skip += 1
+                        for i in unit:
+                            self.cells[i] = P.CELL_SKIP
+                        self.skip += n
                         self.gripper_closed = False
                         break
-                    self.cells[idx] = P.CELL_DOING
+                    for i in unit:
+                        self.cells[i] = P.CELL_DOING
                     continue
-                self.cells[idx] = P.CELL_DONE
-                self.ok += 1
+                for i in unit:                          # 묶음은 한꺼번에 완료 (작업 노드 do_unit 과 같음)
+                    self.cells[i] = P.CELL_DONE
+                self.ok += n
                 self.gripper_closed = False
                 break
             self.force, self.phase, self.height = 0.0, "", PROBE_START_H

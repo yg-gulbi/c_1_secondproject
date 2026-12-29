@@ -47,3 +47,17 @@ def test_guard_tcp_reply_goes_to_tcp_not_state():
     g._busy["tcp"] = (time.time(), fut, 0)
     g._on_result("tcp", fut)
     assert g.tcp is None
+
+
+def test_stock_triple_piles():
+    """12-29: 3장 적재면 4칸 대신 더미 (맨 위 블록 테두리 + 층수, 꺼내 둔 블록 장수)."""
+    s = {"stock": {"piles": [
+        {"x": 250, "y": 100, "angle": 0, "layers": 4, "lines": [4, 3, 4], "total": 11, "where": "rack",
+         "blocks": [{"x": 250, "y": 75.5, "angle": 0, "defect": False}, {"x": 250, "y": 124.5, "angle": 0, "defect": True}]},
+        {"x": 200, "y": 40, "angle": 0, "layers": 1, "total": 2, "where": "rack", "blocks": []}]}}
+    items = A.overlay_items("stock", s)
+    polys = [i for i in items if i[0] == "poly"]
+    labels = [i for i in items if i[0] == "label"]
+    assert len(polys) == 2 and polys[1][2] == "#e74c3c"
+    assert labels[0][2] == "4" and "줄별 4·3·4" in labels[0][4]
+    assert labels[1][2] == "2" and labels[1][4] == "꺼내 둔 블록"

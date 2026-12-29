@@ -473,9 +473,19 @@ class HmiLink:
                         return
                     self.speed_req = v
                     s["action"] = f"속도 {v:.0f}% (다음 동작부터)"
-                elif what in ("home", "gripper_open", "gripper_close", "stock_measure", "move_joint"):
+                elif what in ("home", "gripper_open", "gripper_close", "stock_measure", "move_joint", "move_line"):
                     if s["state"] not in (READY, STOPPED, DONE, IDLE):
                         s["action"] = "수동 조작은 대기·정지·완료 상태에서만 됩니다"
+                    elif what == "move_line":
+                        # 12-29 chan: HMI 직교 이동 {"delta": [dx, dy, dz] mm} → ("move_line", [dx, dy, dz])
+                        try:
+                            d = [float(x) for x in c.get("delta")]
+                        except (TypeError, ValueError):
+                            d = []
+                        if len(d) == 3 and any(abs(x) > 1e-6 for x in d):
+                            self.controls.append(("move_line", d))
+                        else:
+                            s["action"] = "직교 이동 요청이 잘못됨 (dx, dy, dz 3개 필요)"
                     elif what != "move_joint":
                         self.controls.append(what)
                     else:
@@ -590,6 +600,8 @@ class HmiLink:
             what = self.controls.pop(0)
             if what[0] == "inspect":
                 text = f"④ 단차 검사 ({AREA_KO[what[1]]})"
+            elif isinstance(what, tuple) and what[0] == "move_line":     # 12-29 chan
+                text = "수동: 직교 이동 " + " ".join(f"{k}{x:+.0f}" for k, x in zip("XYZ", what[1]) if x)
             elif isinstance(what, tuple):         # ("move_joint", [J1..J6]) (2026-12-14, chan)
                 text = "수동: 관절 이동 " + " ".join(f"{x:.0f}" for x in what[1])
             else:

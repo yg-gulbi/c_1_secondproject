@@ -149,6 +149,72 @@ APPROACH_DZ = 50.0
 
 VEL, ACC = 300, 300          # 이동 높이에서 나르기 (12-17 사용자 "전부 300으로 바꿔보고", 전 200/200. 거리 230~440 mm 라 가속도 200 이면 300 까지 못 올라감)
 FAR_X, FAR_VEL, FAR_ACC = 600.0, 300, 200   # 출발·도착 중 하나라도 이보다 멀면 가속도만 낮게 (4줄 x 628: 팔이 거의 펴져 손끝이 조금만 빨라도 관절이 크게 돎)
+# 12-29 chan (사용자 "평탄화 빼고 전부 반영", P-4): 진행 기록 파일. 칸이 끝날 때마다·멈출 때 적고, 노드를 다시 켠 뒤
+#   [시작] 때 HMI 계획(구역·패턴·칸 수)이 같으면 끝난 칸을 불러옴. 인도를 처음 찍을 때(look_bed) 사진과 기록을 비교해서
+#   기록보다 덜 놓여 있으면 사진을 믿고 그 칸들을 다시 놓을 칸으로 되돌림. 완료·[계획 적용] 초기화 때 지움
+PROGRESS_FILE = os.path.expanduser(os.environ.get("PAVING_PROGRESS_FILE", "~/.ros/paving_progress.json"))
+
+
+def save_progress(path, area, codes, done, **extra):
+    import json
+    d = {"ts": time.strftime("%Y-%m-%d %H:%M:%S"), "area": area, "codes": dict(codes or {}), "n": len(done),
+         "done": [bool(x) for x in done], **extra}
+    tmp = path + ".tmp"
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with open(tmp, "w") as f:
+        json.dump(d, f, ensure_ascii=False)
+    os.replace(tmp, path)                                     # 쓰다가 꺼져도 반쯤 쓴 파일이 남지 않게
+
+
+def load_progress(path, area, codes, n):
+    """(기록, 이유). 계획이 같고 끝나지 않은 기록이면 기록, 아니면 None 과 이유."""
+    import json
+    try:
+        with open(path) as f:
+            d = json.load(f)
+    except FileNotFoundError:
+        return None, "기록 없음"
+    except (OSError, ValueError) as e:
+        return None, f"기록을 못 읽음 ({e})"
+    if d.get("finished"):
+        return None, "지난 작업은 끝났음"
+    if d.get("area") != area or dict(d.get("codes") or {}) != dict(codes or {}) or d.get("n") != n or len(d.get("done") or []) != n:
+        return None, f"계획이 달라 안 씀 (기록: {d.get('area')} {d.get('n')}칸)"
+    if not any(d["done"]):
+        return None, "끝난 칸 없음"
+    return d, ""
+
+
+def compare_photo(rec_done, photo_count, order):
+    """12-29 chan (P-4): 그 인도 칸(놓는 순서 order)에서 기록상 끝난 칸과 사진에서 센 놓인 개수 비교.
+    → (되돌릴 칸, 메시지). 사진은 놓는 순서 앞에서부터 photo_count 개가 놓였다고 봄 (look_bed 와 같은 가정)."""
+    rec = [k for k in order if rec_done[k]]
+    if len(rec) == photo_count:
+        return [], f"기록 {len(rec)}개 = 사진 {photo_count}개"
+    if photo_count < len(rec):
+        undo = [k for k in order[photo_count:] if rec_done[k]]
+        return undo, f"기록 {len(rec)}개인데 사진에는 {photo_count}개 → 없는 {len(undo)}칸은 다시 놓음"
+    return [], f"기록 {len(rec)}개보다 사진에 {photo_count}개로 더 많음 → 사진 기준으로 건너뜀"
+
+
+# 12-29 chan (HMI 직교 이동, 사용자 "평탄화 빼고 전부 반영"): paving_hmi protocol.JOG_LINE_* / clip_line_target 와 같은 값.
+#   축마다 한 번에 50 mm 까지, 목표는 BASE 상자 안 (Z 60 = 놓인 블록 윗면 약 42 위, X 640 = 4줄 끝 628 바깥 조금). 자세는 그대로
+JOG_LINE_STEP_MAX = 50.0
+JOG_LINE_BOX = {"x": (150.0, 640.0), "y": (-450.0, 450.0), "z": (60.0, 450.0)}
+JOG_LINE_VEL = 20.0
+
+
+def clip_line_target(cur, delta, box=None, step=None):
+    """현재 TCP (x, y, z) + delta → (목표 x, y, z, 잘렸는지)."""
+    box, step = box or JOG_LINE_BOX, JOG_LINE_STEP_MAX if step is None else step
+    out, cut = [], False
+    for c, d, k in zip(cur[:3], delta[:3], "xyz"):
+        dd = max(-step, min(step, float(d)))
+        lo, hi = box[k]
+        t = max(lo, min(hi, float(c) + dd))
+        cut = cut or dd != float(d) or abs(t - (float(c) + dd)) > 1e-9
+        out.append(t)
+    return out[0], out[1], out[2], cut
 #   12-17: 150/100 -> 300/200. 실기 기록(paving.db 12-16~17) 3번 관절 최고 94 °/s, 한계 180 (HMI 정지 175). 팔이 펴진 끝에서는 가속도의 제곱근만큼 빨라짐
 AIR_VEL, AIR_ACC = 300, 300  # 공중 수직 이동: 적재대 측정·잡기 시작 높이까지, 잡고 들어 올리기, 놓은 뒤 들기 (12-17 사용자, 전 50/30)
 DOWN_VEL, DOWN_ACC = 50, 30   # 블록·경계석 가까이에서 (닿을 수 있는 구간이라 12-17 에도 그대로)
@@ -2077,6 +2143,17 @@ def main(args=None):
         code = cur_area[1][area]
         bed, done = eyes.bed(area, code, list(get_current_posx(ref=DR_BASE)[0])[:6])
         first_n = next(k for k, j in enumerate(jobs) if j["area"] == area)
+        if prog.get("from_file"):                               # 12-29 chan (P-4): 다시 켠 뒤 불러온 기록과 사진 비교
+            m = sum(1 for j in jobs if j["area"] == area)
+            order = [first_n + i for i in CL.put_order(jobs[first_n:first_n + m])]
+            undo, msg = compare_photo(prog["from_file"], done, order)
+            (log.warn if undo or "더 많음" in msg else log.info)(f"{AREA_KO[area]} 진행 기록과 사진 비교: {msg}")
+            link.action(f"{AREA_KO[area]} 기록과 사진 비교: {msg}")
+            for k in undo:
+                prog["done"][k] = False
+                link.cell(k, CELL_WAIT, "")
+            if undo:
+                keep()
         for k, c in enumerate(cells_of(area, code, bed)):
             jobs[first_n + k].update(c)
             if CL.put_order(jobs[first_n:first_n + 12]).index(k) < done and not prog["done"][first_n + k]:
@@ -2741,6 +2818,34 @@ def main(args=None):
     prog["no_tamp"] = False              # 다짐판을 못 쥐었거나 걸려서 이번에는 안 다짐
     prog["inspected"] = False            # ④ 단차 검사를 끝냈는지
     results = {}                         # 칸 번호 -> (tag, 잡은 적재대 칸, X접촉, Y접촉, Y밀기 여부)
+    prog["from_file"] = None             # 12-29 chan (P-4): 파일에서 불러온 끝난 칸 (인도 사진과 비교 전), 없으면 None
+
+    def keep(finished=False):
+        """12-29 chan (P-4): 진행 기록 파일 갱신. 실패해도 작업은 계속."""
+        try:
+            save_progress(PROGRESS_FILE, cur_area[0], cur_area[1], prog["done"], finished=finished,
+                          holding=bool(prog["holding"]), tool=bool(prog["tool"]), cur=prog["cur"])
+        except OSError as e:
+            log.warn(f"진행 기록 파일을 못 씀 ({PROGRESS_FILE}): {e}")
+
+    def restore():
+        """12-29 chan (P-4): [시작] 때 한 번. 노드를 다시 켠 뒤 처음이고 아직 하나도 안 놓았으면 파일에서 끝난 칸을 불러옴."""
+        if any(prog["done"]) or prog["cur"] is not None or prog["holding"]:
+            return
+        d, why = load_progress(PROGRESS_FILE, cur_area[0], cur_area[1], len(jobs))
+        if d is None:
+            log.info(f"진행 기록: {why}")
+            return
+        prog["done"] = list(d["done"])
+        prog["from_file"] = list(d["done"])
+        for k, ok in enumerate(d["done"]):
+            if ok:
+                link.cell(k, CELL_DONE, "")
+        n = sum(d["done"])
+        log.warn(f"진행 기록 불러옴 ({d.get('ts')}): {n} / {len(jobs)}개 끝남 → 인도를 찍어 기록과 비교한 뒤 이어서 놓음")
+        link.action(f"지난 진행 {n}개 불러옴 ({d.get('ts')}). 인도 사진과 비교 후 이어서")
+        if d.get("holding") or d.get("tool"):
+            log.warn("기록상 블록이나 공구를 쥔 채 꺼졌음: 그리퍼를 확인하세요 (공구는 그리퍼 폭으로 다시 확인함)")
 
     # 12-15 chan (사용자 "정지하고 계획 적용하면 다 초기화"): 정지·완료 뒤 HMI [계획 적용] = 처음부터 다시.
     #   블록을 들고 있거나 밀기 중이면 안 함 (그대로 이어서 하기). 놓인 블록은 작업자가 치운다고 봄
@@ -2761,6 +2866,13 @@ def main(args=None):
         prog.update(done=[False] * len(jobs), cur=None, step=None, landed=None, placed=None,
                     measured=False, flat_done=False, inspected=False, reset=True, tilt_offs=[], bed=None, picked=None, unit=None)
         results.clear()
+        prog["from_file"] = None
+        try:
+            os.remove(PROGRESS_FILE)                            # 12-29 chan (P-4)
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            log.warn(f"진행 기록 파일을 못 지움: {e}")
         log.info(f"HMI [계획 적용]: 진행 상황 초기화, 처음부터 ({AREA_KO[area]} {len(jobs)}개)")
 
     link.can_reset, link.on_reset = can_reset, reset_job
@@ -2878,6 +2990,7 @@ def main(args=None):
         prog["cur"], prog["step"], prog["landed"], prog["placed"], prog["unit"] = None, None, None, None, None
         for k in ks:
             link.cell(k, CELL_DONE, "")
+        keep()                                                  # 12-29 chan (P-4)
         link.force(0.0)
 
     def finish_area(area):
@@ -3010,6 +3123,7 @@ def main(args=None):
             finish_area(job["area"])
         prog["cur"], prog["step"], prog["landed"], prog["placed"] = None, None, None, None
         link.cell(n, CELL_DONE, "")
+        keep()                                                  # 12-29 chan (P-4)
         link.force(0.0)
 
     def area_need():
@@ -3118,6 +3232,9 @@ def main(args=None):
 
         # 3) 남은 칸. 양쪽 인도면 위쪽을 끝내고 아래쪽으로 넘어갈 때 적재대 개수를 확인
         link.stage(2, "③ 블록 설치")
+        if prog.get("from_file"):                               # 12-29 chan (P-4): 불러온 기록이 있으면 놓기 전에 그 인도를 먼저 찍어 비교
+            for a in dict.fromkeys(j["area"] for k, j in enumerate(jobs) if prog["from_file"][k]):
+                look_bed(a)
         order = CL.put_order(jobs)
         for q, n in enumerate(order):
             if prog["done"][n]:
@@ -3220,6 +3337,14 @@ def main(args=None):
             # HMI 관절 조작 창 (2026-12-14, chan): 그 자세로 movej. 범위는 두산 한계 - 2.5° 로 한 번 더 자름
             lim = [357.5, 92.5, 132.5, 357.5, 132.5, 357.5]   # protocol.JOG_LIMIT_DEG 와 같음
             movej([max(-l, min(l, float(x))) for x, l in zip(what[1], lim)], vel=20, acc=20)
+        elif isinstance(what, tuple) and what[0] == "move_line":
+            # 12-29 chan (HMI 직교 이동): 자세는 그대로, 목표는 protocol.JOG_LINE_BOX 안으로 잘라서 movel
+            cur = list(get_current_posx(ref=DR_BASE)[0])[:6]
+            x, y, z, cut = clip_line_target(cur, what[1])
+            if cut:
+                log.warn(f"[수동] 직교 이동 목표를 작업 범위로 자름 → X {x:.1f} Y {y:.1f} Z {z:.1f}")
+            movel(posx(x, y, z, *cur[3:6]), vel=JOG_LINE_VEL, acc=JOG_LINE_VEL * 2,
+                  ref=DR_BASE, mod=DR_MV_MOD_ABS)
         elif what == "home":
             go_travel(*get_current_posx(ref=DR_BASE)[0][:2])    # 수직으로 먼저 올라감
             movej(HOME_J, vel=60, acc=60)
@@ -3251,6 +3376,8 @@ def main(args=None):
                 cur_area[:] = [area, codes]
                 beds.clear()
             log.info(f"설치 구역: {AREA_KO[cur_area[0]]} ({len(jobs)}개)")
+            if first:
+                restore()                                       # 12-29 chan (P-4)
             try:
                 run_job(first)
                 first = False
@@ -3262,6 +3389,7 @@ def main(args=None):
                 for n in sorted(results):
                     tag, slot, hx, hy, py_ = results[n]
                     log.info(f"{tag}: {slot if triple else f'{slot}번 칸'}, X접촉={hx}" + (f", Y접촉={hy}" if py_ else ""))
+                keep(finished=all(prog["done"]))                # 12-29 chan (P-4): 다 놓았으면 다음에 안 불러옴
                 link.finish(DONE, f"완료: {sum(prog['done'])} / {len(jobs)}개 놓음")
                 if not (use_hmi and wait_hmi):
                     break
@@ -3288,6 +3416,7 @@ def main(args=None):
                             + (f" ({prog['cur'] + 1}번 칸 {state})" if state else "")
                             + ". [시작]을 누르면 이어서 합니다")
                 link.update(resume=resume_point())
+                keep()                                          # 12-29 chan (P-4)
                 if not (use_hmi and wait_hmi):
                     break
                 log.info("HMI [시작]을 누르면 이어서 합니다 (끝내려면 Ctrl+C)")

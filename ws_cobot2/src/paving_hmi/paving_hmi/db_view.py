@@ -23,7 +23,7 @@ TABLES = [("runs", "작업(run)"), ("alarms", "알람"), ("events", "이벤트·
           ("cycle_times", "공정 시간"), ("block_defects", "블록 불량"), ("robot_samples", "로봇 값 (10 Hz)"),
           ("stock_counts", "재고 측정"), ("flat_maps", "평탄화 높이 지도"), ("inspect_rounds", "검사 회차"),
           ("announcements", "음성 안내"), ("eta_results", "남은 시간 결과"), ("resume_points", "중단 지점"),
-          ("cctv_events", "CCTV 접근"), ("repairs", "부분 보수")]   # 12-28 chan
+          ("cctv_events", "CCTV 접근"), ("repairs", "부분 보수"), ("stock_photos", "재고 사진")]   # 12-28 chan
 FLAT_NODES = ("paving_flat", "paving_scraper", "scraper_pick", "scraper_sweep")
 
 
@@ -279,6 +279,19 @@ def part_eta(con, rid=None, lim=500):
     return " · ".join(parts), cols, rows
 
 
+def part_photos(con, rid=None, lim=500):
+    """12-29 chan: 재고 측정 사진 (측정이 끝난 순간 손목 카메라 한 장, ~/c1_logs/stock_photos)."""
+    cols = ["시각", "실행", "측정 회차", "사진 파일", "영상 나이 s", "메시지"]
+    if not has_table(con, "stock_photos"):
+        return _missing("stock_photos", cols)
+    w, a = _run(rid)
+    n, ok = con.execute(f"SELECT COUNT(*), COALESCE(SUM(path IS NOT NULL), 0) FROM stock_photos WHERE 1=1{w}", a).fetchone()
+    summ = f"<b>재고 사진 {ok}장</b> · 측정 {n}번" + (f" · 사진 남긴 비율 {pct(ok, n)}" if n else "")
+    rows = con.execute(f"SELECT substr(ts, 1, 19), run_id, meas, COALESCE(path, ''), img_age_s, msg "
+                       f"FROM stock_photos WHERE 1=1{w} ORDER BY id DESC LIMIT ?", a + [lim]).fetchall()
+    return summ, cols, rows
+
+
 def part_cctv(con, rid=None, lim=500):
     """12-28 chan: CCTV 접근 (관제 웹이 사람을 찾으면 HMI 가 일시정지·알람창·안내)."""
     cols = ["시각", "실행", "사건", "사람 수", "작업 상태"]
@@ -319,7 +332,7 @@ def part_repairs(con, rid=None, lim=500):
 
 PARTS = [("실행 요약", part_runs), ("자재·블록 불량", part_defects), ("평탄화", part_flat), ("다짐", part_tamp),
          ("설치", part_install), ("검사", part_inspect), ("알람·명령", part_alarms),
-         ("재고 측정", part_stock), ("평탄화 지도", part_flatmap), ("검사 회차", part_rounds),      # 12-28 chan
+         ("재고 측정", part_stock), ("재고 사진", part_photos), ("평탄화 지도", part_flatmap), ("검사 회차", part_rounds),      # 12-28 chan
          ("음성 안내", part_tts), ("남은 시간·중단", part_eta), ("CCTV 접근", part_cctv),
          ("부분 보수", part_repairs)]                                                                  # 12-28 chan
 

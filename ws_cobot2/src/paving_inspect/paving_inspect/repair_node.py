@@ -240,7 +240,7 @@ def main(args=None):
         for _, g in units:                                  # 모두 계산한 뒤에 움직인다 (하나라도 못 빼면 아무것도 안 뺌)
             plans.append(look_again(lambda ex, c=g[0].cell_id: plan_lift(*shot, placed, res0, frame, block, c, lift, unseen_ok, ex), extra))
             log.info(lift_line(plans[-1]))
-        record['lift_plans'], spots, lifts = plans, [], []
+        record['lift_plans'], spots, lifts, aside = plans, [], [], []
         record['spots'], record['lifts'] = spots, lifts
         plate, road = None if only_road else shoot_plate('plate'), None
         carry = plate_cfg(lift, stack_top(*plate) if plate else None)      # 더미 위로 지나갈 수 있는 높이. 닿으면 바로 놓음
@@ -269,6 +269,10 @@ def main(args=None):
             if out.get('where') != 'road':
                 raise RunStop(f"블록을 {where}에 못 놓아 제자리에 되돌림: {out.get('road_error', '?')}" + on_road_text(plans[:k]))
             stage = None                                    # 블록을 놓아 그리퍼가 비었음
+            # 12-28 chan: HMI 3D 에 빼 둔 블록 자리 (가로 3장 H = 길이 X 방향 0°, 세로 1장 V = 90°)
+            aside.append({'xy': list(spot['xy']), 'n': len(plan['cells']), 'angle': 0.0 if plan['kind'] == 'H' else 90.0,
+                          'where': where, 'cells': list(plan['cells'])})
+            st.set(aside=list(aside))
             tail = str(k + 1) if many else ''
             if where == '도로':
                 road = shoot('road_after' + tail, True)
@@ -364,6 +368,8 @@ def main(args=None):
             except LiftAbort as e:
                 raise LiftAbort(f'{e}{on_road_text(plans[k + 1:] if e.holding else plans[k:])}' if many else str(e), e.holding) from None
             stage = None                                    # 블록을 놓아 그리퍼가 비었음
+            aside = [a for a in aside if a['cells'] != list(plan['cells'])]    # 12-28 chan: 다시 깐 묶음은 3D 에서 뺌
+            st.set(aside=list(aside))
         record['back'] = backs[0]
         res_f, _ = measure(shoot('final'))
         ok, lines = back_lines(res0, res_f, gone, float(jcfg['tolerance_mm']))
