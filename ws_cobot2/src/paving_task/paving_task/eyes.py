@@ -269,6 +269,10 @@ class Eyes:
         """마지막 작업면 사진(look, bed)의 땅 높이 지도. 못 재면 None. area: level.area_of"""
         return LV.height_map(*self.last_ground, area)
 
+    def side_line(self, name):
+        """같은 사진에서 X 마다 인도 폭의 가운데 Y (cells.side_line). 못 재면 None. name: "upper" / "lower"."""
+        return CL.side_line(*self.last_ground, name)
+
     def curb_top(self, area):
         """같은 사진의 연석 윗면 높이. v2 와 같은 식(region.curb_top)으로 잼. 못 재면 None."""
         from paving_flatten import region

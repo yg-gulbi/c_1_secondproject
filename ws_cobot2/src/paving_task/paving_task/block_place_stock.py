@@ -2658,16 +2658,35 @@ def main(args=None):
             release_compliance_ctrl()
         return peak, hits, overs, True
 
-    def tamp_ground(spots, z, ar, gravel, whole=False):
+    def center_plate(x, y, hit):
+        """두드리기 전 자리 맞추기 (12-29 사용자): 홈 안에서 조금 든 채 양옆 경계석에 살짝 대 보고 한가운데 Y 를 구함.
+        반환: 가운데 Y. 양옆 어디에도 벽이 없으면 None (판이 경계석 위에 있거나 벽을 못 느낌)."""
+        got = []
+        for s in (1, -1):
+            move(x, y, hit + LV.PLATE_LIFT, 30, DOWN_ACC, ori=LV.PLATE_ORI)
+            got.append(push_until_wall(1, s, f"다짐판 자리 맞추기 {'+-'[s < 0]}Y", max_dist=LV.PLATE_FEEL, contact_force=LV.PLATE_FEEL_N,
+                                       stiffness=LV.PLATE_FEEL_STIFF, aim=True))
+        move(x, y, hit + LV.PLATE_LIFT, 30, DOWN_ACC, ori=LV.PLATE_ORI)
+        hi, lo = got
+        if hi is None and lo is None:
+            return None
+        return (hi + lo) / 2 if None not in got else hi - LV.PLATE_ROOM if lo is None else lo + LV.PLATE_ROOM
+
+    def tamp_ground(spots, z, ar, gravel, whole=False, count=(0, None)):
         """다짐판으로 자리마다 두드리고 판을 돌려놓음. 예상보다 높은 데서 닿으면 (경계석·블록에 걸침) 두드리지 않고 그만둠.
-        whole: 인도 전체 (② 평탄화 뒤). 이미 설계 높이여도 고르게 두드리고, 못 두드리는 자리는 건너뛰고 다음 자리로."""
+        whole: 인도 전체 (② 평탄화 뒤). 이미 설계 높이여도 고르게 두드리고, 못 두드리는 자리는 건너뛰고 다음 자리로.
+        이미 쥐고 있으면 다시 안 집고, 다 두드린 뒤 쥔 채로 둠 (부른 쪽이 돌려놓음). count: (앞 인도에서 끝낸 자리 수, 전체 자리 수)."""
         prog["tapped"] = 0
-        if not take_plate():
-            return False
+        if prog["tool"] != "tamp":
+            if not take_plate():
+                return False
+            prog["plate_dy"] = []                               # 손 안에서 판이 치우친 양. 다시 쥐면 달라짐
         for i, (x, y) in enumerate(spots, 1):
-            link.action(f"다지기 {i}/{len(spots)}")
+            link.action(f"다지기 {count[0] + i}/{count[1] or len(spots)}")
             u, v = ar.to_local(np.array([[x, y, 0.0]]))[0, :2]
             want = float(np.median(z[LV.box(u - 30, u + 30, v - 32, v + 32)])) + LV.PLATE_TCP
+            cam = y                                             # 사진으로 잰 인도 가운데
+            y += float(np.median(prog["plate_dy"])) if prog["plate_dy"] else 0.0
             carry([x, y, 0.0, *LV.PLATE_ORI])
             top = want + LV.PROBE_FROM                          # 순응을 켜면 10 mm 쯤 처지므로 넉넉히 위에서
             x0, y0 = x, y
@@ -2676,8 +2695,19 @@ def main(args=None):
                 move(x, y, top, DOWN_VEL, DOWN_ACC, ori=LV.PLATE_ORI)
                 hit, why = descend_contact(x, y, top, want - LV.PLATE_LOW, RZ, 10, LV.PROBE_STIFF, PLACE_CONTACT_FORCE, PLACE_TIMEOUT, "다짐판 대기",
                                            ori=LV.PLATE_ORI, stiff_y=LV.PLATE_SOFT_Y)
-                if hit is None or hit <= want + LV.PLATE_HIGH:
+                if hit is None:
                     break
+                if hit <= want + LV.PLATE_HIGH:
+                    mid = center_plate(x, y, hit)
+                    if mid is not None:
+                        prog["plate_dy"].append(min(max(mid - cam, -LV.PLATE_OFF), LV.PLATE_OFF))
+                        log.info(f"  다지기 {i}/{len(spots)}: 자리 맞춤 Y {y:.1f} -> {mid:.1f} (사진 가운데 {cam:.1f}, 판 치우침 {mid - cam:+.1f} mm)")
+                        y = mid
+                        break
+                    if hit <= want + LV.PLATE_SURE:
+                        log.info(f"  다지기 {i}/{len(spots)}: 양옆 벽을 못 느꼈지만 닿은 높이가 정상 ({hit - want:+.1f} mm) -> 그 자리에서 두드림")
+                        break
+                    hit = max(hit, want + LV.PLATE_HIGH + 0.1)  # 높게 닿았고 벽도 없음: 경계석 위
                 log.warn(f"  다지기 {i}/{len(spots)}: 예상보다 {hit - want:.1f} mm 위에서 닿음 (경계석에 걸친 듯, 앞뒤 {dx:+.1f}, 옆 {dy:+.1f} mm 자리) -> 두드리지 않고 옮겨서 다시")
                 move(x, y, top, DOWN_VEL, DOWN_ACC, ori=LV.PLATE_ORI)
             if hit is None or hit > want + LV.PLATE_HIGH:
@@ -2703,7 +2733,8 @@ def main(args=None):
                 prog["no_tamp"] = True
                 break
         if whole:
-            carry([*spots[0], 0.0, *LV.PLATE_ORI])              # 먼 쪽에서는 낮게 다니므로, 가까운 자리까지 와서 높이 올린 뒤 거치대로 (올 때와 같은 길)
+            carry([spots[0][0], spots[0][1], 0.0, *LV.PLATE_ORI])      # 먼 쪽에서는 낮게 다니므로, 가까운 자리까지 와서 높이 올린 뒤 거치대로 (올 때와 같은 길)
+            return True
         put_plate()
         return True
 
@@ -3251,36 +3282,53 @@ def main(args=None):
         link.stage_done(1, "② 바닥 평탄화" + ("와 다지기" if tamp_on else "") + " 완료")
 
     def tamp_all():
-        """설치할 인도마다 전체를 다짐판으로 두드리고 다시 잼. 반환: 다진 뒤 면을 설명하는 글."""
-        prog["no_tamp"], out = False, []
+        """설치할 인도마다 전체를 다짐판으로 두드리고 다시 잼. 반환: 다진 뒤 면을 설명하는 글.
+        다짐판은 한 번만 집음: 먼저 모든 인도를 빈손으로 찍고, 든 채로 다음 인도로 바로 감 (12-29 사용자)."""
+        prog["no_tamp"], out, note, todo = False, [], {}, {}
         for a in dict.fromkeys(j["area"] for j in jobs):
             ks = [k for k, j in enumerate(jobs) if j["area"] == a]
             beds.pop(a, None)                                   # 쓸면서 땅이 바뀌었음
             look_bed(a)
             if any(prog["done"][k] for k in ks):
                 log.warn(f"{AREA_KO[a]}: 놓인 블록이 있어 다지지 않음")
+                note[a] = None
+                continue
+            z, line = eyes.ground(LV.area_of(beds[a])), eyes.side_line(a)
+            if z is None:
+                note[a] = "땅 높이를 못 재서 다지지 않음"
+                continue
+            spots = LV.tamp_spots(beds[a], [jobs[k] for k in ks], beds[a]["x"][0])
+            if line:                                            # 자리마다 그 X 에서 잰 가운데
+                log.info(f"{AREA_KO[a]}: 다짐판 자리의 가운데 (한 줄 기준에서) " + ", ".join(f"{line(x) - y:+.1f}" for x, y in spots) + " mm")
+                spots = [(x, line(x)) for x, _ in spots]
+            todo[a] = (spots, z, jobs[ks[0]]["gravel"])
+        total, n = sum(len(t[0]) for t in todo.values()), 0
+        for a, (spots, z, gravel) in todo.items():
+            if not tamp_ground(spots, z, LV.area_of(beds[a]), gravel, whole=True, count=(n, total)):
+                note[a] = "다짐판을 못 쥐어 다지지 않음"
+            else:
+                note[a] = f"{len(spots)}자리 중 {prog['tapped']}자리 다짐"
+            n += len(spots)
+        if prog["tool"] == "tamp":
+            put_plate()
+        for a in dict.fromkeys(j["area"] for j in jobs):
+            ks = [k for k, j in enumerate(jobs) if j["area"] == a]
+            if note[a] is None:
                 out.append(f"{AREA_KO[a]}는 놓인 블록이 있어 다지지 않음")
                 continue
-            ar = LV.area_of(beds[a])
-            z, spots = eyes.ground(ar), LV.tamp_spots(beds[a], [jobs[k] for k in ks], beds[a]["x"][0])
-            if z is None:
-                note = "땅 높이를 못 재서 다지지 않음"
-            elif not tamp_ground(spots, z, ar, jobs[ks[0]]["gravel"], whole=True):
-                note = "다짐판을 못 쥐어 다지지 않음"
-            else:
-                note = f"{len(spots)}자리 중 {prog['tapped']}자리 다짐"
+            if a in todo and "자리 다짐" in note[a]:
                 beds.pop(a)                                     # 다져서 내려간 높이로 놓게 다시 잼. 사람이 볼 수 있게 인도 위에 멈춤
                 look_bed(a)
-                ar = LV.area_of(beds[a])
-                z = eyes.ground(ar)
+            ar = LV.area_of(beds[a])
+            z = eyes.ground(ar) if a in todo and "자리 다짐" in note[a] else todo[a][1] if a in todo else None
             if z is not None:
                 got = [LV.check(z, ar, jobs[k]) for k in ks]
                 bad = [str(i) for i, c in enumerate(got, 1) if c["bad"]]
                 link.tamped(a, min(c["off"] for c in got), max(c["off"] for c in got), [int(i) for i in bad])
-                note += (f", {'불합격' if bad else '합격'}: 칸 높이 설계보다 {min(c['off'] for c in got):+.1f} ~ {max(c['off'] for c in got):+.1f} mm, "
-                         + (f"고르지 않은 칸 {', '.join(bad)}번 (놓기 전에 그 자리만 다시 고름)" if bad else "고르지 않은 칸 없음"))
-            log.info(f"② 다진 뒤 {AREA_KO[a]}: {note}")
-            out.append(f"{AREA_KO[a]} {note}")
+                note[a] += (f", {'불합격' if bad else '합격'}: 칸 높이 설계보다 {min(c['off'] for c in got):+.1f} ~ {max(c['off'] for c in got):+.1f} mm, "
+                            + (f"고르지 않은 칸 {', '.join(bad)}번 (놓기 전에 그 자리만 다시 고름)" if bad else "고르지 않은 칸 없음"))
+            log.info(f"② 다진 뒤 {AREA_KO[a]}: {note[a]}")
+            out.append(f"{AREA_KO[a]} {note[a]}")
         prog["no_tamp"] = False
         return " / ".join(out)
 

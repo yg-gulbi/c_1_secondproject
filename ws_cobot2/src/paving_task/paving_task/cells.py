@@ -115,6 +115,27 @@ def wall_at(job, side):
 def side_shift(P, valid, area):
     """옆 벽 두 개를 높이로 찾아 가운데 선이 기준에서 옮겨진 거리 [mm]. 못 찾으면 None.
     깊이는 모서리에서 둥글게 나와 벽 위치 자체는 1~2 mm 어긋나지만, 양쪽이 같은 만큼이라 가운데는 맞는다."""
+    got = side_mids(P, valid, area)
+    return float(np.median([m for _, m in got])) if len(got) >= 4 else None
+
+
+def side_line(P, valid, area):
+    """X 마다 폭의 가운데 BASE Y 를 돌려주는 함수 (인도가 조금 틀어진 것까지). 못 재면 None (12-29 다짐판 자리 맞추기)."""
+    got = np.array(side_mids(P, valid, area))
+    if len(got) < 6:
+        return None
+    x, m = got[abs(got[:, 1] - np.median(got[:, 1])) < 1.5].T
+    if len(x) < 6 or np.ptp(x) < 120:
+        return None
+    k, c = np.polyfit(x, m, 1)
+    if abs(k) > 0.01:                                   # 0.6도 넘게 틀어져 보이면 잘못 잰 것
+        return None
+    mx, my = BEDS[area]["mid"]
+    return lambda q: float(my + (q - mx) * math.tan(math.radians(YAW)) + k * q + c)
+
+
+def side_mids(P, valid, area):
+    """25 mm 마다 (X, 가운데가 기준에서 옮겨진 거리)."""
     x0, x1 = BEDS[area]["x"]
     mx, my = BEDS[area]["mid"]
     off = P[..., 1] - my - (P[..., 0] - mx) * math.tan(math.radians(YAW))
@@ -134,8 +155,8 @@ def side_shift(P, valid, area):
                 break
             e.append(s * (28 + int(np.argmax(np.array(prof) > (top + floor) / 2))))
         if len(e) == 2:
-            got.append(sum(e) / 2)
-    return float(np.median(got)) if len(got) >= 4 else None
+            got.append((float(xc), sum(e) / 2))
+    return got
 
 
 CURB_BAND = (6.0, 10.0)             # 경계석 안쪽 면에서 바깥으로 이 띠만 잼. 6 mm 안쪽은 깊이가 뭉개져 2~3 mm 틀림 (12-28 저장된 사진 12장)
