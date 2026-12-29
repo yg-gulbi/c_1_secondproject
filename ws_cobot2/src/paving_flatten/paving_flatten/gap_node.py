@@ -17,11 +17,12 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import CameraInfo, CompressedImage, Image
 
-from . import blade, site as sites, walkway
+from . import blade, rim, site as sites, walkway
 from .height_map import posx_to_matrix
 from .height_map_node import HeightMapNode
 
 STILL = 0.1                                                              # 찍는 동안 그리퍼가 이보다 많이 움직이면 쓰지 않는다 (mm)
+SAME = 0.5                                                               # 앞에서 벽을 쟀을 때와 지금 보이는 옆벽 경계선이 이 안에서 같아야 앞의 자리를 쓴다 (mm)
 WALLS = ("로봇 쪽", "먼 쪽", "-Y 쪽", "+Y 쪽")
 
 
@@ -33,6 +34,29 @@ def picture(msg):
         raise RuntimeError(f"색 영상 형식 {msg.encoding} 은 쓸 수 없음")
     a = np.frombuffer(msg.data, np.uint8).reshape(msg.height, msg.step)[:, :msg.width * 3].reshape(msg.height, msg.width, 3)
     return a[..., ::-1].copy() if msg.encoding == "rgb8" else a.copy()
+
+
+def sides(image, K, T, area, hide):
+    """옆벽 두 개의 경계선이 area 에서 안쪽으로 들어온 거리 (-Y, +Y). 4 mm 구간 12개 이상, 보이는 구간의 절반 이상에서 0.5 mm 안으로 이어지지 않으면 nan."""
+    out = []
+    for side in (0, 1):
+        at, seen = rim._profiles(image, K, T, area, 1, side, hide)
+        mid = np.median(at[:, 1]) if len(at) else np.nan
+        out.append(mid if (np.abs(at[:, 1] - mid) <= 0.5).sum() >= max(12, seen / 2) else np.nan)
+    return np.array(out)
+
+
+def again(image, K, T, last, hide):
+    """돌기가 모자랄 때 조금 전에 잰 벽의 자리 last (구역, 기록, 경계선) 를 다시 쓴다. 지금 보이는 옆벽 경계선이 그때와 같지 않으면 ValueError.
+
+    2026-12-28 실기 사진: 이어서 잰 35쌍의 벽 자리는 0.12 mm 안에서 같았고, 돌기가 모자란 8장 모두 +Y 경계선이 보였다.
+    """
+    off = np.abs(sides(image, K, T, last[0], hide) - last[2])
+    if np.isnan(off).all():
+        raise ValueError("앞에서 잰 벽과 견줄 옆벽 경계선도 보이지 않음")
+    if np.nanmax(off) > SAME:
+        raise ValueError(f"옆벽 경계선이 앞에서 쟀을 때와 {np.nanmax(off):.2f} mm 다름 ({SAME} mm 까지)")
+    return last[0], float(np.nanmax(off))
 
 
 class GapNode(Node):
@@ -56,8 +80,10 @@ class GapNode(Node):
         if len(self.images) < self.frames:
             self.images.append(picture(msg))
 
-    def run(self, area=None, plan=None, held=True):
-        """반환: 기록 (gap.json 과 같음). 찾은 인도와 날끝은 found, tip 에 남긴다. area: 인도의 대략적인 자리(없으면 site 와 bed 에서 읽음). held 가 False 면 날은 찾지 않는다."""
+    def run(self, area=None, plan=None, held=True, last=None):
+        """반환: 기록 (gap.json 과 같음). 찾은 인도와 날끝은 found, tip 에 남긴다. area: 인도의 대략적인 자리(없으면 site 와 bed 에서 읽음). held 가 False 면 날은 찾지 않는다.
+
+        last: 같은 쓸기에서 조금 전에 잰 node.last. 돌기가 모자라면 이것을 쓴다 (again). 없으면 ValueError."""
         H, plan = np.load(self.handeye), self.plan if plan is None else plan
         if area is None:
             area = sites.load(self.site, self.area_name)
@@ -76,10 +102,19 @@ class GapNode(Node):
         moved = np.linalg.norm(np.subtract(self.read_pose()[:3], tcp[:3]))
         if moved > STILL:
             raise RuntimeError(f"찍는 동안 그리퍼가 {moved:.2f} mm 움직임")
-        pose, each = posx_to_matrix(tcp), []
+        pose, each, hide = posx_to_matrix(tcp), [], blade.cover(self.K, H) if held else None
+        self.last = last
         for i, image in enumerate(self.images):
             cv2.imwrite(os.path.join(self.out, f"color_{i}.png"), image)
-            found, wall = walkway.find(image, self.K, pose @ H, area, hide=blade.cover(self.K, H) if held else None)
+            try:
+                found, wall = walkway.find(image, self.K, pose @ H, area, hide=hide)
+            except walkway.Few as e:
+                if last is None:
+                    raise
+                (found, off), wall = again(image, self.K, pose @ H, last, hide), last[1]
+                self.log(f"{i + 1}장: {e}. 조금 전에 잰 벽의 자리를 씀 (옆벽 경계선 차이 {off:.2f} mm)")
+            else:
+                self.last = found, wall, sides(image, self.K, pose @ H, found, hide)
             self.log(f"{i + 1}장: 인도 가운데 {np.round(found.center, 2).tolist()} 각도 {found.yaw:.2f}도, 돌기 {wall['studs']}/{wall['seen']} 어긋남 {wall['miss']:.2f} mm")
             if not held:
                 each.append((np.array([*found.center, found.yaw]), found, None, wall, None))

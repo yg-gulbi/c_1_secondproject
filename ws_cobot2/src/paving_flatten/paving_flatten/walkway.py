@@ -18,6 +18,10 @@ TURN, SCALE = 0.5, 0.003         # 알고 있는 각도 (도)와 크기가 틀�
 FEW, LONG, ROUGH = 7, 64.0, 0.8  # 돌기가 이보다 적거나, 보이는 줄이 이보다 짧거나, 맞춘 뒤에도 이보다 어긋나면 (mm) 쓰지 않는다
 
 
+class Few(ValueError):
+    """벽 돌기가 모자라 자리를 맞출 수 없다."""
+
+
 def studs(area):
     """벽 네 개에서 인도에 가장 가까운 돌기 줄. 인도 가운데에서 잰 (u, v)."""
     a, b = np.round((np.array([area.length, area.width]) / 2 + WALL) / PITCH) * PITCH
@@ -95,7 +99,7 @@ def find(image, K, T, area, reach=REACH, top=TOP, hide=None):
                 at.append((np.array([x, y]) - r + q[::-1]) / RES - PAD - half)
                 ref.append(p)
         if len(at) < FEW:
-            raise ValueError(f"벽 돌기를 {len(at)}개만 찾음 ({FEW}개 필요)")
+            raise Few(f"벽 돌기를 {len(at)}개만 찾음 ({FEW}개 필요)")
         at, ref = np.array(at), np.array(ref)
 
         def miss(q):                                                   # 옮긴 양, 돌아간 각도, 높이를 잘못 잡아 생기는 크기 차이

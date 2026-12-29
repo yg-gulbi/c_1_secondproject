@@ -21,9 +21,10 @@ from .height_map import posx_to_matrix
 from .height_map_node import HeightMapNode
 from .stroke_node import HELD, PICK, TRAVEL, OneStroke
 
-NOT_YET = 45.0                   # 잡는 높이에서 이만큼 위까지는 빠르게 내린다. 손가락 끝이 손잡이 윗면에 닿는 높이는 34 위
+NOT_YET, INSIDE = 40.0, 28.0     # 잡는 높이에서 NOT_YET 위까지, 그리고 INSIDE 아래부터는 빠르게 내린다. 손가락 끝이 손잡이 윗면에 닿는 높이는 34 위라 그 앞뒤만 천천히 지난다
+ENTER, REST = 10.0, 20.0         # 손잡이 입구를 지나는 속도, 끼워진 뒤의 속도 (mm/s). 2026-12-26~28 실기 27번: 입구까지 힘 변화 1.5 N 이하, 끼워진 뒤 4~6 N. 20 mm/s 는 실기로 확인하지 않음 (2026-12-28)
 LOOSE = 2.0                      # 잡은 폭이 HELD 와 이보다 다르면 잘못 잡은 것이다
-TOUCH = 5.0                      # 힘이 이만큼 넘게 변하면 닿은 것이다 (N). 공중에서 내릴 때의 변화는 최대 1.8 (2026-12-24 실제 쓸기 4번)
+TOUCH = 15.0                     # 힘이 이만큼 넘게 변하면 닿은 것이다 (N). 2026-12-26 에 정상으로 잡을 때도 4.6~4.8 이 나와 5 에서 올림
 TRIES = 3                        # 찾지 못하면 이만큼까지 찍는다 (팀 노션 03-11)
 
 
@@ -118,7 +119,9 @@ class CameraPick(OneStroke):
         self.grip("450")
         self.go(self.dock(70))
         self.move(self.dock(NOT_YET), 50)
-        self.move(self.dock(0), 10, self.still(), stop=TOUCH)
+        rest = self.still()
+        self.move(self.dock(INSIDE), ENTER, rest, stop=TOUCH)
+        self.move(self.dock(0), REST, rest, stop=TOUCH)
         width = self.grip("c")
         if abs(width - HELD) > LOOSE:
             raise RuntimeError(f"스크래퍼를 제대로 잡지 못해 들어 올리지 않음: 폭 {width:.1f} mm (정상 {HELD})")

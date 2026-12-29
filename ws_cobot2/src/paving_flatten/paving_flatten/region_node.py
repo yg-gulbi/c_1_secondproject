@@ -1,6 +1,6 @@
 """요청한 영역을 목표 높이로 고른다 (v2). 스크래퍼 잡기, 간격 맞추기, 쓸기, 다시 찍기, 멈추는 조건은 flatten 과 같다. docs/parts/flatten/design-v2.md
 
-ros2 run paving_flatten flatten_region --ros-args -p request:=요청.json -p area:=lower -p bed:=bed.json -p handeye:=T_gripper2camera.npy [-p go:=true] [-p each:=false] [-p find:=true] [-p view:=...]
+ros2 run paving_flatten flatten_region --ros-args -p request:=요청.json -p area:=lower -p bed:=bed.json -p handeye:=T_gripper2camera.npy [-p go:=true] [-p each:=true] [-p find:=true] [-p view:=...]
 요청 (HMI 와 합의하기 전의 제안): {"kind": "fix", "region": {"center": [508.2, -120.4], "length": 150, "width": 80, "yaw": 0.3}, "exclude": [{"center": [400, -120.4], "length": 75, "width": 24, "yaw": 0}]}
 목표 높이는 처음 찍은 지도에서 영역의 평균이며 끝날 때까지 바꾸지 않는다. 요청에 "d" (mm) 를 넣으면 연석 윗면 - d 로 고른다.
 지도 한 장으로 남은 횟수 안의 경로 전체를 12가지 자갈 성질의 평균 점수로 고르고, 다시 찍지 않고 끝까지 쓴 뒤 찍는다. 불합격이면 남은 횟수로 다시 고른다.
@@ -23,6 +23,9 @@ from .height_map import transform
 SAID = {"flat": "합격", "limit": "쓸기 횟수를 다 씀", "stuck": "더 나아지는 쓸기 없음", "no_room": "날이 들어갈 자리 없음", "short": "자갈이 모자라 합격할 수 없음", "extra": "자갈이 남아 합격할 수 없음"}
 
 
+GUESS = 2.0                      # 경로 중간의 지도는 찍은 것이 아니라 예상이다. 실제 자갈이 이만큼 높을 수 있다고 보고 날을 천천히 내리기 시작한다 (mm). 2026-12-28 실기 4번: 칸의 99%가 1.5~2.1 안, 가장 큰 것은 5.0
+
+
 class FlattenRegion(flatten_node.Flatten):
     def __init__(self):
         super().__init__()
@@ -30,7 +33,7 @@ class FlattenRegion(flatten_node.Flatten):
         self.method, self.goal = p("method", "anneal"), None
         if self.method not in ("anneal", "greedy"):
             raise ValueError(f"method 는 anneal 또는 greedy: {self.method!r}")
-        self.search = dict(device=p("device", "auto"), seconds=p("anneal_s", route.SECONDS), quick=p("quick", route_fast.QUICK), workers=p("workers", 0) or max(1, (os.cpu_count() or 2) // 2))
+        self.tune = dict(device=p("device", "auto"), seconds=p("anneal_s", route.SECONDS), quick=p("quick", route_fast.QUICK), workers=p("workers", 0) or max(1, (os.cpu_count() or 2) // 2))
         self.asked_file, self.machine = p("request", ""), p("machine", "") or os.path.join(get_package_share_directory("paving_flatten"), "config", "robot.json")
 
     # ---- 요청과 답
@@ -66,7 +69,7 @@ class FlattenRegion(flatten_node.Flatten):
         if self.goal is None:
             self.goal = region.goal(task, z, self.top, self.depth)
         task.target = self.goal
-        self.area, self.job = area, repair.Job(task, z, self.top, np.random.default_rng(0), used=used, method=self.method, **self.search)
+        self.area, self.job = area, repair.Job(task, z, self.top, np.random.default_rng(0), used=used, method=self.method, **self.tune)
 
     def last_check(self, act, area):
         """벽을 피해 옮긴 뒤에도 블록과 NEAR 넘게 떨어져 있는지."""
@@ -95,7 +98,7 @@ class FlattenRegion(flatten_node.Flatten):
                                                        "worst_mm": worst, "spill_mL": sum(new.amount()) - sum(now.amount()), **note}, area, act, before=z, expect=new.z)
                 text = (f"{n + 1}번째 쓸기 ({note['kind']} 후보, 점수 {note['score'][0]} → {note['score'][1]}): {'길이' if act[4] == region.LENGTH else '폭'} 방향, 길이 {act[0]:.0f} → {act[2]:.0f} mm, 폭 {act[1]:.0f} → {act[3]:.0f} mm, "
                         f"날끝 높이 {act[5]:.1f} → {act[6]:.1f} mm, 미는 양 {push:.1f} mL. 목표와의 최대 차이 {worst[0]:.2f} → {worst[1]:.2f} mm 예상. 그림 {self.out}/plan_{n + 1}.png")
-                return self.do(n, act, area, text), new.z
+                return self.do(n, act, area, text, z + GUESS), new.z
             except Refused as e:
                 avoid.append(act)
                 self.log(f"이 쓸기는 하지 않음: {e}")

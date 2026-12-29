@@ -13,7 +13,7 @@ from rclpy.executors import SingleThreadedExecutor
 from sensor_msgs.msg import CameraInfo, Image
 
 import scene
-from paving_flatten import choose, flatten_node, planner, sand_sim as sim, stroke_node
+from paving_flatten import choose, flatten_node, gap_node, planner, sand_sim as sim, stroke_node, walkway
 from paving_flatten.evaluate import WALLS
 from paving_flatten.height_map import posx_to_matrix
 from test_height_map import PKG
@@ -203,19 +203,57 @@ def test_f15_11_real_depth_and_gentle():
 
 
 def test_f15_12_turned_in_the_hand(tmp_path, monkeypatch):
-    """쓸다가 스크래퍼가 손 안에서 돌아가면 받침에 꽂았다가 다시 쥐고 같은 쓸기를 이어서 한다. 갓 쥔 것이 기울었으면 그대로 쓴다."""
+    """쓸다가 스크래퍼가 손 안에서 돌아가도 다시 쥐지 않고 이어서 쓴다. 돌아간 각도는 로그에 남긴다."""
     real, seen = flatten_node.Flatten.measure, []
 
     def measure(self):
         tip, center, yaw = real(self)
-        seen.append(grips(w_calls[0]).count("c"))
-        return tip + np.array([0, 0, 0, 9.0 if seen[-1] == 1 and not self.fresh else -4.0 if seen[-1] == 2 else 0, 0, 0]), center, yaw
-    w_calls = []
-    make = Robot.__init__
-    monkeypatch.setattr(Robot, "__init__", lambda self, *a, **k: (w_calls.append(self), make(self, *a, **k))[1])
+        seen.append(1)
+        return tip + np.array([0, 0, 0, 9.0 if len(seen) > 1 else 0, 0, 0]), center, yaw
     monkeypatch.setattr(flatten_node.Flatten, "measure", measure)
     code, w, log = run(tmp_path, monkeypatch)
-    assert code == 0 and "손 안에서 +9도 돌아감" in log and grips(w) == ["450", "c", "450", "450", "c", "450"] and "이 쓸기는" not in log, log
+    assert code == 0 and "손 안에서 +9도 돌아감" in log and grips(w) == ["450", "c", "450"] and "이 쓸기는" not in log, log
+
+
+def test_f15_13_no_regrip_when_not_measured(tmp_path, monkeypatch):
+    """쓴 뒤 간격을 재지 못하면 다시 쥐지 않고 날도 내리지 않은 채 다른 쓸기를 고른다."""
+    real, seen = flatten_node.Flatten.measure, []
+
+    def measure(self):
+        seen.append(self.stage)
+        if len(seen) == 2:                                               # 둘째 쓸기의 첫 측정
+            raise flatten_node.Refused("간격을 재지 못함: 벽 돌기를 5개만 찾음 (7개 필요)")
+        return real(self)
+    monkeypatch.setattr(flatten_node.Flatten, "measure", measure)
+    code, w, log = run(tmp_path, monkeypatch)
+    assert len(seen) > 2 and code == 0 and "이 쓸기는 하지 않음: 간격을 재지 못함" in log and grips(w) == ["450", "c", "450"], log
+
+
+def test_f15_14_studs_run_out_after_the_first_look(tmp_path, monkeypatch):
+    """첫 사진에서 벽을 잰 뒤 돌기가 모자라면 그 자리로 이어서 쓴다."""
+    real, seen = walkway.find, []
+
+    def find(*a, **k):
+        seen.append(1)
+        if len(seen) > 4:                                                # frames 2 장. 첫 쓸기의 측정과, 두 번 재는 둘째 쓸기의 첫 측정까지만 돌기로 잰다
+            raise walkway.Few("벽 돌기를 5개만 찾음 (7개 필요)")
+        return real(*a, **k)
+    monkeypatch.setattr(walkway, "find", find)
+    monkeypatch.setattr(gap_node, "sides", lambda *a: np.array([np.nan, -0.2]))      # 가상 사진의 이 자리에서는 옆벽 경계선이 보이지 않는다. 경계선은 test_gap_node 에서 본다
+    code, w, log = run(tmp_path, monkeypatch)
+    assert code == 0 and "먼저 잰 벽의 자리를 씀" in log and "이 쓸기는" not in log and grips(w) == ["450", "c", "450"], log
+
+
+def test_f15_16_lowers_fast_to_just_above_the_gravel(tmp_path, monkeypatch):
+    """간격을 맞춘 뒤 자갈 바로 위까지는 빠르게, 거기서부터 쓰는 높이까지는 DOWN 으로 곧게 내린다."""
+    code, w, log = run(tmp_path, monkeypatch, acts=EDGE[1:], last=1)     # EDGE[0] 은 시작점의 자갈보다 3 mm 넘게 위라 천천히 내릴 구간이 없다
+    lines = [c for c in w.calls if c[0] == "line"]
+    at = [i for i, c in enumerate(lines) if c[2] == flatten_node.DOWN]
+    assert code == 0 and len(at) == 1, log
+    over, near, down, along = (np.array(lines[at[0] + k][1]) for k in (-2, -1, 0, 1))
+    assert lines[at[0] - 1][2] == stroke_node.FAST and lines[at[0] + 1][2] == flatten_node.Flatten.sweep_speed
+    assert np.allclose(over[:2], down[:2], atol=0.01) and np.allclose(near[:2], down[:2], atol=0.01)
+    assert over[2] > near[2] + 5 and 2.9 < near[2] - down[2] < 15 and abs(along[2] - down[2]) < 3
 
 
 def test_f15_6_inward_and_flipped():
