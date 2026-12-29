@@ -141,3 +141,22 @@ def test_ghost_points(extra, ok):
     else:
         with pytest.raises(ValueError):
             plan(m)
+
+
+def test_gaps_between_blocks_do_not_reject():
+    """12-29: 놓인 블록 틈은 못 재는 칸이 있어도 피할 블록 안이면 넘어가고, 밖이거나 가린 것이면 전처럼 거절."""
+    from paving_flatten import height_map as H
+    from paving_flatten.site import Area
+    hm = H.HeightMap(np.full((40, 30), 22.0), np.zeros((40, 30), int), (0.0, 80.0, 0.0, 60.0), 2.0, 0.8)
+    hm.z[8:12, 8:12], hm.state[8:12, 8:12] = np.nan, H.MISSING
+    area = Area(80.0, 60.0, (0.0, 0.0), 0.0)
+    near, far = [H.under(hm, area, [Area(40.0, 60.0, (x, 0.0), 0.0)]) for x in (-20.0, 20.0)]
+    assert np.isfinite(H.plan_grid(hm, (40, 30), 2.0, near)).all()
+    for skip in (None, far):
+        with pytest.raises(ValueError, match="재측정"):
+            H.plan_grid(hm, (40, 30), 2.0, skip)
+    hm.state[8:12, 8:12] = H.OCCLUDED                             # 64 mm²: 허깨비 점
+    assert np.isfinite(H.plan_grid(hm, (40, 30), 2.0, near)).all()
+    hm.z[6:14, 6:14], hm.state[6:14, 6:14] = np.nan, H.OCCLUDED      # 256 mm²: 손
+    with pytest.raises(ValueError, match="재측정"):
+        H.plan_grid(hm, (40, 30), 2.0, near)

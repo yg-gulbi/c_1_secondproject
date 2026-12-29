@@ -269,6 +269,15 @@ class Eyes:
         """마지막 작업면 사진(look, bed)의 땅 높이 지도. 못 재면 None. area: level.area_of"""
         return LV.height_map(*self.last_ground, area)
 
+    def curb_top(self, area):
+        """같은 사진의 연석 윗면 높이. v2 와 같은 식(region.curb_top)으로 잼. 못 재면 None."""
+        from paving_flatten import region
+        P, ok = self.last_ground
+        try:
+            return region.curb_top(area.to_local(P[ok]), area)
+        except ValueError:
+            return None
+
     def side_angle(self, job):
         """바로 앞의 look() 사진에서 가로 블록이 벽과 틀어진 각 [deg] (다음 칸 쪽 옆면으로 잼). 못 재면 None."""
         x, y = job.get("at") or (job["x"], job["y"])

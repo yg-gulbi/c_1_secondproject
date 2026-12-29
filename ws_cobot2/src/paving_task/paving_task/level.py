@@ -27,6 +27,7 @@ RIM_COST = 1.5          # 쓸기를 고를 때 띠의 무게
 RIM_GAIN = 0.3          # 나란히 둔 쓸기로 이만큼은 나아져야 그것을 씀 (아니면 다른 방향도 비교)
 CLEAR = 5.0             # 날과 벽 사이. 지도 폭 80 은 실제 안쪽 폭 77.8 보다 넓으므로 실제로는 약 4
 BLOCK_CLEAR = 6.0       # 날과 놓인 블록 사이
+V2_CLEAR = 2.4          # v2 가 블록에서 띄우는 거리 (paving_flatten robot.json clear)
 DIG = 1.3               # 날이 제 높이보다 더 깊이 파는 양. 12-24 16:28 실제 마지막 줄에서 잰 값 1.2~1.5 (2.2 로는 첫 쓸기가 헛돎). 쓸 때마다 다시 맞춤 (learn)
 GOAL = (1.5, 2.0, 2.0)  # 쓸기 시작하면 (높이, 양 끝 차이, 자국)이 이 안에 들 때까지 (12-24 사용자 "만족할 때까지 계속")
 SHIFT_MAX = 3.0         # 자갈이 남거나 모자라면 목표 높이를 설계에서 이만큼까지 옮겨 우선 평평하게
@@ -59,8 +60,10 @@ TAPS, TAP_LIFT, TAP_DEPTH, TAP_VEL, TAP_ACC = 5, 10.0, 3.0, 50.0, 1000.0      # 
 TAP_STIFF, TAP_ABORT = 10000, 30.0      # 강성은 유찬 값 [N/m]. 멈춤은 80 대신 30 N: X 620 에서는 약 32 N 이면 안전 정지. 안 걸린 자리의 최대가 28 N
 TAP_EASE = 1.0          # 그 힘을 넘으면 다음부터 이만큼 덜 내려가서 횟수를 채움 (12-24 사용자 "5번을 두드려야")
 PROBE_STIFF, PROBE_FROM = 200.0, 25.0   # 모래 높이를 잴 때 Z 강성 [N/m]·시작 높이 (ycs probe 값). 12-24 2000 으로 재다가 재는 동안 1~2 mm 눌렀음
-PLATE_HIGH, PLATE_LOW = 2.5, 10.0        # 예상보다 이만큼 위에서 닿으면 경계석·블록에 걸친 것 (실제 제대로 닿은 8번은 -1.5 ~ +1.7), 이만큼 아래까지 안 닿으면 안 다짐
-PLATE_SHIFT = (0.0, 1.2, -1.2)           # 걸치면 들었다가 폭 방향으로 이만큼 옮겨 다시 [mm]. 판 76, 인도 안쪽 약 78 이라 한쪽 여유가 1 mm 뿐 (12-28 사용자: 가끔 경계석을 누름)
+PLATE_HIGH, PLATE_LOW = 2.0, 10.0        # 예상보다 이만큼 위에서 닿으면 경계석·블록에 걸친 것 (제대로 닿은 8번은 -1.5 ~ +1.7), 이만큼 아래까지 찾음
+#                                          2.5 -> 2.0: 12-29 14:39 마지막 줄에서 +2.4 를 통과시켜 걸친 채 두드림 (최대 5 N)
+PLATE_SHIFT = ((0.0, 0.0), (0.0, 1.2), (0.0, -1.2), (1.5, 0.0), (-1.5, 0.0), (1.5, 1.2), (-1.5, 1.2), (1.5, -1.2), (-1.5, -1.2))
+#                                          걸치면 들었다가 (앞뒤, 옆) 으로 옮겨 다시 [mm]. 옆은 판 76, 안쪽 약 78 이라 한쪽 1 mm 뿐, 앞뒤는 벽 3, 블록 4 mm 여유
 PLATE_SOFT_Y = 500.0                     # 내려가고 두드리는 동안 폭 방향 강성 [N/m]. 옆이 경계석에 스치면 밀려나 가운데로 들어가게
 TAP_WHOLE = 1.5         # 인도 전체를 다질 때: 닿은 높이에서 이만큼 아래까지 (강성 10000 이라 약 15 N. 3 mm 는 30 N 이라 먼 쪽에서 안전 정지에 걸림)
 TAMP_FROM = -1.0        # 설계보다 이보다 낮은 칸이 있으면 안 다짐 (다지면 1 mm 쯤 더 내려감)
@@ -179,6 +182,20 @@ def region(area, jobs, front):
     """고를 자리의 u 범위."""
     u, half = [spot(area, j)[0] for j in jobs], HALF[jobs[0]["dir"]][0]
     return max(front, min(u) - half), min(N[0], max(u) + half)
+
+
+def patch_area(z, area, jobs, back):
+    """v2 에 줄 (고를 네모, 피할 블록 네모들, 우리 사진에서의 목표 높이). back: 놓인 블록 뒷면 u (없으면 0). 네모는 BASE 의 가운데·길이·폭·각도."""
+    keep = back + BLOCK_CLEAR - V2_CLEAR if back > 0 else 0.0   # v2 는 블록에서 2.4 만 띄우므로, 전처럼 6 mm 가 되게 넓혀 알림
+    lo, hi = region(area, jobs, back)
+    lo = max(lo, keep)
+    hi = min(max(hi, lo + 26.0), N[0])                          # v2 가 받는 가장 좁은 영역이 24 mm. 마지막 줄은 블록 쪽으로 넓힘 (exclude 가 덮어 쓸지는 않음)
+    lo = min(lo, hi - 26.0)
+
+    def rect(u0, u1, width):
+        x, y = area.to_base(np.array([[(u0 + u1) / 2, N[1] / 2]]))[0][:2]
+        return {"center": [round(float(x), 2), round(float(y), 2)], "length": round(float(u1 - u0), 2), "width": width, "yaw": area.yaw}
+    return rect(lo, hi, float(N[1])), [rect(-10.0, keep, 100.0)] if back > 0 else [], float(target(z, area, jobs, back))
 
 
 def target(z, area, jobs, front):

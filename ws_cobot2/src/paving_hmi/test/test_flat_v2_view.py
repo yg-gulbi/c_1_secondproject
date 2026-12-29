@@ -226,3 +226,60 @@ def test_tamp_marks_paint():
     for w in (p2, iso):
         assert not w.grab().toImage().isNull()
     assert p2.view.tmarks == snap["tamp_marks"] and p2.view.tcur and "다지기 2/6" in p2.tamp
+
+
+def test_sweep_is_not_judged_before_tamping():
+    """12-29 사용자: 쓸기만 끝났을 때 '불합격'이 뜨지 않고, 다진 뒤 잰 면으로 정함."""
+    from paving_hmi.flat_v2 import V2State
+    end = {"req_id": "a", "state": "failed", "pass": False, "strokes": 10, "worst_mm": 2.5, "judged_mm2": 9000, "reason": "쓸기 횟수를 다 씀"}
+    s = V2State()
+    s.feed(end, "lower")
+    assert s.areas["lower"]["state"] == "swept" and s.finished(["lower"]) and "불합격" not in s.status_text("lower")
+    ok = {"lower": {"lo": -0.6, "hi": 0.8, "bad": []}}
+    assert s.set_tamped(ok) == ["lower"] and s.set_tamped(ok) == []
+    assert s.areas["lower"]["state"] == "pass" and "-0.6 ~ +0.8" in s.status_text("lower")
+    s.set_tamped({"lower": {"lo": -3.0, "hi": 0.8, "bad": [3]}})
+    assert s.areas["lower"]["state"] == "fail" and "3번" in s.status_text("lower")
+    for m in ({"holding": True}, {"judged_mm2": None}):          # 쥔 채 멈춤, 못 잼: 전처럼 불합격
+        t, bad = V2State(), {**end, **m}
+        if m.get("judged_mm2", 1) is None:
+            del bad["judged_mm2"]
+        t.feed(bad, "lower")
+        assert t.areas["lower"]["state"] == "fail"
+
+
+def test_thinking_only_while_planning():
+    """12-29 사용자: 쓸 자리를 계산하는 동안만 Thinking... 이 뜸."""
+    from paving_hmi.flat_v2 import V2State, thinking
+    s = V2State()
+    assert thinking(s) is None
+    s.feed({"req_id": "a", "state": "accepted"}, "lower")
+    assert thinking(s) is None
+    judge = {"req_id": "a", "state": "running", "phase": "judge", "strokes": 2, "limit": 10, "measured": True, "worst_mm": 3.1}
+    s.feed(judge, "lower")
+    t0 = s.areas["lower"]["think"]
+    assert thinking(s, t0)[0] == "Thinking." and "3번째 쓸기" in thinking(s, t0)[2] and "어느 방향" in thinking(s, t0 + 5)[1]
+    s.feed({"req_id": "a", "state": "running", "phase": "sweep", "strokes": 2, "next": [1, 2, 3, 4]}, "lower")
+    assert thinking(s) is None
+    s.feed(dict(judge, strokes=10), "lower")
+    assert "마지막 결과" in thinking(s)[2]
+    s.feed({"req_id": "a", "state": "done", "pass": True, "strokes": 10}, "lower")
+    assert thinking(s) is None
+
+
+def test_thinking_card_while_filling():
+    """12-29: ③ 놓다가 메꾸는 자리를 계산하는 동안에도 카드가 뜨고, 끝나면 사라짐."""
+    from PyQt5.QtWidgets import QApplication, QWidget
+    from paving_hmi.flat_v2 import ThinkingCard, thinking
+    app = QApplication.instance() or QApplication([])
+    w = QWidget()
+    w.resize(600, 400)
+    c = ThinkingCard(w)
+    c.set_think({"cells": "12·11번 칸", "n": 2, "max": 3})
+    t0 = c.state.areas[c.state.cur]["think"]
+    assert not c.isHidden() and "12·11번 칸 메꾸기 · 2번째 쓸기 계획 (최대 3번)" in thinking(c.state)[2]
+    c.set_think({"cells": "12·11번 칸", "n": 2, "max": 3})
+    assert c.state.areas[c.state.cur]["think"] == t0             # 상태가 올 때마다 0초로 돌아가지 않음
+    c.grab()
+    c.set_think(None)
+    assert c.isHidden() and app

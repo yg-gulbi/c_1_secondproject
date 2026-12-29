@@ -242,6 +242,14 @@ class ArView(QWidget):
 
     # ---- 그리기
     def paintEvent(self, ev):
+        self.paint_scene(ev)
+        fs = self.c.get("flat") if self.kind == "flat" else None
+        if fs and self.img is not None:                     # 12-29: 쓸 자리를 계산하는 동안
+            from paving_hmi.flat_v2 import paint_thinking, thinking
+            if thinking(fs["state"]):
+                paint_thinking(self, QPainter(self), fs["state"], QRectF(0, 48, self.width(), 96))      # 위쪽 경고 글을 안 가리게
+
+    def paint_scene(self, ev):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.fillRect(self.rect(), QColor("#17202a"))

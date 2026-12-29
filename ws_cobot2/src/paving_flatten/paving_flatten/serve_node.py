@@ -96,7 +96,7 @@ class Serve(Node):
             end = dict(state=parts[name]["state"], reason=f"불합격: {', '.join(bad)}. {parts[name]['reason']}" if bad else "합격", areas=parts, **{"pass": not bad})
         with self.lock:
             self.job = self.now = None
-            self.say(req_id, **end, holding=holding)
+            self.say(req_id, **end, holding=holding, blocked=bool(self.blocked))      # blocked: 움직이다 멈춤. 사람이 보기 전에는 움직이면 안 된다
         if isinstance(why, KeyboardInterrupt):
             raise why
 
