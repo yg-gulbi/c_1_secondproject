@@ -157,7 +157,7 @@ def test_f16_5_incomplete_view_falls_back_without_waiting(monkeypatch):
 
 def test_f16_5_new_pose_during_warmup_never_starts():
     poses = iter([VIEW, [VIEW[0] + 2, *VIEW[1:]]])
-    stub = SimpleNamespace(holding=False, start=True, find=False, each=False, pipeline=True,
+    stub = SimpleNamespace(holding=False, start=True, find=False, each=False, pipeline=True, batch=1,
                            joints=np.array(VIEW), check=lambda *a, **k: next(poses),
                            prepare=lambda: None, log=lambda _: None,
                            declare_parameter=lambda _, value: SimpleNamespace(value=value))

@@ -26,7 +26,7 @@ def case(seed):
     E = np.eye(4)
     E[:3, :3] = Rotation.from_rotvec(np.radians(r.uniform(-.3, .3, 3))).as_matrix()
     E[:3, 3] = [*r.uniform(-1.5, 1.5, 2), gripper.CAMERA_HIGH + r.uniform(-.5, .5)]
-    tip = np.array([r.uniform(-1.5, 1.5), r.uniform(-5, 0), gripper.BLADE + r.uniform(-1, 3), r.uniform(-4, 4), r.uniform(-.5, .5), r.uniform(-1, 1)])
+    tip = np.array([r.uniform(-1.5, 1.5), r.uniform(-5, 0), gripper.BLADE + r.uniform(-1, 3), blade.TILT + r.uniform(-2, 2), r.uniform(-.5, .5), r.uniform(-1, 1)])
     u, v, yaw = PLANS[seed % 4]
     pose = posx_to_matrix(gripper.from_stroke((u, v, u, v, yaw, UP, UP, 0.0), DRAWN)[0])
     image = scene.draw(real, pose, scene.HANDEYE @ E, tip, high=gripper.CAMERA_HIGH, seed=seed)
@@ -58,7 +58,7 @@ def test_f7_5_tip_from_one_photo():
     """F7-5 (가상): 카메라 장착값이 맞을 때 날끝의 옆 위치 오차 0.5 mm 이하."""
     E = np.eye(4)
     E[2, 3] = gripper.CAMERA_HIGH
-    for seed, tip in enumerate(((0, -2.5, 47.3, 0, 0, 0), (1, -4, 49.3, 3, .3, .5), (-1, 0, 46.3, -3, -.3, -.5))):
+    for seed, tip in enumerate(((0, -2.5, 47.3, -4, 0, 0), (1, -4, 49.3, -2, .3, .5), (-1, 0, 46.3, -6, -.3, -.5))):
         pose = posx_to_matrix(gripper.from_stroke((U, V, U, V, 90.0, UP, UP, 0.0), DRAWN)[0])
         p, _ = blade.find(scene.draw(DRAWN, pose, scene.HANDEYE @ E, np.array(tip, float), high=gripper.CAMERA_HIGH, seed=seed), scene.K, scene.HANDEYE)
         assert np.abs(p[:2] - tip[:2]).max() < 0.5, np.round(p, 2)
@@ -82,7 +82,7 @@ def test_f8_4_turned_scraper(tilt):
         pose = posx_to_matrix(gripper.from_stroke((60.0 + 80 * seed, 40.0, 200.0, 40.0, -2.0, UP, UP, 0.0), DRAWN)[0])
         tip = np.array([-0.8, 3.9 if tilt < -10 else -2.0, 47.3, tilt, 0.1, 0.8])
         p, _ = blade.find(scene.draw(DRAWN, pose, scene.HANDEYE @ E, tip, high=gripper.CAMERA_HIGH, seed=seed), scene.K, scene.HANDEYE)
-        assert np.hypot(*(p - tip)[:2]) < 0.8 and abs(p[3] - tilt) < 5                                 # 기울기는 화면에 조금만 드러난다. 날끝의 자리가 중요하다
+        assert np.hypot(*(p - tip)[:2]) < 1.5, np.round(p - tip, 2)      # 기울기는 재지 않는다 (blade.TILT). 10도쯤 돌아가면 1 mm 남짓 틀린다
 
 
 def test_f8_4_refuses_gravel_as_blade():

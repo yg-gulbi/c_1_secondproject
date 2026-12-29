@@ -15,7 +15,7 @@ from rclpy.executors import SingleThreadedExecutor
 from sensor_msgs.msg import CameraInfo, Image
 
 import scene
-from paving_flatten import choose, flatten_node, gripper, planner, rim, sand_sim as sim, stroke_node
+from paving_flatten import blade, choose, flatten_node, gripper, planner, rim, sand_sim as sim, stroke_node
 from paving_flatten.evaluate import WALLS
 from paving_flatten.height_map import posx_to_matrix
 from test_height_map import PKG
@@ -42,7 +42,7 @@ class Robot(World):
         if self.pose != self.drawn:
             E, self.drawn = np.eye(4), list(self.pose)
             E[2, 3] = HIGH
-            tip = np.array([0, 0, 49.6, 0, 0, 0]) if self.width < 25 else None
+            tip = np.array([0, 0, 49.6, blade.TILT, 0, 0]) if self.width < 25 else None
             self.picture = Image(height=720, width=1280, encoding="rgb8", step=3840,
                                  data=scene.draw(AREA, posx_to_matrix(self.pose), HANDEYE @ E, tip, high=HIGH)[..., ::-1].tobytes())
         self.picture.header.stamp = self.get_clock().now().to_msg()
@@ -189,6 +189,7 @@ def test_f19_1_section_is_used_before_prediction():
     action = sim.limit([0., 40., 276., 40., 4., 26., 26., 0.], p=p)[0]
     node = SimpleNamespace(absolute=True, options={}, side=[0., 0.], choose=lambda *args: action)
     node.allow = lambda *args: stroke_node.OneStroke.allow(node, *args)
+    node.examine = lambda *args: flatten_node.Flatten.examine(node, *args)
     chosen, _, _, predicted = flatten_node.Flatten.checked(node, Z, 0, p, 0)
     assert chosen[0] - action[0] == pytest.approx(.9 * np.cos(np.deg2rad(4.)))
     assert np.array_equal(chosen[4:5], action[4:5])
@@ -342,6 +343,66 @@ def test_f19_4_absolute_robot(tmp_path, monkeypatch, mode):
     assert json.loads((folder / "result_1.json").read_text())["act"] == plan["act"]
 
 
+def test_f20_1_three_strokes_on_one_photo(tmp_path, monkeypatch):
+    """F20-1: batch 3, 쓸기 5번. 처음, 3번, 5번 뒤에만 찍고, 스크래퍼는 한 번만 집는다. 둘째부터는 예상 지형에서 고른다."""
+    looks, asked, real = [], [], flatten_node.Flatten.shoot
+    monkeypatch.setattr(flatten_node.Flatten, "shoot", lambda self, name, *a, **k: (looks.append(name), real(self, name, *a, **k))[1])
+    acts = [EDGE[k % 2] for k in range(5)]
+
+    def pick(self, z, n, p, flip=0):
+        asked.append((n, np.array(z)))
+        return choose.flipped(acts[n], flip)
+    monkeypatch.setattr(flatten_node.Flatten, "choose", pick)
+    code, w, log = run(tmp_path, monkeypatch, acts=None, last=5, more={"batch": 3})
+    assert code == 0 and looks == ["map_0", "map_3", "map_5"] and grips(w) == ["450", "c", "450"], log
+    assert [n for n, _ in asked] == [0, 1, 2, 3, 4] and "5번 쓸어도" in log and "이 쓸기는" not in log
+    assert np.abs(asked[1][1] - asked[0][1]).max() > 1 and low(w) < 70 and np.allclose(w.pose, VIEW, atol=0.01)
+
+
+def test_f20_2_refused_stroke_is_replanned(tmp_path, monkeypatch):
+    """F20-2: 이어 쓰다 하나를 할 수 없으면 뒤의 계획을 버리고, 다시 찍지 않고 다른 쓸기를 고른다."""
+    real, seen = flatten_node.Flatten.measure, []
+
+    def measure(self):
+        seen.append(len(self.known))
+        if len(seen) == 3:
+            raise ValueError("시험")
+        return real(self)
+    monkeypatch.setattr(flatten_node.Flatten, "measure", measure)
+    acts = [EDGE[k % 2] for k in range(3)]
+    monkeypatch.setattr(flatten_node.Flatten, "choose", lambda self, z, n, p, flip=0: choose.flipped(acts[n], flip))
+    code, w, log = run(tmp_path, monkeypatch, acts=None, last=3, more={"batch": 3})
+    assert code == 0 and log.count("이 쓸기는 하지 않음: 간격을 재지 못함: 시험") == 1 and "3번 쓸어도" in log and grips(w) == ["450", "c", "450"], log
+
+
+def test_f20_3_blade_or_wall_not_read_again(tmp_path, monkeypatch):
+    """F20-3: 같은 쓸기에서 한 번 쟀으면, 다음 사진에서 벽 돌기나 날을 못 재도 먼저 잰 자리로 이어서 쓴다."""
+    from paving_flatten import gap_node, walkway
+    for module, bad in ((walkway, walkway.Few("벽 돌기를 5개만 찾음 (7개 필요)")), (blade, ValueError("날의 윤곽이 도면과 1.20 화소 어긋남"))):
+        real, seen = module.find, []
+
+        def find(*a, real=real, seen=seen, bad=bad, **k):
+            seen.append(1)
+            if 5 < len(seen) <= 10:                                      # 사진 5장. 두 번 재는 첫 쓸기의 둘째 측정
+                raise bad
+            return real(*a, **k)
+        with monkeypatch.context() as m:
+            m.setattr(module, "find", find)
+            m.setattr(flatten_node, "SAME", 0.01)
+            m.setattr(flatten_node, "LOOSE", 2.0)
+            m.setattr(gap_node, "sides", lambda *a: np.array([np.nan, -0.2]))
+            (tmp_path / module.__name__).mkdir()
+            code, w, log = run(tmp_path / module.__name__, m, last=1)
+        assert code == 0 and "먼저 잰 자리를 씀" in log and "이 쓸기는" not in log and grips(w) == ["450", "c", "450"], log
+
+
+@pytest.mark.parametrize("more", [{"batch": 0}, {"batch": 3, "wall_edges": "true"}])
+def test_f20_4_bad_batch_never_moves(tmp_path, monkeypatch, more):
+    """F20-4: 쓸 수 없는 설정이면 움직이지 않고 끝난다."""
+    code, w, log = run(tmp_path, monkeypatch, more=more)
+    assert code == 1 and "batch는" in log and not w.calls, log
+
+
 def test_f15_4_force_stops_in_place(tmp_path, monkeypatch):
     """힘이 20 N 넘게 변하면 그 자리에 멈춘다. 스크래퍼를 반납하러 움직이지 않는다."""
     code, w, log = run(tmp_path, monkeypatch, hit=21.0)
@@ -464,20 +525,21 @@ def test_f15_11_tilted_blade_and_background_noise():
     assert choose.cut_depth(before, after, act) is None
 
 
-def test_f15_11_starts_like_training_and_no_lower_bound(monkeypatch):
+def test_f15_15_measured_depth_does_not_change_the_plan(monkeypatch):
     cuts = iter([None, .6, None, 1., 12., None])
     monkeypatch.setattr(flatten_node, "cut_depth", lambda *args: next(cuts))
-    planned, compared = [], []
+    planned, compared, log = [], [], []
     z = planner.rough(Z, 6.)
-    node = SimpleNamespace(clear=flatten_node.CLEAR, max_strokes=6, view=None,
+    node = SimpleNamespace(clear=flatten_node.CLEAR, max_strokes=6, view=None, absolute=False,
                            look=lambda name, *args: (None, z, None, None, name),
                            one=lambda n, z, area, p: planned.append(p.dig) or EDGE[0],
                            compare=lambda *args: compared.append(args[-1].dig),
-                           note=lambda fun, *args: fun(*args), log=lambda text: None,
+                           note=lambda fun, *args: fun(*args), log=log.append,
                            spilled=lambda *args: None, go=lambda view: None)
     flatten_node.Flatten.loop(node)
-    assert planned == pytest.approx([2.9, 2.9, .6, .6, .8, 3.8])      # 재기 전에는 학습과 같은 2.9 mm
-    assert compared == planned                             # 예측 검증에는 쓸기 전 값을 쓴다
+    assert planned == compared == [3.2] * 6
+    assert [t.split(' (')[0] for t in log if t.startswith("추가 파임")] == ["추가 파임 근거 부족", "추가 파임 0.60 mm", "추가 파임 근거 부족",
+                                                                              "추가 파임 1.00 mm", "추가 파임 12.00 mm", "추가 파임 근거 부족"]
 
 
 def shot(tilts, x=0.):
@@ -525,7 +587,7 @@ def test_f15_12_moved_or_dropped_stops(got, now, width):
 
 
 def test_f15_12_frames_must_be_new(monkeypatch):
-    camera = SimpleNamespace(frames=2, run=lambda: {}, destroy_node=lambda: None, tips=np.zeros((5, 6)), areas=[AREA] * 5, stamps=[1, 2, 3, 4, 5])
+    camera = SimpleNamespace(frames=2, run=lambda last=None: {}, destroy_node=lambda: None, tips=np.zeros((5, 6)), areas=[AREA] * 5, stamps=[1, 2, 3, 4, 5], last=None, reused=set())
     monkeypatch.setattr(flatten_node, "GapNode", lambda: camera)
     node = SimpleNamespace(last_stamp=0)
     flatten_node.Flatten.measure(node)
@@ -595,7 +657,7 @@ def test_f15_14_cut_path_uses_commanded_ends(monkeypatch):
         node.tip = next(tips)
         node.samples = [(node.tip, AREA)] * 5
         return node.tip, AREA.center, AREA.yaw
-    node = SimpleNamespace(side=[0., 0.], go=lambda pose: None, grasp=grasp, log=lambda s: None,
+    node = SimpleNamespace(side=[0., 0.], known={}, go=lambda pose: None, grasp=grasp, log=lambda s: None,
                            move=lambda pose, *args: commands.append(pose), state=lambda: (None, np.zeros(3)))
     node.execute_stroke = lambda *args: flatten_node.Flatten.execute_stroke(node, *args)
     monkeypatch.setattr(flatten_node.time, "sleep", lambda _: None)

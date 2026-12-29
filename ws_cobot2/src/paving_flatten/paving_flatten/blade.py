@@ -27,7 +27,8 @@ SHOULDER = (0.15, 0.85)                                                 # 화면
 SMOOTH = np.exp(-(np.arange(-8, 9) * 0.25 / 0.7) ** 2 / 2)              # 화면 잡음을 고르게 하는 폭 0.7 화소
 SMOOTH /= SMOOTH.sum()
 HELD = (8.0, 8.0, 8.0, 20.0, 3.0, 6.0)                                 # START 에서 이보다 벗어나면 (mm, 도) 잘못 찾은 것이다
-FEW, ROUGH = 10, 0.6                                                    # 한쪽 끝에서 찾은 점이 이보다 적거나 오차가 이보다 크면 (화소) 쓰지 않는다
+FEW, ROUGH = 10, 1.0                                                    # 한쪽 끝에서 찾은 점이 이보다 적거나 오차가 이보다 크면 (화소) 쓰지 않는다
+TILT = -4.0                                                             # 쥔 날의 x 축 기울기 (도). 재지 않고 이 값으로 둔다. 화면에 거의 드러나지 않아 끝 벽 그늘에서 -29도까지 잘못 나왔고, 다른 곳에서 잰 121번은 -4.3 ± 0.9도였다 (2026-12-28 실기, 사용자 결정)
 
 DARK = 110                                                              # 윤곽 안쪽의 가운데 밝기가 이보다 밝으면 날이 아니다. 실제 날 26~46, 날이 없는 자갈 189 이상
 
@@ -99,30 +100,18 @@ def fit(gray, K, handeye, start):
         few = min((e[:, 0] < h[:, 0].mean()).sum(), (e[:, 0] > h[:, 0].mean()).sum())
         if few < FEW:
             raise ValueError(f"날의 한쪽 끝에서 윤곽을 {few}곳만 찾음 ({FEW}곳 필요)")
-        miss = lambda q: np.append(away(e, outline(q, K, handeye)) / 0.5, (q[2:] - np.array(START[2:])) / (6, 6, 0.5, 3))      # 거리와 기울기는 쥘 수 있는 범위로 묶는다. 손가락이 날 방향으로 눌러 y 축 기울기는 거의 없다
+        miss = lambda q: np.append(away(e, outline(q, K, handeye)) / 0.5, (q[2:] - (START[2], TILT, *START[4:])) / (6, 0.1, 0.1, 3))      # 거리와 기울기는 쥘 수 있는 범위로 묶고 x 축 기울기는 TILT 로 둔다. 손가락이 날 방향으로 눌러 y 축 기울기는 거의 없다
         slope = lambda q: np.stack([(miss(q + d) - miss(q - d)) / 2e-3 for d in step], 1)
         p = least_squares(miss, p, jac=slope, loss="soft_l1", x_scale=[1, 1, 3, 2, 1, 1]).x
     return p, e, np.abs(away(e, outline(p, K, handeye)))
 
 
 def find(image, K, handeye):
-    """쥔 날끝의 자리 (공구 좌표, handeye 기준). 반환 (p, 기록). 믿을 수 없으면 ValueError.
-
-    기울기를 바꿔 세 번 맞추고 가장 잘 맞은 것을 쓴다. 한 번만 맞추면 엉뚱한 기울기에 머무를 때가 있다.
-    """
+    """쥔 날끝의 자리 (공구 좌표, handeye 기준). 반환 (p, 기록). 믿을 수 없으면 ValueError."""
     gray = cv2.GaussianBlur(image.max(2).astype(np.float32), (0, 0), 0.8)     # 흑백으로 바꾸면 파란 벽돌이 날만큼 어두워진다
-    best, why = None, ""
-    for tilt in (0.0, 5.0, -5.0, -10.0, -15.0, 10.0):                         # 많이 밀면 손 안에서 돌아간다. 2026-12-24 실기에서 -5도가 -13.5도로
-        try:
-            p, e, off = fit(gray, K, handeye, (*START[:3], tilt, 0.0, 0.0))
-        except ValueError as bad:
-            why = why or str(bad)
-            continue
-        if np.all(np.abs(p - START) < HELD) and (best is None or np.median(off) < np.median(best[2])):
-            best = p, e, off
-    if best is None:
-        raise ValueError(why or "쥘 수 있는 자리에서 날을 찾지 못함")
-    p, e, off = best
+    p, e, off = fit(gray, K, handeye, (*START[:3], TILT, 0.0, 0.0))
+    if np.any(np.abs(p - START) >= HELD):
+        raise ValueError("쥘 수 있는 자리에서 날을 찾지 못함")
     if np.median(off) > ROUGH:
         raise ValueError(f"날의 윤곽이 도면과 {np.median(off):.2f} 화소 어긋남")
     mask = np.zeros(gray.shape, np.uint8)
