@@ -164,31 +164,30 @@ def test_widgets_paint():
     del app
 
 
-def test_live_sand_scrapes_and_carries():
-    """12-29 사용자 "쓸면서 실시간으로 쓸리는 모션": 날이 지나간 칸은 날 높이로 깎이고, 실은 모래가 낮은 칸을 채움."""
-    s = F.V2State()
+def test_live_sand_turns_into_the_expected_map_under_the_blade():
+    """12-29 사용자 "쓸 때 실시간으로 평평해지는 것": 날이 닿아 지나간 칸만 예상 높이로, 다음 사진이 오면 측정값으로."""
     geo = {"center": [400.0, 0.0], "length": 160.0, "width": 80.0, "yaw": 0.0}
-    d = [[2.0] * 10 for _ in range(10)] + [[-2.0] * 10 for _ in range(10)]          # 앞 반 높음, 뒤 반 낮음
-    s.feed({"req_id": "r", "state": "running", "area": "lower", "phase": "judge", "target_z": 20.0,
-            "map": {"cell": 8, "d": d, "geom": geo}}, "lower")
-    live = F.LiveSand()
-    x0 = 400.0 - 80.0                                    # u = 0 쪽 끝
+    mp = lambda v: {"cell": 8, "d": [[v] * 10 for _ in range(20)], "geom": geo}
+    s, live, x0 = F.V2State(), F.LiveSand(), 320.0
+    msg = lambda n, **k: s.feed({"req_id": "r", "state": "running", "area": "lower", "strokes": n, **k}, "lower")
+    msg(0, phase="judge", target_z=20.0, map=mp(2.0))
+    msg(0, phase="sweep", expect=mp(0.5))
+    d = lambda: live.out["lower"]["d"]
+    live.update(s, [x0, 0.0, 40.0, 0.0, 1.0])                  # 날이 떠 있으면 그대로
+    live.update(s, [x0 + 80, 0.0, 40.0, 0.0, 1.0])
+    assert d()[2][5] == 2.0 and not live.out["lower"]["touched"]
+    for k in range(0, 21):                                     # 목표 + 3 mm 로 u 0 → 80
+        live.update(s, [x0 + 4.0 * k, 0.0, 23.0, 0.0, 1.0])
+    assert d()[2] == [0.5] * 10 and d()[15] == [2.0] * 10 and live.out["lower"]["guess"]
+    msg(0, phase="sweep", expect=mp(1.0))                      # 같은 번호 = 앞 쓸기는 하지 않음 → 쓸기 전으로
     live.update(s, None)
-    before = sum(sum(r) for r in live.out["lower"]["d"])
-    for k in range(0, 41):                               # 날 끝 = 목표 높이 (z 20) 로 u 0 → 160 쓸기
-        live.update(s, [x0 + 4.0 * k, 0.0, 20.0])
-    out = live.out["lower"]["d"]
-    mid = 5
-    assert max(out[i][mid] for i in range(10)) <= 0.01                     # 높은 칸은 날 높이 (0) 로 깎임
-    assert out[12][mid] > -2.0                                             # 실은 모래로 낮은 칸이 채워짐
-    after = sum(sum(r) for r in out)
-    assert abs(after - before) < 1.0                                       # 모래 양은 그대로 (깎은 만큼 채움·실음)
-    live.update(s, [x0 + 160.0, 0.0, 60.0])                                # 날 듦 → 남은 모래는 더미로
-    assert abs(sum(sum(r) for r in live.out["lower"]["d"]) - before) < 1.0
-    s.feed({"req_id": "r", "state": "running", "area": "lower", "phase": "judge", "target_z": 20.0,
-            "map": {"cell": 8, "d": [[0.5] * 10 for _ in range(20)], "geom": geo}}, "lower")
-    live.update(s, None)                                                   # 새로 찍으면 측정값으로 다시
-    assert live.out["lower"]["d"][0][0] == 0.5
+    assert d()[2][5] == 2.0
+    msg(1, phase="sweep", expect=mp(0.2))                      # 다음 번호 = 앞 쓸기가 끝남 → 그 예상 전체로
+    live.update(s, None)
+    assert d()[2][5] == 1.0 and d()[19][5] == 1.0
+    msg(5, phase="judge", target_z=20.0, map=mp(0.7))
+    live.update(s, [x0, 0.0, 23.0, 0.0, 1.0])
+    assert d()[0][0] == 0.7 and not live.out["lower"]["touched"]
 
 
 def test_tamp_track_from_action_text():
@@ -338,3 +337,18 @@ def test_alarm_shown_even_if_flat_view_breaks(monkeypatch):
     from paving_hmi import hmi_main as H
     src = inspect.getsource(H.MainWindow.refresh)
     assert src.index('"알람"') < src.index('"② 평탄화"') and 'self.safe("로봇 상태"' in src
+
+
+def test_thinking_card_on_the_3d_map():
+    """12-29 사용자 "3d thinking 왜 안 뜨지": 찍은 지도로 계산하는 동안 3D 높이 지도에도 뜨고, 쓸기 시작하면 사라짐."""
+    from PyQt5.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication([])          # noqa: F841
+    if F.FlatMapGL is None:
+        pytest.skip("OpenGL 3D 없음")
+    v, s = F.FlatMapGL(), F.V2State()
+    v.resize(600, 300)
+    for m, on in zip(msgs()[:3], (False, True, False)):
+        s.feed(m)
+        v.think.follow(s)
+        assert v.think.isVisibleTo(v) is on, m
+    assert v.think.parent() is v and v.rect().contains(v.think.geometry())

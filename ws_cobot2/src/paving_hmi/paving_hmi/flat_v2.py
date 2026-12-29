@@ -319,8 +319,10 @@ class V2State:
                 r["think"] = time.time()                      # 새 지도로 생각하기 시작한 시각
             r["phase"] = m.get("phase") or r["phase"]
             r["next"] = m.get("next") if m.get("phase") == "sweep" else None
+        if st == "running" and m.get("phase") == "sweep" and m.get("expect"):
+            r["expect"], r["expect_n"] = m["expect"], m.get("strokes")      # 이 쓸기 뒤의 예상 지도 (LiveSand)
         if m.get("map"):
-            r["map"] = m["map"]
+            r["map"], r["expect"] = m["map"], None
             if r["first"] is None:
                 r["first"], r["first_worst"] = m["map"], m.get("worst_mm")
         if m.get("measured") and m.get("worst_mm") is not None:
@@ -374,12 +376,11 @@ class V2State:
 
 
 class LiveSand:
-    """12-29 chan (사용자 "예전에는 쓸면서 실시간으로 쓸리는 모션이 들어갔잖아"): 찍은 지도 위에서 날(관절값 순기구학)이
-    지나간 자리를 깎고, 깎인 모래를 날 앞에 실어 지나가는 낮은 칸을 채움. 날을 들면 실은 모래는 그 자리에 더미로 남음.
-    측정이 아니라 그림 모델: 다음 찍은 지도가 오면 그 값으로 다시 맞춤. 높이 = 날 끝 z − 목표 z (1배)."""
-    DOWN_MM = 6.0                  # 날 끝이 목표보다 이만큼 아래·위 안이면 땅에 닿은 것으로 봄
-    HALF = 40.0                    # 날 반 길이 [mm] (FlatMapIso.BLADE_MM 과 같은 80 mm)
-    PILE_MAX = 5.0                 # 날 앞 더미 최대 높이 [mm]
+    """쓰는 동안의 모래 그림 (12-29 사용자 "쓸 때 실시간으로 평평해지는 것"). 날이 지나간 칸부터 v2 가 계산해 둔 쓸기 뒤의
+    예상 높이(expect)로 바꿈. 측정이 아니라 예상: 새로 찍은 지도가 오면 그 값으로 다시 맞춤.
+    날 높이로 직접 깎던 전 모델은 다음 사진과 잘 안 맞아 (상관 약 0.5, 예상 지도는 처음 다섯 번에 0.7~0.9) 바꿈."""
+    TOUCH_MM = 6.0                 # 날끝이 목표보다 이만큼 위 안이면 쓰는 중 (실제 쓸 때 1.1 ~ 5.8 mm)
+    HALF = 40.0                    # 날 반 길이 [mm]
 
     def __init__(self):
         self.g, self.out = {}, {}
@@ -388,25 +389,58 @@ class LiveSand:
         self.g, self.out = {}, {}
 
     def update(self, state, blade, plate=None):
-        """blade = 스크래퍼 날 끝 (쥔 동안만), plate = 다짐판 밑면 TCP (다지는 동안만). 둘 다 BASE (x, y, z)."""
+        """blade = 스크래퍼 날 끝 (쥔 동안만, x, y, z, 날 방향 ax, ay), plate = 다짐판 밑면 (다지는 동안만). BASE mm."""
         for name, r in state.areas.items():
             m = r.get("map")
             if not m or not m.get("d"):
                 continue
             g = self.g.get(name)
-            if g is None or g["key"] != id(m):             # 새로 찍은 지도 → 모델을 측정값으로
-                z = np.array([[np.nan if v is None else float(v) for v in row] for row in m["d"]], float)
-                g = self.g[name] = {"key": id(m), "z": z, "carry": 0.0, "last": None, "axis": 0, "sign": 1, "m": m}
-            if name == state.cur and r.get("state") == "run":
-                self.step(g, r, blade)
-            else:
-                self.lift(g)
+            if g is None or g["key"] != id(m):             # 새로 찍은 지도 → 측정값으로
+                z = self.grid(m)
+                g = self.g[name] = {"key": id(m), "z": z, "base": z.copy(), "m": m, "exp": None, "n": None, "last": None, "ver": 0}
+            self.sweep(g, r, blade if name == state.cur and r.get("state") == "run" else None)
             if plate is not None:
                 self.press(g, r, plate)
-            key = (round(float(np.nansum(g["z"])), 3), round(g["carry"]), g["last"] and tuple(int(x // 4) for x in g["last"]))
+            key = (round(float(np.nansum(g["z"])), 3), g["ver"])
             if g.get("outkey") != key or name not in self.out:   # 바뀔 때만 새 객체 (그림 쪽이 객체로 다시 그릴지 정함)
                 g["outkey"] = key
                 self.out[name] = self.view(g)
+
+    @staticmethod
+    def grid(m):
+        return np.array([[np.nan if v is None else float(v) for v in row] for row in m["d"]], float)
+
+    def sweep(self, g, r, blade):
+        e, n = r.get("expect"), r.get("expect_n")
+        if e is not None and g["exp"] is not e and len(e.get("d") or []) == g["z"].shape[0]:
+            if g["exp"] is not None:                       # 앞 쓸기가 끝났으면 그 예상 전체로, 하지 않은 쓸기면 쓸기 전으로
+                g["z"] = g["full"].copy() if n != g["n"] else g["base"].copy()
+            full = self.grid(e)
+            g["base"] = g["z"].copy()
+            g["full"] = np.where(np.isfinite(full), full, g["z"])
+            g["exp"], g["n"], g["last"], g["ver"] = e, n, None, g["ver"] + 1
+        tz = r.get("target_z")
+        if blade is None or tz is None or g["exp"] is None or float(blade[2]) - float(tz) > self.TOUCH_MM:
+            g["last"] = None
+            return
+        geo, c = g["m"]["geom"], g["m"]["cell"]
+        u, v = to_local(geo, blade[0], blade[1])
+        nu, nv = g["z"].shape
+        if not (-c <= u <= nu * c + c and -c <= v <= nv * c + c):
+            g["last"] = None
+            return
+        yaw = math.radians(geo.get("yaw", 0.0))
+        ax, ay = (blade[3], blade[4]) if len(blade) >= 5 else (-math.sin(yaw), math.cos(yaw))     # 날이 뻗은 방향 (인도 좌표로)
+        du, dv = ax * math.cos(yaw) + ay * math.sin(yaw), -ax * math.sin(yaw) + ay * math.cos(yaw)
+        last, g["last"] = g["last"] or (u, v), (u, v)
+        U, V = np.meshgrid((np.arange(nu) + .5) * c, (np.arange(nv) + .5) * c, indexing="ij")
+        hit = np.zeros(g["z"].shape, bool)
+        for t in np.linspace(0.0, 1.0, max(2, int(math.hypot(u - last[0], v - last[1]) / (c / 2)) + 1)):
+            pu, pv = U - (last[0] + (u - last[0]) * t), V - (last[1] + (v - last[1]) * t)
+            hit |= (abs(pu * du + pv * dv) <= self.HALF) & (abs(pv * du - pu * dv) <= c * 0.75)
+        if hit.any():
+            g["z"][hit] = g["full"][hit]
+            g["touched"] = g["guess"] = True
 
     PLATE_DOWN = 3.0               # 판 밑면이 목표보다 이만큼 위 안이면 땅에 닿은 것으로 봄
     SNAP_MM = 20.0                 # 판 가장자리가 인도 끝·옆에서 이만큼 안이면 끝까지 눌림 (그림)
@@ -440,79 +474,9 @@ class LiveSand:
                     g["z"][i, j] = pz
                     g["touched"] = True
 
-    def step(self, g, r, blade):
-        m, tz = g["m"], r.get("target_z")
-        if blade is None or tz is None:
-            return self.lift(g)
-        geo, c = m["geom"], m["cell"]
-        u, v = to_local(geo, blade[0], blade[1])
-        bz = float(blade[2]) - float(tz)
-        nu, nv = g["z"].shape
-        if bz > self.DOWN_MM or not (-c <= u <= nu * c + c and -c <= v <= nv * c + c):
-            return self.lift(g)
-        last, g["last"] = g["last"], (u, v)
-        if last is None:
-            return
-        du, dv = u - last[0], v - last[1]
-        dist = math.hypot(du, dv)
-        if dist < 0.5:
-            g["last"] = last
-            return
-        g["axis"] = 0 if abs(du) >= abs(dv) else 1            # 미는 방향 (날은 그와 직각)
-        g["sign"] = 1 if (du if g["axis"] == 0 else dv) >= 0 else -1
-        area = c * c
-        for t in np.linspace(0.0, 1.0, max(2, int(dist / (c / 2)) + 1))[1:]:
-            pu, pv = last[0] + du * t, last[1] + dv * t
-            if g["axis"] == 0:
-                iu = [int(pu // c)]
-                iv = range(int((pv - self.HALF) // c), int((pv + self.HALF) // c) + 1)
-            else:
-                iv = [int(pv // c)]
-                iu = range(int((pu - self.HALF) // c), int((pu + self.HALF) // c) + 1)
-            for i in iu:
-                for j in iv:
-                    if not (0 <= i < nu and 0 <= j < nv) or not np.isfinite(g["z"][i, j]):
-                        continue
-                    h = g["z"][i, j]
-                    g["touched"] = True
-                    if h > bz:                                  # 날보다 높음 → 깎아서 실음
-                        g["carry"] += (h - bz) * area
-                        g["z"][i, j] = bz
-                    elif g["carry"] > 0:                        # 낮음 → 실은 모래로 날 높이까지 채움
-                        f = min(bz - h, g["carry"] / area)
-                        g["z"][i, j] = h + f
-                        g["carry"] -= f * area
-
-    def lift(self, g):
-        """날을 듦: 실은 모래를 마지막 자리 앞에 더미로 내려놓음."""
-        if g["last"] is not None and g["carry"] > 0:
-            for (i, j), w in self.pile_cells(g).items():
-                g["z"][i, j] += w
-            g["carry"] = 0.0
-        g["last"] = None
-
-    def pile_cells(self, g):
-        """날 앞 한 칸 줄에 실은 양을 고르게 (높이 PILE_MAX 까지)."""
-        if g["last"] is None or g["carry"] <= 0:
-            return {}
-        c, (nu, nv) = g["m"]["cell"], g["z"].shape
-        u, v = g["last"]
-        if g["axis"] == 0:
-            cells = [(int(u // c) + g["sign"], j) for j in range(int((v - self.HALF) // c), int((v + self.HALF) // c) + 1)]
-        else:
-            cells = [(i, int(v // c) + g["sign"]) for i in range(int((u - self.HALF) // c), int((u + self.HALF) // c) + 1)]
-        cells = [(i, j) for i, j in cells if 0 <= i < nu and 0 <= j < nv and np.isfinite(g["z"][i, j])]
-        if not cells:
-            return {}
-        h = min(g["carry"] / (len(cells) * c * c), self.PILE_MAX)
-        return {k: h for k in cells}
-
     def view(self, g):
-        z = g["z"].copy()
-        for (i, j), w in self.pile_cells(g).items():          # 아직 실려 있는 모래 = 날 앞 더미
-            z[i, j] += w
-        return {"cell": g["m"]["cell"], "geom": g["m"]["geom"], "live": True, "touched": bool(g.get("touched")),
-                "d": [[None if not np.isfinite(x) else round(float(x), 2) for x in row] for row in z]}
+        return {"cell": g["m"]["cell"], "geom": g["m"]["geom"], "live": True, "touched": bool(g.get("touched")), "guess": bool(g.get("guess")),
+                "d": [[None if not np.isfinite(x) else round(float(x), 2) for x in row] for row in g["z"]]}
 
 
 V2_TCP_MM = 228.0                  # 플랜지 → GripperDA_v1 (paving_flatten.gripper.LENGTH)
@@ -636,6 +600,30 @@ def paint_thinking(w, p, state, rc=None):
     p.restore()
     QTimer.singleShot(100, w.update)
     return True
+
+
+class MapThinking(QWidget):
+    """OpenGL 3D 높이 지도 위의 생각 중 카드 (12-29 jhk: FlatMapIso → FlatMapGL 로 바뀌며 3D 에서만 빠졌던 것)."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.state = V2State()
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)      # 뒤의 3D 를 그대로 돌릴 수 있게
+        self.hide()
+
+    def follow(self, state):
+        self.state = state
+        on = thinking(state) is not None
+        if on:
+            w = min(352, self.parent().width())
+            self.setGeometry((self.parent().width() - w) // 2, max(0, (self.parent().height() - 96) // 2), w, 96)
+            self.raise_()
+        self.setVisible(on)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        paint_thinking(self, p, self.state)
 
 
 class ThinkingCard(QWidget):
@@ -768,7 +756,7 @@ class Flat2DV2(QWidget):
         p.setFont(QFont(FONT, 9, QFont.Bold))
         p.setPen(QColor("#1c2833"))
         p.drawText(QRectF(10, y, lw, 16), Qt.AlignLeft | Qt.AlignVCenter, f"B. 단면 (가운데 줄, 높이 {z_ex():g}배) · 날 위치는 관절값"
-                   + (" · 찍은 지도 + 날·판 모델 (다음 찍기에서 맞춤)" if live else ""))
+                   + (" · 예상 높이 (사진을 찍으면 실제 값으로)" if live and live.get("guess") else " · 판이 누른 자리 반영" if live else ""))
         self.draw_section(p, QRectF(10, y + 18, lw, hB - 18), dict(r, map=live or r.get("map")))
         y += hB + 4
         self.draw_progress(p, QRectF(10, y, lw, H - y - 6), name)
@@ -1255,6 +1243,7 @@ if V3.HAVE_3D:
             self.msg.setStyleSheet("color: #7f8c8d; background: transparent;")
             self.msg.setFont(QFont(FONT, 13))
             self.msg.setAlignment(Qt.AlignCenter)
+            self.think = MapThinking(self)
 
         def mouseDoubleClickEvent(self, ev):
             self.fit = None
@@ -1275,6 +1264,7 @@ if V3.HAVE_3D:
                 self.trail_rid = state.rid
             if blade is not None and (not self.trail or math.dist(self.trail[-1][:2], blade[:2]) > 2.0):
                 self.trail.append(tuple(blade[:3]))
+            self.think.follow(state)
             self.redraw()
 
         # ---- 좌표
@@ -1354,7 +1344,9 @@ if V3.HAVE_3D:
             self._dyn = []
             self.msg.setVisible(not maps)
             ex = z_ex()
-            self.hud.setText(f"높이 지도 · 높이 차이 {ex:g}배" if ex != 1 else "높이 지도 · 실제 비율")
+            guess = any(m.get("guess") for _, _, m in maps)
+            self.hud.setText((f"높이 지도 · 높이 차이 {ex:g}배" if ex != 1 else "높이 지도 · 실제 비율")
+                             + (" · 예상 (사진을 찍으면 실제 값으로)" if guess else ""))
             self.hud.adjustSize()
             ban = stroke_banner(self.state, self.areas, self.limit)            # 12-29 사용자 "3D 에도 쓸기 횟수": 오른쪽 위 크게
             self.cnt.setText("<br>".join(f"<span style='color:{c}'>{html.escape(t)}</span>" for t, c in ban))

@@ -234,3 +234,17 @@ def test_map_and_stroke_for_hmi():
     assert m["geom"]["length"] == AREA.length and m["geom"]["yaw"] == pytest.approx(AREA.yaw, abs=1e-3)
     s = region_node.FlattenRegion.stroke_msg(me, np.array([10.0, 40.0, 200.0, 40.0, 0, 0, 0, 0]), AREA)
     assert s[:2] == pytest.approx(list(AREA.to_base([10, 40])), abs=0.1) and s[2:] == pytest.approx(list(AREA.to_base([200, 40])), abs=0.1)
+
+
+@pytest.mark.parametrize("real", [2.5, 2.9, 3.8])
+def test_depth_is_learned_from_the_strokes_just_done(real):
+    """덜 파인 세계에서는 파임이 작아져 다음 날이 내려가고, 더 파인 세계에서는 올라간다 (2026-12-29 사용자)."""
+    task = region.task(AREA, AREA, [], 22.5)
+    p = task.robot.params(dig=repair.FINE)
+    did = [(np.array([60.0, 40.0, 200.0, 40.0, 0.0, 25.0, 25.0, 0.0]), 2.9), (np.array([240.0, 40.0, 100.0, 40.0, 0.0, 24.5, 24.5, 0.0]), 2.9)]
+    z = Z.copy()
+    for act, _ in did:
+        z = repair.ground(z, task, 30.0, repair.replace(p, dig=real)).push(act).z
+    dig, was, now = repair.refit(Z, z, did, task, 30.0, p)
+    assert dig == real and now <= was
+    assert repair.refit(Z, Z, [], task, 30.0, p)[0] == p.dig              # 바뀐 것이 없으면 그대로

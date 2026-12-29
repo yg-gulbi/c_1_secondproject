@@ -2916,12 +2916,12 @@ class MainWindow(QMainWindow):
                         self.log("WARN", f"② {name} 평탄화 불합격: {r.get('reason') or ''}")
         for k in self.flat_v2.set_tamped(s["flat"].get("tamped")):
             self.log("INFO", f"② {P.AREAS.get(k, k)} {self.flat_v2.status_text(k)}")
-        # 12-29 사용자 "날은 위에 있는데 밑에 모래가 사라짐": 쓸림 모델은 빼고 찍은 지도만 (날은 실제 위치만 움직임).
+        # 12-29 사용자 "쓸 때 실시간으로 평평해지는 것": 날이 모래 높이까지 내려와 지나간 칸만 v2 의 예상 높이로 (화면에 "예상" 표시).
         #   다짐판은 "눌리면 눌리게": 판 바닥(관절값, 카메라 높이)이 닿은 자리만 판 높이로 (끝 근처면 끝까지)
         if not hasattr(self, "flat_live"):
             from paving_hmi.flat_v2 import LiveSand
             self.flat_live = LiveSand()
-        self.flat_live.update(self.flat_v2, None, getattr(self, "plate_tcp", None))
+        self.flat_live.update(self.flat_v2, blade, getattr(self, "plate_tcp", None))
         self.flat_snap = {"state": self.flat_v2, "areas": areas, "limit": (plan or {}).get("passes"), "blade": blade,
                           "beds": self.flat_beds, "runs": runs, "fplan": fplan, "legacy": legacy, "live": self.flat_live.out,
                           "tamp_marks": self.tamp_track.marks() if hasattr(self, "tamp_track") else [],

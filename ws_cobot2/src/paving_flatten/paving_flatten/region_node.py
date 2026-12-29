@@ -194,6 +194,7 @@ class FlattenRegion(flatten_node.Flatten):
                 self.note(self.save, f"plan_{n + 1}", {"act": act.tolist(), "gripper_poses": gripper.from_stroke(act, area, side=self.side), "blade_side": self.side, "clear": p.clear, "dig": self.used.dig, "push_mL": push, "lowest_blade": low,
                                                        "worst_mm": worst, "spill_mL": sum(new.amount()) - sum(now.amount()), **note}, area, act, before=z, expect=new.z)
                 self.tell(state="running", reason="", strokes=n, phase="sweep", next=self.stroke_msg(act, area),     # 12-29 chan: HMI 화살표
+                          expect=self.map_msg(new.z, area),                     # 12-29 jhk: 이 쓸기 뒤의 예상 지도 (HMI 가 날이 지나간 칸부터 바꿔 그림)
                           worst_mm=round(worst[0], 2), expect_mm=round(worst[1], 2), measured=False)
                 text = (f"{n + 1}번째 쓸기 ({note['kind']} 후보, 점수 {note['score'][0]} → {note['score'][1]}): {'길이' if act[4] == region.LENGTH else '폭'} 방향, 길이 {act[0]:.0f} → {act[2]:.0f} mm, 폭 {act[1]:.0f} → {act[3]:.0f} mm, "
                         f"날끝 높이 {act[5]:.1f} → {act[6]:.1f} mm, 미는 양 {push:.1f} mL, 파임 {self.used.dig:.1f} mm. 목표와의 최대 차이 {worst[0]:.2f} → {worst[1]:.2f} mm 예상. 그림 {self.out}/plan_{n + 1}.png")
@@ -202,6 +203,23 @@ class FlattenRegion(flatten_node.Flatten):
                 avoid.append(act)
                 self.log(f"이 쓸기는 하지 않음: {e}")
         raise RuntimeError("고른 쓸기 네 개를 모두 할 수 없음")
+
+    def learn(self, before, after, did, area, p):
+        """방금 이어 쓴 쓸기들에서 실제 파임을 다시 맞춘다 (2026-12-29 jhk). 덜 파였으면 다음부터 날이 더 내려간다. 못 맞추면 그대로."""
+        if area != self.area or before.shape != after.shape:           # 인도가 옮겨져 찍히면 두 지도의 칸이 안 맞음
+            self.log(f"파임은 고치지 않음 ({p.dig:.1f} mm): 인도 자리가 옮겨짐")
+            return p.dig
+        try:
+            dig, was, now = repair.refit(before, after, did, self.job.task, self.top, p)
+        except Exception as e:                                         # 계산이 안 돼도 쓸기는 계속한다
+            self.log(f"파임은 고치지 않음 ({p.dig:.1f} mm): {e!r}")
+            return p.dig
+        if was is None:
+            self.log(f"파임은 고치지 않음 ({p.dig:.1f} mm): 바뀐 칸이 적음")
+        else:
+            self.log(f"파임 {p.dig:.1f} → {dig:.1f} mm (예상과 실제의 차이 {was:.2f} → {now:.2f} mm). "
+                     + (f"덜 파여서 다음 날을 {p.dig - dig:.1f} mm 더 내림" if dig < p.dig else f"더 파여서 다음 날을 {dig - p.dig:.1f} mm 올림" if dig > p.dig else "날 높이 그대로"))
+        return dig
 
     # ---- 순서
     def loop(self):
@@ -221,7 +239,7 @@ class FlattenRegion(flatten_node.Flatten):
         self.note(self.plan_picture, z)
         if kind == "check":
             return self.answer("done", "판정만 함", **self.told(z, 0))
-        n, p, shot, before = 0, job.task.robot.params(dig=repair.FINE), 0, z
+        n, p, shot, before, did = 0, job.task.robot.params(dig=repair.FINE), 0, z, []
         while True:
             self.log(f"{n}번 쓴 뒤 목표와의 최대 차이 {self.job.task.worst(z):.2f} mm {'(찍은 지도)' if n == shot else '(예상, 찍지 않음)'} (합격 {repair.PASS} 이하)")
             self.tell(state="running", reason="", strokes=n, worst_mm=round(float(self.job.task.worst(z)), 2), measured=n == shot,
@@ -232,6 +250,7 @@ class FlattenRegion(flatten_node.Flatten):
                 why = self.job.why
                 return self.answer("done" if why in ("flat", "short", "extra") else "failed" if why else "running", SAID.get(why, "계획만 했거나 작업자가 끝냄"), **self.told(z, n))
             n += 1
+            did.append((np.array(act, float), self.used.dig))
             if self.job.waiting:                                       # 고른 경로가 남았다. 찍지 않고 예상 지도로 다음 쓸기를 확인한다
                 z = expect
                 continue
@@ -239,10 +258,10 @@ class FlattenRegion(flatten_node.Flatten):
             self.go(self.view)
             used = self.used
             area, z, info, got, name = self.look(f"map_{n}", (info, got))
-            p = replace(p, dig=repair.FINE)
+            p = replace(p, dig=self.learn(before, z, did, area, p))
             self.log(f"{n - shot}번을 이어 쓰고 찍음. 예상한 최대 차이 {self.job.task.worst(expect):.2f} mm. 마지막 쓸기는 파임 {used.dig:.1f} mm 로 썼고, 다음에는 {p.dig:.1f} mm 로 봄")
             self.note(self.compare, f"result_{n}", before, z, expect, act, area, used)
-            before, shot = z, n
+            before, shot, did = z, n, []
             self.note(self.spilled, name, area)
             if area != self.area:
                 self.begin(area, z, used=n)
