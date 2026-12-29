@@ -283,3 +283,24 @@ def test_thinking_card_while_filling():
     c.grab()
     c.set_think(None)
     assert c.isHidden() and app
+
+
+def test_live_sand_plate_press_and_draw():
+    """12-29 사용자 "다짐판 움직이고 모래 눌리는 것도": 판 밑면이 땅에 닿으면 판 아래 칸만 판 높이로 눌림, 2D 단면에 판."""
+    from PyQt5.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication([])       # noqa: F841
+    s = F.V2State()
+    geo = {"center": [400.0, 0.0], "length": 160.0, "width": 80.0, "yaw": 0.0}
+    s.feed({"req_id": "r", "state": "running", "area": "lower", "phase": "judge", "target_z": 20.0,
+            "map": {"cell": 8, "d": [[1.5] * 10 for _ in range(20)], "geom": geo}}, "lower")
+    live = F.LiveSand()
+    live.update(s, None, [400.0, 0.0, 40.0])                # 공중 → 안 눌림
+    assert not live.out["lower"]["touched"]
+    live.update(s, None, [400.0, 0.0, 20.5])                # 판 밑면 = 목표 + 0.5 mm → 판 아래만 0.5 로
+    d = live.out["lower"]["d"]
+    assert live.out["lower"]["touched"] and d[10][5] == 0.5 and d[0][5] == 1.5
+    w = F.FlatV2Panel2D()
+    w.resize(900, 600)
+    w.set_data({"state": s, "areas": ["lower"], "limit": 10, "blade": None, "live": live.out,
+                "tamp_marks": [(400.0, 0.0)], "tamp_on": True, "plate": [400.0, 0.0, 20.5]})
+    assert w.view.plate and not w.grab().toImage().isNull()

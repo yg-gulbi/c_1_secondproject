@@ -386,7 +386,8 @@ class LiveSand:
     def reset(self):
         self.g, self.out = {}, {}
 
-    def update(self, state, blade):
+    def update(self, state, blade, plate=None):
+        """blade = 스크래퍼 날 끝 (쥔 동안만), plate = 다짐판 밑면 TCP (다지는 동안만). 둘 다 BASE (x, y, z)."""
         for name, r in state.areas.items():
             m = r.get("map")
             if not m or not m.get("d"):
@@ -399,7 +400,32 @@ class LiveSand:
                 self.step(g, r, blade)
             else:
                 self.lift(g)
-            self.out[name] = self.view(g)
+            if plate is not None:
+                self.press(g, r, plate)
+            key = (round(float(np.nansum(g["z"])), 3), round(g["carry"]), g["last"] and tuple(int(x // 4) for x in g["last"]))
+            if g.get("outkey") != key or name not in self.out:   # 바뀔 때만 새 객체 (그림 쪽이 객체로 다시 그릴지 정함)
+                g["outkey"] = key
+                self.out[name] = self.view(g)
+
+    PLATE_DOWN = 3.0               # 판 밑면이 목표보다 이만큼 위 안이면 땅에 닿은 것으로 봄
+
+    def press(self, g, r, plate):
+        """12-29 사용자 "모래 눌리는 것도": 다짐판 밑면(TCP z) 아래 칸을 판 높이까지 누름. 판 밖은 그대로 (그림 모델)."""
+        tz = r.get("target_z")
+        if tz is None:
+            return
+        m, c = g["m"], g["m"]["cell"]
+        u, v = to_local(m["geom"], plate[0], plate[1])
+        pz = float(plate[2]) - float(tz)
+        if pz > self.PLATE_DOWN:
+            return
+        hu, hv = TampTrack.PLATE[0] / 2, TampTrack.PLATE[1] / 2
+        nu, nv = g["z"].shape
+        for i in range(max(0, int((u - hu) // c)), min(nu, int((u + hu) // c) + 1)):
+            for j in range(max(0, int((v - hv) // c)), min(nv, int((v + hv) // c) + 1)):
+                if np.isfinite(g["z"][i, j]) and g["z"][i, j] > pz:
+                    g["z"][i, j] = pz
+                    g["touched"] = True
 
     def step(self, g, r, blade):
         m, tz = g["m"], r.get("target_z")
@@ -435,6 +461,7 @@ class LiveSand:
                     if not (0 <= i < nu and 0 <= j < nv) or not np.isfinite(g["z"][i, j]):
                         continue
                     h = g["z"][i, j]
+                    g["touched"] = True
                     if h > bz:                                  # 날보다 높음 → 깎아서 실음
                         g["carry"] += (h - bz) * area
                         g["z"][i, j] = bz
@@ -471,7 +498,7 @@ class LiveSand:
         z = g["z"].copy()
         for (i, j), w in self.pile_cells(g).items():          # 아직 실려 있는 모래 = 날 앞 더미
             z[i, j] += w
-        return {"cell": g["m"]["cell"], "geom": g["m"]["geom"], "live": True,
+        return {"cell": g["m"]["cell"], "geom": g["m"]["geom"], "live": True, "touched": bool(g.get("touched")),
                 "d": [[None if not np.isfinite(x) else round(float(x), 2) for x in row] for row in z]}
 
 
@@ -523,7 +550,7 @@ def draw_plate_marks(p, pts, to_px, cur=None):
         q = QPolygonF([to_px(x + a, y + b) for a, b in ((-hu, -hv), (hu, -hv), (hu, hv), (-hu, hv))])
         last = cur and k == len(pts) - 1
         p.setPen(QPen(QColor("#f1c40f" if last else "#5d6d7e"), 2 if last else 1))
-        p.setBrush(QColor(90, 100, 110, 90 if last else 60))
+        p.setBrush(QColor(90, 100, 110, 45 if last else 20))       # 자국 바탕은 옅게 (지도 색이 보이게)
         p.drawPolygon(q)
 
 
@@ -679,14 +706,15 @@ class Flat2DV2(QWidget):
         p.drawText(QRectF(10, y - 2, lw, 22), Qt.AlignRight | Qt.AlignVCenter,
                    f"쓸기 {r.get('strokes', 0)}" + (f" / 최대 {lim}회" if lim else "회"))
         hA = max(80.0, (H - 40) * 0.42)
-        live = self.live.get(name) if r.get("state") == "run" else None    # 쓰는 중: 찍은 지도 + 날 모델 (실시간 쓸림)
+        live = self.live.get(name)                             # 날이 깎았거나 판이 누른 뒤: 찍은 지도 + 모델 (실시간)
+        live = live if live and live.get("touched") else None
         self.draw_map(p, QRectF(10, y + 20, lw, hA - 36), live or r.get("map"), r.get("next"), big=True)
         y += hA + 4
         hB = max(50.0, (H - 40) * 0.2)
         p.setFont(QFont(FONT, 9, QFont.Bold))
         p.setPen(QColor("#1c2833"))
         p.drawText(QRectF(10, y, lw, 16), Qt.AlignLeft | Qt.AlignVCenter, f"B. 단면 (가운데 줄, 높이 {z_ex():g}배) · 날 위치는 관절값"
-                   + (" · 쓰는 중: 찍은 지도 + 날 모델 (다음 찍기에서 맞춤)" if live else ""))
+                   + (" · 찍은 지도 + 날·판 모델 (다음 찍기에서 맞춤)" if live else ""))
         self.draw_section(p, QRectF(10, y + 18, lw, hB - 18), dict(r, map=live or r.get("map")))
         y += hB + 4
         self.draw_progress(p, QRectF(10, y, lw, H - y - 6), name)
@@ -798,6 +826,16 @@ class Flat2DV2(QWidget):
         p.setPen(QColor("#2e86c1"))
         tz = r.get("target_z")
         p.drawText(QPointF(rc.right() - 110, base - 4), "목표" + (f" z {tz:.1f}" if tz is not None else ""))
+        pl = getattr(self, "plate", None)
+        if pl is not None and tz is not None:                 # 12-29: 다짐판 (판 밑면 = TCP, 높이 배율 같게)
+            u, v = to_local(g, pl[0], pl[1])
+            if -40 <= u <= g["length"] + 40 and -40 <= v <= g["width"] + 40:
+                hu = TampTrack.PLATE[0] / 2
+                yb = max(rc.top() + 4, base - (float(pl[2]) - tz) * sz)
+                p.fillRect(QRectF(rc.left() + (u - hu) * sx, yb - 6, 2 * hu * sx, 6), QColor("#7d6608"))
+                p.fillRect(QRectF(rc.left() + u * sx - 3, rc.top() + 2, 6, max(yb - 6 - rc.top() - 2, 0)), QColor("#9a7d0a"))
+                p.setPen(QColor("#7d6608"))
+                p.drawText(QPointF(rc.left() + (u + hu) * sx + 4, yb - 2), "다짐판")
         if self.blade is not None:
             u, _ = to_local(g, self.blade[0], self.blade[1])
             if 0 <= u <= g["length"]:
@@ -962,9 +1000,10 @@ class FlatMapIso(QWidget):
             nu, nv = len(m["d"]), len(m["d"][0])
             L, Wd = nu * m["cell"], nv * m["cell"]
             corners = [iso(*to_base(g, u, v), 0) for u, v in ((0, 0), (g["length"], 0), (g["length"], g["width"]), (0, g["width"]))]
-            img = self.image(name, self.live.get(name) if r.get("state") == "run" and self.live.get(name) else m)
+            lm = self.live.get(name)
+            img = self.image(name, lm if lm and lm.get("touched") else m)
             if img is not None:                               # 12-29: 높이 배율만큼 굴곡을 줘서 면으로 (칸마다 조각)
-                draw_relief(p, img, self.live.get(name) if r.get("state") == "run" and self.live.get(name) else m, iso, z_ex())
+                draw_relief(p, img, lm if lm and lm.get("touched") else m, iso, z_ex())
             p.setBrush(Qt.NoBrush)
             p.setPen(QPen(QColor(COL[r.get("state", "wait")]), 2))
             p.drawPolygon(QPolygonF(corners))
@@ -1024,6 +1063,7 @@ class FlatV2Panel2D(QWidget):
     def set_data(self, snap=None, *a, **kw):
         if snap:
             self.view.tmarks, self.view.tcur = snap.get("tamp_marks") or [], bool(snap.get("tamp_on"))
+            self.view.plate = snap.get("plate")
             self.view.set_view(snap["state"], snap["areas"], snap.get("limit"), snap.get("blade"), self.tamp, snap.get("live"))
 
 
@@ -1052,6 +1092,7 @@ class FlatV2Panel3D(QWidget):
             return
         self.top.set_data(snap.get("runs"), snap.get("fplan"), snap.get("blade"), snap.get("legacy"))
         self.map.tmarks, self.map.tcur = snap.get("tamp_marks") or [], bool(snap.get("tamp_on"))
+        self.map.plate = snap.get("plate")
         self.map.set_view(snap["state"], snap["areas"], snap.get("limit"), snap.get("blade"), snap.get("live"))
 
     def animate(self, dt):
@@ -1189,11 +1230,13 @@ if V3.HAVE_3D:
                 r = self.state.areas.get(a) or {}
                 m = r.get("map")
                 if m and m.get("d"):
-                    lm = self.live.get(a) if r.get("state") == "run" else None
-                    maps.append((a, r, lm or m))
+                    lm = self.live.get(a)
+                    maps.append((a, r, lm if lm and lm.get("touched") else m))
             b = self.blade
             sig = (tuple((a, id(m), r.get("state"), r.get("strokes"), tuple(r.get("next") or ())) for a, r, m in maps), self.limit)
-            tsig = (b and tuple(round(v) for v in b[:3]), len(self.trail), tuple(self.tmarks), self.tcur)
+            pl = getattr(self, "plate", None)
+            tsig = (b and tuple(round(v) for v in b[:3]), len(self.trail), tuple(self.tmarks), self.tcur,
+                    pl and tuple(round(v) for v in pl[:3]))
             if sig == self.sig:                                # 지도 그대로 → 날·자취·자국만 다시 (날은 자주 움직임)
                 if tsig != getattr(self, "tsig", None):
                     self.tsig = tsig
@@ -1325,9 +1368,17 @@ if V3.HAVE_3D:
                 self.line([(sx - hu, sy - hv, zt + 0.08), (sx + hu, sy - hv, zt + 0.08), (sx + hu, sy + hv, zt + 0.08),
                            (sx - hu, sy + hv, zt + 0.08), (sx - hu, sy - hv, zt + 0.08)],
                           (0.95, 0.77, 0.06, 1.0) if last else (0.25, 0.30, 0.35, 0.9), 3 if last else 2)
-            # 스크래퍼 자취·날
             if tz is None:
                 return
+            pl = getattr(self, "plate", None)                  # 12-29: 다짐판 (판 밑면 = TCP), 손잡이 기둥
+            a = pl is not None and self.area_at(pl[0], pl[1])
+            if a:
+                sx, sy = self.to_scene(a, pl[0], pl[1])
+                zp = min(self.sz(float(pl[2]) - tz), self.HW * 4.0)
+                self.box(V3.rgba("#7d6608"), sx - hu, sx + hu, sy - hv, sy + hv, zp, zp + 0.5)
+                self.box(V3.rgba("#9a7d0a"), sx - 0.4, sx + 0.4, sy - 0.4, sy + 0.4, zp + 0.5, zp + 6.0)
+                self._add(gl.GLTextItem(pos=(sx + hu + 0.3, sy, zp + 1.0), text="다짐판", color=(125, 102, 8, 255), font=QFont(FONT, 9, QFont.Bold)))
+            # 스크래퍼 자취·날
             tr = [(t, self.area_at(t[0], t[1])) for t in self.trail]
             pts = [(*self.to_scene(a, t[0], t[1]), self.sz(t[2] - tz)) for t, a in tr if a]
             if len(pts) >= 2:

@@ -1040,7 +1040,7 @@ class MainWindow(QMainWindow):
             fs = node.flat_st
             if "gripper_closed" in fs and tool in ("집는 중", "집음", "사용 중", "반납 중"):
                 return bool(fs["gripper_closed"])
-            return tool in ("집음", "사용 중", "반납 중")
+            return tool in ("집음", "사용 중", "반납 중") or self.v2_scraper()
         # 12-28 chan (사용자 "블록포설이랑 단차 보수 할때 집는 장비들 … 집는 모션"): 작업 노드가 설치 중 땅을 고르려고 직접
         #   스크래퍼·다짐판을 쥘 때(동작 글자 + 그리퍼), 07 부분 보수가 밀기·다지기 할 때도 손에 그림 (팔은 실제 관절값을 따라감)
         place_tool = P.ToolTrack()
@@ -2827,8 +2827,9 @@ class MainWindow(QMainWindow):
         v3 = getattr(self.flat_view, "view3d", None)            # 3D 는 처음 열 때 만들어짐
         if v3 is not None and hasattr(v3, "set_tamp"):
             v3.set_tamp(tst, blade)
-        if f.get("tool") not in ("집는 중", "집음", "사용 중", "반납 중"):   # 12-15: 스크래퍼를 안 쥐었으면 날 안 그림 (적재대 재기 때 날이 나오던 것)
-            blade = None
+        self.plate_tcp = blade if self.tamp_track.on else None   # 12-29 chan: 다지는 동안 다짐판 = 관절값 TCP (판 밑면)
+        if f.get("tool") not in ("집는 중", "집음", "사용 중", "반납 중") and not self.v2_scraper():
+            blade = None          # 12-15: 스크래퍼를 안 쥐었으면 날 안 그림. 12-29: v2 는 인도를 쓰는 동안 쥠 (첫 쓸기 전 "보관" 이라 안 보이던 것)
         passes = max(f.get("passes") or 1, 1)
         # 12-15: 평탄화 노드가 잰 점 토픽을 안 보내면 관절값으로 만든 점 (sand_view.ProbeRecorder) → 3D 위 칸 작업장 모래
         if not hasattr(self, "probe_rec"):
@@ -2859,6 +2860,12 @@ class MainWindow(QMainWindow):
             self.log("INFO", f"② 평탄화 시간 모델 저장 ({ETA.FLAT_PATH}): 쓸기 한 번 {self.feta.stroke:.0f}초, 평균 {self.feta.strokes:.1f}번")
         # DB(flat_runs·flat_measures·flat_strokes) 는 DB 기록 노드가 /paving/flat_result 를 직접 받아 남김
 
+    def v2_scraper(self):
+        """12-29 chan: v2 평탄화 노드가 인도를 쓰는 중 (스크래퍼를 쥠). 다지는 중이면 아님 (다짐판을 쥠)."""
+        v2 = getattr(self, "flat_v2", None)
+        tt = getattr(self, "tamp_track", None)
+        return bool(v2 and v2.cur and (v2.areas.get(v2.cur) or {}).get("state") == "run" and not (tt and tt.on))
+
     def flat_v2_snap(self, s, plan, blade, runs=None, fplan=None, legacy=None):
         """12-29 chan: v2 답을 모아 2D·3D·AR 가 같이 쓰는 한 벌. 인도 하나가 끝나면 음성."""
         from paving_hmi.flat_v2 import ENDED
@@ -2888,11 +2895,12 @@ class MainWindow(QMainWindow):
         if not hasattr(self, "flat_live"):                  # 12-29 chan: 쓰는 중 실시간 쓸림 (찍은 지도 + 날 모델)
             from paving_hmi.flat_v2 import LiveSand
             self.flat_live = LiveSand()
-        self.flat_live.update(self.flat_v2, blade)
+        self.flat_live.update(self.flat_v2, blade, getattr(self, "plate_tcp", None))
         self.flat_snap = {"state": self.flat_v2, "areas": areas, "limit": (plan or {}).get("passes"), "blade": blade,
                           "beds": self.flat_beds, "runs": runs, "fplan": fplan, "legacy": legacy, "live": self.flat_live.out,
                           "tamp_marks": self.tamp_track.marks() if hasattr(self, "tamp_track") else [],
-                          "tamp_on": bool(getattr(self, "tamp_track", None) and self.tamp_track.on)}
+                          "tamp_on": bool(getattr(self, "tamp_track", None) and self.tamp_track.on),
+                          "plate": getattr(self, "plate_tcp", None)}
         return self.flat_snap
 
     def update_place(self, s):
