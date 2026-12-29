@@ -215,8 +215,8 @@ def test_v2_25_rejects_before_moving(tmp_path, monkeypatch, ask, why):
 
 
 def test_v2_25_config_of_both():
-    """설치하는 areas.json: 두 인도가 도면 간격만큼 떨어져 있고, 찍는 자세가 그 인도 위다."""
+    """설치하는 areas.json: 두 인도가 도면 간격 (잰 값이라 2 mm 까지 다름) 만큼 떨어져 있고, 찍는 자세가 그 인도 위다."""
     d = json.loads((PKG / "config/areas.json").read_text())
     a, b = (site.register(site.load(PKG / "config/site.json", k), d[k]["bed"]) for k in ("lower", "upper"))
-    assert np.hypot(*np.subtract(b.center, a.center)) == pytest.approx(272.7, abs=0.1) and all(len(d[k]["view"]) == 6 for k in ("lower", "upper"))
+    assert np.hypot(*np.subtract(b.center, a.center)) == pytest.approx(272.7, abs=2.0) and all(len(d[k]["view"]) == 6 for k in ("lower", "upper"))
     assert region.Robot().reaches(b.to_base(np.array([[37.4 + 2.4, 5], [265, 5], [40, 75], [265, 75]]))).all()

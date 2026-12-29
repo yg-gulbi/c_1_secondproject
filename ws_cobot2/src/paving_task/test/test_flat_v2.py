@@ -182,9 +182,19 @@ def test_holding_failure_does_not_offer_retry(pair):
     assert out == ["평탄화 실패"] and pair.link.st["alarm"]["actions"] == ["stop"] and pair.link.st["flat"]["tool"] == "집음"
 
 
-def test_real_config_upper_is_a_guess():
-    """위쪽을 재서 measured 를 true 로 바꾸면 이 시험도 고친다."""
-    assert H.flat_unmeasured(["upper", "lower"]) == ["upper"]
+def test_real_config_matches_paving():
+    """두 인도 모두 평탄화할 수 있고, v2 의 자리가 블록을 놓는 자리와 맞는다 (v2 가 벽을 보고 맞추는 범위는 7 mm)."""
+    import math
+    import os
+    from ament_index_python.packages import get_package_share_directory
+    from paving_task import plan as PL
+    assert H.flat_unmeasured(["upper", "lower"]) == []
+    with open(os.path.join(get_package_share_directory("paving_flatten"), "config", "areas.json"), encoding="utf-8") as f:
+        areas = json.load(f)
+    for a, b in PL.BEDS.items():
+        v = areas[a]["bed"]
+        x, y = (v["x0"] + v["x1"]) / 2, (v["y0"] + v["y1"]) / 2
+        assert abs(x - sum(b["x"]) / 2) < 2 and abs(y - b["mid"][1] - (x - b["mid"][0]) * math.tan(math.radians(PL.YAW))) < 2, a
 
 
 @pytest.mark.parametrize("area, asked", [("upper", []), ("both", ["lower"])])
