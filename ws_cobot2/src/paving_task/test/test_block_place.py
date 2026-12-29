@@ -2116,11 +2116,11 @@ def inspect_world(monkeypatch):
 
 def test_inspect_goes_to_the_view_and_touches_nothing(monkeypatch):
     w, k = inspect_world(monkeypatch), Inspecting()
-    k.w = w
+    k.w, k.waited = w, None
     run(monkeypatch, w, link=k, hmi=True, wait_hmi=True, area="lower")
     assert k.error is None and k.done is None and k.got["arg"][:3] == ("lower", PL.CODES["1"], 2.0)
     assert np.allclose(w.at[1], [542.8, -202.7, 170.2, 0, 180, 0], atol=1.0), w.at       # 12-28 실제로 간 자리 (전체 사진)
-    assert np.allclose(k.waited, w.at[1], atol=.1)               # [확인] 은 인도 전체가 보이는 자리에서 기다림
+    assert k.waited is None and np.allclose(w.p[:3], w.at[1][:3], atol=.1)   # 12-29: [확인]·원점 없이 인도 전체가 보이는 자리에 그대로
     assert k.got["n"] == [2, 5, 8, 11] and len(w.at) == 6                                # 카메라 확인, 전체, 3개씩 4자리
     assert all(abs(p[2] - 170.2) < 0.5 and math.hypot(*p[:2]) < 650.5 for p in w.at[1:])  # 높이는 그대로, 팔이 다 펴지지 않음
     assert w.w == 95.0 and not w.bad and w.max_force == 0

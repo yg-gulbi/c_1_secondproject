@@ -3460,7 +3460,7 @@ def main(args=None):
     HOME_J = [0.0, 0.0, 90.0, 0.0, 90.0, 0.0]      # 수동 [홈] (검사 노드 home_j 와 같음)
 
     def depth_step(area, code, tol, off):
-        """HMI [④ 단차 검사]: 위로 → 홈 → 인도 위(전체) → 블록 3개씩 4자리 → 판정 → 인도 위에서 [확인] 기다림 → 홈. 블록에 닿지 않고 그리퍼는 안 씀.
+        """HMI [④ 단차 검사]: 위로 → 홈 → 인도 위(전체) → 블록 3개씩 4자리 → 판정 → 인도 위에 그대로 (AR 로 결과, 12-29). 블록에 닿지 않고 그리퍼는 안 씀.
         paving_inspect 의 depth_step 을 따로 켜지 않아도 되고, 두 프로그램이 로봇을 같이 움직일 일이 없음 (12-28)."""
         try:
             from paving_inspect.depth_hmi import DepthInspect
@@ -3501,9 +3501,8 @@ def main(args=None):
             link.checkpoint()
             if di.per_cell:                                     # 인도 전체가 보이는 자리에서 기다림
                 move(*pose[:3], vel, acc, ori=pose[3:])
-            link.inspect_confirm()                              # 원점으로 가면 AR 로 결과를 못 봄 (12-29 사용자)
-            movej(HOME_J, vel=60, acc=60)
-            link.checkpoint()
+            # 12-29 사용자 "원점복귀 지우고 거기서 검사 완료 띄우고 AR 에 단차 이격이랑 2D 3D 결과": [확인] 기다림·원점 복귀 없이
+            #   인도 전체가 보이는 자리에 그대로 둠 → 바로 완료 (완료 팝업이 원점 복귀 뒤에야 뜨던 것도 같이 해결)
             link.stage_done(3, f"④ 단차 검사 끝: {out['summary']}")
             link.inspect_done()
         except Exception as e:

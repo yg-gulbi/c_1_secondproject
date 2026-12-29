@@ -4260,11 +4260,13 @@ class MainWindow(QMainWindow):
                 f"단차: 합격 {cnt[P.J_PASS]} · 통과(작업자) {cnt[P.J_ACCEPT]} · 측정 실패 {cnt[P.J_MEAS_FAIL]}"
                 f" · 미설치 {cnt[P.J_NOT_INST]}"
                 + (f"<br>기준면에서 최대 {max(dz):.2f} mm" if dz else "")
-                + "<br><br>결과는 웹 대시보드에서 CSV 로 받을 수 있습니다")
+                + "<br><br>로봇은 인도 위에 그대로 있습니다. 닫으면 ④ 탭에서 2D·3D·AR 로 단차를 볼 수 있습니다"
+                + "<br>결과는 웹 대시보드에서 CSV 로 받을 수 있습니다")
         bad = self.problem_cells() if hasattr(self, "lbl_problem") else {}
         btns = [("④ 단차 결과 보기", lambda: self.tabs.setCurrentIndex(3))]
         if bad.get("불합격") or bad.get("측정 실패"):
             btns.append(("불합격·실패 칸 재검사", lambda: self.request_reinspect(None)))
+        self.tabs.setCurrentIndex(3)                   # 12-29 사용자 "팝업 닫고 거기서 단차 결과 2D 3D AR 로": 닫으면 바로 ④ 결과
         self.popup("done", QMessageBox.Information, "시공 완료", text, btns + [("닫기", None)])   # 12-23 chan: 확인만 있던 것
 
     def update_buttons(self, s):
