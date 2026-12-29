@@ -2281,16 +2281,22 @@ def test_whole_sidewalk_is_tamped_before_blocks(monkeypatch, area):
 
 
 @pytest.mark.parametrize("off", [0.0, 1.1, -2.0, 2.5])
-def test_plate_is_centered_before_tapping(monkeypatch, off):
-    """12-29 사용자: 가끔 경계석을 두드림. 두드리기 전에 양옆 벽에 대 보고 가운데로. 손 안에서 판이 치우쳐도 경계석을 안 두드림."""
+def test_plate_finds_the_groove_without_touching_walls(monkeypatch, off):
+    """12-29 사용자: 벽을 치지 말고 카메라로만. 걸치면 들어서 옮기고, 들어간 자리를 다음 자리에도 씀. 경계석은 안 두드림."""
     w, k = World(droop=10.56), FlatLink("start")
     w.plate_off = off
     monkeypatch.setattr(LV, "PROBE_STIFF", 500.0)
     run(monkeypatch, w, link=k, area="lower", **FLAT)
-    mids = [m for m in w.out if "자리 맞춤" in m]
     assert "5자리 중 5자리" in k.said[0] and not w.on_curb and not w.bad and w.max_force < 25, (k.said, w.bad, w.max_force)
-    assert len(mids) == 5 and all(abs(float(m.split("판 치우침 ")[1].split()[0]) + off) < .5 for m in mids), mids
-    assert sum("옮겨서 다시" in m for m in w.out) <= 4            # 치우침은 첫 자리에서만 찾음
+    assert not any("다짐판" in m and "밀기" in m for m in w.out) and sum("옮겨서 다시" in m for m in w.out) <= 4
+
+
+def test_crooked_grip_is_redone(monkeypatch):
+    """폭 22.4 로 쥐면 (12-29 실제, 비뚤게) 다지지 않음."""
+    w, k = World(droop=10.56), FlatLink("start")
+    monkeypatch.setattr(LV, "PLATE_GRIP", (10.0, 12.0))
+    run(monkeypatch, w, link=k, area="lower", **FLAT)
+    assert any("비뚤게" in m for m in w.out) and not w.taps and not w.tool and k.ended[-1][0] == "DONE", k.ended
 
 
 def test_each_spot_uses_the_photo_center(monkeypatch):

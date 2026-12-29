@@ -153,7 +153,9 @@ def side_mids(P, valid, area):
             top = np.nanmax(prof) if not np.isnan(prof).all() else np.nan
             if not 5 < top - floor < 16:
                 break
-            e.append(s * (28 + int(np.argmax(np.array(prof) > (top + floor) / 2))))
+            half, k = (top + floor) / 2, int(np.argmax(np.array(prof) > (top + floor) / 2))
+            back = (prof[k] - half) / (prof[k] - prof[k - 1]) if k and prof[k - 1] < half else 0.0      # 1 mm 칸 사이의 자리
+            e.append(s * (28 + k - back))
         if len(e) == 2:
             got.append((float(xc), sum(e) / 2))
     return got

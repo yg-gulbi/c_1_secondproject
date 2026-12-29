@@ -2567,12 +2567,19 @@ def main(args=None):
             with open(LV.MARK, "w"):                            # 쥐기 직전에 남김: 여기서 꺼져도 다음에 켤 때 앎
                 pass
             w = grip()
-            if LV.PLATE_HELD[0] < w < LV.PLATE_HELD[1]:
+            if LV.PLATE_HELD[0] < w < LV.PLATE_HELD[1] and not LV.PLATE_GRIP[0] <= w <= LV.PLATE_GRIP[1]:
+                log.warn(f"  다짐판을 비뚤게 쥔 것 같음 (폭 {w:.1f} mm) -> 거치대에서 놓았다가 다시 쥠")
+                move(*plate_dock(1)[:3], 3, DOWN_ACC, ori=LV.PLATE_PICK[3:])      # 돌려놓을 때와 같은 높이에서 벌림
+                release(LV.PLATE_OPEN)
+                move(*plate_dock(0)[:3], 3, DOWN_ACC, ori=LV.PLATE_PICK[3:])
+                w = grip()
+            if LV.PLATE_GRIP[0] <= w <= LV.PLATE_GRIP[1]:
                 prog["tool"] = "tamp"
                 log.info(f"  다짐판을 쥠 (폭 {w:.1f} mm)")
                 move(*plate_dock(40)[:3], 20, DOWN_ACC, ori=LV.PLATE_PICK[3:])
                 return True
             why = f"폭 {w:.1f} mm"
+            move(*plate_dock(1)[:3], 3, DOWN_ACC, ori=LV.PLATE_PICK[3:])
             release(LV.PLATE_OPEN)
             os.remove(LV.MARK)
         else:
@@ -2658,24 +2665,28 @@ def main(args=None):
             release_compliance_ctrl()
         return peak, hits, overs, True
 
-    def center_plate(x, y, hit):
-        """두드리기 전 자리 맞추기 (12-29 사용자): 홈 안에서 조금 든 채 양옆 경계석에 살짝 대 보고 한가운데 Y 를 구함.
-        반환: 가운데 Y. 양옆 어디에도 벽이 없으면 None (판이 경계석 위에 있거나 벽을 못 느낌)."""
-        got = []
-        for s in (1, -1):
-            move(x, y, hit + LV.PLATE_LIFT, 30, DOWN_ACC, ori=LV.PLATE_ORI)
-            got.append(push_until_wall(1, s, f"다짐판 자리 맞추기 {'+-'[s < 0]}Y", max_dist=LV.PLATE_FEEL, contact_force=LV.PLATE_FEEL_N,
-                                       stiffness=LV.PLATE_FEEL_STIFF, aim=True))
-        move(x, y, hit + LV.PLATE_LIFT, 30, DOWN_ACC, ori=LV.PLATE_ORI)
-        hi, lo = got
-        if hi is None and lo is None:
+    def photo_lines(area):
+        """인도 가운데를 카메라로만 잼: 조금씩 옮겨 3장 찍고 자리마다 가운데값 (한 장은 1.6 mm 까지 흔들림, 12-29).
+        벽에 대 보지 않음: 손 안에서 판이 비틀어짐 (12-29 사용자). 반환: X -> Y 함수. 못 재면 None."""
+        got = [eyes.side_line(area)]
+        for dx in (-20, 20):
+            vx, vy = PL.BEDS[area]["view"]
+            move(vx + dx, vy, RACK_VIEW[2], ori=PLACE_ORI)
+            wait(0.3)
+            eyes.look(None, [], list(get_current_posx(ref=DR_BASE)[0])[:6])
+            got.append(eyes.side_line(area))
+        got = [f for f in got if f]
+        if len(got) < 2:
             return None
-        return (hi + lo) / 2 if None not in got else hi - LV.PLATE_ROOM if lo is None else lo + LV.PLATE_ROOM
+        x = np.mean(PL.BEDS[area]["x"])
+        log.info(f"{AREA_KO[area]}: 사진 {len(got)}장의 가운데 Y " + ", ".join(f"{f(x):.1f}" for f in got))
+        return lambda q: float(np.median([f(q) for f in got]))
 
     def tamp_ground(spots, z, ar, gravel, whole=False, count=(0, None)):
         """다짐판으로 자리마다 두드리고 판을 돌려놓음. 예상보다 높은 데서 닿으면 (경계석·블록에 걸침) 두드리지 않고 그만둠.
         whole: 인도 전체 (② 평탄화 뒤). 이미 설계 높이여도 고르게 두드리고, 못 두드리는 자리는 건너뛰고 다음 자리로.
         이미 쥐고 있으면 다시 안 집고, 다 두드린 뒤 쥔 채로 둠 (부른 쪽이 돌려놓음). count: (앞 인도에서 끝낸 자리 수, 전체 자리 수)."""
+        high = LV.PLATE_HIGH_WHOLE if whole else LV.PLATE_HIGH
         prog["tapped"] = 0
         if prog["tool"] != "tamp":
             if not take_plate():
@@ -2697,20 +2708,12 @@ def main(args=None):
                                            ori=LV.PLATE_ORI, stiff_y=LV.PLATE_SOFT_Y)
                 if hit is None:
                     break
-                if hit <= want + LV.PLATE_HIGH:
-                    mid = center_plate(x, y, hit)
-                    if mid is not None:
-                        prog["plate_dy"].append(min(max(mid - cam, -LV.PLATE_OFF), LV.PLATE_OFF))
-                        log.info(f"  다지기 {i}/{len(spots)}: 자리 맞춤 Y {y:.1f} -> {mid:.1f} (사진 가운데 {cam:.1f}, 판 치우침 {mid - cam:+.1f} mm)")
-                        y = mid
-                        break
-                    if hit <= want + LV.PLATE_SURE:
-                        log.info(f"  다지기 {i}/{len(spots)}: 양옆 벽을 못 느꼈지만 닿은 높이가 정상 ({hit - want:+.1f} mm) -> 그 자리에서 두드림")
-                        break
-                    hit = max(hit, want + LV.PLATE_HIGH + 0.1)  # 높게 닿았고 벽도 없음: 경계석 위
+                if hit <= want + high:
+                    prog["plate_dy"].append(y - cam)            # 들어간 자리를 기억해 다음 자리에 씀
+                    break
                 log.warn(f"  다지기 {i}/{len(spots)}: 예상보다 {hit - want:.1f} mm 위에서 닿음 (경계석에 걸친 듯, 앞뒤 {dx:+.1f}, 옆 {dy:+.1f} mm 자리) -> 두드리지 않고 옮겨서 다시")
                 move(x, y, top, DOWN_VEL, DOWN_ACC, ori=LV.PLATE_ORI)
-            if hit is None or hit > want + LV.PLATE_HIGH:
+            if hit is None or hit > want + high:
                 log.warn(f"  다지기 {i}/{len(spots)}: " + (f"예상보다 {hit - want:.1f} mm 위에서 닿음 (경계석에 걸친 듯)" if hit is not None else f"땅에 안 닿음 ({why})") + (" -> 이 자리는 건너뜀" if whole else " -> 이번 작업에서는 다지지 않음"))
                 move(x, y, top, 30, DOWN_ACC, ori=LV.PLATE_ORI)
                 if whole:
@@ -3293,7 +3296,7 @@ def main(args=None):
                 log.warn(f"{AREA_KO[a]}: 놓인 블록이 있어 다지지 않음")
                 note[a] = None
                 continue
-            z, line = eyes.ground(LV.area_of(beds[a])), eyes.side_line(a)
+            z, line = eyes.ground(LV.area_of(beds[a])), photo_lines(a)
             if z is None:
                 note[a] = "땅 높이를 못 재서 다지지 않음"
                 continue
