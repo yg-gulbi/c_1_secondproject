@@ -13,11 +13,14 @@ v2 의 답 /paving/flat_result (TRANSIENT_LOCAL) 을 HMI 가 직접 받아 그�
 """
 import json
 import math
+import re
 import os
 import time
+from collections import deque
 
+import numpy as np
 from PyQt5.QtCore import QPointF, QRectF, Qt
-from PyQt5.QtGui import QColor, QFont, QPainter, QPen, QPolygonF
+from PyQt5.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPen, QPolygonF, QTransform
 from PyQt5.QtWidgets import QVBoxLayout, QWidget
 
 from paving_hmi import protocol as P
@@ -42,6 +45,105 @@ def diff_color(d):
         a = -t
         return (int(255 - 214 * a), int(255 - 127 * a), int(255 - 70 * a))
     return (int(255 - 25 * t), int(255 - 129 * t), int(255 - 221 * t))
+
+
+# ---- 12-29 chan (사용자 "너무 각지게 나오네 곡선으로"): 8 mm 칸 값을 보간한 부드러운 그림 한 장
+UP = 6                            # 칸 하나를 6×6 화소로 (그 뒤 Qt 가 부드럽게 늘림)
+
+
+def smooth_grid(d, up=UP):
+    """칸 값 [[mm|None]] (칸 가운데 값) → (보간한 값 (nu*up, nv*up), 찍힌 정도 0~1). 못 찍은 칸은 이웃 평균으로 채우고 투명도로 표시."""
+    a = np.array([[np.nan if v is None else float(v) for v in row] for row in d], float)
+    ok = np.isfinite(a)
+    if not ok.any():
+        return None, None
+    f = np.where(ok, a, np.nanmean(a))
+    for _ in range(3):                                        # 못 찍은 칸 = 이웃 평균 (테두리 번짐 줄이기)
+        pad = np.pad(np.where(ok, a, np.nan), 1, mode="edge")
+        nb = np.nanmean(np.stack([pad[:-2, 1:-1], pad[2:, 1:-1], pad[1:-1, :-2], pad[1:-1, 2:]]), 0) \
+            if np.isfinite(pad).any() else f
+        f = np.where(ok, a, np.where(np.isfinite(nb), nb, f))
+    nu, nv = a.shape
+    xu = (np.arange(nu * up) + 0.5) / up - 0.5                 # 화소 가운데의 칸 좌표 (칸 가운데 = 정수)
+    xv = (np.arange(nv * up) + 0.5) / up - 0.5
+
+    def lerp(g):                                               # 두 축 선형 보간 (가장자리는 끝 값): 찍힌 정도에만
+        g1 = np.array([np.interp(xv, np.arange(nv), row) for row in g])
+        return np.array([np.interp(xu, np.arange(nu), col) for col in g1.T]).T
+    return cubic(cubic(f, xu, 0), xv, 1), np.clip(lerp(ok.astype(float)) * 1.6 - 0.3, 0.0, 1.0)
+
+
+def cubic(g, x, axis):
+    """한 축 3차 보간 (Catmull-Rom). 칸 경계에서 기울기도 이어져서 줄무늬가 안 생김. x = 칸 좌표 (칸 가운데 = 정수)."""
+    g = np.moveaxis(np.asarray(g, float), axis, 0)
+    n = g.shape[0]
+    i = np.floor(x).astype(int)
+    t = (x - i)[:, None] if g.ndim > 1 else x - i
+    idx = lambda k: np.clip(i + k, 0, n - 1)                  # noqa: E731  가장자리 = 끝 값
+    p0, p1, p2, p3 = g[idx(-1)], g[idx(0)], g[idx(1)], g[idx(2)]
+    out = 0.5 * (2 * p1 + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t ** 2 + (-p0 + 3 * p1 - 3 * p2 + p3) * t ** 3)
+    return np.moveaxis(out, 0, axis)
+
+
+AR_LOW, AR_HIGH = (0, 190, 255), (255, 0, 190)     # AR: 하늘색 = 낮음(채울 곳), 자홍 = 높음(깎을 곳). 주황 모래와 안 겹침
+
+
+def map_image(m, up=UP, alpha=255, shade=False, ar=False):
+    """지도 → QImage. 화소 (x, y) = 인도 안 (u 길이 = x, v 폭 = y, 아래로 v 증가). 빛은 왼쪽 위에서 (높이 1배, 그림자만 살짝).
+    ar=True (12-29 사용자 "AR 색이 너무 흐림, 주황 자갈모래라 다른 색"): 목표 근처는 투명, 차이가 클수록 진한 하늘색·자홍."""
+    z, ok = smooth_grid(m["d"], up)
+    if z is None:
+        return None
+    t = np.clip(z / RANGE_MM, -1.0, 1.0)
+    if ar:
+        lo, hi = np.array(AR_LOW, float), np.array(AR_HIGH, float)
+        col = np.where((t < 0)[..., None], lo, hi)
+        a = np.clip((np.abs(z) - 0.3) / (PASS_MM - 0.3), 0.0, 1.0) ** 0.7 * 235 * ok    # 0.3 mm 안 = 투명, 1.5 mm 넘으면 진하게
+        rgba = np.dstack([col[..., 0], col[..., 1], col[..., 2], a]).astype(np.uint8)
+        rgba = np.ascontiguousarray(rgba.transpose(1, 0, 2))
+        h, w = rgba.shape[:2]
+        return QImage(rgba.data, w, h, 4 * w, QImage.Format_RGBA8888).copy()
+    neg, pos = np.clip(-t, 0, 1), np.clip(t, 0, 1)
+    r = 255 - 214 * neg - 25 * pos
+    g = 255 - 127 * neg - 129 * pos
+    b = 255 - 70 * neg - 221 * pos
+    if shade:                                                  # 기울기 음영: mm 당 mm 라 작아서 보기용으로 키움 (모양은 그대로)
+        cell = m["cell"] / up
+        gu, gv = np.gradient(z, cell)
+        lit = np.clip(1.0 - 6.0 * (gu * 0.7 + gv * 0.7), 0.82, 1.12)
+        r, g, b = r * lit, g * lit, b * lit
+    a = ok * alpha
+    rgba = np.dstack([np.clip(c, 0, 255) for c in (r, g, b)] + [a]).astype(np.uint8)
+    rgba = np.ascontiguousarray(rgba.transpose(1, 0, 2))      # (v, u, 4): 행 = v
+    h, w = rgba.shape[:2]
+    img = QImage(rgba.data, w, h, 4 * w, QImage.Format_RGBA8888).copy()
+    return img
+
+
+def draw_on_quad(p, img, quad, opacity=1.0):
+    """그림을 화면의 네 점 (u0v0, u1v0, u1v1, u0v1 순) 에 원근으로 맞춰 그림 (평면이라 정확)."""
+    w, h = img.width(), img.height()
+    T = QTransform()
+    if not QTransform.quadToQuad(QPolygonF([QPointF(0, 0), QPointF(w, 0), QPointF(w, h), QPointF(0, h)]),
+                                 QPolygonF(list(quad)), T):
+        return False
+    p.save()
+    p.setRenderHint(QPainter.SmoothPixmapTransform)
+    p.setTransform(T, True)
+    p.setOpacity(opacity)
+    p.drawImage(QPointF(0, 0), img)
+    p.restore()
+    return True
+
+
+def smooth_path(pts):
+    """점들을 지나는 곡선 (Catmull-Rom → 3차 베지어)."""
+    path = QPainterPath(pts[0])
+    for k in range(len(pts) - 1):
+        p0, p1, p2 = pts[max(k - 1, 0)], pts[k], pts[k + 1]
+        p3 = pts[min(k + 2, len(pts) - 1)]
+        path.cubicTo(p1 + (p2 - p0) / 6.0, p2 - (p3 - p1) / 6.0, p2)
+    return path
 
 
 def to_base(geom, u, v):
@@ -176,6 +278,161 @@ class V2State:
         return f"{head} · 쓸기 {r['strokes']}" + (f" / 최대 {lim}" if lim else "") + w
 
 
+class LiveSand:
+    """12-29 chan (사용자 "예전에는 쓸면서 실시간으로 쓸리는 모션이 들어갔잖아"): 찍은 지도 위에서 날(관절값 순기구학)이
+    지나간 자리를 깎고, 깎인 모래를 날 앞에 실어 지나가는 낮은 칸을 채움. 날을 들면 실은 모래는 그 자리에 더미로 남음.
+    측정이 아니라 그림 모델: 다음 찍은 지도가 오면 그 값으로 다시 맞춤. 높이 = 날 끝 z − 목표 z (1배)."""
+    DOWN_MM = 6.0                  # 날 끝이 목표보다 이만큼 아래·위 안이면 땅에 닿은 것으로 봄
+    HALF = 40.0                    # 날 반 길이 [mm] (FlatMapIso.BLADE_MM 과 같은 80 mm)
+    PILE_MAX = 5.0                 # 날 앞 더미 최대 높이 [mm]
+
+    def __init__(self):
+        self.g, self.out = {}, {}
+
+    def reset(self):
+        self.g, self.out = {}, {}
+
+    def update(self, state, blade):
+        for name, r in state.areas.items():
+            m = r.get("map")
+            if not m or not m.get("d"):
+                continue
+            g = self.g.get(name)
+            if g is None or g["key"] != id(m):             # 새로 찍은 지도 → 모델을 측정값으로
+                z = np.array([[np.nan if v is None else float(v) for v in row] for row in m["d"]], float)
+                g = self.g[name] = {"key": id(m), "z": z, "carry": 0.0, "last": None, "axis": 0, "sign": 1, "m": m}
+            if name == state.cur and r.get("state") == "run":
+                self.step(g, r, blade)
+            else:
+                self.lift(g)
+            self.out[name] = self.view(g)
+
+    def step(self, g, r, blade):
+        m, tz = g["m"], r.get("target_z")
+        if blade is None or tz is None:
+            return self.lift(g)
+        geo, c = m["geom"], m["cell"]
+        u, v = to_local(geo, blade[0], blade[1])
+        bz = float(blade[2]) - float(tz)
+        nu, nv = g["z"].shape
+        if bz > self.DOWN_MM or not (-c <= u <= nu * c + c and -c <= v <= nv * c + c):
+            return self.lift(g)
+        last, g["last"] = g["last"], (u, v)
+        if last is None:
+            return
+        du, dv = u - last[0], v - last[1]
+        dist = math.hypot(du, dv)
+        if dist < 0.5:
+            g["last"] = last
+            return
+        g["axis"] = 0 if abs(du) >= abs(dv) else 1            # 미는 방향 (날은 그와 직각)
+        g["sign"] = 1 if (du if g["axis"] == 0 else dv) >= 0 else -1
+        area = c * c
+        for t in np.linspace(0.0, 1.0, max(2, int(dist / (c / 2)) + 1))[1:]:
+            pu, pv = last[0] + du * t, last[1] + dv * t
+            if g["axis"] == 0:
+                iu = [int(pu // c)]
+                iv = range(int((pv - self.HALF) // c), int((pv + self.HALF) // c) + 1)
+            else:
+                iv = [int(pv // c)]
+                iu = range(int((pu - self.HALF) // c), int((pu + self.HALF) // c) + 1)
+            for i in iu:
+                for j in iv:
+                    if not (0 <= i < nu and 0 <= j < nv) or not np.isfinite(g["z"][i, j]):
+                        continue
+                    h = g["z"][i, j]
+                    if h > bz:                                  # 날보다 높음 → 깎아서 실음
+                        g["carry"] += (h - bz) * area
+                        g["z"][i, j] = bz
+                    elif g["carry"] > 0:                        # 낮음 → 실은 모래로 날 높이까지 채움
+                        f = min(bz - h, g["carry"] / area)
+                        g["z"][i, j] = h + f
+                        g["carry"] -= f * area
+
+    def lift(self, g):
+        """날을 듦: 실은 모래를 마지막 자리 앞에 더미로 내려놓음."""
+        if g["last"] is not None and g["carry"] > 0:
+            for (i, j), w in self.pile_cells(g).items():
+                g["z"][i, j] += w
+            g["carry"] = 0.0
+        g["last"] = None
+
+    def pile_cells(self, g):
+        """날 앞 한 칸 줄에 실은 양을 고르게 (높이 PILE_MAX 까지)."""
+        if g["last"] is None or g["carry"] <= 0:
+            return {}
+        c, (nu, nv) = g["m"]["cell"], g["z"].shape
+        u, v = g["last"]
+        if g["axis"] == 0:
+            cells = [(int(u // c) + g["sign"], j) for j in range(int((v - self.HALF) // c), int((v + self.HALF) // c) + 1)]
+        else:
+            cells = [(i, int(v // c) + g["sign"]) for i in range(int((u - self.HALF) // c), int((u + self.HALF) // c) + 1)]
+        cells = [(i, j) for i, j in cells if 0 <= i < nu and 0 <= j < nv and np.isfinite(g["z"][i, j])]
+        if not cells:
+            return {}
+        h = min(g["carry"] / (len(cells) * c * c), self.PILE_MAX)
+        return {k: h for k in cells}
+
+    def view(self, g):
+        z = g["z"].copy()
+        for (i, j), w in self.pile_cells(g).items():          # 아직 실려 있는 모래 = 날 앞 더미
+            z[i, j] += w
+        return {"cell": g["m"]["cell"], "geom": g["m"]["geom"], "live": True,
+                "d": [[None if not np.isfinite(x) else round(float(x), 2) for x in row] for row in z]}
+
+
+class TampTrack:
+    """12-29 chan (jhk b80128a: ② 쓸기 뒤 작업 노드가 인도 전체를 직접 다짐. 다짐판 노드 상태 토픽이 없음):
+    동작 글자 "다짐판 집기" / "다지기 i/n" / "다짐판 돌려놓기" 와 관절값 TCP 로 다지기 상태와 두드린 자리를 만듦.
+    자리 = 그 "다지기 i/n" 동안 TCP 가 가장 낮았던 곳 (판이 땅에 닿은 곳). 다짐판 노드 상태와 같은 꼴로 돌려줌."""
+    RE = re.compile(r"다지기 (\d+)/(\d+)")
+    PLATE = (60.0, 64.0)           # 판 자국 [mm] (block_place_stock 다지기 높이 재는 칸 u ±30, v ±32)
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.st, self.spots, self.cur, self.on = {}, [], None, False
+
+    def update(self, action, tcp):
+        a = action or ""
+        m = self.RE.search(a)
+        if "다짐판 집기" in a:
+            if not self.on:                                    # 새 다지기 → 지난 자국 지움
+                self.spots, self.cur = [], None
+            self.on = True
+            self.st = {"state": "running", "phase": "pick", "msg": "다짐판 집기", "done": 0, "spots": 0}
+        elif m and self.on:
+            i, n = int(m.group(1)), int(m.group(2))
+            if self.cur is None or self.cur[0] != i:
+                self.cur = (i, None)
+            if tcp is not None and (self.cur[1] is None or tcp[2] < self.cur[1][2]):
+                self.cur = (i, (float(tcp[0]), float(tcp[1]), float(tcp[2])))
+                self.spots = [sp for sp in self.spots if sp[0] != i] + [(i, *self.cur[1][:2])]
+            self.st = {"state": "running", "phase": "press", "holding": True, "msg": f"다지기 {i}/{n}",
+                       "done": i - 1, "spots": n, "spot": i - 1}
+        elif "다짐판 돌려놓기" in a and self.on:
+            self.st = dict(self.st, state="running", phase="return", msg="다짐판 돌려놓기", done=self.st.get("spots", 0))
+        elif self.on and a:                                    # 다른 동작 → 끝 (자국은 다음 다지기까지 남김)
+            self.on = False
+            self.st = dict(self.st, state="done", msg="다지기 끝", holding=False)
+        return self.st
+
+    def marks(self):
+        return [(x, y) for _, x, y in self.spots]
+
+
+def draw_plate_marks(p, pts, to_px, cur=None):
+    """다짐판 자국: 두드린 자리 = 회색 네모, 지금 자리 = 노란 테두리. to_px(x, y) → QPointF (로봇 좌표 → 화면)."""
+    hu, hv = TampTrack.PLATE[0] / 2, TampTrack.PLATE[1] / 2
+    for k, (x, y) in enumerate(pts):
+        q = QPolygonF([to_px(x + a, y + b) for a, b in ((-hu, -hv), (hu, -hv), (hu, hv), (-hu, hv))])
+        last = cur and k == len(pts) - 1
+        p.setPen(QPen(QColor("#f1c40f" if last else "#5d6d7e"), 2 if last else 1))
+        p.setBrush(QColor(90, 100, 110, 90 if last else 60))
+        p.drawPolygon(q)
+
+
 def ar_items(state, beds, plan_areas, limit=None):
     """AR 에 그릴 것 (BASE mm): ("poly", 점들, 색, 굵기, 글자, 깜빡임, 채움 알파) / ("arrow", 시작, 끝, 색).
     인도 자리 = v2 지도의 geom (있으면) 아니면 areas.json."""
@@ -190,14 +447,10 @@ def ar_items(state, beds, plan_areas, limit=None):
         key = r.get("state", "wait")
         corners = [(*to_base(geom, u, v), z) for u, v in ((0, 0), (geom["length"], 0), (geom["length"], geom["width"]),
                                                           (0, geom["width"]))]
-        if m and m.get("d"):
-            c = m["cell"]
-            for i, row in enumerate(m["d"]):
-                for j, d in enumerate(row):
-                    if d is None:
-                        continue
-                    q = [(*to_base(geom, (i + a) * c, (j + b) * c), z) for a, b in ((0, 0), (1, 0), (1, 1), (0, 1))]
-                    out.append(("poly", q, "#%02x%02x%02x" % diff_color(d), 0, "", False, 110))
+        if m and m.get("d"):                                   # 12-29 chan: 보간한 그림 한 장을 인도 면에 (칸 사각형 대신)
+            L, Wd = len(m["d"]) * m["cell"], len(m["d"][0]) * m["cell"]
+            q = [(*to_base(geom, u, v), z) for u, v in ((0, 0), (L, 0), (L, Wd), (0, Wd))]
+            out.append(("mapimg", q, m))
         txt = "\n".join([f"② {P.AREAS.get(name, name)}"] + state.status_text(name, limit).split(" · ", 1))   # AR 글 상자 220 px: 줄 나눔
         txt = txt.replace(" · 최대 차이 ", " · ").replace("끝\n판정은 양쪽이 끝나면 · ", "끝 · 판정 대기\n")
         out.append(("poly", corners, COL[key], 4, txt, key == "run", 0))
@@ -219,11 +472,13 @@ class Flat2DV2(QWidget):
 
     def __init__(self):
         super().__init__()
-        self.state, self.areas, self.limit, self.blade, self.tamp = V2State(), [], None, None, ""
+        self.state, self.areas, self.limit, self.blade, self.tamp, self.live = V2State(), [], None, None, "", {}
+        self.tmarks, self.tcur = [], False
         self.setMinimumHeight(320)
 
-    def set_view(self, state, plan_areas, limit=None, blade=None, tamp=""):
+    def set_view(self, state, plan_areas, limit=None, blade=None, tamp="", live=None):
         self.state, self.areas, self.limit, self.blade, self.tamp = state, list(plan_areas), limit, blade, tamp
+        self.live = live or {}
         self.update()
 
     def focus(self):
@@ -251,14 +506,21 @@ class Flat2DV2(QWidget):
         p.setPen(QColor("#1c2833"))
         p.drawText(QRectF(10, y, lw, 18), Qt.AlignLeft | Qt.AlignVCenter,
                    f"A. {P.AREAS.get(name, name)} 높이 지도 (찍은 값 − 목표, 1배)")
+        lim = r.get("limit") or self.limit                     # 12-29 chan (사용자 "쓸기 횟수 없어졌네"): 크게
+        p.setFont(QFont(FONT, 12, QFont.Bold))
+        p.setPen(QColor(COL[r.get("state", "wait")]) if r.get("state") not in (None, "wait") else QColor("#566573"))
+        p.drawText(QRectF(10, y - 2, lw, 22), Qt.AlignRight | Qt.AlignVCenter,
+                   f"쓸기 {r.get('strokes', 0)}" + (f" / 최대 {lim}회" if lim else "회"))
         hA = max(80.0, (H - 40) * 0.42)
-        self.draw_map(p, QRectF(10, y + 20, lw, hA - 36), r.get("map"), r.get("next"), big=True)
+        live = self.live.get(name) if r.get("state") == "run" else None    # 쓰는 중: 찍은 지도 + 날 모델 (실시간 쓸림)
+        self.draw_map(p, QRectF(10, y + 20, lw, hA - 36), live or r.get("map"), r.get("next"), big=True)
         y += hA + 4
         hB = max(50.0, (H - 40) * 0.2)
         p.setFont(QFont(FONT, 9, QFont.Bold))
         p.setPen(QColor("#1c2833"))
-        p.drawText(QRectF(10, y, lw, 16), Qt.AlignLeft | Qt.AlignVCenter, "B. 단면 (가운데 줄, 높이 1배) · 날 위치는 관절값")
-        self.draw_section(p, QRectF(10, y + 18, lw, hB - 18), r)
+        p.drawText(QRectF(10, y, lw, 16), Qt.AlignLeft | Qt.AlignVCenter, "B. 단면 (가운데 줄, 높이 1배) · 날 위치는 관절값"
+                   + (" · 쓰는 중: 찍은 지도 + 날 모델 (다음 찍기에서 맞춤)" if live else ""))
+        self.draw_section(p, QRectF(10, y + 18, lw, hB - 18), dict(r, map=live or r.get("map")))
         y += hB + 4
         self.draw_progress(p, QRectF(10, y, lw, H - y - 6), name)
         x = W - right - 6
@@ -266,6 +528,22 @@ class Flat2DV2(QWidget):
         self.draw_before_after(p, QRectF(x, 12 + (H - 18) * 0.45, right, (H - 18) * 0.55), r)
 
     def draw_map(self, p, rc, m, nxt=None, big=False):
+        self._draw_map(p, rc, m, nxt, big)
+        if big and m and m.get("d") and getattr(self, "tmarks", None):   # 12-29 chan: 다짐판 자국
+            g = m["geom"]
+            sx, sy = rc.width() / max(g["length"], 1), rc.height() / max(g["width"], 1)
+
+            def px(x, y):
+                u, v = to_local(g, x, y)
+                return QPointF(rc.left() + u * sx, rc.bottom() - v * sy)
+            inside = [(x, y) for x, y in self.tmarks if -40 <= to_local(g, x, y)[0] <= g["length"] + 40
+                      and -40 <= to_local(g, x, y)[1] <= g["width"] + 40]
+            p.save()
+            p.setClipRect(rc)
+            draw_plate_marks(p, inside, px, self.tcur)
+            p.restore()
+
+    def _draw_map(self, p, rc, m, nxt=None, big=False):
         p.setPen(QPen(QColor("#2c3e50"), 1.5))
         p.setBrush(QColor("#d5d8dc"))
         if not m or not m.get("d"):
@@ -277,12 +555,10 @@ class Flat2DV2(QWidget):
         g, c, d = m["geom"], m["cell"], m["d"]
         nu, nv = len(d), len(d[0]) if d else 0
         sx, sy = rc.width() / max(g["length"], 1), rc.height() / max(g["width"], 1)
-        p.setPen(Qt.NoPen)
-        for i, row in enumerate(d):
-            for j, v in enumerate(row):
-                p.setBrush(_qc(diff_color(v)))
-                # 위 = 먼 쪽(v 큰 쪽)이 위로 오게 뒤집음, 왼쪽 = 로봇 쪽 (u 작음)
-                p.drawRect(QRectF(rc.left() + i * c * sx, rc.bottom() - (j + 1) * c * sy, c * sx + 0.6, c * sy + 0.6))
+        img = map_image(m)
+        if img is not None:                                    # 위 = 먼 쪽(v 큰 쪽), 왼쪽 = 로봇 쪽 (u 작음)
+            ex = QRectF(rc.left(), rc.bottom() - nv * c * sy, nu * c * sx, nv * c * sy)
+            draw_on_quad(p, img, (ex.bottomLeft(), ex.bottomRight(), ex.topRight(), ex.topLeft()))
         p.setBrush(Qt.NoBrush)
         p.setPen(QPen(QColor("#2c3e50"), 1.5))
         p.drawRect(rc)
@@ -328,14 +604,20 @@ class Flat2DV2(QWidget):
         sx = rc.width() / max(g["length"], 1)
         sz = sx                                                   # 1배: 세로 mm = 가로 mm
         base = rc.center().y() + 4
-        pts = [QPointF(rc.left(), rc.bottom())]
-        for i, row in enumerate(d):
-            v = row[j] if row[j] is not None else 0.0
-            pts.append(QPointF(rc.left() + (i + 0.5) * c * sx, base - v * sz))
-        pts.append(QPointF(rc.right(), rc.bottom()))
-        p.setPen(QPen(QColor("#a0784a"), 1))
+        zs, _ = smooth_grid(d, 1)                              # 못 찍은 칸은 이웃 값 (곡선이 끊기지 않게)
+        line = [QPointF(rc.left() + (i + 0.5) * c * sx, base - float(zs[i][j]) * sz) for i in range(len(d))]
+        line = [QPointF(rc.left(), line[0].y())] + line + [QPointF(rc.right(), line[-1].y())]
+        path = smooth_path(line)                               # 12-29 chan: 꺾은선 → 곡선
+        fill = QPainterPath(path)
+        fill.lineTo(rc.right(), rc.bottom())
+        fill.lineTo(rc.left(), rc.bottom())
+        fill.closeSubpath()
+        p.setPen(Qt.NoPen)
         p.setBrush(QColor("#d5b893"))
-        p.drawPolygon(QPolygonF(pts))
+        p.drawPath(fill)
+        p.setPen(QPen(QColor("#a0784a"), 1.5))
+        p.setBrush(Qt.NoBrush)
+        p.drawPath(path)
         p.setPen(QPen(QColor("#2e86c1"), 1.2, Qt.DashLine))
         p.drawLine(QPointF(rc.left(), base), QPointF(rc.right(), base))
         p.setFont(QFont(FONT, 8))
@@ -371,11 +653,16 @@ class Flat2DV2(QWidget):
             p.drawText(box.adjusted(6, box.height() / 2 - 2, -4, -2), Qt.AlignLeft | Qt.AlignVCenter,
                        self.state.status_text(name, self.limit) + (" · 스크래퍼를 쥔 채 멈춤" if r.get("holding") else ""))
             lim = r.get("limit") or self.limit
-            if lim:
-                bar = QRectF(box.right() - 90, box.top() + 6, 82, 7)
-                p.fillRect(bar, QColor("#e5e8e8"))
-                p.fillRect(QRectF(bar.left(), bar.top(), bar.width() * min(1.0, (r.get("strokes") or 0) / lim), bar.height()),
-                           QColor(COL[key]))
+            if lim:                                            # 쓸기 칸: 한도만큼 칸, 쓴 만큼 채움 (예전 회차 칸처럼)
+                n = int(r.get("strokes") or 0)
+                bw = min(14.0, (box.width() * 0.5 - 8) / lim)
+                x0 = box.right() - 8 - bw * lim
+                for k in range(int(lim)):
+                    cell = QRectF(x0 + k * bw, box.top() + 6, max(bw - 2, 1.5), 10)
+                    p.fillRect(cell, QColor(COL[key]) if k < n else QColor("#e5e8e8"))
+                p.setFont(QFont(FONT, 8, QFont.Bold))
+                p.setPen(QColor("#1c2833"))
+                p.drawText(QRectF(x0 - 70, box.top() + 2, 66, 18), Qt.AlignRight | Qt.AlignVCenter, f"{n} / {lim}회")
         x0 = rc.left() + cw + 8
         p.setFont(QFont(FONT, 8, QFont.Bold))
         p.setPen(QColor("#1c2833"))
@@ -393,7 +680,7 @@ class Flat2DV2(QWidget):
         p.setPen(QColor("#566573"))
         p.drawText(QPointF(x0, rc.top() + 72), "평탄화 중 일시정지 안 됨 · 멈추려면 [정지]")
         if self.tamp:
-            p.drawText(QPointF(x0, rc.top() + 88), f"다지기: {self.tamp}")
+            p.drawText(QPointF(x0, rc.top() + 88), self.tamp if "다지" in self.tamp or "다짐" in self.tamp else f"다지기: {self.tamp}")
 
     def draw_trend(self, p, rc, r):
         p.setPen(QPen(QColor("#bdc3c7"), 1))
@@ -439,16 +726,32 @@ class Flat2DV2(QWidget):
 
 
 class FlatMapIso(QWidget):
-    """3D 아래 칸: 높이 지도 면 (등각, 높이 1배, 색 = 목표와 차이) + 다음 쓸기 화살표."""
+    """3D 아래 칸: 높이 지도 면 (등각, 높이 1배, 색 = 목표와 차이, 보간한 부드러운 면) + 다음 쓸기 화살표
+    + 스크래퍼 날 (관절값 순기구학) 과 지나간 자취. 12-29 chan (사용자 "3d 높이지도 각지게", "스크래퍼 움직이는 거 안 나옴")."""
+    TRAIL = 400                    # 자취 점 수 (10 Hz 면 40초)
+    BLADE_MM = 80.0                # 그림용 날 길이
 
     def __init__(self):
         super().__init__()
-        self.state, self.areas, self.limit = V2State(), [], None
+        self.state, self.areas, self.limit, self.blade = V2State(), [], None, None
+        self.trail, self.trail_rid, self.imgs, self.live = deque(maxlen=self.TRAIL), None, {}, {}
         self.setMinimumHeight(150)
 
-    def set_view(self, state, plan_areas, limit=None, **_):
-        self.state, self.areas, self.limit = state, list(plan_areas), limit
+    def set_view(self, state, plan_areas, limit=None, blade=None, live=None, **_):
+        self.state, self.areas, self.limit, self.blade = state, list(plan_areas), limit, blade
+        self.live = live or {}
+        if state.rid != self.trail_rid:                       # 새 평탄화 요청 = 자취 새로
+            self.trail_rid = state.rid
+            self.trail.clear()
+        if blade is not None and (not self.trail or math.hypot(blade[0] - self.trail[-1][0], blade[1] - self.trail[-1][1]) > 2.0):
+            self.trail.append(tuple(blade[:3]))
         self.update()
+
+    def image(self, name, m):
+        key = id(m)
+        if self.imgs.get(name, (None,))[0] != key:            # 지도가 바뀔 때만 다시 만듦
+            self.imgs[name] = (key, map_image(m))
+        return self.imgs[name][1]
 
     def paintEvent(self, ev):
         p = QPainter(self)
@@ -458,7 +761,8 @@ class FlatMapIso(QWidget):
         have = [(a, r) for a, r in maps if r.get("map")]
         p.setFont(QFont(FONT, 9, QFont.Bold))
         p.setPen(QColor("#ecf0f1"))
-        p.drawText(QRectF(8, 4, self.width(), 18), Qt.AlignLeft | Qt.AlignVCenter, "높이 지도 (등각 · 높이 1배 · 색 = 목표와 차이)")
+        p.drawText(QRectF(8, 4, self.width(), 18), Qt.AlignLeft | Qt.AlignVCenter,
+                   "높이 지도 (등각 · 높이 1배 · 색 = 목표와 차이) · 스크래퍼 날·자취")
         if not have:
             p.drawText(self.rect(), Qt.AlignCenter, "아직 찍은 지도 없음")
             return
@@ -473,29 +777,50 @@ class FlatMapIso(QWidget):
         def iso(x, y, z):                                         # 로봇 X → 오른쪽 아래, Y → 오른쪽 위
             dx, dy = (x - cx) * k, (y - cy) * k
             return QPointF(ox + dx * 0.87 + dy * 0.6, oy + dx * 0.35 - dy * 0.5 - z * k)
+        tz = None
         for name, r in have:
             m, g = r["map"], r["map"]["geom"]
-            c, d = m["cell"], m["d"]
-            quads = []
-            for i, row in enumerate(d):
-                for j, v in enumerate(row):
-                    z = [0.0 if (x is None) else x for x in (v,)][0]
-                    pts = [iso(*to_base(g, (i + a) * c, (j + b) * c), z) for a, b in ((0, 0), (1, 0), (1, 1), (0, 1))]
-                    quads.append((-(j - i), pts, v))
-            for _, pts, v in sorted(quads, key=lambda q: q[0]):
-                p.setPen(QPen(QColor(120, 130, 135, 120), 0.4))
-                p.setBrush(_qc(diff_color(v)))
-                p.drawPolygon(QPolygonF(pts))
+            tz = r.get("target_z") if r.get("target_z") is not None else tz
+            nu, nv = len(m["d"]), len(m["d"][0])
+            L, Wd = nu * m["cell"], nv * m["cell"]
             corners = [iso(*to_base(g, u, v), 0) for u, v in ((0, 0), (g["length"], 0), (g["length"], g["width"]), (0, g["width"]))]
+            img = self.image(name, self.live.get(name) if r.get("state") == "run" and self.live.get(name) else m)
+            if img is not None:                               # 높이 1배면 면 굴곡이 1 화소 안 → 평면에 붙임 (원근 정확)
+                draw_on_quad(p, img, [iso(*to_base(g, u, v), 0) for u, v in ((0, 0), (L, 0), (L, Wd), (0, Wd))])
             p.setBrush(Qt.NoBrush)
             p.setPen(QPen(QColor(COL[r.get("state", "wait")]), 2))
             p.drawPolygon(QPolygonF(corners))
             p.setPen(QColor("#ecf0f1"))
             p.setFont(QFont(FONT, 8, QFont.Bold))
-            p.drawText(corners[3] + QPointF(-10, -8), f"{P.AREAS.get(name, name)} · {self.state.status_text(name, self.limit)}")
+            at = corners[3] + QPointF(-10, -8)
+            p.drawText(QPointF(max(at.x(), 8.0), max(at.y(), 36.0)), f"{P.AREAS.get(name, name)} · {self.state.status_text(name, self.limit)}")    # 제목과 안 겹치게
             if r.get("next"):
                 x0, y0, x1, y1 = r["next"]
                 Flat2DV2.arrow(p, iso(x0, y0, 2), iso(x1, y1, 2), QColor("#d2b4de"), 3)
+        if getattr(self, "tmarks", None):                      # 12-29 chan: 다짐판 자국
+            draw_plate_marks(p, self.tmarks, lambda x, y: iso(x, y, 0.5), getattr(self, "tcur", False))
+        self.draw_blade(p, iso, tz)
+
+    def draw_blade(self, p, iso, tz):
+        """날 끝 (BASE x, y, z) → 자취 (흐려지는 선) + 날 (인도 폭 방향 막대) + 손목까지 기둥. 높이 = 날 z − 목표 z (1배)."""
+        h = (lambda z: max(0.0, min(80.0, z - tz))) if tz is not None else (lambda z: 0.0)
+        tr = list(self.trail)
+        for a, b, n in zip(tr, tr[1:], range(len(tr))):
+            p.setPen(QPen(QColor(241, 196, 15, int(40 + 180 * n / max(len(tr), 1))), 2))
+            p.drawLine(iso(a[0], a[1], h(a[2])), iso(b[0], b[1], h(b[2])))
+        if self.blade is None:
+            return
+        x, y, z = self.blade[:3]
+        half = self.BLADE_MM / 2
+        a, b = iso(x, y - half, h(z)), iso(x, y + half, h(z))    # 날은 인도 폭(Y) 방향으로 섬
+        top = iso(x, y, h(z) + 70.0)
+        p.setPen(QPen(QColor("#566573"), 4, Qt.SolidLine, Qt.RoundCap))
+        p.drawLine(iso(x, y, h(z)), top)
+        p.setPen(QPen(QColor("#f4d03f"), 5, Qt.SolidLine, Qt.RoundCap))
+        p.drawLine(a, b)
+        p.setPen(QColor("#f4d03f"))
+        p.setFont(QFont(FONT, 8, QFont.Bold))
+        p.drawText(top + QPointF(6, 0), "스크래퍼")
 
 
 class FlatV2Panel2D(QWidget):
@@ -519,7 +844,8 @@ class FlatV2Panel2D(QWidget):
 
     def set_data(self, snap=None, *a, **kw):
         if snap:
-            self.view.set_view(snap["state"], snap["areas"], snap.get("limit"), snap.get("blade"), self.tamp)
+            self.view.tmarks, self.view.tcur = snap.get("tamp_marks") or [], bool(snap.get("tamp_on"))
+            self.view.set_view(snap["state"], snap["areas"], snap.get("limit"), snap.get("blade"), self.tamp, snap.get("live"))
 
 
 class FlatV2Panel3D(QWidget):
@@ -546,7 +872,8 @@ class FlatV2Panel3D(QWidget):
         if not snap:
             return
         self.top.set_data(snap.get("runs"), snap.get("fplan"), snap.get("blade"), snap.get("legacy"))
-        self.map.set_view(snap["state"], snap["areas"], snap.get("limit"))
+        self.map.tmarks, self.map.tcur = snap.get("tamp_marks") or [], bool(snap.get("tamp_on"))
+        self.map.set_view(snap["state"], snap["areas"], snap.get("limit"), snap.get("blade"), snap.get("live"))
 
     def animate(self, dt):
         self.top.animate(dt)

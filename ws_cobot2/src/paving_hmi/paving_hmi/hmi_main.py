@@ -2334,7 +2334,11 @@ class MainWindow(QMainWindow):
         self.probe_rec = ProbeRecorder()
         nd.flat_surf, nd.flat_plan = [], None
         if hasattr(self, "flat_v2"):
-            self.flat_v2.reset()                       # 12-29 chan: v2 지도·추이도 비움 (다음 요청이 오면 새로)
+            self.flat_v2.reset()
+            if hasattr(self, "flat_live"):
+                self.flat_live.reset()
+            if hasattr(self, "tamp_track"):
+                self.tamp_track.reset()                       # 12-29 chan: v2 지도·추이도 비움 (다음 요청이 오면 새로)
         f = (nd.status or {}).get("flat") or {}
         self.flat_hold = tuple(f.get(k) for k in self.FLAT_SIG)
 
@@ -2811,7 +2815,11 @@ class MainWindow(QMainWindow):
         nd = self.node
         blade = blade_from_joints(nd.joint_deg) if nd.joint_deg and time.time() - nd.joint_time < LINK_TIMEOUT else None
         # 12-16 chan: 다지기 띠 (2D). 상태 = 다짐판 노드가 직접 보낸 값, 없으면 작업 노드가 옮겨 담은 flat.tamp. 판 위치 = 같은 TCP 순기구학
-        tst = nd.tamp_st or f.get("tamp") or {}
+        if not hasattr(self, "tamp_track"):                # 12-29 chan: jhk 찐막은 작업 노드가 직접 다짐 → 동작 글자 + 관절값으로
+            from paving_hmi.flat_v2 import TampTrack
+            self.tamp_track = TampTrack()
+        own = self.tamp_track.update(s.get("action", ""), blade)
+        tst = nd.tamp_st or f.get("tamp") or own or {}
         self.flat_view.view2d.set_tamp(tst, blade)
         v3 = getattr(self.flat_view, "view3d", None)            # 3D 는 처음 열 때 만들어짐
         if v3 is not None and hasattr(v3, "set_tamp"):
@@ -2869,8 +2877,14 @@ class MainWindow(QMainWindow):
                         self.tts.say(f"{name} 평탄화 합격입니다.")
                     else:
                         self.log("WARN", f"② {name} 평탄화 불합격: {r.get('reason') or ''}")
+        if not hasattr(self, "flat_live"):                  # 12-29 chan: 쓰는 중 실시간 쓸림 (찍은 지도 + 날 모델)
+            from paving_hmi.flat_v2 import LiveSand
+            self.flat_live = LiveSand()
+        self.flat_live.update(self.flat_v2, blade)
         self.flat_snap = {"state": self.flat_v2, "areas": areas, "limit": (plan or {}).get("passes"), "blade": blade,
-                          "beds": self.flat_beds, "runs": runs, "fplan": fplan, "legacy": legacy}
+                          "beds": self.flat_beds, "runs": runs, "fplan": fplan, "legacy": legacy, "live": self.flat_live.out,
+                          "tamp_marks": self.tamp_track.marks() if hasattr(self, "tamp_track") else [],
+                          "tamp_on": bool(getattr(self, "tamp_track", None) and self.tamp_track.on)}
         return self.flat_snap
 
     def update_place(self, s):

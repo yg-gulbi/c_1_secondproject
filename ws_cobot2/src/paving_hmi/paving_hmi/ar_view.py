@@ -280,7 +280,20 @@ class ArView(QWidget):
         tf = lambda q: QPointF(ox + q[0] * sc, oy + q[1] * sc)       # noqa: E731
         if self.kind == "inspect" and c.get("depth"):
             self.paint_depth(p, c["depth"], K, T_bc, tf, now)
+        if any(it[0] == "mapimg" for it in items):           # 12-29 chan: 평탄화 지도 색 설명 (주황 모래와 안 겹치는 색)
+            self.flat_legend(p)
         for it in items:
+            if it[0] == "mapimg":                            # 12-29 chan: 평탄화 높이 지도 (보간한 그림, 인도 면에 원근으로)
+                q = project(it[1], K, T_bc)
+                if any(x is None for x in q):
+                    continue
+                from paving_hmi.flat_v2 import draw_on_quad, map_image
+                key = id(it[2])
+                if getattr(self, "_flat_img", (None,))[0] != key:
+                    self._flat_img = (key, map_image(it[2], ar=True))
+                if self._flat_img[1] is not None:
+                    draw_on_quad(p, self._flat_img[1], [tf(x) for x in q])
+                continue
             if it[0] == "arrow":                             # 12-29 chan: 평탄화 다음 쓸기
                 q = project([it[1], it[2]], K, T_bc)
                 if any(x is None for x in q):
@@ -329,6 +342,19 @@ class ArView(QWidget):
                 p.setPen(QColor("white"))
                 p.setFont(QFont(FONT, 9, QFont.Bold))
                 p.drawText(QRectF(pt.x() - 80, pt.y() + r, 160, 18), Qt.AlignCenter, it[4])   # 12-29: 3장 적재 글자가 길어 넓힘
+
+    def flat_legend(self, p):
+        from paving_hmi.flat_v2 import AR_HIGH, AR_LOW
+        r = QRectF(10, self.height() - 34, 330, 24)
+        p.fillRect(r, QColor(0, 0, 0, 170))
+        p.setFont(QFont(FONT, 9, QFont.Bold))
+        x = r.left() + 8
+        for col, t in ((AR_LOW, "낮음 (채울 곳)"), (AR_HIGH, "높음 (깎을 곳)")):
+            p.fillRect(QRectF(x, r.top() + 6, 14, 12), QColor(*col))
+            p.setPen(QColor("white"))
+            p.drawText(QRectF(x + 18, r.top(), 110, r.height()), Qt.AlignVCenter, t)
+            x += 128
+        p.drawText(QRectF(x, r.top(), 80, r.height()), Qt.AlignVCenter, "투명 = 목표")
 
     def paint_depth(self, p, depth, K, T_bc, tf, now):
         """12-28 chan: 깊이 단차 칸 윤곽·줄눈. 문제 줄눈(넘음·애매)은 굵게 깜빡이고 글자를 크게, 합격은 얇게."""

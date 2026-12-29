@@ -52,7 +52,13 @@ def test_sweep_arrow_and_ar_items():
     assert [b[5] for b in borders] == [True, False]          # 하는 중인 인도만 깜빡임
     assert borders[0][2] == F.COL["run"] and borders[1][2] == F.COL["wait"]
     assert all(abs(p[2] - 22.5) < 1e-6 for p in borders[0][1])     # 목표 높이에 그림
-    assert sum(1 for it in items if it[0] == "poly" and it[3] == 0) == 37 * 9      # 지도 칸 (None 칸 빼고)
+    imgs = [it for it in items if it[0] == "mapimg"]                     # 보간한 지도 한 장 (지도가 있는 인도만)
+    assert len(imgs) == 1 and len(imgs[0][1]) == 4 and imgs[0][2] is MAP
+    img = F.map_image(MAP, ar=True)
+    assert img.width() == 37 * F.UP and img.height() == 10 * F.UP
+    assert img.pixelColor(18 * F.UP, 5 * F.UP).alpha() < 40               # 목표 근처 = 투명
+    assert img.pixelColor(2, 5 * F.UP).alpha() > 150 and img.pixelColor(2, 5 * F.UP).blue() > 200    # 낮음 = 하늘색 진하게
+    assert img.pixelColor(2, 2).alpha() < 60                              # 못 찍은 칸 (j = 0) 투명
     assert [it for it in items if it[0] == "arrow"][0][1][:2] == (300.0, -200.0)
 
 
@@ -147,10 +153,75 @@ def test_widgets_paint():
     assert not img.isNull()
     w2 = F.FlatMapIso()
     w2.resize(600, 300)
-    w2.set_view(s, ["lower", "upper"], 4)
-    assert not w2.grab().toImage().isNull()
+    for k in range(5):                                                   # 날이 움직이면 자취가 쌓임
+        w2.set_view(s, ["lower", "upper"], 4, [300.0 + 20 * k, -200.0, 25.0])
+    assert len(w2.trail) == 5 and not w2.grab().toImage().isNull()
     w3 = F.Flat2DV2()
     w3.resize(600, 400)
     w3.set_view(F.V2State(), [], None)                 # 계획 없음
     assert not w3.grab().toImage().isNull()
     del app
+
+
+def test_live_sand_scrapes_and_carries():
+    """12-29 사용자 "쓸면서 실시간으로 쓸리는 모션": 날이 지나간 칸은 날 높이로 깎이고, 실은 모래가 낮은 칸을 채움."""
+    s = F.V2State()
+    geo = {"center": [400.0, 0.0], "length": 160.0, "width": 80.0, "yaw": 0.0}
+    d = [[2.0] * 10 for _ in range(10)] + [[-2.0] * 10 for _ in range(10)]          # 앞 반 높음, 뒤 반 낮음
+    s.feed({"req_id": "r", "state": "running", "area": "lower", "phase": "judge", "target_z": 20.0,
+            "map": {"cell": 8, "d": d, "geom": geo}}, "lower")
+    live = F.LiveSand()
+    x0 = 400.0 - 80.0                                    # u = 0 쪽 끝
+    live.update(s, None)
+    before = sum(sum(r) for r in live.out["lower"]["d"])
+    for k in range(0, 41):                               # 날 끝 = 목표 높이 (z 20) 로 u 0 → 160 쓸기
+        live.update(s, [x0 + 4.0 * k, 0.0, 20.0])
+    out = live.out["lower"]["d"]
+    mid = 5
+    assert max(out[i][mid] for i in range(10)) <= 0.01                     # 높은 칸은 날 높이 (0) 로 깎임
+    assert out[12][mid] > -2.0                                             # 실은 모래로 낮은 칸이 채워짐
+    after = sum(sum(r) for r in out)
+    assert abs(after - before) < 1.0                                       # 모래 양은 그대로 (깎은 만큼 채움·실음)
+    live.update(s, [x0 + 160.0, 0.0, 60.0])                                # 날 듦 → 남은 모래는 더미로
+    assert abs(sum(sum(r) for r in live.out["lower"]["d"]) - before) < 1.0
+    s.feed({"req_id": "r", "state": "running", "area": "lower", "phase": "judge", "target_z": 20.0,
+            "map": {"cell": 8, "d": [[0.5] * 10 for _ in range(20)], "geom": geo}}, "lower")
+    live.update(s, None)                                                   # 새로 찍으면 측정값으로 다시
+    assert live.out["lower"]["d"][0][0] == 0.5
+
+
+def test_tamp_track_from_action_text():
+    """12-29 jhk b80128a: 작업 노드가 직접 다짐 → "다짐판 집기"·"다지기 i/n"·"다짐판 돌려놓기" 글자와 관절값 TCP 로 상태·자국."""
+    t = F.TampTrack()
+    assert t.update("평탄화: 쓸기", None) == {}
+    assert t.update("다짐판 집기", [500.0, -200.0, 80.0])["phase"] == "pick"
+    for z in (60.0, 31.0, 45.0):                                # 같은 자리 중 가장 낮은 곳 = 자국
+        st = t.update("다지기 1/3", [300.0, -230.0 + z / 100, z])
+    assert st["done"] == 0 and st["spots"] == 3 and st["holding"]
+    t.update("다지기 2/3", [360.0, -230.0, 30.0])
+    assert [round(y, 2) for _, y in t.marks()] == [-229.69, -230.0] and len(t.marks()) == 2
+    assert t.update("다짐판 돌려놓기", None)["done"] == 3
+    st = t.update("블록 인도로 이동", None)
+    assert st["state"] == "done" and not t.on and len(t.marks()) == 2          # 끝나도 자국은 남음
+    t.update("다짐판 집기", None)
+    assert t.marks() == []                                                   # 새 다지기 → 지움
+
+
+def test_tamp_marks_paint():
+    from PyQt5.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication([])       # noqa: F841
+    s = F.V2State()
+    s.feed({"req_id": "r", "state": "running", "area": "lower", "phase": "judge", "target_z": 22.5, "map": MAP}, "lower")
+    snap = {"state": s, "areas": ["lower"], "limit": 10, "blade": [330.0, -232.0, 30.0], "live": {},
+            "tamp_marks": [(300.0, -232.0), (360.0, -232.0)], "tamp_on": True}
+    p2 = F.FlatV2Panel2D()                                   # 3D 패널은 OpenGL 이라 화면 없는 시험에서 못 만듦 → 높이 지도만
+    p2.set_tamp({"state": "running", "msg": "다지기 2/6", "done": 1, "spots": 6})
+    p2.resize(900, 600)
+    p2.set_data(snap)
+    iso = F.FlatMapIso()
+    iso.resize(900, 380)
+    iso.tmarks, iso.tcur = snap["tamp_marks"], True
+    iso.set_view(s, ["lower"], 10, snap["blade"])
+    for w in (p2, iso):
+        assert not w.grab().toImage().isNull()
+    assert p2.view.tmarks == snap["tamp_marks"] and p2.view.tcur and "다지기 2/6" in p2.tamp
