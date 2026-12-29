@@ -35,9 +35,10 @@ def generate_launch_description():
     repair = Node(package="paving_inspect", executable="repair_serve", name="paving_repair_serve", output="screen",
                   condition=IfCondition(real))                     # 12-28 chan: 07 부분 보수 (실제 로봇만)
     # 12-29 jhk: ② 바닥 평탄화 (실제 로봇만). 한 프로세스에 노드가 여러 개라 name 을 주지 않음. 값은 12-29 오전 실제 실행에 쓴 것:
-    #   pick 스크래퍼 받침, blade_side 쥔 날끝의 치우침. 받침이나 카메라를 옮기면 다시 잴 것 (docs/branches/v2-통합용.md)
+    #   find False = 카메라로 찾지 않고 정해진 받침 자리 pick 에서 바로 집음 (사용자: 위치가 정해져 있음. 위쪽 인도를 찍는 자리에서는 받침이 화면 밖)
+    #   pick 스크래퍼 받침 (paving_task level.PICK 과 같은 자리), blade_side 쥔 날끝의 치우침. 받침이나 카메라를 옮기면 다시 잴 것 (docs/branches/v2-통합용.md)
     flat = Node(package="paving_flatten", executable="flatten_serve", output="screen", condition=IfCondition(real),
-                parameters=[{"go": True, "each": False, "find": True,
+                parameters=[{"go": True, "each": False, "find": False,
                              "handeye": os.path.join(get_package_share_directory("paving_vision"), "config", "T_gripper2camera.npy"),
                              "pick": [573.4, -222.3, 54.92, 170.6, 179.02, 82.32], "blade_side": [-0.3, -2.5],
                              "out": "~/c1_logs/flatten"}])

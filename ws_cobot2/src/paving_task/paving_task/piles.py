@@ -4,11 +4,11 @@
   {x, y, angle, top_z, layers, lines, blocks: [{x, y, angle, top_z, defect}], total, known, where: "rack" | "road"}
 한 층뿐인 묶음은 '꺼내 둔 블록' 으로 봄. 자리를 따로 외우지 않으므로 노드를 다시 켜도 이어짐.
 
-규칙 (12-28 사용자):
-  가로 줄: 3장을 한 번에. 3장에 불량이 있으면 3장 다 꺼내 두고 불량만 버림. 남은 것이 3장 이상 모이면 그 줄은 한 장씩.
-           마지막 줄은 남은 것부터 한 장씩.
-  세로 칸: 꺼내 둔 것부터 한 장. 없으면 3장을 꺼내 두고 한 장씩.
-  맨 위층이 한두 장뿐이면 그것만 (붙은 2장은 한 번에) 꺼내 둠. 세로 칸이면 바로 씀.
+규칙 (12-28, 12-29 사용자):
+  불량은 더미에서 그 한 장만 바로 집어 버림 (전에는 3장을 다 꺼내 두고 버림).
+  세 칸을 놓을 때: 맨 위가 붙은 3장이면 3장, 붙은 2장이면 2장을 한 번에 놓고 남은 칸은 다음에 한 장. 떨어진 2장이나 한 장이면 한 장씩.
+  한 장만 필요할 때: 꺼내 둔 것부터. 없으면 더미 맨 위에서 성한 것 한 장만, 양 끝 것부터 (전에는 3장을 꺼내 두고 한 장씩).
+  판·도로에 있는 낱장은 3장 이상 모였거나, 마지막 줄이거나, 더미가 없으면 먼저 씀.
 """
 import math
 
@@ -70,9 +70,9 @@ def text(piles):
     return ", ".join(out)
 
 
-def decide(piles, want, last_row=False):
-    """다음에 할 일 (이름, 블록들, 묶음). 없으면 None. want: "row" (가로 한 줄) | "one" (한 장).
-    discard: 그 한 장을 버림 / take: 한 번에 잡아 바로 깖 / aside: 한 번에 잡아 꺼내 둠 / singles: 이 줄은 한 장씩 깔 것."""
+def decide(piles, need, last_row=False):
+    """다음에 할 일 (이름, 블록들, 묶음). 없으면 None. need: 이어서 놓을 빈칸 수 (1~3).
+    discard: 그 한 장을 버림 / take: 한 번에 잡아 바로 깖 (need 보다 적을 수 있음)."""
     free = loose(piles)
     b = next(((b, p) for b, p in free if bad(b)), None)
     if b:
@@ -80,26 +80,25 @@ def decide(piles, want, last_row=False):
     whole = [p for p in piles if p["layers"] <= 1 and len(p["blocks"]) == 3 and side_by_side(p["blocks"])]
     rest = [(b, p) for b, p in free if not any(p is w for w in whole)]
     stacks = sorted((p for p in piles if p["layers"] > 1), key=lambda p: -p["top_z"])
-    if want == "row":
-        if len(rest) >= 3 or (last_row and rest):
-            return "singles", [], None
-        if whole:
-            return "take", whole[0]["blocks"], whole[0]
-    elif rest or free:
+    first = free if need < 3 else rest if len(rest) >= 3 or last_row or not (whole or stacks) else []
+    if first:
+        pair = next((p for _, p in rest if len(p["blocks"]) == 2 and side_by_side(p["blocks"])), None)
+        if need >= 2 and pair:
+            return "take", pair["blocks"], pair
         b, p = (rest or free)[0]
         return "take", [b], p
+    if whole:
+        return "take", whole[0]["blocks"], whole[0]
     if not stacks:
         return None
     s = stacks[0]
     top = s["blocks"]
-    if len(top) >= 3 and side_by_side(top):
-        return ("take" if want == "row" and not any(map(bad, top)) else "aside"), top, s
-    b = next((b for b in top if bad(b)), None)
-    if b:                                                       # 한두 장만 남은 층은 양 끝을 바로 잡을 수 있음
-        return "discard", [b], s
-    if want == "one":
-        return "take", top[:1], s
-    return "aside", (top if len(top) == 2 and side_by_side(top) else top[:1]), s
+    good = [top[i] for i in sorted(range(len(top)), key=lambda i: i not in (0, len(top) - 1)) if not bad(top[i])]
+    if len(good) < len(top) and (need == 3 or len(top) < 3 or not good):      # 긴 변 양 끝을 잡으므로 옆 블록이 붙어 있어도 한 장만 집힘
+        return "discard", [next(b for b in top if bad(b))], s
+    if 2 <= len(top) <= need and side_by_side(top):
+        return "take", top, s
+    return "take", good[:1], s
 
 
 def grab(blocks):

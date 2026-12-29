@@ -132,14 +132,14 @@ class Triple(World):
             if wide:
                 self.tips.append(z - 2.77 + 15.54)
             n = len(h["ids"])
-            col = n == 3 and not wide                           # 세로 3장: 손가락이 줄 앞뒤에. 앞 손끝은 앞줄 블록 위를 지남
+            col = n > 1 and not wide                           # 세로 3장: 손가락이 줄 앞뒤에. 앞 손끝은 앞줄 블록 위를 지남
             if col:
                 self.cols.append((z - 2.77 + 15.54, max((b["z"] + T if "z" in b else WALL for b in self.blocks), default=WALL)))
             h["d"] = "V" if col or n == 1 and wide else "H"
             out = super().grip(w)
-            if n == 3:                                          # 한 덩어리로 놓인 것을 세 장으로
+            if n > 1:                                           # 한 덩어리로 놓인 것을 한 장씩으로
                 b = self.blocks.pop()
-                self.blocks += [dict(b, u=b["u"] + k * 24.5, hu=12.0) if col else dict(b, v=b["v"] + k * 24.5, hv=12.0) for k in (-1, 0, 1)]
+                self.blocks += [dict(b, u=b["u"] + k * 24.5, hu=12.0) if col else dict(b, v=b["v"] + k * 24.5, hv=12.0) for k in ((-1, 0, 1) if n == 3 else (-.5, .5))]
             return out
         return super().grip(w)
 
@@ -147,7 +147,7 @@ class Triple(World):
         if self.held and self.held.get("ids") and pos[0] > 330 and not on_road(*pos[:2]):        # 인도 위: 돌아간 방향에 맞는 크기
             wide = abs((pos[3] - pos[5]) % 180 - 90) < 2
             n = len(self.held["ids"])
-            self.held["hu"], self.held["hv"] = (12.0, 37.5) if n == 1 and wide else (36.75, 37.5) if n == 3 and not wide else (37.5, 36.75 if n == 3 else 12.0)
+            self.held["hu"], self.held["hv"] = (12.0, 37.5) if n == 1 and wide else (12.25 * n, 37.5) if n > 1 and not wide else (37.5, 12.25 * n if n > 1 else 12.0)
         super().go(pos, vel)
 
 
@@ -180,34 +180,43 @@ def test_patterns(monkeypatch, pid, area):
 
 
 def test_two_on_top(monkeypatch):
-    """29장: 맨 위 2장은 꺼내 두고, 마지막 줄에서 먼저 씀 (12-28 사용자)."""
+    """29장: 맨 위 2장을 한 번에 놓고 남은 칸은 한 장 (12-29 사용자). 꺼내 두지 않음."""
     w = go(monkeypatch, Triple((10, 10, 9)), pattern="2", area="upper")
     check(w, "upper", PL.CODES["2"], .5)
-    assert w.did[:3] == [("D", 2, ""), ("put", 2, "plate"), ("U", 3, "")]
-    assert kinds(w)[-5:] == ["one", "one", "U", "put", "one"] and len(w.rack) == 17
+    assert w.did[:2] == [("D", 2, ""), ("one", 1, "")] and "put" not in kinds(w) and len(w.rack) == 17
+
+
+@pytest.mark.parametrize("area", ["upper", "lower"])
+@pytest.mark.parametrize("pid", ["1", "2", "3"])
+def test_pairs_everywhere(monkeypatch, pid, area):
+    """가로·세로, 위·아래 모두 2장 묶음이 제자리에 놓이고 손끝이 앞줄 블록 위를 지남."""
+    w = go(monkeypatch, Triple((10, 10, 9)), pattern=pid, area=area)
+    check(w, area, PL.CODES[pid], .5 if pid == "2" else 3.0)
+    assert len(w.blocks) == 12 and len(w.rack) == 17 and "D" in kinds(w) and "put" not in kinds(w)
+    assert w.max_force < 25 and all(t > WALL + 1.2 for t in w.tips) and all(t > top + 1.5 for t, top in w.cols), (w.tips, w.cols)
 
 
 @pytest.mark.parametrize("pid", ["1", "2"])
 @pytest.mark.parametrize("line", [0, 1])
 def test_defect(monkeypatch, pid, line):
-    """맨 위 3장 가운데 불량: 3장을 꺼내 두고 불량만 버리고, 나머지 2장은 한 장씩."""
+    """맨 위 3장 가운데 불량: 불량만 버리고, 붙은 2장은 한 번에, 떨어진 2장은 한 장씩."""
     w = go(monkeypatch, Triple(bad=[(line, 9)]), pattern=pid, area="upper")
     check(w, "upper", PL.CODES[pid], 3.0)                       # 한 장씩 놓는 마지막 줄은 남은 틈을 앞뒤로 나눔 (fit_x)
-    assert len(w.junk) == 1 and len(w.blocks) == 12 and len(w.rack) == 17
-    assert w.did[0] == ("U", 3, "불량") and w.did[1][0] == "put" and w.did[2] == ("one", 1, "불량")
+    assert len(w.junk) == 1 and len(w.blocks) == 12 and len(w.rack) == 17 and "put" not in kinds(w)
+    assert w.did[0] == ("one", 1, "불량") and w.did[1] == (("D", 2, "") if line == 0 else ("one", 1, ""))
 
 
 def test_defects_pile_up(monkeypatch):
-    """불량이 이어지면 남은 것이 3장 이상 모인 줄은 한 장씩. 둘째로 꺼낼 때는 판이 차 있어 도로에."""
     w = go(monkeypatch, Triple(bad=[(0, 9), (2, 8)]), pattern="2", area="upper")
     check(w, "upper", PL.CODES["2"], .5)
-    assert len(w.junk) == 2 and ("put", 3, "road") in w.did and kinds(w).count("one") >= 5
+    assert len(w.junk) == 2 and "put" not in kinds(w) and len(w.rack) == 16
 
 
 def test_no_room_on_plate(monkeypatch):
+    """판이 차 있어도 불량만 버리므로 꺼내 둘 자리가 필요 없음."""
     w = go(monkeypatch, Triple(plate_free=False, bad=[(1, 8)]), pattern="3", area="lower")
     check(w, "lower", PL.CODES["3"], 3.0)
-    assert [d for d in w.did if d[0] == "put"] == [("put", 3, "road")] * 2 and kinds(w).count("one") >= 3
+    assert len(w.junk) == 1 and "put" not in kinds(w)
 
 
 def test_plate_height_wrong(monkeypatch):
@@ -236,7 +245,8 @@ def test_both_beds(monkeypatch):
     check(w, "lower", PL.CODES["1"], 1.6)
 
 
-HOLDING = {"꺼내 두러 가는 중": lambda w: w.held and len(w.held["ids"]) == 3 and w.p[2] > 200 and w.p[0] < 330 and not w.blocks,
+HOLDING = {"불량을 버리러 가는 중": lambda w: w.held and w.held["junk"] and w.p[2] > 200 and not w.blocks,
+           "2장을 든 채": lambda w: w.held and len(w.held["ids"]) == 2 and w.p[2] < 60 and w.p[0] > 330,
            "세로 한 장을 든 채": lambda w: w.held and len(w.held["ids"]) == 1 and w.p[2] < 60 and w.p[0] > 330,
            "3장을 든 채": lambda w: w.held and len(w.held["ids"]) == 3 and w.p[2] < 60 and w.p[0] > 330 and not on_road(*w.p[:2]),
            "놓은 바로 뒤": lambda w: not w.held and len(w.blocks) == 3 and w.p[2] < 60 and w.w > 80 and w.p[0] > 330,
@@ -247,8 +257,8 @@ HOLDING = {"꺼내 두러 가는 중": lambda w: w.held and len(w.held["ids"]) =
 def test_stop_and_go_on(monkeypatch, when):
     """어디서 정지해도 [시작]을 누르면 이어서 하고, 블록을 겹쳐 놓거나 빠뜨리지 않음."""
     from paving_task.hmi_link import StopJob
-    singly = when in ("꺼내 두러 가는 중", "세로 한 장을 든 채")     # 불량이 섞여 꺼내 두고 한 장씩 놓는 길
-    w = Triple(bad=[(1, 9 if when == "꺼내 두러 가는 중" else 8)] if singly else ())
+    singly = when in ("불량을 버리러 가는 중", "2장을 든 채", "세로 한 장을 든 채")     # 불량이 섞여 두 장, 한 장으로 나눠 놓는 길
+    w = Triple(bad=[(0 if when == "2장을 든 채" else 1, 8 if when == "세로 한 장을 든 채" else 9)] if singly else ())
 
     class K(Answers):
         stopped = False

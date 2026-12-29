@@ -736,8 +736,9 @@ class HmiLink:
         with self.lock:
             return self.stop_reason
 
-    def run_flat(self):
-        """② 평탄화를 v2 평탄화 노드에 맡기고 합격할 때까지. 불합격이거나 거절되면 작업자에게 물음. 정지면 StopJob."""
+    def run_flat(self, later=False):
+        """② 평탄화를 v2 평탄화 노드에 맡기고 합격할 때까지. 불합격이거나 거절되면 작업자에게 물음. 정지면 StopJob.
+        later: 끝까지 쓸고 쟀으면 합격을 따지지 않고 끝냄 (다진 뒤에 부른 쪽이 면을 재서 물음)."""
         area = self.plan["area"]
         if guess := flat_unmeasured(area_list(area)):        # 추정한 자리에 날을 내리지 않음 (12-29)
             left = [a for a in area_list(area) if a not in guess]
@@ -764,6 +765,9 @@ class HmiLink:
             text = ", ".join(f"{AREA_KO.get(a, a)} 최대 차이 {d['worst_mm']:+.1f} mm" for a, d in parts.items() if d.get("worst_mm") is not None)
             # 끝까지 재 본 결과가 있을 때만 그대로 쓸 수 있음. both 는 두 인도 모두
             known = all("judged_mm2" in (parts.get(a) or {}) for a in area_list(area))
+            if later and known:
+                self.log.info(f"[HMI] 쓸기 끝: {why} ({text}) -> 다진 뒤에 판단")
+                return
             choice = self.ask("FLAT_FAIL", f"평탄화 불합격: {why}" + (f" ({text})" if text else ""),
                               ["retry", "use", "stop"] if known else ["retry", "stop"])
             if choice == "use":

@@ -2064,9 +2064,9 @@ def test_restart_resumes_from_file_and_trusts_photo(monkeypatch, tmp_path):
 
 class FlatLink(Answers):
     """[시작] 과 [② 바닥 평탄화만] 을 order 차례로 누름."""
-    def __init__(self, *order, tamp=False):
+    def __init__(self, *order, picks=("use",)):
         super().__init__()
-        self.order, self.tamp, self.did, self.ended = order, tamp, [], []
+        self.order, self.picks, self.did, self.ended, self.said = order, list(picks), [], [], []
 
     def wait_start(self, manual):
         super().wait_start(manual)
@@ -2077,25 +2077,33 @@ class FlatLink(Answers):
     def step_on(self, i):
         return True
 
-    def tamp_alive(self):
-        return self.tamp
-
-    def run_flat(self):
+    def run_flat(self, later=False):
         self.did.append("flat")
 
-    def run_tamp(self):
-        self.did.append("tamp")
+    def ask(self, code, msg, actions):
+        if code != "FLAT_CHECK":
+            return super().ask(code, msg, actions)
+        self.said.append(msg)
+        self.did.append("ask")
+        pick = self.picks.pop(0)
+        if pick == "stop":
+            from paving_task.hmi_link import StopJob
+            raise StopJob("작업자가 정지 선택")
+        return pick
 
     def finish(self, state, text):
         self.ended.append((state, text, len(self.did)))
 
 
+FLAT = dict(hmi=True, wait_hmi=True, flat=True)
+
+
 @pytest.mark.parametrize("tamp", [False, True])
 def test_flat_only_then_start(monkeypatch, tamp):
     """② 만 하면 블록은 안 놓고, 이어서 [시작] 하면 다시 평탄화하지 않고 놓는다."""
-    w, k = World(), FlatLink("flat", "start", tamp=tamp)
-    run(monkeypatch, w, link=k, hmi=True, wait_hmi=True, area="lower", flat=True)
-    assert k.did == (["flat", "tamp"] if tamp else ["flat"])
+    w, k = World(), FlatLink("flat", "start")
+    run(monkeypatch, w, link=k, area="lower", tamp=tamp, **FLAT)
+    assert k.did == (["flat", "ask"] if tamp else ["flat"]) and w.plates == int(tamp)
     assert "② 바닥 평탄화 끝" in k.ended[0][1] and k.ended[1][0] == "DONE", k.ended
     check(w, "lower", PL.CODES["3"], 1.6)
 
@@ -2107,9 +2115,38 @@ def test_flat_only_refused_after_blocks(monkeypatch):
     assert k.did == [] and "이미 놓은 블록" in k.ended[-1][1], k.ended
 
 
-@pytest.mark.parametrize("tamp", [False, True])
-def test_start_flattens_first(monkeypatch, tamp):
-    """다짐판 노드가 없어도 멈추지 않고 다지기만 건너뛴다."""
-    w, k = World(), FlatLink("start", tamp=tamp)
-    run(monkeypatch, w, link=k, hmi=True, wait_hmi=True, area="lower", flat=True)
-    assert k.did == (["flat", "tamp"] if tamp else ["flat"]) and k.ended[-1][0] == "DONE", k.ended
+@pytest.mark.parametrize("area", ["upper", "lower", "both"])
+def test_whole_sidewalk_is_tamped_before_blocks(monkeypatch, area):
+    """이미 설계 높이여도 인도 전체를 5자리 x 5번 두드리고, 묻고, 놓는다. 힘은 안전 정지에 걸리지 않게 작다."""
+    w, k = World(droop=10.56), FlatLink("start")
+    monkeypatch.setattr(FlatLink, "area", lambda self: area)
+    monkeypatch.setattr(FlatLink, "codes", lambda self: {a: PL.CODES["1"] for a in ("upper", "lower") if area in (a, "both")})
+    monkeypatch.setattr(LV, "PROBE_STIFF", 500.0)               # 가짜 땅은 200 N/m 로 10 mm 눌러도 2 N 뿐. 실제로는 닿자마자 3.8 N (12-28)
+    run(monkeypatch, w, link=k, area=area, **FLAT)
+    text, n = [m for m in w.out if "번 두드림" in m], 2 if area == "both" else 1
+    assert k.did == ["flat", "ask"] and w.plates == n and len(text) == 5 * n and all("5번 두드림" in m for m in text), text
+    assert "5자리 중 5자리" in k.said[0] and "불합격" not in k.said[0] and "고르지 않은 칸 없음" in k.said[0], k.said
+    assert k.ended[-1][0] == "DONE" and len(w.blocks) == 12 * n and not w.tool and not w.bad and w.max_force < 25, (k.ended, w.max_force)
+
+
+def test_retry_sweeps_and_tamps_again(monkeypatch):
+    w, k = World(), FlatLink("start", picks=("retry", "use"))
+    run(monkeypatch, w, link=k, area="lower", **FLAT)
+    assert k.did == ["flat", "ask"] * 2 and w.plates == 2 and k.ended[-1][0] == "DONE", k.ended
+
+
+def test_stop_after_tamping_does_not_sweep_again(monkeypatch):
+    """물었을 때 정지하면 블록을 안 놓고, 다시 [시작] 하면 쓸지 않고 다지기부터."""
+    w, k = World(), FlatLink("start", "start", picks=("stop", "use"))
+    run(monkeypatch, w, link=k, area="lower", **FLAT)
+    assert k.did == ["flat", "ask", "ask"] and k.ended[0][0] != "DONE" and k.ended[-1][0] == "DONE", k.ended
+
+
+@pytest.mark.parametrize("kw, said", [({"no_plate": True}, "못 쥐어"), ({"plate_err": 8.0}, "5자리 중 0자리"), ({"plate_err": -12.0}, "5자리 중 0자리")])
+def test_whole_tamping_trouble_is_told(monkeypatch, kw, said):
+    """못 쥐거나 모든 자리에서 걸치면 두드리지 않고, 판을 돌려놓고, 그렇게 됐다고 묻는다."""
+    w, k = World(droop=10.56), FlatLink("start")
+    for a, b in kw.items():
+        setattr(w, a, b)
+    run(monkeypatch, w, link=k, area="lower", **FLAT)
+    assert said in k.said[0] and not w.tool and k.ended[-1][0] == "DONE", (k.said, k.ended)

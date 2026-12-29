@@ -19,48 +19,53 @@ def do(piles, want, **kw):
 def test_full_stack():
     s = [pile(10)]
     assert PI.usable(s) == 30
-    assert do(s, "row") == ("take", [0, 1, 2])
-    assert do(s, "one") == ("aside", [0, 1, 2])
+    assert do(s, 3) == ("take", [0, 1, 2])
+    assert do(s, 1) == ("take", [0])                                    # 한 장이면 한 장만 (12-29 사용자)
 
 
 def test_partial_top_layer():
+    """맨 위에 붙은 2장이 남으면 2장을 한 번에, 남은 칸은 한 장 (12-29 사용자)."""
     assert PI.usable([pile(10, (1, 2))]) == 29
-    assert do([pile(10, (1, 2))], "row") == ("aside", [1, 2])               # 붙은 2장은 한 번에
-    assert do([pile(10, (0, 2))], "row") == ("aside", [0])                  # 떨어진 2장은 한 장씩
-    assert do([pile(10, (1,))], "row") == ("aside", [1])
-    assert do([pile(10, (1, 2))], "one") == ("take", [1])
-    assert do([pile(10, (1, 2), defects=(2,))], "one") == ("discard", [2])
+    assert do([pile(10, (1, 2))], 3) == ("take", [1, 2]) == do([pile(10, (1, 2))], 2)
+    assert do([pile(10, (0, 2))], 3) == ("take", [0])                       # 떨어진 2장은 한 장씩
+    assert do([pile(10, (1,))], 3) == ("take", [1])
+    assert do([pile(10, (1, 2))], 1) == ("take", [1])
+    assert do([pile(10)], 2) == ("take", [0])                               # 붙은 3장에서 2장만은 손가락이 안 들어감
+    assert do([pile(10, (1, 2), defects=(2,))], 1) == ("discard", [2])
 
 
 def test_defect_in_three():
+    """불량은 그 한 장만 버림 (12-29 사용자)."""
     s = pile(5, defects=(1,))
     assert PI.usable([s]) == 14
-    assert do([s], "row") == ("aside", [0, 1, 2]) == do([s], "one")
+    assert do([s], 3) == ("discard", [1]) and do([s], 1) == ("take", [0])
+    assert do([pile(5, defects=(0,))], 1) == ("take", [2]) and do([pile(5, defects=(0, 2))], 1) == ("take", [1])      # 불량은 그대로 두고 성한 것
+    assert do([pile(5, defects=(0, 1, 2))], 1) == ("discard", [0])
     out = pile(1, y=30.0, defects=(1,))
-    assert do([pile(4), out], "row") == ("discard", [1]) == do([pile(4), out], "one")
+    assert do([pile(4), out], 3) == ("discard", [1]) == do([pile(4), out], 1)
     left = pile(1, (0, 2), y=30.0)                                          # 버린 뒤: 가운데가 빈 2장
-    assert do([pile(4), left], "row") == ("take", [0, 1, 2])                # 가로는 새 3장
-    assert do([pile(4), left], "one")[0] == "take" and len(do([pile(4), left], "one")[1]) == 1
+    assert do([pile(4), left], 3) == ("take", [0, 1, 2])                    # 세 칸이면 새 3장
+    assert do([pile(4), left], 1)[0] == "take" and len(do([pile(4), left], 1)[1]) == 1
 
 
 def test_leftovers():
     a, b = pile(1, (0, 1), y=30.0), pile(1, (0,), x=500.0, y=0.0, where="road")
-    assert do([pile(4), a], "row") == ("take", [0, 1, 2])
-    assert do([pile(4), a], "row", last_row=True)[0] == "singles"
-    assert do([pile(4)], "row", last_row=True)[0] == "take"
-    assert do([pile(4), a, b], "row")[0] == "singles"
-    assert do([a], "row") is None and do([], "one") is None
+    assert do([pile(4), a], 3) == ("take", [0, 1, 2])
+    assert do([pile(4), a], 3, last_row=True) == ("take", [0, 1])
+    assert do([pile(4)], 3, last_row=True) == ("take", [0, 1, 2])
+    assert do([pile(4), a, b], 3) == ("take", [0, 1])                       # 낱장이 3장 이상 모이면 그것부터
+    assert do([a], 3) == ("take", [0, 1]) and do([], 1) is None             # 더미가 없으면 남은 낱장이라도
     assert "도로에" in PI.text([b])
 
 
 def test_ends_first():
     """꺼내 둔 3장은 양 끝부터, 더미에서 먼 쪽부터."""
-    assert do([pile(9), pile(1, y=30.0)], "one") == ("take", [0])
+    assert do([pile(9), pile(1, y=30.0)], 1) == ("take", [0])
 
 
 def test_last_layer_is_taken_at_once():
-    assert do([pile(1)], "row") == ("take", [0, 1, 2])
-    assert do([pile(1)], "one")[0] == "take"
+    assert do([pile(1)], 3) == ("take", [0, 1, 2])
+    assert do([pile(1)], 1)[0] == "take"
 
 
 def test_unknown_lines():

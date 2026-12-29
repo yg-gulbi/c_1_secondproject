@@ -1,4 +1,5 @@
 """② 평탄화 요청: 우리 HmiLink 와 v2 의 진짜 요청 노드(flatten_serve)를 토픽으로 잇는다. 로봇이 하는 일(Serve.one)만 가짜. 로봇과 다른 도메인에서 돈다."""
+import os
 import json
 import threading
 import time
@@ -18,7 +19,7 @@ BAD = {"state": "failed", "reason": "쓸기 횟수를 다 씀", "pass": False, "
 
 @pytest.fixture
 def pair(monkeypatch):
-    rclpy.init(args=[], domain_id=93)
+    rclpy.init(args=[], domain_id=int(os.environ.get("FLAT_DOMAIN", 93)))        # 나눠 동시에 돌릴 때는 묶음마다 다르게
     said = []
     log = types.SimpleNamespace(**{k: said.append for k in ("info", "warn", "warning", "error", "debug")})
     serve, asked = serve_node.Serve(), []
@@ -250,3 +251,23 @@ def test_stage_2_button(pair):
     link.st["state"] = H.STOPPED
     send(link, cmd="start")
     assert not link.flat_only
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_judged_failure_is_left_for_after_tamping(pair, known):
+    """다질 때는 끝까지 쓸고 쟀으면 기준에 못 미쳐도 묻지 않고 끝낸다. 재 본 결과가 없으면 그대로 묻는다."""
+    pair.answers((dict(BAD) if known else {"state": "failed", "reason": "지도를 쓸 수 없음"}, None, False))
+    out = []
+
+    def work():
+        try:
+            out.append(pair.link.run_flat(later=True))
+        except H.StopJob:
+            out.append("stop")
+    t = threading.Thread(target=work, daemon=True)
+    t.start()
+    if not known:
+        until(lambda: pair.link.st["alarm"])
+        send(pair.link, cmd="stop")
+    t.join(8)
+    assert (out == [None] and not pair.link.st["alarm"]) if known else out == ["stop"], out

@@ -5,9 +5,11 @@
 from dataclasses import dataclass
 
 import numpy as np
+from scipy.ndimage import label
 from scipy.spatial.transform import Rotation
 
 OK, MISSING, OCCLUDED = 0, 1, 2
+GHOST_Z, GHOST_MM2 = 150.0, 100.0        # 허깨비 점: 모두 이보다 높고, 이보다 좁고, 지도 가장자리에 안 닿은 덩어리 (12-29 실제: 위쪽 인도 자갈 위 250 mm 에 56 mm2)
 
 
 def posx_to_matrix(p):
@@ -61,6 +63,11 @@ def build(points, length, width, margin=3.0, cell=2.0, z_max=45.0, min_points=3,
     high = p[:, 2] > z_max
     total = np.bincount(k, minlength=nx * ny)
     n_high = np.bincount(k[high], minlength=nx * ny)
+    ghost = ghosts(k[high], p[high, 2], nx, ny, cell)
+    if ghost.any():                                  # 카메라가 잘못 잰 점은 없던 것으로 하고, 그 칸은 나머지 점으로 잰다
+        drop = high & ghost[k]
+        k, p, high = k[~drop], p[~drop], high[~drop]
+        total, n_high = np.bincount(k, minlength=nx * ny), np.bincount(k[high], minlength=nx * ny)
 
     k, z = k[~high], p[~high, 2]
     order = np.lexsort((z, k))                        # 칸별로 모으고 높이순 -> 중앙값을 한 번에
@@ -73,6 +80,19 @@ def build(points, length, width, margin=3.0, cell=2.0, z_max=45.0, min_points=3,
     out[ok] = (z[start[ok] + (n[ok] - 1) // 2] + z[start[ok] + n[ok] // 2]) / 2
     state = np.where(ok, OK, np.where(occluded, OCCLUDED, MISSING))
     return HeightMap(out.reshape(nx, ny), state.reshape(nx, ny), area, cell, min_known)
+
+
+def ghosts(k, z, nx, ny, cell):
+    """높은 점 (칸 번호 k, 높이 z) 가운데 허공에 작게 따로 뜬 덩어리의 칸. 손이나 줄은 넓거나 가장자리까지 이어져 있어 남는다."""
+    low = np.full(nx * ny, np.inf)
+    np.minimum.at(low, k, z)
+    low, out = low.reshape(nx, ny), np.zeros((nx, ny), bool)
+    spots, n = label(np.isfinite(low), np.ones((3, 3)))
+    for i in range(1, n + 1):
+        m = spots == i
+        edge = m[0].any() or m[-1].any() or m[:, 0].any() or m[:, -1].any()
+        out |= m & (not edge and m.sum() * cell ** 2 <= GHOST_MM2 and low[m].min() > GHOST_Z)
+    return out.ravel()
 
 
 def plan_grid(hm, shape, cell):
