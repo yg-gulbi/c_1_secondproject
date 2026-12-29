@@ -96,7 +96,8 @@ def test_region_stroke_limit(tmp_path, monkeypatch):
     assert not got["pass"] and got["strokes"] == len(plans(tmp_path)) == repair.LAST == 10
     assert frames[0] == "map_0" and frames[-1] == f"map_{repair.LAST}" and 2 <= len(frames) <= repair.LAST + 1 and grips(w) == ["450", "c", "450"]
     shots = [int(f[4:]) for f in frames]
-    assert max(np.diff(shots)) <= repair.EVERY and f"다음에는 {repair.FINE:.1f} mm 로 봄" in log
+    assert max(np.diff(shots)) <= repair.EVERY and f"다음에는 {repair.DEEP[0]:.1f} mm 로 봄" in log       # 쓸어도 안 변하는 땅이므로 파임을 가장 작게 본다
+    assert all(json.loads(f.read_text())["dig"] >= repair.DEEP[0] for f in (tmp_path / "out").glob("*/plan_*.json"))
     assert shots == sorted(set(shots)) and log.count("(예상, 찍지 않음)") == repair.LAST - (len(shots) - 1)
 
 

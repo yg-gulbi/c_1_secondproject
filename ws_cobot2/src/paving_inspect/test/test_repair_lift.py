@@ -523,3 +523,54 @@ def test_carry_height_clears_the_stack():
     from paving_inspect.plate_spot import plate_cfg
     assert plate_cfg(CFG)['move']['travel_z'] == CFG['move']['travel_z']
     assert plate_cfg(CFG, 190.0)['move']['travel_z'] == 245.0 and CFG['move']['travel_z'] == 200.0
+
+
+# ---- 12-29 사용자: 부분 보수에서는 윗면을 누르지 않고 카메라 높이로 잡고, 빠르게
+class Quick(Robot):
+    def __init__(self, cfg, **kw):
+        super().__init__(**kw)
+        self.cfg, self.speeds = cfg, []
+
+    def probe_z(self, x, y, z0, z1, orient, p):
+        if p != self.cfg['check']:
+            return super().probe_z(x, y, z0, z1, orient, p)
+        q = super().probe_z(x, y, z0, z1, orient, CFG['check'])
+        if p.get('stay_free') and not q.ok:
+            self.pos = [x, y, z1, *orient]                   # 안 막혔으면 내려간 자리에 그대로
+        return q
+
+    def movel(self, pose, vel, acc):
+        self.speeds.append((round(self.pos[2]), round(pose[2]), vel))
+        return super().movel(pose, vel, acc)
+
+
+def lift_quick(stop=(None, None), touch=TOUCH_Z):
+    from paving_inspect.repair_lift import quick
+    cfg = quick(CFG)
+    r = Quick(cfg, stop=stop, touch=touch)
+    return r, run_lift(r, Hand(r), dict(PLAN, touch_expect_z=TOUCH_Z), cfg, INSP['probe'], Log(), sleep=lambda s: None)
+
+
+def test_repair_grips_at_the_camera_height_without_pressing():
+    r, out = lift_quick()
+    kinds = [q for q in r.log if q[0] != 'movel']
+    assert [q[0] for q in kinds] == ['close', 'open', 'check', 'close', 'check', 'open'] and out['done']           # 'probe' (윗면 누르기) 없음
+    assert kinds[3][2] == pytest.approx(GRIP_Z, abs=0.1) and out['grip_z'] == pytest.approx(GRIP_Z) and 'touch_z' not in out
+    i = next(k for k, q in enumerate(r.log) if q[0] == 'check')
+    assert r.log[i + 1][0] == 'movel' and r.log[i + 1][1][2] == pytest.approx(GRIP_Z)                              # 다시 올라가지 않고 잡음
+
+
+def test_repair_presses_only_when_the_fingers_were_blocked():
+    r, out = lift_quick(stop=(GRIP_Z + 3.0, None, None), touch=TOUCH_Z + 2.0)
+    assert [q[0] for q in r.log if q[0] != 'movel'] == ['close', 'open', 'check', 'close', 'probe', 'open', 'check', 'close', 'check', 'open']
+    assert out['done'] and out['touch_z'] == TOUCH_Z + 2.0 and out['grip_z'] == pytest.approx(GRIP_Z + 2.0)
+    side = [(a[1], b[1]) for a, b in zip(r.log, r.log[1:]) if a[0] == b[0] == 'movel' and a[1][:2] != b[1][:2]]
+    assert all(min(a[2], b[2]) >= CFG['move']['travel_z'] - 0.01 for a, b in side)
+
+
+def test_quick_leaves_other_programs_alone():
+    from paving_inspect.repair_lift import quick, rise
+    q = quick(CFG)
+    assert q['touch']['skip'] and q['touch']['cam_offset_mm'] == CFG['touch']['cam_offset_mm'] and rise(q['move']) == (60, 60)
+    assert 'skip' not in CFG['touch'] and 'stay_free' not in CFG['check'] and rise(CFG['move']) == (CFG['move']['slow_vel'], CFG['move']['slow_acc'])
+    assert q['check']['probe_vel'] == CFG['check']['probe_vel']                                                      # 닿는 순간의 속도는 그대로

@@ -33,7 +33,7 @@ import numpy as np
 from .depth_step import measure_aligned, view_pose
 from .depth_step_node import capture, go_home, load_hand_eye, param_text, plan_view, scene, wait_camera
 from .plate_spot import color_shot, find_put, plan_plate, plate_cfg, stack_top
-from .repair_lift import LiftAbort, compare, lift_level, lift_units, plan_lift, plan_line as lift_line, run_lift, run_reinstall
+from .repair_lift import LiftAbort, compare, lift_level, lift_units, plan_lift, plan_line as lift_line, quick, run_lift, run_reinstall
 from .repair_lift_node import change_lines, go_look
 from .repair_next import NAMES, next_step
 from .repair_place import PlaceError, placed_height, plan_place
@@ -113,6 +113,7 @@ def main(args=None):
             with open(p, encoding='utf-8') as f:
                 got.append(yaml.safe_load(f))
         cfg, lift, push, tcfg, flat, jcfg, dcfg, insp = got
+        lift = quick(lift)                                  # 누르지 않고 카메라 높이로, 빠르게 (12-29 사용자)
         if cell < 1:
             raise ValueError('뺄 칸 번호를 정해야 함: -p cell:=번호')
         if stop_after not in STAGES:
