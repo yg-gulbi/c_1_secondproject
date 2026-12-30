@@ -1770,8 +1770,22 @@ class MainWindow(QMainWindow):
         if all_done:
             self.popup_done(s)
             self.reinsp_offered = seq                  # 시공 완료 창에 다시 볼 칸이 들어감 → '다시 볼 칸' 창은 따로 안 띄움
-        else:
+            return
+        pc = self.problem_cells()
+        if pc["불합격"] or pc["측정 실패"]:
             self.offer_reinspect()
+            return
+        # 12-30 사용자 "설마 전부 이상없으면 알림창 안띄우니": 수동 ④ 가 모두 합격이어도 끝 창 하나
+        self.reinsp_offered = seq
+        ins = s.get("inspect") or {}
+        dz = [abs(d) for d in ins.get("dz") or [] if d is not None]
+        n_pass = sum(1 for j in ins.get("judge") or [] if j == P.J_PASS)
+        self.tabs.setCurrentIndex(3)
+        self.popup("insp_done", QMessageBox.Information, "단차 검사 완료",
+                   f"<b>단차 검사 완료: 모두 합격</b><br><br>합격 {n_pass}칸"
+                   + (f" · 기준면에서 최대 {max(dz):.2f} mm" if dz else "")
+                   + "<br><br>로봇은 인도 위에 그대로 있습니다. ④ 탭에서 2D·3D·AR 로 단차를 볼 수 있습니다",
+                   [("④ 단차 결과 보기", lambda: self.tabs.setCurrentIndex(3)), ("닫기", None)])
 
     def reinsp_started(self, nos):
         """12-29 chan (버그 16): 재검사 횟수는 그 인도 검사가 실제로 시작된 것을 본 뒤에 셈 (요청이 막히거나 유실되면 안 셈)."""
