@@ -139,7 +139,7 @@ def overlay_items(kind, s, blocks=None, cell_color=None, judge_color=None):
             mid = doing[len(doing) // 2]
             nos = "·".join(str(x["no"]) for x in doing)
             for x in doing:
-                txt = (f"포설 위치 {nos}번 ({len(doing)}장 한 번에)\nX {mid['x']:.1f}  Y {mid['y']:.1f}  {mid['angle']:.1f}°"
+                txt = (f"포설 위치 {nos}번 ({len(doing)}장 한 번에)\nX {mid['x']:.1f}  Y {mid['y']:.1f}\n{mid['angle']:.1f}°"
                        if x is mid else "")
                 out.append(("poly", block_corners(x["x"], x["y"], x["angle"]), "#f5b041", 3, txt))
             return out
@@ -152,7 +152,7 @@ def overlay_items(kind, s, blocks=None, cell_color=None, judge_color=None):
         txt = f"단차 측정 {b['no']}번\nX {b['x']:.1f}  Y {b['y']:.1f}" + ("" if d is None else f"\n{d:+.2f} mm")
         col = "#5dade2"
     else:
-        txt = f"포설 위치 {b['no']}번\nX {b['x']:.1f}  Y {b['y']:.1f}  {b['angle']:.1f}°"
+        txt = f"포설 위치 {b['no']}번\nX {b['x']:.1f}  Y {b['y']:.1f}\n{b['angle']:.1f}°"     # 12-30: 칸 위 글자라 각도는 셋째 줄
         col = "#f5b041"
     out.append(("poly", block_corners(b["x"], b["y"], b["angle"]), col, 3, txt))
     return out
@@ -289,7 +289,9 @@ class ArView(QWidget):
             rp = c["repair"]
             for b in self.blocks:
                 if b.get("no") in rp["nos"]:
-                    items.append(("poly", block_corners(b["x"], b["y"], b["angle"]), "#f39c12", 3, f"{b['no']}번 {rp['text']}"))
+                    # 12-30 사용자 "검은 박스 말고 반짝이는 칸에 포개서": 글자를 그 칸 위에 (끝 True = 칸 위 글자)
+                    items.append(("poly", block_corners(b["x"], b["y"], b["angle"]), "#f39c12", 3,
+                                  f"{b['no']}번\n{rp['text'].replace('보수: ', '')}", True, None, True))
         tf = lambda q: QPointF(ox + q[0] * sc, oy + q[1] * sc)       # noqa: E731
         if self.kind == "inspect" and c.get("depth"):
             self.paint_depth(p, c["depth"], K, T_bc, tf, now)
@@ -324,7 +326,7 @@ class ArView(QWidget):
                 blink = it[5] if len(it) > 5 else True       # 12-29 chan: 평탄화 지도 칸·끝난 인도는 안 깜빡임
                 on = int(now * 2.5) % 2 == 0 if blink else True
                 col = QColor(it[2])
-                if len(it) > 6:                              # 채움 알파를 정한 것 (지도 칸 반투명, 테두리만)
+                if len(it) > 6 and it[6] is not None:        # 채움 알파를 정한 것 (지도 칸 반투명, 테두리만)
                     p.setPen(QPen(col, it[3]) if it[3] else Qt.NoPen)
                     col.setAlpha(it[6] if (on or not blink) else 30)
                     p.setBrush(col if it[6] else Qt.NoBrush)
@@ -336,6 +338,9 @@ class ArView(QWidget):
                     p.setBrush(col)
                 p.drawPolygon(poly)
                 if not it[4]:                              # 12-28 chan: 여러 칸이면 글자는 한 칸에만
+                    continue
+                if (len(it) > 7 and it[7]) or self.kind in ("place", "inspect"):     # 12-30 사용자 "나머지 전부": 설치·검사 칸 글자도 칸 위
+                    self.cell_text(p, poly, it[4])
                     continue
                 box = poly.boundingRect()
                 p.setFont(QFont(FONT, 10, QFont.Bold))
@@ -357,6 +362,26 @@ class ArView(QWidget):
                 p.setPen(QColor("white"))
                 p.setFont(QFont(FONT, 9, QFont.Bold))
                 p.drawText(QRectF(pt.x() - 80, pt.y() + r, 160, 18), Qt.AlignCenter, it[4])   # 12-29: 3장 적재 글자가 길어 넓힘
+
+    @staticmethod
+    def cell_text(p, poly, txt):
+        """12-30: 칸(다각형) 한가운데에 글자. 상자 없이 검은 테두리 글씨로 (깜빡이는 칸과 같이 보이게). 칸 크기에 맞춰 글자 크기."""
+        box = poly.boundingRect()
+        lines = txt.split("\n")
+        size = 18
+        while size > 11:                     # 칸 폭·높이에 들어가는 가장 큰 글자 (작아도 11pt: 칸을 조금 넘쳐도 읽히게)
+            p.setFont(QFont(FONT, size, QFont.Bold))
+            fm = p.fontMetrics()
+            if max(fm.horizontalAdvance(t) for t in lines) <= box.width() * 1.05 and fm.height() * len(lines) <= box.height() * 1.1:
+                break
+            size -= 1
+        p.setFont(QFont(FONT, size, QFont.Bold))
+        r = QRectF(box.center().x() - 160, box.center().y() - box.height() - 40, 320, 2 * box.height() + 80)
+        p.setPen(QColor(0, 0, 0, 230))
+        for dx, dy in ((-2, 0), (2, 0), (0, -2), (0, 2), (-1, -1), (1, 1), (-1, 1), (1, -1)):
+            p.drawText(r.translated(dx, dy), Qt.AlignCenter, txt)
+        p.setPen(QColor("white"))
+        p.drawText(r, Qt.AlignCenter, txt)
 
     def flat_banner(self, p, rows):
         p.setFont(QFont(FONT, 15, QFont.Bold))
