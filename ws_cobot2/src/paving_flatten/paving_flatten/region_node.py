@@ -71,7 +71,7 @@ class FlattenRegion(flatten_node.Flatten):
         c, bed = known[name], os.path.join(self.out, "bed.json")
         with open(bed, "w") as f:
             json.dump(c["bed"], f, indent=1)
-        self.here, self.joints = (name, bed), np.array(c["view"], float)
+        self.here, self.joints = (name, bed), np.array(d.get("view") or c["view"], float)      # 요청의 "view": 좁은 영역을 바로 위에서 찍을 관절각 (도)
         self.fixed = {int(k): tuple(v) for k, v in c["fixed"].items()} if "fixed" in c else None
         if want is None:
             self.whole, b = True, beds[name]
@@ -163,7 +163,7 @@ class FlattenRegion(flatten_node.Flatten):
             self.goal = region.goal(task, z, self.top, self.depth)
         task.target = self.goal
         self.area, self.job = area, repair.Job(task, z, self.top, np.random.default_rng(0), used=used, workers=8,
-                                                last=(self.asked or {}).get("last"))       # 12-29 chan: 요청의 쓸기 한도
+                                                last=(self.asked or {}).get("last"), every=(self.asked or {}).get("every"))       # 12-29 chan: 요청의 쓸기 한도
 
     def last_check(self, act, area):
         """벽을 피해 옮긴 뒤에도 블록과 NEAR 넘게 떨어져 있는지."""
@@ -235,7 +235,7 @@ class FlattenRegion(flatten_node.Flatten):
         self.note(self.plan_picture, z)
         if kind == "check":
             return self.answer("done", "판정만 함", **self.told(z, 0))
-        n, p, shot, before, did, self.past = 0, job.task.robot.params(dig=repair.FINE), 0, z, [], []
+        n, p, shot, before, did, self.past = 0, job.task.robot.params(dig=float((self.asked or {}).get("dig") or repair.FINE)), 0, z, [], []
         while True:
             self.log(f"{n}번 쓴 뒤 목표와의 최대 차이 {self.job.task.worst(z):.2f} mm {'(찍은 지도)' if n == shot else '(예상, 찍지 않음)'} (합격 {repair.PASS} 이하)")
             self.tell(state="running", reason="", strokes=n, worst_mm=round(float(self.job.task.worst(z)), 2), measured=n == shot,

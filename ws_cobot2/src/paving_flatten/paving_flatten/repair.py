@@ -278,10 +278,11 @@ def choose(bed, task, plan, rng, avoid=(), ahead=True, **how):
 class Job:
     """요청 하나를 끝까지 끌고 가는 순서: 계획, 구역마다 되풀이, 마지막 점검. 찍은 지도를 줄 때마다 다음 쓸기를 낸다. 로봇과 시뮬레이션이 같이 쓴다."""
 
-    def __init__(self, task, z, top, rng, *, used=0, workers=1, last=None, **how):
+    def __init__(self, task, z, top, rng, *, used=0, workers=1, last=None, every=None, **how):
         """z: 처음 찍은 지도, top: 연석 윗면, workers: 계산을 나눌 프로세스 수, how: search 에 넘기는 값.
         last: 이 요청의 쓸기 한도 (12-29 chan, 사용자 "평탄화 횟수 제한만 걸 수 있게", "1~50"). None 이면 LAST, 많아도 MAX_LAST 까지."""
         self.limit = LAST if last is None else max(1, min(int(last), MAX_LAST))
+        self.every = EVERY if every is None else max(1, min(int(every), EVERY))      # 요청의 "every": 몇 번 쓸 때마다 찍을지. 작은 자리를 마무리할 때 줄인다
         self.way = dict(workers=workers)
         self.queue = []                                                # 고른 경로에서 아직 쓰지 않은 [(쓸기, 그 앞의 예상 지형)]
         self.task, self.top, self.rng, self.how, self.u = task, top, rng, how, (np.arange(z.shape[0]) + 0.5) * sim.CELL
@@ -358,7 +359,7 @@ class Job:
             if not why:
                 from . import route
                 self.plan = flow.plan(z, self.left)
-                acts, note, zs = route.plan(bed(z, p), self.part, self.plan, self.rng, avoid, min(self.limit, self.shot + EVERY) - self.used,
+                acts, note, zs = route.plan(bed(z, p), self.part, self.plan, self.rng, avoid, min(self.limit, self.shot + self.every) - self.used,
                                             wall=2 if not len(avoid) and (self.used > 0 or self.part.worst(z) <= ROUGH) else 0, **self.way, **self.how)
                 if acts:
                     self.queue, self.note, self.k, self.n = list(zip(acts[1:], zs[1:])), note, 0, len(acts)

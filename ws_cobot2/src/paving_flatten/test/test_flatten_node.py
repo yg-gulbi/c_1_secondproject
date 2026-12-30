@@ -333,6 +333,21 @@ def test_f15_21_recheck_never_drops_the_stroke(tmp_path, monkeypatch, first):
     assert first or (code == 0 and "이 쓸기는" not in log), log
 
 
+def test_f15_22_recheck_goes_over_blocks(monkeypatch):
+    """인도에 블록이 있으면 가운데로 다시 재러 갈 때 똑바로 들고, 든 채로 오가 블록에 닿지 않는다. 없으면 높이를 바꾸지 않는다."""
+    from types import SimpleNamespace
+    monkeypatch.setattr(flatten_node, "GapNode", lambda: SimpleNamespace(blade_only=lambda: np.array([-0.8, -1.9, 40.0, 0, 0, 0]), destroy_node=lambda: None))
+    monkeypatch.setattr(flatten_node.time, "sleep", lambda s: None)
+    for blocks in ([1], []):
+        went = []
+        me = SimpleNamespace(blocks=blocks, seen=[], side=[-0.3, -2.5], known={}, width=stroke_node.HELD, fault=False, log=lambda t: None, odd=lambda t: False, move=lambda q, v: went.append(q[:3]))
+        flatten_node.Flatten.recheck(me, np.array([0.0, 3.0, 40.0, 0, 0, 0]), AREA, [400.0, -120.0, 85.0, 0, 180, 0])
+        if blocks:
+            assert went[0] == [400.0, -120.0, 85.0 + flatten_node.LIFT] == went[-1] and len(went) == 3 and all(q[2] == went[0][2] for q in went)
+        else:
+            assert len(went) == 1 and went[0][2] == 85.0
+
+
 def test_f15_20_blade_reading_swings(tmp_path, monkeypatch):
     """날끝이 잴 때마다 1 mm 씩 오가도 (2026-12-29 17:24 실기) 다섯 번 다 옮기고 거절하지 않고, 가운데 위에서 잰 날끝 하나로 맞춘다."""
     real, seen = blade.find, []

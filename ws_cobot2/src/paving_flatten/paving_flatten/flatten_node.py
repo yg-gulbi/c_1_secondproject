@@ -31,6 +31,7 @@ FIXED = {2: (0.31, 1.59), 3: (-0.81, 1.74)}                              # 절�
                                                                          # 옆으로는 1.6 mm, 미는 방향으로는 3.7 mm 까지 벗어났다. 카메라 장착값(handeye)이나 인도 자리(bed)를 바꾸면 다시 구한다
 ODD, DEPTH = 1.2, 2.0            # 날끝이 이번에 쥔 뒤 잰 값과 옆으로 ODD, 높이로 DEPTH 넘게 다르면 인도 가운데 위에서 다시 잰다 (mm). 많이 밀렸어도 잰 날끝에 맞춰 쓴다
                                  # 2026-12-29 실기: 벽 옆에서는 잘못 읽히기도 하고 (y -1.9 를 +0.3), 쓸다가 정말로 2~5 mm 밀리기도 했다 (-1.9 → -3.8, -3.0 → +2.3). 벽 옆 사진만으로는 가릴 수 없다
+LIFT = 40.0                      # 블록이 있으면 다시 재러 갈 때 이만큼 들고 옮긴다 (mm)
 CLOSE = 1.5                      # ALIGN 번 뒤에도 이만큼 안이면 버리지 않고 쓴다. 벽 간격은 NEAR 로 따로 본다 (mm)
 FIRST = 2.0                      # 쥐고 처음 잰 날끝이 blade_side 와 이만큼 안이면 믿는다. 쥘 때마다 1 mm 안팎으로 달라진다 (mm)
 ALIGN = 5                        # 날을 맞추려고 옮기는 횟수
@@ -279,7 +280,11 @@ class Flatten(CameraPick):
     def recheck(self, tip, area, pose):
         """벽에서 떨어진 인도 가운데 위에서 같은 높이와 손목으로 날을 다시 재어, 잘못 읽었는지 정말 밀렸는지 가린다. 반환: 믿을 날끝. 돌아오는 것은 부른 쪽이 한다."""
         self.log(f"날끝 {np.round(tip[:3], 1).tolist()} 을 {'앞서 잰 값과 달라' if self.odd(tip) else '재도 자리가 잡히지 않아'} 믿지 않음. 인도 가운데 위에서 다시 잼")
-        self.move([*area.to_base((area.length / 2, area.width / 2)).tolist(), *pose[2:]], 30)
+        spot = [*area.to_base((area.length / 2, area.width / 2)).tolist(), *pose[2:]]
+        lift = lambda q: [*q[:2], q[2] + (LIFT if getattr(self, "blocks", None) else 0.0), *q[3:]]                  # 가운데에 블록이 있을 수 있다. 연석보다 8~12 mm 높아 그대로 옮기면 닿는다
+        if getattr(self, "blocks", None):
+            self.move(lift(pose), 30)
+        self.move(lift(spot), 30)
         time.sleep(0.5)
         sure, why = None, ""
         for _ in range(2):
@@ -295,6 +300,8 @@ class Flatten(CameraPick):
         if self.width is None or not abs(self.width - stroke_node.HELD) <= 2:
             self.fault = True
             raise Dropped(f"스크래퍼를 놓침: 그리퍼 폭 {self.width}")
+        if getattr(self, "blocks", None):                                # 부른 쪽이 비스듬히 내려오며 블록을 지나지 않게 바로 위까지 먼저 간다
+            self.move(lift(pose), 30)
         if sure is None and "쥘 수 있는 자리" in why:                    # 날이 blade.HELD (8 mm) 밖에 있다. 어디인지 모르고 옛 날끝으로 내리면 벽에 닿을 수 있다
             raise Refused(f"날이 손 안에서 너무 많이 밀려 자리를 알 수 없음: {why}")
         if sure is None:                                                 # 쓸기를 버리지 않는다. 벽 간격 (NEAR) 과 힘 정지는 그대로 본다
