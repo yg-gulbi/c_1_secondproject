@@ -165,3 +165,26 @@ def test_inspection_waits_for_the_last_sidewalk():
     import inspect
     src = inspect.getsource(H.MainWindow.update_stages)
     assert src.index("self.insp_more()") < src.index("TTS.stage_done_text(i, s)")
+
+
+def test_end_of_run_shows_one_popup_with_the_cells_to_redo():
+    """12-30 사용자 "왜 팝업 2번 뽑냐 다 하고 한번만": 전체 시공 끝이면 '다시 볼 칸' 창은 따로 안 띄우고 시공 완료 창에 넣음."""
+    from types import SimpleNamespace
+    from paving_hmi import hmi_main as H
+    shown, logs = [], []
+    bad = {"불합격": [(14, None)], "측정 실패": [(3, None)]}
+    for wait, popups in ((True, {}), (False, {"done": object()})):
+        w = SimpleNamespace(tts_all_wait=wait, popups=popups, pending_popups={}, problem_cells=lambda: bad,
+                            insp_more=lambda: False, insp_manual=False, node=SimpleNamespace(insp_meas={"seq": 1}),
+                            log=lambda *a: logs.append(a), popup=lambda *a: shown.append(a[0]), reinsp_left=lambda no: 3)
+        H.MainWindow.offer_reinspect(w)
+    assert shown == [] and "14번" in logs[-1][1]
+    closed = []
+    w = SimpleNamespace(problem_cells=lambda: dict(bad, **{"통과": []}), lbl_problem=1, reinsp_left=lambda no: 3,
+                        tabs=SimpleNamespace(setCurrentIndex=lambda i: None), close_popup=closed.append,
+                        popup=lambda kind, icon, title, text, btns: shown.append((kind, text, [b[0] for b in btns])))
+    s = {"ok": 24, "skip": 0, "fail": 0, "inspect": {"dz": [0.1] * 24, "judge": [H.P.J_PASS] * 24}}
+    H.MainWindow.popup_done(w, s)
+    kind, text, btns = shown[0]
+    assert kind == "done" and closed == ["reinsp"] and "3번" in text and "14번" in text
+    assert "불합격·실패 칸 재검사" in btns and "부분 보수 (로봇)" in btns

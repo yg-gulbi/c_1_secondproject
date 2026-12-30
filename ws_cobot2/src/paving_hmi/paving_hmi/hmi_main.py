@@ -1736,8 +1736,9 @@ class MainWindow(QMainWindow):
             st = (self.node.insp_meas or {}).get("state")
             if getattr(self, "insp_manual", False) and st == "done" and self.insp_started:
                 self.insp_manual = False                 # 12-23 chan (P-2): HMI 가 맡긴 검사가 다 끝남 → 다음 조치 묻기
+                self.tts_insp_on = False
                 if not (self.node.insp_meas or {}).get("error"):
-                    self.offer_reinspect()
+                    self.insp_finished()
             elif st in ("measuring", "deciding"):
                 self.insp_started = True
             return
@@ -1748,7 +1749,7 @@ class MainWindow(QMainWindow):
             self.insp_started = False
             if (self.node.insp_meas or {}).get("error"):
                 # 12-23 chan (A4): 앞 인도가 실패로 끝났으면 다음 인도로 안 감 (롤러를 쥔 채일 수 있음. 작업 노드 흐름과 같게)
-                self.insp_queue = []
+                self.insp_queue, self.insp_manual, self.tts_insp_on = [], False, False
                 msg = (self.node.insp_meas or {}).get("msg") or "단차 검사 실패"
                 self.log("ERROR", f"단차 검사 실패 → 다음 인도 검사 안 함: {msg}")
                 self.popup("insp_fail", QMessageBox.Warning, "단차 검사 실패",
@@ -1757,6 +1758,20 @@ class MainWindow(QMainWindow):
                             ("불합격·실패 칸 재검사", lambda: self.request_reinspect(None)), ("닫기", None)])
                 return
             self.send_next_inspect(self.insp_tol)
+
+    def insp_finished(self):
+        """12-30 사용자 "수동이든 자동이든 다 하고 한번만, TTS 도": HMI 가 맡긴 ④ (양쪽이면 두 인도) 가 다 끝난 때 한 번만.
+        음성 한 문장 + 창 하나 (전체 시공 끝이면 시공 완료 창, 아니면 다시 볼 칸이 있을 때 그 창)."""
+        s = self.node.status or {}
+        seq = self.insp_said = (self.node.insp_meas or {}).get("seq")     # 늦게 오는 작업 상태 완료로 또 말하거나 띄우지 않게
+        all_done = getattr(self, "tts_all_wait", False) and s.get("stage_st")
+        self.tts_all_wait = False
+        self.tts.say(TTS.stage_done_text(3, s) + (" 모든 공정이 끝났습니다." if all_done else ""))
+        if all_done:
+            self.popup_done(s)
+            self.reinsp_offered = seq                  # 시공 완료 창에 다시 볼 칸이 들어감 → '다시 볼 칸' 창은 따로 안 띄움
+        else:
+            self.offer_reinspect()
 
     def reinsp_started(self, nos):
         """12-29 chan (버그 16): 재검사 횟수는 그 인도 검사가 실제로 시작된 것을 본 뒤에 셈 (요청이 막히거나 유실되면 안 셈)."""
@@ -2735,17 +2750,26 @@ class MainWindow(QMainWindow):
                     self.tts.say(t)
             for i in range(4):
                 if s["stage_st"][i] == P.S_DOING and prev[0][i] != P.S_DOING:     # 12-28 chan: 공정 시작
+                    if i == 3 and prev[0][i] == P.S_DONE and getattr(self, "tts_insp_on", False):
+                        continue                   # 12-30 사용자 "TTS도": 양쪽 중 다음 인도 시작은 말 안 함 (처음 한 번만)
+                    if i == 3:
+                        self.tts_insp_on = True
                     self.tts.say(TTS.stage_start_text(i, again=prev[0][i] == P.S_ALARM))
                 elif s["stage_st"][i] == P.S_DONE and prev[0][i] in (P.S_DOING, P.S_ALARM):   # 12-28 jhk: 건너뛴 공정(대기 → 완료)은 끝났다고 안 함
-                    if i == 3 and self.insp_more():
-                        # 12-30 사용자 "양쪽 할때 한쪽 끝나면 한쪽 팝업 바로 띄우면서 바로 읽더라 다 하고 하게": 남은 인도가 있으면 말·팝업 안 함
-                        self.log("INFO", "④ 한쪽 인도 검사 끝 → 남은 인도까지 끝나면 안내")
+                    said = getattr(self, "insp_said", None)
+                    if i == 3 and (self.insp_more() or getattr(self, "insp_manual", False)
+                                   or (said is not None and said == (self.node.insp_meas or {}).get("seq"))):
+                        # 12-30 사용자 "양쪽 할때 한쪽 끝나면 한쪽 팝업 바로 띄우면서 바로 읽더라 다 하고 하게": HMI 가 맡긴 ④ 는
+                        #   검사 대기열이 다 끝난 곳(insp_finished)에서 한 번만 말하고 창을 띄움 (작업 상태 완료는 인도마다 옴)
                         continue
-                    self.tts.say(TTS.stage_done_text(i, s))
+                    if i == 3:
+                        self.tts_insp_on = False
                     if i == 3 and getattr(self, "tts_all_wait", False):
-                        self.tts_all_wait = False
-                        self.tts.say("모든 공정이 끝났습니다.")
+                        self.tts_all_wait = False      # 12-30: ④ 끝과 모든 공정 끝을 한 번에 (따로 두 번 말하던 것)
+                        self.tts.say(TTS.stage_done_text(i, s) + " 모든 공정이 끝났습니다.")
                         self.popup_done(s)
+                    else:
+                        self.tts.say(TTS.stage_done_text(i, s))
                 elif s["stage_st"][i] == P.S_ALARM and prev[0][i] != P.S_ALARM:
                     self.tts.say(f"{P.STAGES[i]} 중 알람입니다. 화면을 확인해 주세요.")
             if s["state"] == P.DONE and prev[1] != P.DONE:
@@ -3392,10 +3416,20 @@ class MainWindow(QMainWindow):
     def offer_reinspect(self):
         """P-2 재측정·보수·완료 분기: 검사가 끝났을 때 불합격·측정 실패 칸이 있으면 다음 조치를 묻는다.
         (부분 보수 07 은 아직 로봇이 안 함 → 작업자가 고친 뒤 그 칸만 재검사)"""
+        if self.insp_more() or getattr(self, "insp_manual", False):     # 12-30 사용자 "수동이든 자동이든 다 하고 한번만": 아직 검사 중
+            return
+        key = (self.node.insp_meas or {}).get("seq")
+        if key is not None and key == getattr(self, "reinsp_offered", None):     # 작업 상태 쪽·검사 대기열 쪽이 같은 끝을 두 번 알림
+            return
+        self.reinsp_offered = key
         pc = self.problem_cells()
         bad = pc["불합격"] + pc["측정 실패"]
         if not bad:
             self.log("INFO", "단차 검사: 불합격·측정 실패 칸 없음 → 완료")
+            return
+        if getattr(self, "tts_all_wait", False) or "done" in self.popups or "done" in self.pending_popups:
+            # 12-30 사용자 "왜 팝업 2번 뽑냐 다 하고 한번만": 전체 시공 끝이면 시공 완료 창 하나에 다시 볼 칸·보수 버튼까지 넣음
+            self.log("WARN", "단차 검사 끝: 다시 볼 칸 " + ", ".join(f"{no}번" for no, _ in bad) + " (시공 완료 창에서 고름)")
             return
         nos = ", ".join(f"{no}번" for no, _ in bad)
         self.log("WARN", f"단차 검사 끝: 다시 볼 칸 {nos}")
@@ -4301,8 +4335,14 @@ class MainWindow(QMainWindow):
                 + "<br>결과는 웹 대시보드에서 CSV 로 받을 수 있습니다")
         bad = self.problem_cells() if hasattr(self, "lbl_problem") else {}
         btns = [("④ 단차 결과 보기", lambda: self.tabs.setCurrentIndex(3))]
-        if bad.get("불합격") or bad.get("측정 실패"):
-            btns.append(("불합격·실패 칸 재검사", lambda: self.request_reinspect(None)))
+        redo = (bad.get("불합격") or []) + (bad.get("측정 실패") or [])
+        if redo:                                       # 12-30 사용자 "다 하고 한번만": 따로 뜨던 '다시 볼 칸' 창 내용을 여기에
+            text += (f"<br><br><b>다시 볼 칸: {', '.join(f'{no}번' for no, _ in redo)}</b>"
+                     f" (불합격 {len(bad.get('불합격') or [])} · 측정 실패 {len(bad.get('측정 실패') or [])})")
+            if any(self.reinsp_left(no) > 0 for no, _ in redo):
+                btns.append(("불합격·실패 칸 재검사", lambda: self.request_reinspect(None)))
+            btns.append(("부분 보수 (로봇)", lambda: self.ask_repair(None)))
+        self.close_popup("reinsp")                     # 먼저 떠 있던 '다시 볼 칸' 창이 있으면 닫고 이 창 하나만
         self.tabs.setCurrentIndex(3)                   # 12-29 사용자 "팝업 닫고 거기서 단차 결과 2D 3D AR 로": 닫으면 바로 ④ 결과
         self.popup("done", QMessageBox.Information, "시공 완료", text, btns + [("닫기", None)])   # 12-23 chan: 확인만 있던 것
 
