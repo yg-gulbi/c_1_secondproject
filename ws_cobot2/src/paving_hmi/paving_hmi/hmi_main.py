@@ -1565,6 +1565,8 @@ class MainWindow(QMainWindow):
         로봇을 움직이는 것끼리 겹치지 않게: 작업 노드 운전·수동, HMI 가 맡긴 검사·재고, 계획 답 대기, 안전 정지·사전 정지."""
         if self.closing:
             return False, "HMI 종료 중"
+        if getattr(self, "cctv_on", False):            # 12-30 사용자 "전부 막아 자동때처럼": 사람이 있는 동안 수동 동작도 모두 막음
+            return False, f"CCTV 접근 경고 중 ({P.CCTV_ALARM}) → 사람이 나간 뒤 다시"
         g = self.node.guard
         if g.available and g.is_fault():
             return False, "두산 안전 정지 상태: 먼저 [안전 정지 해제]"
@@ -1586,8 +1588,6 @@ class MainWindow(QMainWindow):
         if kind != "repair" and self.repair_running():
             return False, "부분 보수 중"
         if kind == "repair":
-            if getattr(self, "cctv_on", False):
-                return False, f"CCTV 접근 경고 중 ({P.CCTV_ALARM})"
             if self.robot_moving():
                 return False, "로봇이 움직이는 중"
             if s.get("state") not in P.MANUAL_STATES:
@@ -3225,6 +3225,19 @@ class MainWindow(QMainWindow):
         self.node.send("pause", reason="cctv")                # 안전 정지는 권한과 관계없이 보냄
         self.log("WARN", f"[CCTV] {P.CCTV_ALARM} ({why}) → 일시정지 요청")
 
+    def cctv_manual_job(self, s, st):
+        """12-30 chan (사용자 "수동일때는 제외했지", "전부 막아 자동때처럼"): 자동 운전이 아닐 때 로봇을 움직이는 수동 동작 이름 (없으면 None).
+        ④ 단차 검사 · ① 재고 측정 · 07 부분 보수 · 관절·직교 이동·홈·그리퍼 (작업 노드 manual 또는 관절이 실제로 움직임)."""
+        if self.insp_busy():
+            return "④ 단차 검사"
+        if self.stock_busy():
+            return "① 재고 측정"
+        if self.repair_running():
+            return "부분 보수"
+        if st in P.MANUAL_STATES and ((s or {}).get("manual") or self.robot_moving()):
+            return "수동 이동"
+        return None
+
     def cctv_tick(self):
         """12-28 chan (사용자 "사람이 로봇 근처를 지나가면 HMI 에 전송하고 일시정지, TTS '접근 제한 구역입니다',
         HMI 에는 알람창으로 '민간인이 작업구역 근처로 들어왔습니다'", 재개는 작업자가 [재개]).
@@ -3245,9 +3258,8 @@ class MainWindow(QMainWindow):
         # 12-28 chan (사용자 "공정 하나만 실행할 때 안 되는 것 같은데?"): ① 재고 측정·④ 단차 검사는 작업 노드가 수동 조작으로 해서
         #   로봇이 움직여도 상태가 READY·STOPPED·DONE 그대로 → 예전엔 일시정지·팝업 없이 로그만. pause 는 RUNNING 에서만 먹혀서
         #   [정지] 와 같은 취소(stop_all: 검사·재고 취소, ④ 는 작업 노드가 로봇을 멈추고 끝냄)를 보냄. ③ 만 실행은 RUNNING 이라 예전대로 일시정지
-        #   ① 재고 측정은 멈추지도 알리지도 않음 (사용자 "재고 측정 중에는 뭐가 없어도 되긴 해", "팝업도 띄우지 마 재고 측정만"):
-        #   적재대 위에서 사진 한 장, 그리고 작업 노드는 다음 이동 전에만 멈춤 (move_stop 없음)
-        manual_job = "④ 단차 검사" if self.insp_busy() else None
+        #   (12-28 ① 재고 측정은 멈추지도 알리지도 않던 것 → 12-30 사용자 "전부 막아 자동때처럼" 으로 ① 도 멈춤·창·안내)
+        manual_job = self.cctv_manual_job(s, st)
         if hit and not self.cctv_on:
             self.cctv_on = True
             n = d.get("n_zone", 0)
@@ -3256,9 +3268,16 @@ class MainWindow(QMainWindow):
                 what = ("작업 노드에 일시정지를 요청했습니다 (멈추면 상태가 '일시정지'로 바뀝니다).<br>"
                         "사람이 작업구역 밖으로 나간 것을 확인한 뒤 [재개]를 누르세요.")
             elif manual_job:
+                # 12-30 사용자 "전부 막아 자동때처럼": ④ 만 멈추던 것 → ① 재고 측정·07 부분 보수·수동 이동도 멈춤
                 self.stop_all(f"CCTV 침입 ({manual_job})")
                 self.log("WARN", f"[CCTV] {P.CCTV_ALARM} ({n}명) → {manual_job} 멈춤")
-                what = ("④ 단차 검사를 멈췄습니다.<br>사람이 작업구역 밖으로 나간 것을 확인한 뒤 [④ 단차 검사] 버튼을 다시 누르세요.")
+                again = {"④ 단차 검사": "[④ 단차 검사]", "① 재고 측정": "[재고 측정]", "부분 보수": "[부분 보수]"}.get(manual_job)
+                if again:
+                    what = (f"<b>{manual_job}</b>: 멈춤 요청을 보냈습니다.<br>사람이 작업구역 밖으로 나간 것을 확인한 뒤 "
+                            f"{again} 버튼을 다시 누르세요.<br>(사람이 있는 동안 수동 동작은 모두 막힘)")
+                else:                                  # 관절·직교 이동·홈·그리퍼: 작업 노드에 도중 멈춤이 없음 (지금 이동은 끝까지)
+                    what = ("<b>수동 이동</b>: 지금 하는 이동은 끝까지 갑니다 (작업 노드가 수동 이동 도중 멈춤을 받지 않음).<br>"
+                            "필요하면 TP 비상정지를 누르세요. 사람이 있는 동안 다음 수동 동작은 모두 막힘")
             else:
                 self.log("WARN", f"[CCTV] {P.CCTV_ALARM} ({n}명)")
                 what = None
