@@ -14,7 +14,8 @@ flatten_region 과 같은 값을 받는다. go 를 주지 않으면 요청을 �
   done 과 failed 는 스크래퍼를 반납하고 찍는 자리로 돌아온 뒤, 또는 멈춘 뒤에만 보낸다. seq 는 노드를 다시 켜도 늘기만 한다.
 
 같은 req_id 는 한 번만 실행하고, 끝난 요청이 다시 오면 그 답을 다시 보낸다 (노드를 다시 켜면 잊는다). 실행 중에 다른 요청이 오면 거절한다.
-멈췄거나 스크래퍼를 쥔 채 끝났으면 사람이 확인하고 노드를 다시 켤 때까지 모든 요청을 거절한다.
+멈췄거나 스크래퍼를 쥔 채 끝났으면 사람이 확인하고 노드를 다시 켤 때까지 요청을 거절한다.
+  단, 요청에 "again": true 가 있으면 다시 받는다 (12-30 jhk 사용자). 작업 노드가 HMI [재시도]·[시작] 을 받아 스크래퍼를 받침에 돌려놓은 뒤에 붙인다. 로봇 상태와 그리퍼 폭은 시작할 때 check 가 다시 본다.
 """
 import json
 import queue
@@ -79,6 +80,9 @@ class Serve(Node):
                 return
             if req_id in self.last:                                    # 같은 요청은 다시 실행하지 않는다
                 return self.say(req_id, **{k: v for k, v in self.last[req_id].items() if k not in ("req_id", "seq")})
+            if self.blocked and self.now is None and d.get("again") is True:
+                self.get_logger().info(f"사람이 확인하고 다시 시작함. 잠금을 풂: {self.blocked}")
+                self.blocked = None
             if why := self.blocked or (self.now and f"다른 요청 {self.now} 을 실행 중"):
                 return self.say(req_id, False, state="rejected", reason=why)
             self.now, self.halted = req_id, False

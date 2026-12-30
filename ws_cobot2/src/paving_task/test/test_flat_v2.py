@@ -167,12 +167,12 @@ def test_stop_reaches_v2(pair, how):
         send(pair.link, **how)
     t.join(8)
     assert out and "스크래퍼를 쥔 채" in out[0] and pair.serve.halted and pair.link.st["state"] in (H.STOPPED, H.ALARM)
-    pair.link.stop_reason, pair.link.st["state"], pair.link.hb = None, H.RUNNING, None          # 확인 없이 다시 시작하면 v2 가 거절한다
+    assert pair.link.flat_stuck                                         # 작업 스크립트가 다음 [시작] 때 스크래퍼를 돌려놓음
+    pair.link.stop_reason, pair.link.st["state"], pair.link.hb = None, H.RUNNING, None          # 사람이 [시작] 을 누르면 껐다 켜지 않아도 다시 받는다 (12-30 사용자)
+    pair.answers((dict(GOOD), None, False))
     out, t = pair.go()
-    until(lambda: pair.link.st["alarm"] and "불합격" in pair.link.st["alarm"]["msg"])
-    assert "노드를 다시 켤 것" in pair.link.st["alarm"]["msg"] and len(pair.asked) == 1
-    send(pair.link, cmd="stop")
     t.join(8)
+    assert out == ["ok"] and len(pair.asked) == 2 and pair.serve.blocked is None
 
 
 def test_pause_is_refused_while_flat(pair):
@@ -186,11 +186,36 @@ def test_pause_is_refused_while_flat(pair):
     assert out and "스크래퍼" not in out[0]
 
 
-def test_holding_failure_does_not_offer_retry(pair):
-    pair.answers(({"state": "failed", "reason": "힘 한도"}, RuntimeError("힘 한도"), True))
+@pytest.mark.parametrize("choice", ["retry", "stop"])
+def test_holding_failure_puts_the_scraper_back_and_retries(pair, choice):
+    """12-30 사용자 "걸려도 재시도나 정지후에 다시 시작 누르면 되게": [재시도] 면 스크래퍼를 돌려놓은 뒤에 다시 요청하고, 노드는 껐다 켜지 않아도 받는다."""
+    order = []
+
+    def one(d, **where):
+        order.append("ask")
+        if len(order) > 1:
+            return dict(GOOD), None, False
+        pair.serve.blocked = "앞 요청이 멈춘 채 끝남"
+        return {"state": "failed", "reason": "힘 한도"}, RuntimeError("힘 한도"), True
+    pair.serve.one = one
+    pair.link.on_flat_retry = lambda: order.append("put")
     out, t = pair.go()
+    until(lambda: pair.link.st["alarm"])
+    a = pair.link.st["alarm"]
+    assert a["actions"] == ["retry", "stop"] and "받침" in a["msg"] and pair.link.st["flat"]["tool"] == "집음"
+    send(pair.link, cmd="action", name=choice, id=a["id"])
     t.join(8)
-    assert out == ["평탄화 실패"] and pair.link.st["alarm"]["actions"] == ["stop"] and pair.link.st["flat"]["tool"] == "집음"
+    if choice == "retry":
+        assert out == ["ok"] and order == ["ask", "put", "ask"] and not pair.link.flat_stuck
+    else:
+        assert out and out != ["ok"] and order == ["ask"] and pair.link.flat_stuck
+
+
+def test_other_clients_are_still_refused_after_a_halt(pair):
+    """again 이 없는 요청은 전처럼 거절한다."""
+    pair.serve.blocked = "멈춘 채 끝남"
+    pair.serve.on_request(types.SimpleNamespace(data=json.dumps(dict(req_id="x", kind="fix", area="lower"))))
+    assert pair.serve.blocked and pair.serve.now is None and pair.serve.todo.empty()
 
 
 def test_real_config_matches_paving():

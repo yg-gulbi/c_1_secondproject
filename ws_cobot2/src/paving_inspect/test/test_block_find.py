@@ -70,6 +70,16 @@ def test_three_together_and_road_blocks():
     assert a is not None and b[0] is s[1]
 
 
+def test_block_beside_the_plate_is_found_by_height():
+    """12-30 15:33 실제: 판이 꽉 차 책상에 놓은 3번을 판에서만 찾다가 '판에서 못 찾음' 으로 멈춤. 밝은 책상이라 색으로는 안 나뉨."""
+    bgr, d, *rest = photo((259, 59, 0), (225, 150, 20))
+    bgr[:] = 170
+    out = dict(spot(223, 147), place='판 옆', angle=17.0)
+    a = pick_places((bgr, d, *rest), [V], [out], [lifted(223, 147)], C, Log())[0]
+    assert a[0]['xy'] == pytest.approx([225, 150], abs=1.5) and abs(a[0]['angle'] - 20) < 3 and a[1]['place_xy'] == a[0]['xy']
+    assert pick_places((bgr, d, *rest), [V], [dict(out, xy=[330, 200])], [lifted(330, 200)], C, Log()) == [None]      # 없으면 다른 블록으로 착각하지 않음
+
+
 @pytest.mark.parametrize('cx, close', [(621.0, False), (504.0, True)])
 def test_hole_looks_narrow_from_the_side_and_right_from_above(cx, close):
     """12-30 12:11 실제: 카메라가 117 mm 옆이라 약 74 mm 를 70 으로 잼. 바로 위에서는 제 크기."""

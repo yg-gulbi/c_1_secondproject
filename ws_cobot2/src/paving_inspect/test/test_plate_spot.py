@@ -48,6 +48,16 @@ def test_missing_or_moved_block_is_noticed():
     assert not still_there(*photo((227.0, 124.0, 75.0, 49.0))[1:], H, spot(THREE), C)      # 세 장 중 한 장이 없음
 
 
+def test_full_plate_never_means_the_desk(monkeypatch):
+    """12-30 사용자 "항상 도로에다가 놓으라고 했는데": 판에 자리가 없으면 None → 도로. 책상은 쓰지 않음."""
+    from paving_inspect import plate_spot as PS
+    near, got = (227.0, 137.0, 0.0), {'x': 203.0, 'y': 267.0, 'angle': 110.0, 'z': 10.8, 'on_plate': False}
+    monkeypatch.setattr(PS, 'find_free', lambda *a, **k: got)
+    assert plan_plate(*photo(ONE), H, near, C) is None
+    got['on_plate'] = True
+    assert plan_plate(*photo(ONE), H, near, C)['place'] == '판'
+
+
 def test_next_group_leaves_room_for_the_fingers():
     near = (227.0, 137.0, 0.0)
     a = plan_plate(*photo(ONE), H, near, C)

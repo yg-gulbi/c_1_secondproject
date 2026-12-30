@@ -127,3 +127,14 @@ def test_wider_hole_is_searched_wider():
     from paving_inspect.repair_node import wide_cfg
     s = {'gap': {'over_mm': 4.0, 'margin_mm': 14.0}, 'bed': 1}
     assert wide_cfg(s, 2.5)['gap'] == {'over_mm': 6.5, 'margin_mm': 14.0} and s['gap']['over_mm'] == 4.0 and wide_cfg(s, 0.0) is s
+
+
+def test_small_force_before_the_face_is_not_a_block():
+    """12-30 15:05 실제: 허공에서 2 N 이 느껴져 블록에 닿기 9~17 mm 전에 '4 mm 밀었음' 으로 끝남."""
+    cells, frame, block = layout()
+    p = plan_widen(cells, [1, 2, 3], frame, block, COEF, C)[:1]
+    r = Row(1, p[0]['xy'][0] + p[0]['face'], 2.0)
+    true = r.dr.get_tool_force
+    r.dr.get_tool_force = lambda ref: [true(ref)[0] - (3.5 if r.goal is not None and r.f == 0.0 and r.t % 1 > .5 else 0.0), 0, 0, 0, 0, 0]
+    out = go(r, p, 1, 'widen')
+    assert r.moved == pytest.approx(2.0, abs=.5) and moved(out) > 1.0

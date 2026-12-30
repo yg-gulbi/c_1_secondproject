@@ -140,6 +140,13 @@ def lay_cells(plans, before, after):
     return out
 
 
+def too_far(cells, gone, frame, skip_x):
+    """뺄 칸 중 끝 줄이라 보수하지 않는 칸 번호 (가운데 X 가 skip_x 보다 먼 것). skip_x 가 None 이면 막지 않는다."""
+    if skip_x is None:
+        return []
+    return [c.cell_id for c in cells if c.cell_id in gone and float(frame.to_base(*c.center_uv)[0]) > skip_x]
+
+
 class RunStop(RuntimeError):
     """아무것도 쥐지 않은 채 멈출 일 (판정이 사람을 부름, 도로에 못 놓음 등)."""
 
@@ -199,6 +206,9 @@ def main(args=None):
         units = lift_units(cells, cell, block, need)
         gone = [c.cell_id for _, g in units for c in g]
         record.update(pattern=pattern, gone=gone, units=[[c.cell_id for c in g] for _, g in units])
+        far = too_far(cells, gone, frame, cfg.get('skip_x'))
+        if far:                                             # 로봇에 연결하기 전
+            raise ValueError(f'끝 줄({far}번)은 부분 보수를 하지 않음: 팔이 펴져 다지다 안전 정지됨. 손으로 고칠 것')
         st.set(gone=gone, msg=f'{gone}번 칸 보수 준비')
         lift_rec['pattern'] = pattern
 
@@ -506,7 +516,7 @@ def main(args=None):
             def find_place(plan, k):
                 nonlocal road
                 spot = plan_plate(*plate, plan, PLATE_NEAR, carry, list(zip(plans, spots[:k]))) if plate else None      # 앞서 놓은 블록은 사진에 보여 피한다
-                if spot is None:
+                if spot is None:                            # 판이 차면 늘 도로 (12-30 사용자)
                     road = road or shoot('road', True)
                     return plan_place(*road, frame, plan, res0['level']['coef'], shot[2], carry, dcfg['level'])
                 try:                                        # 판에 못 놓을 때 든 채 바로 갈 도로의 빈 곳을 잡기 전에 봐 둠 (12-30 사용자). 도로 사진은 처음 한 번

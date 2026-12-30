@@ -410,6 +410,16 @@ def _grab(robot, hand, plan, z, cfg, log, sleep, out, spot):
     return out
 
 
+def held_low(lifted, spot, r):
+    """블록 밑면이 계산보다 손에서 얼마나 낮은지 (기울어 물렸거나 덜 물림). 뺀 블록을 내려놓을 때 예상보다 높게 닿은 양이 그것이다.
+    판은 늘 1.5 쯤 낮게 닿아 (판 높이 값이 어긋난 것인지 모름) 높게 닿은 것만 본다."""
+    over = lifted.get('place_over_mm')
+    if over is None:
+        return 0.0
+    over = max(0.0, over) if 'place' in spot and not lifted.get('spare_why') else over
+    return 0.0 if abs(over) < 0.5 else max(-r['held_max_mm'], min(r['held_max_mm'], over))
+
+
 def run_reinstall(robot, hand, plan, lifted, spot, bed_off, cfg, log, lay_y=None, force=None):
     """다진 뒤 도로에 둔 블록을 다시 집어 빈 자리에 놓는다. 반환 결과 dict. 못 하면 LiftAbort (holding 이면 블록을 쥔 채).
     plan: 뺄 때의 plan_lift 결과. lifted: 뺄 때의 run_lift 결과 (grip_z, place_xy, place_z).
@@ -447,16 +457,47 @@ def run_reinstall(robot, hand, plan, lifted, spot, bed_off, cfg, log, lay_y=None
 
     # 2. 빈 자리에 내리기
     shift = bed_off - float(np.mean([float(v) for v in plan['dev_mm'].values()]))
-    z = lifted['grip_z'] + shift
-    out.update(expect_z=round(z, 2), bed_shift_mm=round(shift, 2))
+    held = held_low(lifted, spot, r)                        # 블록이 손에 그만큼 낮게 물려 있음 (12-30 15:08 실제: 도로에서도 빈 자리에서도 3.3 높게 닿음)
+    z = lifted['grip_z'] + shift + held
+    out.update(expect_z=round(z, 2), bed_shift_mm=round(shift, 2), held_mm=round(held, 2))
     robot.movel([x, y, m['travel_z'], *o], *fast)
     stay = bool(cfg['place'].get('stay'))                   # 닿으면 올라갔다 오지 않고 바로 놓음 (12-28 사용자)
-    q = robot.probe_z(x, y, z + r['above_mm'], z - r['below_mm'], o, dict(cfg['check'], stay=True) if stay else cfg['check'])
-    log.info(f'빈 자리에 내리기: {q.reason}' + (f', Z {q.z:.2f}' if q.z is not None else '') + f' (예상 {z:.2f}, 뺄 때보다 {shift:+.2f})')
-    off = None if q.z is None else q.z - z
-    if q.ok and off is not None and -r['below_mm'] <= off <= r['high_mm']:
+    check = dict(cfg['check'], stay=True) if stay else cfg['check']
+
+    def lower(x, y):
+        q = robot.probe_z(x, y, z + r['above_mm'], z - r['below_mm'], o, check)
+        log.info(f'빈 자리에 내리기: {q.reason}' + (f', Z {q.z:.2f}' if q.z is not None else '') + f' (예상 {z:.2f}, 뺄 때보다 {shift:+.2f}, 손에 낮게 물린 양 {held:+.1f})')
+        return q, None if q.z is None else q.z - z
+
+    def lift_up():
+        robot.movel([*robot.current_pos()[:2], z + r['above_mm'], *o], *slow)
+    (x0, y0), tried = (x, y), []
+    q, off = lower(x, y)
+    if q.ok and off is not None and off > r['high_mm']:     # 걸림: 되돌리지 않고 조금씩 옮겨 다시, 그래도 안 되면 가장 낮게 닿은 자리에 그냥 놓음 (12-30 사용자 "그냥 놔야지")
+        tried.append((off, x, y))
+        for dx, dy in r['shifts']:
+            lift_up()
+            log.info(f'예상보다 {off:+.1f} mm 에서 닿음 → 앞뒤 {dx:+.1f}, 옆 {dy:+.1f} mm 옮겨 다시')
+            x, y = x0 + dx, y0 + dy
+            q, off = lower(x, y)
+            if not q.ok or off is None:
+                break
+            tried.append((off, x, y))
+            if off <= r['high_mm']:
+                break
+        low = min(tried)
+        if q.ok and off is not None and off > r['high_mm'] and low[0] <= r['drop_mm']:
+            if (x, y) != low[1:]:
+                lift_up()
+                x, y = low[1:]
+                q, off = lower(x, y)
+            if q.ok and off is not None and off <= r['drop_mm']:
+                log.warn(f'옮겨 봐도 {off:+.1f} mm 높음 → 그대로 놓고 위에서 누름. 마지막 사진으로 판정')
+                out['forced'] = True
+    out['tries'] = len(tried) or 1
+    if q.ok and off is not None and off >= -r['below_mm'] and (off <= r['high_mm'] or out.get('forced')):
         if force is not None:
-            out.update(seat(robot, hand, force, plan, [x, y, q.z], cfg, log), seat_z=round(q.z, 2), seat_over_mm=round(off, 2), where='gap', done=True)
+            out.update(seat(robot, hand, force, dict(plan, held_mm=held), [x, y, q.z], cfg, log), seat_z=round(q.z, 2), seat_over_mm=round(off, 2), where='gap', done=True)
             return out
         if not stay:
             robot.movel([x, y, q.z, *o], *slow)
@@ -499,7 +540,7 @@ def seat(robot, hand, force, plan, at, cfg, log):
             x, y = now
             robot.movel([x, y, up, *o], *slow)
     out.update(seat_xy=[round(x, 2), round(y, 2)], release_width=round(hand.open(g['open_mm']), 1))
-    top = z + g['bite_mm'] + tip_rise(g['width_mm'])        # 다문 손끝이 윗면에 닿을 TCP Z
+    top = z + g['bite_mm'] + tip_rise(g['width_mm']) - plan.get('held_mm', 0.0)       # 다문 손끝이 윗면에 닿을 TCP Z
     robot.movel([x, y, top + 30.0, *o], *slow)
     hand.close()
     n, tops = len(plan['cells']), []

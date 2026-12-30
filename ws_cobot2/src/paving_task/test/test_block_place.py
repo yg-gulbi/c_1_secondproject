@@ -140,14 +140,21 @@ class World:
             self.f[1] = -over * (self.stx or [3000] * 3)[1] / 1000.0
             if not self.stx and abs(over) > .3:
                 self.bad.append(f"순응 없이 판으로 경계석을 {over:.1f} mm 밂")
-        assert abs(v) + 38 < 45 and u - 35 > 0 and u + 35 < self.end(a), "판이 벽에 닿음"
+        push = min(u - 35, 0.0) + max(u + 35 - self.end(a), 0.0)       # 줄 끝 경계석: 홈 안에서 옆으로 가면 막힘 (12-30)
+        if self.inside and push:
+            self.p[0] -= push
+            self.f[0] = -push * (self.stx or [3000] * 3)[0] / 1000.0
+            if not self.stx and abs(push) > .3:
+                self.bad.append(f"순응 없이 판으로 끝 경계석을 {push:.1f} mm 밂")
+            u -= push
+        assert abs(v) + 38 < 45 and u - 35 > -.05 and u + 35 < self.end(a) + .05, "판이 벽에 닿음"
         assert all(b["a"] != a or u - 35 > b["u"] + b["hu"] for b in self.blocks), "판이 놓인 블록에 닿음"
         m = LV.box(u - 35, u + 35, 0, 90)
         ground = float(np.mean(self.sand.setdefault(a, np.full(sim.SHAPE, GRAVEL))[m])) + self.plate_err + (2.4 if self.inside is False else 0.0)      # 2.4: 12-29 14:39 경계석에 걸친 높이
         if h < ground:
             assert self.stx, "순응 없이 누름"
             self.on_curb += self.inside is False and self.stx[2] > 5000      # 경계석 위에서 두드림
-            self.f = [0.0, self.f[1], (ground - h) * self.stx[2] / 1000.0 * self.hard]
+            self.f = [self.f[0], self.f[1], (ground - h) * self.stx[2] / 1000.0 * self.hard]
             self.p[2] = ground + LV.PLATE_TCP
             self.max_force = max(self.max_force, 0.0)
             if self.f[2] > 0.5:
@@ -2434,6 +2441,27 @@ def test_whole_tamping_feels_both_curbs(monkeypatch, area, off):
         a, b = (float(q) for q in m.split("붙여 Y ")[1].split(")")[0].split(", "))
         assert abs(a - (mid - PLATE_ROOM + .3)) < .25 and abs(b - (mid + PLATE_ROOM - .3)) < .25, (a, b, mid)
     assert k.did == ["flat"] and k.ended[-1][0] == "DONE"
+
+
+@pytest.mark.parametrize("area", ["lower", "upper"])
+@pytest.mark.parametrize("wall", [True, False])
+def test_whole_tamping_goes_up_to_the_end_curbs(monkeypatch, area, wall):
+    """12-30 사용자: 줄 양 끝 자리는 X 로 밀어 경계석을 찾고 붙여서 두드린다. 가운데 자리는 그대로. 못 찾으면 처음 자리에서."""
+    w, k = World(droop=1.0), FlatLink("start")
+    monkeypatch.setattr(LV, "PROBE_STIFF", 500.0)
+    monkeypatch.setattr(FlatLink, "area", lambda self: area)
+    monkeypatch.setattr(FlatLink, "codes", lambda self: {area: PL.CODES["1"]})
+    if not wall:
+        monkeypatch.setitem(LV.END_TOUCH, "reach_mm", 1.0)
+    run(monkeypatch, w, link=k, area=area, **FLAT)
+    text = [m for m in w.out if "번 두드림" in m]
+    assert "5자리 중 5자리" in tamped(w)[0] and len(text) == 5 and all("5번 두드림" in m for m in text), text
+    assert ["경계석에 붙임" in m for m in text] == [wall, False, False, False, wall], text
+    assert not w.on_curb and not w.bad and w.max_force < 25 and not w.tool, (w.on_curb, w.bad, w.max_force)
+    if wall:
+        xs = [float(m.split("X ")[1].split(",")[0]) for m in text]
+        lo, hi = w.beds[area]["x"]
+        assert xs[0] - 35 - lo < 1.5 and hi - xs[-1] - 35 < 1.5, (xs, lo, hi)
 
 
 def test_tamping_between_blocks_feels_the_curbs_too(monkeypatch):

@@ -2,7 +2,7 @@
 
 카메라로 붙이는 방식(plate_cover)은 12-30 14:06 실물에서 틈을 3~4 mm 넓게 보고 경계석에 걸쳤다. 깊이 영상에서는 경계석 끝이 약 10 mm 에 걸쳐 번진다.
 여기서는 전에 걸리지 않고 들어갔던 자리로 먼저 내려간 뒤(부른 쪽이 _touch 로 확인), 자갈 조금 위에서 Y 로만 민다. 판이 이미 홈 안이라 경계석 위에 얹히지 않는다.
-길이 방향(X)은 블록이 밀려날 수 있어 밀지 않는다.
+길이 방향(X)은 블록이 밀려날 수 있어, 블록이 없는 인도 전체 다짐의 양 끝 자리에서만 민다 (find_end, 12-30 사용자).
 """
 import time
 
@@ -13,10 +13,11 @@ class FeelError(RuntimeError):
     """경계석을 못 찾음. 부른 쪽은 정해 둔 자리에서 다진다."""
 
 
-def _side(robot, x, y, z, o, sign, c, log, sleep, clock):
-    """(x, y) 에서 sign 쪽으로 밀어 닿은 Y. 끝나면 off_mm 떨어진 자리에 순응을 푼 채 서 있다."""
+def _side(robot, x, y, z, o, sign, c, log, sleep, clock, axis=1):
+    """(x, y) 에서 axis (0: X, 1: Y) 의 sign 쪽으로 밀어 닿은 자리. 끝나면 off_mm 떨어진 자리에 순응을 푼 채 서 있다."""
     dr = robot.dr
-    goal = [x, y + sign * c['reach_mm'], z, *o]
+    goal, name = [x, y, z, *o], 'XY'[axis]
+    goal[axis] += sign * c['reach_mm']
     why = robot.ws.check(goal)
     if why:
         raise ValueError(f'이동 거부 (SR-S06): {why}')
@@ -34,11 +35,11 @@ def _side(robot, x, y, z, o, sign, c, log, sleep, clock):
         plan_s = c['reach_mm'] / c['vel']
         while clock() - t0 < 2 * plan_s + 3.0:
             d = np.array(dr.get_tool_force(dr.DR_BASE)[:3], float) - rest
-            f = float(np.hypot(*d[:2]))
+            f = float(np.hypot(*d[:2])) if axis == 1 else abs(float(d[0]))      # X 로 밀 때 옆 경계석에 스치는 힘은 안 봄
             if f > c['push_n']:
-                hit = robot.current_pos()[1]
+                hit = robot.current_pos()[axis]
                 robot._move_stop()
-                log.info(f"  {'+Y' if sign > 0 else '-Y'} 쪽 경계석에 닿음: Y {hit:.2f} ({f:.1f} N)")
+                log.info(f"  {'+' if sign > 0 else '-'}{name} 쪽 경계석에 닿음: {name} {hit:.2f} ({f:.1f} N)")
                 break
             idle = idle + 1 if dr.check_motion() == 0 else 0
             if idle >= 3 and clock() - t0 > 0.9 * plan_s:       # 명령 직후의 0 은 아직 출발 전
@@ -55,9 +56,20 @@ def _side(robot, x, y, z, o, sign, c, log, sleep, clock):
         raise
     finally:
         dr.release_compliance_ctrl()
-    back = y if hit is None else hit - sign * c['off_mm']
-    robot.movel([x, back, z, *o], c['vel'], 2 * c['vel'])
+    back = [x, y, z, *o]
+    if hit is not None:
+        back[axis] = hit - sign * c['off_mm']
+    robot.movel(back, c['vel'], 2 * c['vel'])
     return hit
+
+
+def find_end(robot, x, y, z, o, sign, c, log, sleep=time.sleep, clock=time.monotonic):
+    """줄 끝 경계석 (sign -1: 앞 벽, +1: 끝 벽) 을 X 로 살살 대 보고, 붙여서 두드릴 판 가운데 X 를 돌려준다. 판은 그 자리에 떠 있다.
+    안 닿으면 처음 자리로 돌아와 FeelError."""
+    hit = _side(robot, x, y, z, o, sign, c, log, sleep, clock, axis=0)
+    if hit is None:
+        raise FeelError(f"{'+' if sign > 0 else '-'}X 쪽 경계석이 {c['reach_mm']:.0f} mm 안에서 안 닿음")
+    return hit - sign * c['off_mm']
 
 
 def find_ys(robot, x, y, z, o, c, log, sleep=time.sleep, clock=time.monotonic):

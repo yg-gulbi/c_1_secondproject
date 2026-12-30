@@ -32,7 +32,7 @@ PLAN = plan_tamp(view(), FRAME, CFG, [0.0, 0.0], Y)
 LONG = plan_tamp(view(gap=Gap(200.0, 300.0, 0.0, 80.0)), FRAME, CFG, [0.0, 0.0], Y)          # 세로 칸 옆 가로 묶음까지 뺀 자리 (약 100)
 
 
-def go(heights=(-14.0, -15.0), dry=False, held=19.6, fail=None, force=40.0, plan=PLAN):
+def go(heights=(-14.0, -15.0), dry=False, held=19.6, fail=None, force=20.0, plan=PLAN):
     """heights: 판이 닿는 높이 (전, 후). None 이면 안 닿음."""
     ws = Workspace(**{k: tuple(v) if isinstance(v, list) else v for k, v in INSP['workspace'].items()})
     seq = list(heights)
@@ -209,6 +209,14 @@ def test_repair_tap_raises_only_the_limit_and_keeps_the_first_project_values():
     t, f = tap_cfg(CFG, FLAT), FLAT['tap']
     assert t['max_force_n'] == 60.0 and f['max_force_n'] == 45.0
     assert {k: v for k, v in t.items() if k != 'max_force_n'} == {k: v for k, v in f.items() if k != 'max_force_n'}
+
+
+def test_last_row_is_tapped_softly():
+    """12-30 18:52 실제: X 620 에서 깊이 3 mm, 40 N 에 안전 정지. ② 전체 다짐은 1.5 mm 로 같은 자리를 다짐."""
+    from paving_inspect.repair_tamp import tap_cfg
+    near, far = tap_cfg(CFG, FLAT, 543.0), tap_cfg(CFG, FLAT, 619.58)
+    assert near == tap_cfg(CFG, FLAT) and near['depth_mm'] == 3.0
+    assert far['depth_mm'] == 1.5 and far['abort_force_n'] == 30.0 and far['count'] == near['count'] and far['stiffness'] == near['stiffness']
 
 
 def test_bed_middle_is_measured_from_the_curbs():

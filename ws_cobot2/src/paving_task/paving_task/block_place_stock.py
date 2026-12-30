@@ -2617,10 +2617,10 @@ def main(args=None):
         move(*plate_dock(40)[:3], 20, DOWN_ACC, ori=LV.PLATE_PICK[3:])
         move(*plate_dock(80)[:3], DOWN_VEL, DOWN_ACC, ori=LV.PLATE_PICK[3:])
 
-    def tap(x, y, z, low):
-        """닿은 높이 z 위 10 mm 에서 low 까지 LV.TAPS 번 두드리기 (순응 제어). 한도를 넘으면 바로 들고, 다음부터 덜 내려감.
+    def tap(x, y, z, low, lift=LV.TAP_LIFT):
+        """닿은 높이 z 위 lift (10 mm) 에서 low 까지 LV.TAPS 번 두드리기 (순응 제어). 한도를 넘으면 바로 들고, 다음부터 덜 내려감.
         반환: (가장 큰 힘, 두드린 횟수, 한도를 넘은 횟수, 끝까지 했는지). 닿은 높이까지 줄여도 넘으면 그만둠."""
-        up = [x, y, z + LV.TAP_LIFT, *LV.PLATE_ORI]
+        up = [x, y, z + lift, *LV.PLATE_ORI]
         hits = overs = 0
         move(*up[:3], 30, DOWN_ACC, ori=LV.PLATE_ORI)
         set_ref_coord(DR_BASE)
@@ -2636,7 +2636,7 @@ def main(args=None):
                 link.checkpoint()
                 hits += 1
                 for p in ([x, y, low, *LV.PLATE_ORI], up):
-                    over, least = False, (z + LV.TAP_LIFT - low) / LV.TAP_VEL
+                    over, least = False, (z + lift - low) / LV.TAP_VEL
                     amovel(posx(*p), vel=LV.TAP_VEL, acc=LV.TAP_ACC, ref=DR_BASE, mod=DR_MV_MOD_ABS)
                     t0 = time.monotonic()
                     while True:
@@ -2666,16 +2666,31 @@ def main(args=None):
             release_compliance_ctrl()
         return peak, hits, overs, True
 
+    def feel_arm():
+        """plate_touch 가 쓰는 로봇."""
+        from types import SimpleNamespace as NS
+        return NS(dr=NS(DR_BASE=DR_BASE, DR_MV_MOD_ABS=DR_MV_MOD_ABS, set_ref_coord=set_ref_coord, task_compliance_ctrl=lambda s: task_compliance_ctrl(stx=s),
+                        release_compliance_ctrl=release_compliance_ctrl, amovel=amovel, check_motion=check_motion, get_tool_force=lambda ref: base_ft() or stop_with("ROBOT_ERROR", "툴 힘 값을 읽지 못함")),
+                  ws=NS(check=lambda p: None), posx=posx, _move_stop=move_stop, current_pos=lambda: list(get_current_posx(ref=DR_BASE)[0])[:6],
+                  movel=lambda p, vel, acc: move(*p[:3], vel, acc, ori=tuple(p[3:])))
+
+    def feel_end(x, y, hit, sign):
+        """줄 끝 자리에서 땅에 닿은 뒤(hit): 조금 들어 X 로 끝 경계석을 살살 대 보고 (순응 제어), 붙여서 두드릴 X 를 돌려줌 (12-30 사용자). 못 찾으면 None."""
+        from paving_inspect.plate_touch import FeelError, find_end
+        c = LV.END_TOUCH
+        up = hit + c["up_mm"]
+        move(x, y, up, 10, DOWN_ACC, ori=LV.PLATE_ORI)
+        try:
+            return find_end(feel_arm(), x, y, up, LV.PLATE_ORI, sign, c, log, sleep=time.sleep, clock=time.monotonic)
+        except FeelError as e:
+            log.warn(f"  {e} -> 지금 자리에서 두드림")
+            return None
+
     def feel_curbs(x, y, hit, c):
         """판이 (x, y) 홈 안에서 땅에 닿은 뒤(hit): 조금 들어 양쪽 경계석을 살살 대 보고 두드릴 Y 들을 돌려줌 (plate_touch, 12-30 사용자). 못 찾으면 [y].
         끝나면 판은 홈 안 (x, y) 에 떠 있음."""
-        from types import SimpleNamespace as NS
-
         from paving_inspect.plate_touch import FeelError, find_ys
-        arm = NS(dr=NS(DR_BASE=DR_BASE, DR_MV_MOD_ABS=DR_MV_MOD_ABS, set_ref_coord=set_ref_coord, task_compliance_ctrl=lambda s: task_compliance_ctrl(stx=s),
-                       release_compliance_ctrl=release_compliance_ctrl, amovel=amovel, check_motion=check_motion, get_tool_force=lambda ref: base_ft() or stop_with("ROBOT_ERROR", "툴 힘 값을 읽지 못함")),
-                 ws=NS(check=lambda p: None), posx=posx, _move_stop=move_stop, current_pos=lambda: list(get_current_posx(ref=DR_BASE)[0])[:6],
-                 movel=lambda p, vel, acc: move(*p[:3], vel, acc, ori=tuple(p[3:])))
+        arm = feel_arm()
         up = hit + c["up_mm"]
         move(x, y, up, 10, DOWN_ACC, ori=LV.PLATE_ORI)
         try:
@@ -2733,6 +2748,11 @@ def main(args=None):
             ys = feel_curbs(x, y, hit, touch) if method == "touch" else [y]
             if len(ys) > 1 or ys != [y]:
                 prog["plate_dy"][-1] = sum(ys) / len(ys) - cam  # 다음 자리는 잰 가운데로 내려감
+            # 인도 전체 다짐의 양 끝 자리 (블록이 없을 때만): 끝 경계석까지 밀어 붙이고, 홈에서 안 빠지게 조금씩만 들며 두드림
+            sign = (-1 if i == 1 else 1) if whole and method != "touch" and LV.END_TOUCH and len(spots) > 1 and i in (1, len(spots)) else 0
+            end_x = feel_end(x, y, hit, sign) if sign else None
+            if end_x is not None:
+                x = end_x
             peak = hits = overs = 0
             felt, depth, done = ys != [y], hit - low, []
             if felt:
@@ -2750,7 +2770,7 @@ def main(args=None):
                         ok = True
                         continue
                     hit, low = h, min(h, max(low, h - depth))   # 앞에서 두드려 내려간 만큼 더 깊이 가지 않게
-                p1, h1, o1, ok = tap(x, yi, hit, low)
+                p1, h1, o1, ok = tap(x, yi, hit, low, LV.TAP_LIFT if end_x is None else LV.END_TOUCH["up_mm"])
                 peak, hits, overs = max(peak, p1), hits + h1, overs + o1
                 done.append(yi)
                 if felt:
@@ -2761,7 +2781,11 @@ def main(args=None):
             prog["tapped"] += bool(done) and ok
             log.info(f"  다지기 {i}/{len(spots)}: X {x:.1f}, 닿은 높이 예상보다 {hit - want:+.1f} mm, {hits}번 두드림, 최대 {peak:.0f} N"
                      + (f" (양쪽 경계석에 붙여 Y {ys[0]:.1f}, {ys[-1]:.1f})" if len(ys) > 1 else "")
+                     + (f" ({'앞' if sign < 0 else '끝'} 경계석에 붙임)" if end_x is not None else "")
                      + (f", {LV.TAP_ABORT:.0f} N 을 {overs}번 넘어 그때마다 {LV.TAP_EASE:.0f} mm 덜 내려감" if overs else ""))
+            if end_x is not None:                               # 경계석을 긁으며 올라오지 않게 먼저 떨어짐
+                x -= sign * 2.0
+                move(x, y, hit + LV.END_TOUCH["up_mm"], 10, DOWN_ACC, ori=LV.PLATE_ORI)
             move(x, y, top, 30, DOWN_ACC, ori=LV.PLATE_ORI)
             if not ok:
                 log.warn(f"  닿은 높이까지만 내려가도 {LV.TAP_ABORT:.0f} N 을 넘음 -> 이번 작업에서는 다지지 않음")
@@ -3068,6 +3092,17 @@ def main(args=None):
         log.info(f"HMI [계획 적용]: 진행 상황 초기화, 처음부터 ({AREA_KO[area]} {len(jobs)}개)")
 
     link.can_reset, link.on_reset = can_reset, reset_job
+
+    def flat_again():
+        """평탄화가 걸려 멈춘 뒤 HMI [재시도] (12-30 사용자): 자세 그대로 곧게 올라가고, 스크래퍼를 쥐고 있으면 받침에 돌려놓음."""
+        if LV.HELD_RANGE[0] <= eyes.width() <= LV.HELD_RANGE[1]:
+            prog["tool"] = True
+            put_tool()
+        now = get_current_posx(ref=DR_BASE)[0]
+        move(*now[:2], max(now[2], LV.CARRY if now[0] < TRAVEL_FAR_X else TRAVEL_FAR_Z), DOWN_VEL, DOWN_ACC, ori=now[3:6])
+        go_travel(*RACK_VIEW[:2])                               # 평탄화는 182 위에서 시작하는데 받침 쪽(먼 쪽)은 140 까지만 올라감. 처음에도 적재대를 본 자리에서 시작함
+
+    link.on_flat_retry = flat_again
 
     def finish_carry():
         """불량을 버리러 가거나 꺼내 두러 가다 멈췄으면 마저 하고 새로 집음."""
@@ -3716,6 +3751,10 @@ def main(args=None):
                 if not rclpy.ok():                              # Ctrl+C·launch 종료로 통신이 끊겨서 난 예외 -> 다시 기다리지 않고 끝냄
                     raise KeyboardInterrupt from e
                 first = first and not prog["measured"]          # 적재대를 다 쟀으면 다음은 '이어서'
+                if link.flat_stuck is True:                     # 평탄화가 쥔 채 멈춤 (12-30): 다음 [시작] 때 자세 그대로 올라가 받침에 돌려놓고 이어서 함
+                    link.flat_stuck = False
+                    if not prog["holding"] and not prog["tool"] and LV.HELD_RANGE[0] <= eyes.width() <= LV.HELD_RANGE[1]:
+                        prog["tool"] = True
                 if isinstance(e, EyeError):
                     log.error(f"{e}")
                     link.alarm("TARGET_INVALID", f"{e}. [정지] -> [시작]으로 이어서 하기")

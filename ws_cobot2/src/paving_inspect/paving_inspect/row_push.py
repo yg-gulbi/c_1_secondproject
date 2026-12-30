@@ -78,10 +78,10 @@ def push_x(robot, at, o, sign, face, limit, c, log, what, sleep=time.sleep, cloc
             f = -sign * (float(dr.get_tool_force(dr.DR_BASE)[0]) - rest)        # 미는 반대 방향 힘만
             now = robot.current_pos()[0]
             out['force_n'] = round(max(out['force_n'], f), 1)
-            if out['touched'] is None and f > c['load_n']:
+            if out['touched'] is None and f > c['load_n'] and sign * (now - x) > face - c['early_mm']:
                 out['touched'] = round(now, 2)
             if out['touched'] is not None:
-                out['moved_mm'] = round(max(0.0, sign * (now - out['touched'])), 2)
+                out['moved_mm'] = round(max(0.0, min(sign * (now - out['touched']), sign * (now - x) - face + 1.0)), 2)     # 닿기 전에 힘이 튀었어도 블록 면(±1)부터 셈
             stop = '끝까지 붙음' if f > c['push_n'] else f'{limit:.0f} mm 밀었음' if out['moved_mm'] >= limit else None
             if stop is None and out['touched'] is None and sign * (now - x) > face + limit:
                 stop = '블록에 안 닿음'
