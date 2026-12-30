@@ -10,6 +10,7 @@ setup(
         ('share/ament_index/resource_index/packages', ['resource/' + package_name]),
         ('share/' + package_name, ['package.xml']),
         ('share/' + package_name + '/config', ['config/site.json', 'config/bed_lower.json', 'config/robot.json', 'config/areas.json']),
+        ('share/' + package_name + '/models', ['models/ppo_sweep.pt']),
     ],
     install_requires=['setuptools'],
     zip_safe=True,

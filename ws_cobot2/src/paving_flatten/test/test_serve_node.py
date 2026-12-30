@@ -147,7 +147,7 @@ def test_v2_24_bad_requests(tmp_path, monkeypatch):
 
 def test_v2_25_both_sidewalks(tmp_path, monkeypatch):
     """area both: 아래쪽을 끝내고 반납한 뒤 위쪽을 이어서 한다. 마지막 답은 한 번이고 인도마다의 결과가 들어 있다."""
-    more = both(tmp_path, monkeypatch, "lower")
+    more = both(tmp_path, monkeypatch, "lower") | dict(method="v2")
     moved = []
 
     def script(send, wait, w):

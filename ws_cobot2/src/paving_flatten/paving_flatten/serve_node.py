@@ -1,12 +1,13 @@
 """HMI 의 영역 평탄화 요청을 기다렸다가 하나씩 실행하고 상태와 결과를 알린다. docs/parts/flatten/design-v2.md 의 인터페이스
 
 ros2 run paving_flatten flatten_serve --ros-args -p go:=true -p find:=true -p handeye:=T_gripper2camera.npy [-p pick:=...] [-p blade_side:=...]
+인도 전체 요청(area 만)은 PPO 전체 쓸기(ppo_node)로, 영역 요청과 판정은 v2(region_node)로 한다. -p method:=v2 를 주면 모두 v2 로 한다.
 flatten_region 과 같은 값을 받는다. go 를 주지 않으면 요청을 받아도 계획만 하고 로봇을 움직이지 않는다. 터미널에서 묻지 않는다 (each 는 쓰지 않음).
 
 요청 request_topic (기본 /paving/flat_request, std_msgs/String 의 JSON. 이름은 팀과 정하기 전의 임시값)
   {"req_id": "20261226-0001", "kind": "fix" | "check", "region": {...}, "exclude": [...], "d": null}
   {"req_id": "...", "kind": "fix", "area": "lower" | "upper" | "both"}      인도 전체. both 는 아래쪽, 위쪽 순서로 하고 답의 areas 에 인도마다의 결과를 넣는다
-  선택 "last": 1~50  인도 하나의 쓸기 한도 (12-29 chan, HMI 계획의 횟수). 없으면 repair.LAST(10). 합격하면 그 전에 끝남
+  선택 "last": 1~50  인도 하나의 쓸기 한도 (12-29 chan, HMI 계획의 횟수). 없으면 repair.LAST(10). PPO 는 이 값을 쓰지 않고 늘 최대 15 (ppo_node.SAME). 합격하면 그 전에 끝남
   {"req_id": "...", "kind": "stop"}      지금 하는 일을 그 자리에서 멈춘다. 어느 요청이 실행 중이든 듣는다
 답 result_topic (기본 /paving/flat_result, 마지막 값 유지)
   {"req_id", "seq", "state": "accepted" | "running" | "done" | "rejected" | "failed", "reason", "holding": 스크래퍼를 쥐고 있는지, ...}
@@ -29,6 +30,7 @@ from rclpy.signals import SignalHandlerOptions
 from std_msgs.msg import String
 
 from . import repair, stroke_node
+from .ppo_node import FlattenPPO, whole
 from .region_node import SAID, FlattenRegion
 
 ENDED = ("done", "rejected", "failed")
@@ -42,6 +44,9 @@ class Serve(Node):
         self.out = self.create_publisher(String, p("result_topic", "/paving/flat_result"), QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.lock, self.seq, self.last, self.todo = threading.RLock(), 0, {}, queue.Queue()      # last: req_id 마다 마지막 답
         self.now, self.job, self.halted, self.blocked = None, None, False, None                # 실행 중인 req_id 와 노드, 정지 요청을 받았는지, 더 받지 않는 이유
+        self.method = p("method", "ppo")
+        if self.method not in ("ppo", "v2"):
+            raise ValueError(f"method 는 ppo 나 v2: {self.method!r}")
         self.create_subscription(String, p("request_topic", "/paving/flat_request"), self.on_request, 10)
 
     def say(self, req_id, keep=True, **more):
@@ -110,8 +115,12 @@ class Serve(Node):
             if more["state"] not in ENDED:
                 self.say(req_id, **more, **where)
         try:
-            node = FlattenRegion()
-            node.asked, node.each, node.tell = d, False, tell
+            if self.method == "ppo" and whole(d):
+                node = FlattenPPO(d)
+            else:
+                node = FlattenRegion()
+                node.asked = d
+            node.each, node.tell = False, tell
             with self.lock:
                 self.job = node
                 if self.halted:
