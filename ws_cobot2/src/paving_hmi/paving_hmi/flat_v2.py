@@ -319,6 +319,7 @@ class V2State:
                 r["think"] = time.time()                      # 새 지도로 생각하기 시작한 시각
             r["phase"] = m.get("phase") or r["phase"]
             r["next"] = m.get("next") if m.get("phase") == "sweep" else None
+            r["swept"] = r.get("swept") or m.get("phase") == "sweep"     # 12-30: 첫 쓸기부터 스크래퍼를 쥠 (3D 손)
         if st == "running" and m.get("phase") == "sweep" and m.get("expect"):
             r["expect"], r["expect_n"] = m["expect"], m.get("strokes")      # 이 쓸기 뒤의 예상 지도 (LiveSand)
         if m.get("map"):

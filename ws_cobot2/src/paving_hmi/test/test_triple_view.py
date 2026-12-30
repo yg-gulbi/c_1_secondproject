@@ -33,3 +33,47 @@ def test_ar_blinks_all_three_cells():
     blocks = [{"cell": i, "no": i + 1, "x": 400 + 25 * i, "y": 150, "angle": 90.0} for i in range(6)]
     items = A.overlay_items("place", {"place": {"current": 3, "cells": [2, 2, 2, 1, 1, 1]}}, blocks)
     assert len(items) == 3 and sum(1 for it in items if it[4]) == 1 and "4·5·6번" in items[1][4]
+
+
+def test_tool_track_ignores_grip_already_closed():
+    """12-30 사용자 "스크래퍼 탬퍼 왜 잡은상태로 시작하냐": 집기 글자 때 그리퍼가 이미 다물려 있으면 아직 안 쥔 것."""
+    t = P.ToolTrack()
+    assert t.update("다짐판 집기", True) is None            # 앞 동작에서 오므린 채
+    assert t.update("다짐판 집기", False) is None           # 벌림
+    assert t.update("다짐판 집기", True) == "tamp"          # 다물어 쥠
+
+
+def test_v2_scraper_only_after_first_sweep():
+    from types import SimpleNamespace
+    from paving_hmi import flat_v2 as F
+    from paving_hmi import hmi_main as M
+    s = F.V2State()
+    w = SimpleNamespace(flat_v2=s, tamp_track=None)
+    s.feed({"req_id": "r", "state": "running", "area": "lower", "phase": "judge", "strokes": 0})
+    assert not M.MainWindow.v2_scraper(w)                   # 찍고 판정 중: 스크래퍼는 받침에
+    s.feed({"req_id": "r", "state": "running", "area": "lower", "phase": "sweep", "strokes": 0})
+    assert M.MainWindow.v2_scraper(w)
+    s.feed({"req_id": "r", "state": "running", "area": "lower", "phase": "judge", "strokes": 1})
+    assert M.MainWindow.v2_scraper(w)                       # 쓸기 사이 다시 잴 때도 쥔 채
+    s.feed({"req_id": "r", "state": "running", "area": "upper", "phase": "judge", "strokes": 0})
+    assert not M.MainWindow.v2_scraper(w)                   # 새 인도 시작
+
+
+def test_v2_scraper_follows_gripper_width():
+    """12-30 사용자 "밑으로 내려갔을때 집고 들어올리는게 맞잖아": 폭이 들어오면 손잡이 폭으로 다문 때부터 손에."""
+    from types import SimpleNamespace
+    from paving_hmi import flat_v2 as F
+    from paving_hmi import hmi_main as M
+    s = F.V2State()
+    node = SimpleNamespace(grip=None)
+    node.scraper_grip = lambda: node.grip
+    w = SimpleNamespace(flat_v2=s, tamp_track=None, node=node)
+    s.feed({"req_id": "r", "state": "running", "area": "lower", "phase": "sweep", "strokes": 0})
+    node.grip = False                                       # 받침으로 내려가는 중 (벌림)
+    assert not M.MainWindow.v2_scraper(w)
+    node.grip = True                                        # 손잡이를 다묾
+    assert M.MainWindow.v2_scraper(w)
+    width = M.HmiNode.on_hand
+    n = SimpleNamespace(hand_w=None, hand_time=0.0)
+    width(n, SimpleNamespace(position=[0.0]))
+    assert n.hand_w is not None

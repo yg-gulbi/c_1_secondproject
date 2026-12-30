@@ -203,6 +203,8 @@ STATE_HINT = {
 
 # 수동 조작 (Control: HOME, GRIPPER_OPEN, GRIPPER_CLOSE, SET_SPEED)
 MANUAL_STATES = (IDLE, READY, STOPPED, DONE)
+HAND_TOPIC = "/onrobot_joint_states"       # RG2 손가락 관절 (paving_flatten stroke_node 의 gripper 파라미터 + _joint_states)
+SCRAPER_HELD_MM = 19.6                     # 스크래퍼 손잡이 홈 사이 폭 (paving_flatten stroke_node.HELD)
 # 관절 조작 창 (2026-12-14): 슬라이더 범위 = 두산 관절 한계 - 2.5° (HMI 안전 감시 정지선 guard.MARGIN_DEG 와 같음) [°]
 JOG_LIMIT_DEG = [357.5, 92.5, 132.5, 357.5, 132.5, 357.5]
 JOG_VEL = 20.0        # 관절 이동 속도·가속도 [°/s, °/s²] (작업 노드 movej, 다시 HMI 속도 %가 곱해짐)
@@ -600,7 +602,7 @@ class ToolTrack:
     PUT = ("스크래퍼 돌려놓기", "다짐판 돌려놓기")
 
     def __init__(self):
-        self.held, self.pending, self.returning, self.last = None, None, False, None
+        self.held, self.pending, self.returning, self.last, self.opened = None, None, False, None, False
 
     def update(self, action, closed):
         a = str(action or "")
@@ -608,10 +610,14 @@ class ToolTrack:
             self.last = a
             for key, tool in self.PICK:
                 if key in a:
-                    self.pending = tool
+                    self.pending, self.opened = tool, False
             if any(k in a for k in self.PUT) and self.held:
                 self.returning = True
-        if self.pending and closed:
+        if self.pending and not closed:
+            self.opened = True
+        # 12-30 사용자 "스크래퍼 탬퍼 왜 잡은상태로 시작하냐": 집기 글자가 뜰 때 그리퍼가 이미 다물려 있으면(앞 동작에서 오므린 채)
+        #   바로 쥔 것으로 봤음 → 집기 뒤 한 번 벌렸다가 다물어야 쥔 것
+        if self.pending and closed and self.opened:
             self.held, self.pending, self.returning = self.pending, None, False
         elif self.returning and not closed:
             self.held, self.returning = None, False

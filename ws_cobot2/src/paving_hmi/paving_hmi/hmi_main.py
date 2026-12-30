@@ -126,6 +126,9 @@ class HmiNode(Node):
         self.log_pub = self.create_publisher(String, P.HMI_LOG_TOPIC, 100)    # DB 기록용 HMI 로그
         self.create_subscription(String, P.STATUS_TOPIC, self.on_status, 10)
         self.create_subscription(JointState, P.JOINT_TOPIC, self.on_joint, 10)
+        # 12-30 사용자 "밑으로 내려갔을때 집고 들어올리는게 맞잖아": RG2 손가락 폭 (v2 평탄화 노드 stroke_node.on_hand 와 같은 식)
+        self.create_subscription(JointState, P.HAND_TOPIC, self.on_hand, 5)
+        self.hand_w, self.hand_time = None, 0.0
         self.status, self.status_time = None, 0.0
         self._bad_t = {}                  # 12-23 chan: 잘못된 메시지 로그 시각 (종류별)
         # 재고 측정 노드 (paving_stock) 와 직접 주고받음
@@ -226,6 +229,17 @@ class HmiNode(Node):
 
     def request_stock(self, need):
         self.stock_req_pub.publish(String(data=json.dumps({"need": need})))
+
+    def on_hand(self, msg):
+        if msg.position:
+            self.hand_w = float(2 * (math.cos(msg.position[0] + 0.76794) * 55 - 14.4 + 108.505 * math.cos(1.41371)) - 7.3)
+            self.hand_time = time.time()
+
+    def scraper_grip(self):
+        """손가락 폭이 스크래퍼 손잡이를 쥔 폭인가 (True/False), 폭을 모르면 None."""
+        if self.hand_w is None or time.time() - self.hand_time > 2.0:
+            return None
+        return abs(self.hand_w - P.SCRAPER_HELD_MM) <= 3.0
 
     def cancel_helpers(self, estop=False):
         """12-23 chan (HMI 버그 A1·A2·B3): HMI 가 직접 맡긴 검사·재고 측정도 [정지]·비상정지·안전 정지로 멈춤.
@@ -2942,7 +2956,15 @@ class MainWindow(QMainWindow):
         """12-29 chan: v2 평탄화 노드가 인도를 쓰는 중 (스크래퍼를 쥠). 다지는 중이면 아님 (다짐판을 쥠)."""
         v2 = getattr(self, "flat_v2", None)
         tt = getattr(self, "tamp_track", None)
-        return bool(v2 and v2.cur and (v2.areas.get(v2.cur) or {}).get("state") == "run" and not (tt and tt.on))
+        # 12-30 사용자 "스크래퍼 … 왜 잡은상태로 시작하냐": 인도를 시작하자마자(찍기·판정, 아직 받침에) 쥔 것으로 봤음
+        #   → 그 인도의 첫 쓸기 답(phase sweep)이 온 뒤부터 끝날 때까지만 손에
+        #   그리퍼 폭이 들어오면 그것으로: 받침에서 다물어 손잡이 폭이 된 순간부터 손에 (폭을 모르면 첫 쓸기 답부터)
+        r = (v2.areas.get(v2.cur) or {}) if v2 and v2.cur else {}
+        if r.get("state") != "run" or (tt and tt.on):
+            return False
+        n = getattr(self, "node", None)
+        g = n.scraper_grip() if hasattr(n, "scraper_grip") else None
+        return bool(r.get("swept")) if g is None else g
 
     def flat_v2_snap(self, s, plan, blade, runs=None, fplan=None, legacy=None):
         """12-29 chan: v2 답을 모아 2D·3D·AR 가 같이 쓰는 한 벌. 인도 하나가 끝나면 음성."""
