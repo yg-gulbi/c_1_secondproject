@@ -3719,6 +3719,11 @@ class MainWindow(QMainWindow):
                 getattr(self, "reinsp_count", {}).pop(n, None)
         held = "<br><b>그리퍼에 무언가 쥔 채 멈췄습니다. 펜던트 알람을 확인하세요.</b>" if r.get("holding") else ""
         btns = [("그 칸 재검사", lambda: self.request_reinspect(", ".join(map(str, nos))))] if nos and st == "done" else []
+        # 12-31 사용자 "부분 보수 중단 뜨면 다시 하게 버튼": 멈춤·실패면 같은 칸 [다시 보수] (같은 확인 창·잠금 검사를 거침).
+        #   그리퍼에 무언가 쥔 채 멈췄으면 사람이 먼저 확인해야 하므로 버튼을 안 줌
+        if st != "done" and not r.get("holding") and g and r.get("area") in g[2] and r.get("cell"):
+            again = k * g[3] + int(r["cell"])
+            btns.append(("다시 보수", lambda: self.ask_repair(again)))
         self.popup("repair", QMessageBox.Information if st == "done" and r.get("ok") else QMessageBox.Warning,
                    "부분 보수 결과", f"<b>{area} {r.get('gone')}번</b><br>{r.get('msg', '')}{held}",
                    btns + [("닫기", None)])
