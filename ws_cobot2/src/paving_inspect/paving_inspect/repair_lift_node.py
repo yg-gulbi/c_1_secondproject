@@ -37,6 +37,10 @@ def go_look(robot, r, v, pose, down_deg=10.0):
     if cur[2] < v['raise_z'] - 1.0 or float(np.dot(a, b)) < math.cos(math.radians(down_deg)):
         go_view(robot, r, v, pose)
         return
+    top = max(v['raise_z'], pose[2], 233.0)                    # 233: 놓기 노드의 이동 높이 (TRAVEL_Z)
+    if cur[2] > top + 1.0:                                     # 12-30 13:56 실제: 양쪽 검사 뒤 336 에서 그 높이로 옆으로 가라고 해 '닿지 않음' 으로 거절됨 → 먼저 곧게 내려옴
+        cur[2] = top
+        robot.movel(cur, v['vel'], v['acc'])
     z = max(cur[2], pose[2])
     robot.movel([pose[0], pose[1], z, *pose[3:6]], v['vel'], v['acc'])
     if z > pose[2] + 0.5:

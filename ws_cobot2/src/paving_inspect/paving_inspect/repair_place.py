@@ -111,7 +111,10 @@ def put_on_road(robot, hand, spot, z_grip, o, cfg, log):
     (x, y), z = spot['xy'], z_grip + spot['tcp_from_grip_mm']
     robot.movel([x, y, m['travel_z'], *o], *fast)
     stay = bool(c.get('stay'))                              # 닿으면 올라갔다 오지 않고 그 자리에서 바로 놓음 (12-28 사용자, take_three)
-    q = robot.probe_z(x, y, z + c['above_mm'], z - c['below_mm'], o, dict(cfg['check'], stay=True) if stay else cfg['check'])
+    ws = getattr(robot, 'ws', None)                         # 3장 옮기기의 로봇에는 작업 한계가 없음
+    floor = ws.z_range[0] if ws else -math.inf
+    low = max(z - c['below_mm'], floor) if z > floor else z - c['below_mm']      # 12-30 14:02 실제: 놓을 높이 4.9 는 괜찮은데 살펴볼 끝(-3.1)이 한계(-3)를 0.1 넘어 거절됐음
+    q = robot.probe_z(x, y, z + c['above_mm'], low, o, dict(cfg['check'], stay=True) if stay else cfg['check'])
     log.info(f'도로에 내리기: {q.reason}' + (f', Z {q.z:.2f} (예상 {z:.2f})' if q.z is not None else f' (예상 {z:.2f})'))
     if not q.ok or q.z is None or abs(q.z - z) > c['touch_tol_mm']:
         robot.movel([x, y, m['travel_z'], *o], *fast)

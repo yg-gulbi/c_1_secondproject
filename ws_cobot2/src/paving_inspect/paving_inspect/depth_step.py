@@ -276,7 +276,7 @@ def measure_steps(depths, K, T, cells, frame, block, surface, joint, level, all_
 
 def find_shift(depths, K, T, cells, frame, block, ref, align):
     """블록 묶음 전체의 바깥 경계로 실제 자리를 찾는다. 반환 (du, dv) mm.
-    기준면 높이인 곳을 +1, 낮은 곳을 -1, 더 높은 벽이나 깊이 없음을 0 으로 놓고, 묶음 안쪽은 +, 바로 바깥 띠는 - 가 가장 뚜렷한 자리."""
+    기준면 높이인 곳과 솟은 블록을 +1, 낮은 곳을 -1, 훨씬 높은 것이나 깊이 없음을 0 으로 놓고, 묶음 안쪽은 +, 바로 바깥 띠는 - 가 가장 뚜렷한 자리."""
     half = np.array([cell_size(c, block) for c in cells]) / 2
     mid = np.array([c.center_uv for c in cells])
     lo, hi = (mid - half).min(0), (mid + half).max(0)
@@ -299,7 +299,8 @@ def find_shift(depths, K, T, cells, frame, block, ref, align):
     np.add.at(total, (gu[k], gv[k]), dev[k])
     np.add.at(count, (gu[k], gv[k]), 1)
     h = total / np.maximum(count, 1)
-    w = np.where(count == 0, 0.0, np.where(np.abs(h) <= align['same_mm'], 1.0, np.where(h < 0, -1.0, 0.0)))
+    # 12-30 14:36 실제: 약 3 mm 솟은 1번을 벽(0)으로 봐서 묶음이 X +10 으로 밀렸고, 빈 자리 74 를 65 로 쟀음 → raised_mm 까지는 솟은 블록으로 셈
+    w = np.where(count == 0, 0.0, np.where((h >= -align['same_mm']) & (h <= align['raised_mm']), 1.0, np.where(h < 0, -1.0, 0.0)))
     # 블록이 놓인 칸만으로 본(+)을 만들고 그 둘레 띠를 (-) 로. 빠진 칸 때문에 자리가 끌려가지 않는다
     form = np.zeros((n, m), np.uint8)
     for q, e in zip(mid, half):

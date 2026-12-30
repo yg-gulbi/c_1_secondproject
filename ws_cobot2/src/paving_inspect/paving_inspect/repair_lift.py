@@ -14,6 +14,7 @@ from .repair_lean import lean
 from .repair_place import PlaceError, put_on_road
 from .repair_scrap import PushAbort, height_map
 from .rg2 import tip_rise
+from .soft_lift import Stuck, close_and_lift
 
 
 class LiftAbort(RuntimeError):
@@ -318,13 +319,46 @@ def run_lift(robot, hand, plan, cfg, probe, log, dry_run=False, sleep=time.sleep
     return _grab(robot, hand, plan, z, cfg, log, sleep, out, spot)
 
 
+def _soft(robot, hand, plan, z, cfg, log, sleep, out):
+    """soft_lift 로 물고 든다. 걸리면 놓고, 경계석에서 조금 떨어지게 덜 깊이 물어 한 번 더. 반환 (폭, 실제로 문 높이, 걸린 이유 또는 None)."""
+    g, m, c, o, (x, y) = cfg['grip'], cfg['move'], cfg['soft'], plan['orient'], plan['xy']
+    fast = (m['vel'], m['acc'])
+    for again in (False, True):
+        try:
+            w, held, why = close_and_lift(robot, hand, [x, y, z, *o], c, g, m['lift_mm'], log, sleep)
+        except Stuck as e:                                  # 닫기 전: 처짐이 크거나 내려가다 막힘
+            robot.movel([x, y, m['travel_z'], *o], m['slow_vel'], m['slow_acc'])
+            raise LiftAbort(f'물러 내려가다 멈춤: {e}. 블록은 제자리') from None
+        if not why:
+            return w, held, None
+        out.setdefault('stuck', []).append({'z': round(held, 2), 'why': why})
+        robot.movel([x, y, z + m['lift_mm'], *o], m['slow_vel'], m['slow_acc'])
+        if again:
+            break
+        z += max(0.0, min(c['retry_up_mm'], plan['bite_mm'] - g['min_bite_mm']))
+        log.info(f'덜 깊이 물어 한 번 더: 무는 TCP Z {z:.2f}')
+        blocked, _ = descend_check(robot, x, y, z, o, cfg, log, '다시 물러 빈손')
+        if blocked:
+            why = f'{why} / 다시 내려가는 길이 막힘: {blocked}'
+            break
+        robot.movel([x, y, z + c['on_mm'], *o], m['slow_vel'], m['slow_acc'])
+    robot.movel([x, y, m['travel_z'], *o], *fast)
+    return w, held, why
+
+
 def _grab(robot, hand, plan, z, cfg, log, sleep, out, spot):
     """벌린 채 살펴본 자리에서 무는 높이 z 로 내려가 잡고, 들어서 spot(없으면 제자리)에 놓는다."""
     g, m, o, (x, y) = cfg['grip'], cfg['move'], plan['orient'], plan['xy']
     fast, slow = (m['vel'], m['acc']), (m['slow_vel'], m['slow_acc'])
+    soft = cfg.get('soft') or {}
+    robot.movel([x, y, z + (soft['on_mm'] if soft.get('use') else 0.0), *o], *slow)
+    if soft.get('use'):                                     # 12-30: 닫는 동안과 처음 드는 동안 무르게, 힘을 보며 (조금 위에서 무르게 한 뒤 내려감)
+        w, z, stuck = _soft(robot, hand, plan, z, cfg, log, sleep, out)
+        if stuck:
+            raise LiftAbort(f'들다가 두 번 걸림 ({stuck}). 블록은 제자리에 놓았음 → 경계석 돌기나 옆 블록에 끼었는지 볼 것')
+    else:
+        w = hand.close()
     out['grip_z'] = round(z, 2)
-    robot.movel([x, y, z, *o], *slow)
-    w = hand.close()
     out['grip_width'] = round(w, 1)
     log.info(f'잡은 폭 {w:.1f} mm')
     if not g['held_mm'][0] <= w <= g['held_mm'][1]:
@@ -351,7 +385,15 @@ def _grab(robot, hand, plan, z, cfg, log, sleep, out, spot):
         try:
             if abs(w3 - w) > g['slip_mm']:
                 raise PlaceError(f'올리는 동안 폭이 {w:.1f} → {w3:.1f} mm 로 변함')
-            out.update(put_on_road(robot, hand, spot, z, spot.get('orient', o), cfg, log), where='road')
+            try:
+                out.update(put_on_road(robot, hand, spot, z, spot.get('orient', o), cfg, log), where='road')
+            except PlaceError as e:                         # 12-30 사용자: 판에 못 놓으면 제자리로 돌아가지 말고 든 채 바로 도로로
+                w3 = hand.width()
+                if not spot.get('spare') or abs(w3 - w) > g['slip_mm']:
+                    raise
+                log.warn(f"{spot.get('place', '도로')}에 못 놓음 ({e}) → 든 채 바로 도로로")
+                out['spare_why'] = str(e)
+                out.update(put_on_road(robot, hand, spot['spare'], z, o, cfg, log), where='road')
             if plan.get('regrip_mm'):                       # 다시 깔 때는 평평한 블록을 보통 깊이로
                 out.update({k: round(out[k] + plan['regrip_mm'], 2) for k in ('grip_z', 'place_z')})
                 if plan.get('tilt_deg'):                    # 모서리로 닿아 손 안에서 돌므로 닿은 높이가 아니라 예상 높이에서 (12-29: 2 mm 깊이 물렸음)

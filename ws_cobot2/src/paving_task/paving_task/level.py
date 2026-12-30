@@ -73,6 +73,7 @@ PLATE_GRIP = (17.0, 20.5)                # 똑바로 쥐었을 때 손끝 폭 (1
 PLATE_HIGH_WHOLE = 1.2                   # 쓸고 난 인도 전체를 다질 때. 정상은 -0.9 ~ +0.5, 경계석을 두드린 것은 +1.9 (12-29)
 PLATE_SOFT_Y = 500.0                     # 내려가고 두드리는 동안 폭 방향 강성 [N/m]. 옆이 경계석에 스치면 밀려나 가운데로 들어가게
 TAP_WHOLE = 1.5         # 인도 전체를 다질 때: 닿은 높이에서 이만큼 아래까지 (강성 10000 이라 약 15 N. 3 mm 는 30 N 이라 먼 쪽에서 안전 정지에 걸림)
+EDGE_STEP = 58.0        # 카메라로 붙여 다질 때 (ycs plate_cover) 자리 사이 간격의 상한. 벽 틈 0.5 로 양 끝에 붙여도 5자리
 TAMP_FROM = -1.0        # 설계보다 이보다 낮은 칸이 있으면 안 다짐 (다지면 1 mm 쯤 더 내려감)
 MARK = os.path.expanduser("~/.ros/paving_tamper_in_hand")      # 다짐판을 쥐고 있는 동안만 있는 파일 (껐다 켜도 스크래퍼와 헷갈리지 않게)
 
@@ -87,6 +88,25 @@ def tamp_spots(bed, jobs, front_x):
         lo = end = (lo + end) / 2
     n = math.ceil((end - lo) / PLATE_STEP - 1e-9) + 1 if end - lo > 1.0 else 1
     return [(x, PLATE_Y[jobs[0]["area"]]) for x in np.linspace(lo, end, n).tolist()]
+
+
+def plate_method(log):
+    """다짐판을 대는 방법 (부분 보수와 같은 plate_edge.yaml): ("touch", 값) 살살 대 보고 맞춤 / ("camera", 값) ycs / ("fixed", None) 정해 둔 자리에서 한 번."""
+    try:
+        import yaml
+        from ament_index_python.packages import get_package_share_directory
+        with open(os.path.join(get_package_share_directory("paving_inspect"), "config", "plate_edge.yaml"), encoding="utf-8") as f:
+            c = yaml.safe_load(f)
+        return c["method"], {"touch": c.get("touch"), "camera": c}.get(c["method"])
+    except Exception as e:                                      # noqa: BLE001
+        log.warn(f"plate_edge.yaml 을 못 읽음 ({e!r}) -> 다짐은 정해 둔 자리에서")
+        return "fixed", None
+
+
+def edge_spots(bed, area, gap):
+    """벽 양 끝까지 붙여 다질 자리 [(X, Y)] (인도 전체, 12-30 ycs). gap: 벽과 남길 틈. 끝은 카메라로 다시 맞춘다."""
+    lo, hi = bed["x"][0] + PLATE / 2 + gap, bed["x"][1] - PLATE / 2 - gap
+    return [(x, PLATE_Y[area]) for x in np.linspace(lo, hi, math.ceil((hi - lo) / EDGE_STEP - 1e-9) + 1).tolist()]
 
 
 def tap_low(hit, sand, gravel):

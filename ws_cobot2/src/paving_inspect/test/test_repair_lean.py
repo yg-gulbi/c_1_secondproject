@@ -12,6 +12,7 @@ from paving_inspect.rg2 import tip_rise
 from test_repair_lift import CFG, INSP, Hand, Log, Robot
 
 Q = quick(CFG)
+Q['soft'] = dict(Q['soft'], use=False)    # 무르게 물고 드는 것은 test_soft_lift.py 에서 봄 (이 가짜 로봇에는 순응이 없음)
 
 
 def ground(deg, mid=0.0, u=12.0, bump=None):
@@ -143,7 +144,7 @@ def test_leaning_block_goes_back_to_the_cell_not_where_it_leaned():
 
 
 # ---- repair_node 의 빼기 순서: main 안의 코드를 그대로 꺼내 가짜 로봇으로 돌린다
-def lift_loop(results, seen, sides=('안쪽(도로)', '바깥쪽')):
+def lift_loop(results, seen, sides=('안쪽(도로)', '바깥쪽'), place='판'):
     """results: run_lift 가 차례로 낼 것 (None = 성공). seen: 다시 찍은 사진마다 그 칸의 상태. 반환 (한 일, plans, 오류)."""
     import inspect
     import textwrap
@@ -159,6 +160,9 @@ def lift_loop(results, seen, sides=('안쪽(도로)', '바깥쪽')):
     def fake_lift(robot, hand, plan, *a, out, spot, **k):
         did.append('집기')
         e = results.pop(0)
+        if e == 'back':
+            out.update(where='back', road_error='안 닿음')
+            return
         if e:
             out['half'] = 1
             raise e
@@ -166,7 +170,7 @@ def lift_loop(results, seen, sides=('안쪽(도로)', '바깥쪽')):
     env = dict(vars(N), plans=[dict(SHALLOW)], shoot=lambda n, road=False: did.append(n) or (1, 2, 3), lift=Q, measure=lambda s: ({'cells': [{'cell_id': 1, 'status': seen.pop(0)}]}, []),
                look_again=lambda f, ex: f(ex), frame=None, block=None, unseen_ok=False, plan_lift=lambda *a: dict(SHALLOW), plan_pry=lambda now, s, c: {'side': s, 'reach_mm': 1.0} if s in sides else None,
                run_pry=lambda r, h, f, p, c, l: did.append('밀기 ' + p['side']) or {}, robot=None, hand=None, ForceWatch=lambda r: None, log=Any(), st=Any(), record={}, lift_line=str,
-               plan_plate=lambda *a: {'xy': [1.0, 2.0], 'road_from_top_mm': 0.0}, plate=(1,), carry=Q, res0=None, shot=(1, 2, 3), dcfg={}, many=False, lift_rec={}, spots=[], lifts=[], insp={'probe': {}}, run_lift=fake_lift)
+               plan_plate=lambda *a: {'xy': [1.0, 2.0], 'road_from_top_mm': 0.0, 'place': place}, plan_place=lambda *a: {'xy': [9.0, 9.0], 'road_from_top_mm': 0.0}, plate=(1,), carry=Q, res0={'level': {'coef': None}}, shot=(1, 2, 3), dcfg={'level': None}, many=False, lift_rec={}, spots=[], lifts=[], insp={'probe': {}}, run_lift=fake_lift)
     body = 'def go(road=None):\n' + textwrap.indent(textwrap.dedent(src), '    ')
     exec(body, env)
     try:
@@ -179,7 +183,7 @@ def lift_loop(results, seen, sides=('안쪽(도로)', '바깥쪽')):
 def test_slipped_block_is_looked_at_pushed_and_taken_again():
     miss = LiftAbort('빠짐', missed=True)
     did, env, e = lift_loop([miss, None], ['OK', 'OK'])
-    assert e is None and did == ['집기', 'lift_missed1', '밀기 안쪽(도로)', 'lift_pried1', '집기']
+    assert e is None and did == ['road', '집기', 'lift_missed1', '밀기 안쪽(도로)', 'lift_pried1', '집기']
     assert env['lifts'] == [{'where': 'road'}] and len(env['spots']) == 1
     did, _, e = lift_loop([miss] * 3, ['OK'] * 5)                               # 양쪽을 한 번씩만 밀고 사람에게
     assert [d for d in did if d.startswith('밀기')] == ['밀기 안쪽(도로)', '밀기 바깥쪽'] and did.count('집기') == 3 and '손으로' in str(e)
@@ -188,8 +192,17 @@ def test_slipped_block_is_looked_at_pushed_and_taken_again():
 def test_no_push_when_it_is_gone_or_out_of_reach_or_held():
     miss = LiftAbort('빠짐', missed=True)
     did, _, e = lift_loop([miss], ['MISSING'])
-    assert '안 보임' in str(e) and did == ['집기', 'lift_missed1']
+    assert '안 보임' in str(e) and did == ['road', '집기', 'lift_missed1']
     did, _, e = lift_loop([miss], ['OK'], sides=())
-    assert '손으로' in str(e) and did == ['집기', 'lift_missed1']
+    assert '손으로' in str(e) and did == ['road', '집기', 'lift_missed1']
     did, _, e = lift_loop([LiftAbort('쥔 채', holding=True)], [])
-    assert e.holding and did == ['집기']
+    assert e.holding and did == ['road', '집기']
+
+
+def test_block_goes_to_the_road_when_the_plate_does_not_take_it():
+    """12-30 12:09 실제: 판에 못 놓으면 제자리에 되돌리고 멈췄음 → 다시 찍어 집고 도로에 놓는다. 도로에도 못 놓으면 전처럼 멈춤."""
+    did, env, e = lift_loop(['back', None], ['OK'])
+    assert e is None and did == ['road', '집기', 'lift_again1', '집기']
+    assert env['lifts'] == [{'where': 'road'}] and env['spots'] == [{'xy': [9.0, 9.0], 'road_from_top_mm': 0.0}] and env['record']['to_road'][0]['cells'] == [1]
+    did, env, e = lift_loop(['back', 'back'], ['OK'])
+    assert did.count('집기') == 2 and env['lifts'][0]['where'] == 'back'         # 뒤의 코드가 RunStop

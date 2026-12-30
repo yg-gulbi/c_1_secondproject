@@ -669,8 +669,8 @@ def main(args=None):
             stop_with("GRIP_FAIL", f"그리퍼가 {width} mm 로 벌어지지 않음 ({w:.0f} mm)")
 
     # ===================================== 4. 이동 =====================================
-    def move(x, y, z, vel=None, acc=None, rz=None, ori=None):
-        """ori: 기울인 자세 (RX, RY, RZ). 안 주면 평소처럼 수직 (RX, RY, rz)."""
+    def move(x, y, z, vel=None, acc=None, rz=None, ori=None, tol=3.0):
+        """ori: 기울인 자세 (RX, RY, RZ). 안 주면 평소처럼 수직 (RX, RY, rz). tol: 목표와 이보다 멀면 도착하지 못한 것 [mm]."""
         rx, ry, rz = ori or (RX, RY, put_rz() if rz is None else rz)
         link.checkpoint()                                       # HMI 일시정지면 여기서 기다림, 정지면 StopJob
         if vel is None:                                         # 나르기: 먼 쪽(FAR_X)이면 가속도 낮게
@@ -682,7 +682,7 @@ def main(args=None):
         # 안전 정지나 갈 수 없는 자리면 movel 이 바로 끝나는데, 1차는 그대로 다음 동작을 했음 -> 도착했는지 확인
         for _ in range(5):
             now = get_current_posx(ref=DR_BASE)[0]
-            if max(abs(now[k] - v) for k, v in enumerate((x, y, z))) < 3.0:
+            if max(abs(now[k] - v) for k, v in enumerate((x, y, z))) < tol:
                 return
             wait(0.1)
         link.checkpoint()
@@ -2666,11 +2666,30 @@ def main(args=None):
             release_compliance_ctrl()
         return peak, hits, overs, True
 
+    def feel_curbs(x, y, hit, c):
+        """판이 (x, y) 홈 안에서 땅에 닿은 뒤(hit): 조금 들어 양쪽 경계석을 살살 대 보고 두드릴 Y 들을 돌려줌 (plate_touch, 12-30 사용자). 못 찾으면 [y].
+        끝나면 판은 홈 안 (x, y) 에 떠 있음."""
+        from types import SimpleNamespace as NS
+
+        from paving_inspect.plate_touch import FeelError, find_ys
+        arm = NS(dr=NS(DR_BASE=DR_BASE, DR_MV_MOD_ABS=DR_MV_MOD_ABS, set_ref_coord=set_ref_coord, task_compliance_ctrl=lambda s: task_compliance_ctrl(stx=s),
+                       release_compliance_ctrl=release_compliance_ctrl, amovel=amovel, check_motion=check_motion, get_tool_force=lambda ref: base_ft() or stop_with("ROBOT_ERROR", "툴 힘 값을 읽지 못함")),
+                 ws=NS(check=lambda p: None), posx=posx, _move_stop=move_stop, current_pos=lambda: list(get_current_posx(ref=DR_BASE)[0])[:6],
+                 movel=lambda p, vel, acc: move(*p[:3], vel, acc, ori=tuple(p[3:])))
+        up = hit + c["up_mm"]
+        move(x, y, up, 10, DOWN_ACC, ori=LV.PLATE_ORI)
+        try:
+            return find_ys(arm, x, y, up, LV.PLATE_ORI, c, log, sleep=time.sleep, clock=time.monotonic)
+        except FeelError as e:
+            log.warn(f"  {e} -> 지금 자리에서 한 번만 두드림")
+            return [y]
+
     def tamp_ground(spots, z, ar, gravel, whole=False, count=(0, None)):
         """다짐판으로 자리마다 두드리고 판을 돌려놓음. 예상보다 높은 데서 닿으면 (경계석·블록에 걸침) 두드리지 않고 그만둠.
         whole: 인도 전체 (② 평탄화 뒤). 이미 설계 높이여도 고르게 두드리고, 못 두드리는 자리는 건너뛰고 다음 자리로.
         이미 쥐고 있으면 다시 안 집고, 다 두드린 뒤 쥔 채로 둠 (부른 쪽이 돌려놓음). count: (앞 인도에서 끝낸 자리 수, 전체 자리 수)."""
         high = LV.PLATE_HIGH_WHOLE if whole else LV.PLATE_HIGH
+        method, touch = LV.plate_method(log)
         prog["tapped"] = 0
         if prog["tool"] != "tamp":
             if not take_plate():
@@ -2710,9 +2729,38 @@ def main(args=None):
                 move(x, y, top, 30, DOWN_ACC, ori=LV.PLATE_ORI)
                 continue
             log.info(f"  다지기 {i}/{len(spots)}: 모래 높이 Z {want:.1f}, 닿은 Z {hit:.1f} -> Z {low:.1f} 까지 (모래에서 {want - low:.1f} mm 아래)")
-            peak, hits, overs, ok = tap(x, y, hit, low)
-            prog["tapped"] += ok
+            # 기존: 닿은 자리에서 한 번 -> tap(x, y, hit, low). plate_edge.yaml 의 method: fixed 로 돌아감
+            ys = feel_curbs(x, y, hit, touch) if method == "touch" else [y]
+            if len(ys) > 1 or ys != [y]:
+                prog["plate_dy"][-1] = sum(ys) / len(ys) - cam  # 다음 자리는 잰 가운데로 내려감
+            peak = hits = overs = 0
+            felt, depth, done = ys != [y], hit - low, []
+            if felt:
+                move(x, y, top, 30, DOWN_ACC, ori=LV.PLATE_ORI)     # 홈에서 곧게 올라온 뒤 옆으로
+            for n, yi in enumerate(ys + [y] * felt):                          # 붙인 자리가 모두 걸치면 처음 자리에서
+                if felt:
+                    if done and n == len(ys):
+                        break
+                    move(x, yi, top, DOWN_VEL, DOWN_ACC, ori=LV.PLATE_ORI)
+                    h, why = descend_contact(x, yi, top, want - LV.PLATE_LOW, RZ, 10, LV.PROBE_STIFF, PLACE_CONTACT_FORCE, PLACE_TIMEOUT, "다짐판 대기",
+                                             ori=LV.PLATE_ORI, stiff_y=LV.PLATE_SOFT_Y)
+                    if h is None or h > want + high:            # 경계석에 얹힌 채로는 두드리지 않음
+                        log.warn(f"  다지기 {i}/{len(spots)}: 붙인 자리 Y {yi:.1f} 에서 " + (f"{h - want:.1f} mm 위에서 닿음" if h is not None else f"땅에 안 닿음 ({why})") + " -> 두드리지 않음")
+                        move(x, yi, top, 30, DOWN_ACC, ori=LV.PLATE_ORI)
+                        ok = True
+                        continue
+                    hit, low = h, min(h, max(low, h - depth))   # 앞에서 두드려 내려간 만큼 더 깊이 가지 않게
+                p1, h1, o1, ok = tap(x, yi, hit, low)
+                peak, hits, overs = max(peak, p1), hits + h1, overs + o1
+                done.append(yi)
+                if felt:
+                    move(x, yi, top, 30, DOWN_ACC, ori=LV.PLATE_ORI)
+                if not ok:
+                    break
+            ys, y = done or [y], done[-1] if done else y
+            prog["tapped"] += bool(done) and ok
             log.info(f"  다지기 {i}/{len(spots)}: X {x:.1f}, 닿은 높이 예상보다 {hit - want:+.1f} mm, {hits}번 두드림, 최대 {peak:.0f} N"
+                     + (f" (양쪽 경계석에 붙여 Y {ys[0]:.1f}, {ys[-1]:.1f})" if len(ys) > 1 else "")
                      + (f", {LV.TAP_ABORT:.0f} N 을 {overs}번 넘어 그때마다 {LV.TAP_EASE:.0f} mm 덜 내려감" if overs else ""))
             move(x, y, top, 30, DOWN_ACC, ori=LV.PLATE_ORI)
             if not ok:
@@ -2723,6 +2771,71 @@ def main(args=None):
             carry([spots[0][0], spots[0][1], 0.0, *LV.PLATE_ORI])      # 먼 쪽에서는 낮게 다니므로, 가까운 자리까지 와서 높이 올린 뒤 거치대로 (올 때와 같은 길)
             return True
         put_plate()
+        return True
+
+    def tamp_edges(a, spots, z, ar, ecfg, count):
+        """12-30 ycs 방식 (plate_cover.cover): 카메라로 틈을 보며 판을 경계석과 벽에 붙여 자리마다 두 번 (카메라 쪽, 반대쪽) 다짐. 인도 전체를 다질 때만.
+        두드리기와 '높게 닿으면 걸침' 확인은 tamp_ground 와 같음. 끝나면 판은 쥔 채. 반환: 판을 쥐었는지. prog["tapped"]: 빠짐없이 다진 자리 수."""
+        from paving_inspect.depth_step import posx_to_matrix
+        from paving_inspect.plate_cover import EdgeAbort, cover
+        from paving_task.eyes import EyeError
+        prog["tapped"] = 0
+        if prog["tool"] != "tamp":
+            if not take_plate():
+                return False
+            prog["plate_dy"] = []
+        xs, y0, cam, bed = [x for x, _ in spots], spots[0][1], ecfg["camera"], beds[a]
+        folder, shot_n = os.path.join(os.path.expanduser("~/c1_logs/tamp_edge"), time.strftime("%Y%m%d_%H%M%S_") + a), [0]
+
+        def see(tag):
+            wait(0.5)                                           # 멈추기 전에 찍힌 영상이 늦게 오는 것을 거름 (eyes._grab 과 같음)
+            depths, K = eyes.depth_shots(cam["frames"], 0.05)
+            T = posx_to_matrix(list(get_current_posx(ref=DR_BASE)[0])[:6]) @ eyes.g2c
+            link.checkpoint()
+            shot_n[0] += 1
+            try:                                                # 실물 사진으로 값을 맞춰 볼 수 있게 남김
+                os.makedirs(folder, exist_ok=True)
+                np.savez_compressed(os.path.join(folder, f"{shot_n[0]:02d}_{tag}.npz"), depths=np.stack(depths), K=K, T=T)
+            except OSError as e:
+                log.warn(f"  다짐판 사진 저장 실패: {e}")
+            return depths, K, T
+
+        def tamp_at(x, y, out):
+            u, v = ar.to_local(np.array([[x, y, 0.0]]))[0, :2]
+            want = float(np.median(z[LV.box(u - 30, u + 30, v - 32, v + 32)])) + LV.PLATE_TCP
+            top, name = want + LV.PROBE_FROM, f"다지기 {out['spot']}/{len(xs)} {'카메라 쪽' if out['pass'] == 'near' else '반대쪽'}"
+            link.action(f"다지기 {count[0] + out['spot']}/{count[1] or len(xs)}")
+            move(x, y, top, DOWN_VEL, DOWN_ACC, ori=LV.PLATE_ORI)
+            hit, why = descend_contact(x, y, top, want - LV.PLATE_LOW, RZ, 10, LV.PROBE_STIFF, PLACE_CONTACT_FORCE, PLACE_TIMEOUT, "다짐판 대기",
+                                       ori=LV.PLATE_ORI, stiff_y=LV.PLATE_SOFT_Y)
+            if hit is None or hit > want + LV.PLATE_HIGH_WHOLE:
+                log.warn(f"  {name}: " + (f"예상보다 {hit - want:.1f} mm 위에서 닿음 (경계석에 걸친 듯)" if hit is not None else f"땅에 안 닿음 ({why})") + " -> 두드리지 않음")
+                move(x, y, top, 30, DOWN_ACC, ori=LV.PLATE_ORI)
+                return
+            peak, hits, overs, ok = tap(x, y, hit, hit - LV.TAP_WHOLE)
+            out["ok"] = ok
+            log.info(f"  {name}: X {x:.1f}, Y {y:.1f}, 닿은 높이 예상보다 {hit - want:+.1f} mm, {hits}번 두드림, 최대 {peak:.0f} N"
+                     + (f", {LV.TAP_ABORT:.0f} N 을 {overs}번 넘음" if overs else ""))
+            move(x, y, top, 30, DOWN_ACC, ori=LV.PLATE_ORI)
+            if not ok:
+                raise EdgeAbort(f"닿은 높이까지만 내려가도 {LV.TAP_ABORT:.0f} N 을 넘음")
+
+        class Arm:                                              # plate_cover 가 쓰는 두 가지만
+            movel = staticmethod(lambda p, vel, acc: move(*p[:3], vel, acc, ori=tuple(p[3:])))
+            current_pos = staticmethod(lambda: list(get_current_posx(ref=DR_BASE)[0])[:6])
+
+        yc, half = y0 - LV.CAM_DY, ecfg["nominal_width_mm"] / 2
+        near = {"y": (yc - half, yc + half), "x": tuple(bed["x"]), "walls": tuple(bed["x"])}
+        rec = {}
+        carry([xs[0], y0, 0.0, *LV.PLATE_ORI])
+        try:
+            cover(Arm, see, xs, y0, LV.PLATE_ORI, ecfg["zero_tcp_z"], ecfg, near, (0.0, LV.CAM_DY), tamp_at, log, rec, sleep=wait)
+        except (EdgeAbort, EyeError) as e:                      # 남은 자리는 안 다짐 -> 합격이 아니므로 HMI 가 물음
+            log.warn(f"  {AREA_KO[a]} 다지기를 그만둠: {e}")
+        for k in range(1, len(xs) + 1):
+            got = [r for r in rec.get("spots", []) if r["spot"] == k]
+            prog["tapped"] += len(got) == 2 and all(r.get("ok") for r in got)       # 한쪽이라도 건너뛰면 다 다진 자리가 아님
+        carry([xs[0], y0, 0.0, *LV.PLATE_ORI])                  # tamp_ground 와 같은 길로 돌아옴
         return True
 
     def level_ground(n):
@@ -3276,6 +3389,8 @@ def main(args=None):
         """설치할 인도마다 전체를 다짐판으로 두드리고 다시 잼. 반환: (다진 뒤 면을 설명하는 글, 모두 합격인지).
         합격: 인도마다 모든 자리를 다졌고, 다진 뒤 높이를 쟀고, 고르지 않은 칸이 없음. 하나라도 모르면 합격이 아님.
         다짐판은 한 번만 집음: 먼저 모든 인도를 빈손으로 찍고, 든 채로 다음 인도로 바로 감 (12-29 사용자)."""
+        method, ecfg = LV.plate_method(log)
+        ecfg = ecfg if method == "camera" else None
         prog["no_tamp"], out, note, todo, full, good = False, [], {}, {}, set(), set()     # full: 모든 자리를 다진 인도, good: 그리고 다시 재서 고른 인도
         for a in dict.fromkeys(j["area"] for j in jobs):
             ks = [k for k, j in enumerate(jobs) if j["area"] == a]
@@ -3289,8 +3404,9 @@ def main(args=None):
             if z is None:
                 note[a] = "땅 높이를 못 재서 다지지 않음"
                 continue
-            spots = LV.tamp_spots(beds[a], [jobs[k] for k in ks], beds[a]["x"][0])
-            log.info(f"{AREA_KO[a]}: 다짐판을 Y {LV.PLATE_Y[a]:.2f} 에 댐 (부분 보수와 같은 자리)")
+            # 기존 방식은 plate_edge.yaml 의 method 가 camera 가 아닐 때 (12-30 사용자가 둘을 보고 정함)
+            spots = LV.edge_spots(beds[a], a, ecfg["target_mm"]["end"]) if ecfg else LV.tamp_spots(beds[a], [jobs[k] for k in ks], beds[a]["x"][0])
+            log.info(f"{AREA_KO[a]}: 다짐판을 카메라로 경계석에 붙여 자리마다 두 번 다짐 (ycs)" if ecfg else f"{AREA_KO[a]}: 다짐판을 Y {LV.PLATE_Y[a]:.2f} 에 댐 (부분 보수와 같은 자리)")
             if line and spots:                                  # 사진은 확인만 함. 자리는 안 옮김
                 gap = [line(x) + LV.CAM_DY - y for x, y in spots]
                 (log.warn if max(map(abs, gap)) > LV.PLATE_Y_WARN else log.info)(
@@ -3298,7 +3414,8 @@ def main(args=None):
             todo[a] = (spots, z, jobs[ks[0]]["gravel"])
         total, n = sum(len(t[0]) for t in todo.values()), 0
         for a, (spots, z, gravel) in todo.items():
-            if not tamp_ground(spots, z, LV.area_of(beds[a]), gravel, whole=True, count=(n, total)):
+            if not (tamp_edges(a, spots, z, LV.area_of(beds[a]), ecfg, (n, total)) if ecfg
+                    else tamp_ground(spots, z, LV.area_of(beds[a]), gravel, whole=True, count=(n, total))):
                 note[a] = "다짐판을 못 쥐어 다지지 않음"
             else:
                 note[a] = f"{len(spots)}자리 중 {prog['tapped']}자리 다짐"
@@ -3515,7 +3632,7 @@ def main(args=None):
             link.checkpoint()
             both = both_view(di, code) if off else None         # 12-30 사용자 "양쪽 도로 나오는 시야로 가게해서 띄워주는게": 양쪽 중 뒤 인도(번호가 이어짐)면
             if both is not None:                                #   두 인도가 다 보이는 자리로 가서 끝냄 (AR 에 양쪽 결과)
-                move(*both[:3], vel, acc, ori=both[3:])
+                move(*both[:3], vel, acc, ori=both[3:], tol=20.0)      # 보기만 하는 자리. 12-30 13:48, 13:50 실제: 특이 자세 근처라 5 mm 앞에서 끝나 검사가 다 됐는데도 알람이 났음
                 wait(settle)
             elif di.per_cell:                                   # 인도 전체가 보이는 자리에서 기다림
                 move(*pose[:3], vel, acc, ori=pose[3:])

@@ -393,6 +393,14 @@ def test_shifted_layout_is_found(cells, du, dv):
     assert abs(placed[0].center_uv[0] - cells[0].center_uv[0] - r['shift_mm'][0]) < 1e-9
 
 
+@pytest.mark.parametrize('up', [2.0, 3.0, 5.0, 9.0])
+def test_raised_first_row_does_not_pull_the_layout(up):
+    """12-30 14:36 실제: 끝 줄이 3 mm 솟자 벽으로 보고 배치를 10 mm 옆으로 밀었음."""
+    end = [c.cell_id for c in P1 if c.center_uv[0] < min(q.center_uv[0] for q in P1) + 5]
+    r, _, _ = aligned([render(cam(), dz={i: up for i in end}, cells=moved_cells(P1, 1, 2))] * 2)
+    assert abs(r['shift_mm'][0] - 1) <= 1 and abs(r['shift_mm'][1] - 2) <= 1
+
+
 def test_shift_with_missing_corner_blocks():
     r, _, js = aligned([render(cam(), gone=(1, 12), cells=moved_cells(P1, 4, -3))] * 2)
     assert abs(r['shift_mm'][0] - 4) <= 1 and abs(r['shift_mm'][1] + 3) <= 1

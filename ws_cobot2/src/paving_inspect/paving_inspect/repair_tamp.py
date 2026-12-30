@@ -8,6 +8,8 @@ import time
 
 import numpy as np
 
+from .plate_cover import EdgeAbort, cover
+from .plate_touch import FeelError, find_ys
 from .repair_next import KEYS
 from .repair_scrap import PushAbort, pick, put, travel_z, zero_from_camera
 from .tamp_flat import tap_plate
@@ -86,8 +88,9 @@ def plan_tamp(view, frame, cfg, offset_xy, area_y, shift=(0.0, 0.0), x_range=Non
     a, b = (frame.to_base(u, vm)[0] + offset_xy[0] for u in (gap.u0, gap.u1))
     side = [round(min(want) - need[0] / 2 - min(a, b), 1), round(max(a, b) - max(want) - need[0] / 2, 1)]       # 카메라로 본 빈 자리 양 끝까지 (-X 쪽, +X 쪽)
     spots = [[round(w + shift[0], 2), round(area_y + shift[1], 2)] for w in want]
+    ends = [round(min(a, b) + shift[0], 2), round(max(a, b) + shift[0], 2)]               # 빈 자리 양 끝 (로봇 X). 판을 붙일 때 씀
     pulled = max((w - s for w, s in zip(want, seen)), key=abs)
-    return {'xy': spots[0], 'spots': spots, 'seen_y': round(seen_y, 2), 'seen_x': round(seen_x, 2), 'pulled_mm': round(pulled, 2), 'side_x_mm': side, 'orient': [round(float(frame.yaw_deg), 2), 180.0, 0.0],
+    return {'xy': spots[0], 'spots': spots, 'ends_x': ends, 'seen_y': round(seen_y, 2), 'seen_x': round(seen_x, 2), 'pulled_mm': round(pulled, 2), 'side_x_mm': side, 'orient': [round(float(frame.yaw_deg), 2), 180.0, 0.0],
             'room_mm': [round(q, 1) for q in room], 'bed_mean_mm': round(float(bed.mean()), 2), 'bed_top_mm': round(float(bed.max()), 2),
             'top_off_mm': view['top_off_mm']}
 
@@ -100,6 +103,21 @@ def plan_line(p):
           f"{len(spots)}자리 (X " + ', '.join(f'{s[0]:.1f}' for s in spots) + f", Y {p['xy'][1]:.1f}) 에 차례로 댐 (빈 자리가 판보다 김)")
     return (f"다짐판을 {at}{pull}. 간격은 한쪽 X {p['room_mm'][0]:.1f}, Y {p['room_mm'][1]:.1f} mm{side}, "
             f"바닥 평균 {p['bed_mean_mm']:.1f}, 가장 솟은 자갈 {p['bed_top_mm']:.1f} mm")
+
+
+def edge_xs(plan, ecfg, cfg, walls=None):
+    """판을 양 끝 블록(또는 벽)에 붙여 다질 때의 판 가운데 X 들 (로봇). 빈 자리가 판 + 양쪽 틈보다 길면 양 끝 두 자리 이상,
+    아니면 가운데 한 자리. 끝은 plate_cover 가 카메라로 다시 맞춘다. walls: 인도 양 끝 벽 X (tamp_flat.yaml wall_x).
+    줄 끝 칸은 카메라로 본 빈 자리가 벽 너머까지 잡히므로 벽 안으로 줄인다."""
+    half, t = cfg['plate']['size_mm'][0] / 2, ecfg['target_mm']['block']
+    lo, hi = plan['ends_x']
+    if walls:
+        lo, hi = max(lo, walls[0]), min(hi, walls[1])
+    a, b = lo + t + half, hi - t - half
+    if b - a <= ecfg['tol_mm']:
+        return [round((lo + hi) / 2, 2)]
+    n = int(math.ceil((b - a) / cfg['plate']['step_mm'])) + 1
+    return [round(float(q), 2) for q in np.linspace(a, b, n)]
 
 
 def x_range(flat, area_cfg=None):
@@ -141,18 +159,62 @@ def tamp_spot(robot, plan, zero, cfg, flat, log, out):
     log.info(f"{t.taps}번 두드림, 최대 {t.peak_force:.1f} N, 판이 {out['plate_settle_mm']:.1f} mm 내려감")
 
 
-def run_tamp(robot, hand, watch, plan, cfg, push_cfg, flat, log, dry_run=False, sleep=time.sleep, out=None):
-    """다짐판 집기 → 다지기(dry_run 이면 위에 떠 있기) → 거치대에 놓기. 중단돼도 로봇이 움직일 수 있으면 판은 놓고 PushAbort."""
+def tamp_feel(robot, plan, zero, cfg, flat, log, c, spots):
+    """정해 둔 자리로 내려 홈 안에 들어간 것을 확인 → 양쪽 경계석을 살살 대 봄 → 붙인 자리마다 두드림 (plate_touch.py).
+    못 찾거나 붙인 자리에서 걸리면 정해 둔 자리에서 한 번. spots 에 자리별 결과를 더한다."""
+    (x, y), o = plan['xy'], plan['orient']
+    z = _touch(robot, x, y, o, zero, plan, cfg, flat, '옆을 대 보기 전')          # 걸리면 여기서 PushAbort. 끝나면 (x, y) 위
+    ys, top, slow = [y], robot.current_pos()[2], flat['probe']['probe_vel']
+    try:
+        robot.movel([x, y, z + c['up_mm'], *o], slow, slow)
+        ys = find_ys(robot, x, y, z + c['up_mm'], o, c, log)
+    except FeelError as e:
+        log.warn(f'{e} → 정해 둔 자리에서 한 번 두드림')
+    robot.movel([x, y, max(top, zero + cfg['start_mm']), *o], slow, slow)       # 정해 둔 자리에서 곧게 올라옴
+    done = 0
+    for yi in ys:
+        spots.append({'xy': [x, yi], 'feel_y': ys})
+        try:
+            tamp_spot(robot, dict(plan, xy=[x, yi]), zero, cfg, flat, log, spots[-1])
+            done += 1
+        except PushAbort as e:
+            if e.holding or 'taps' in spots[-1]:                # 로봇이 멈췄거나 두드리다 멈춘 것은 이어서 하지 않음
+                raise
+            spots[-1]['why'] = str(e)
+            log.warn(f'Y {yi:.1f} 에서는 두드리지 않음: {e}')
+    if not done and ys != [y]:
+        spots.append({'xy': [x, y]})
+        tamp_spot(robot, plan, zero, cfg, flat, log, spots[-1])
+
+
+def run_tamp(robot, hand, watch, plan, cfg, push_cfg, flat, log, dry_run=False, sleep=time.sleep, out=None, edge=None, feel=None):
+    """다짐판 집기 → 다지기(dry_run 이면 위에 떠 있기) → 거치대에 놓기. 중단돼도 로봇이 움직일 수 있으면 판은 놓고 PushAbort.
+    edge: {'see': see(tag), 'cfg': plate_edge.yaml, 'nominal': 카메라 좌표의 대략 자리, 'offset': offset_xy} 를 주면
+    카메라로 보며 판을 경계석·옆 블록에 붙여 X 자리마다 두 번 다진다 (plate_cover.py).
+    feel: plate_edge.yaml 의 touch 를 주면 양쪽 경계석을 살살 대 보고 두 번 (tamp_feel). 둘 다 없으면 전처럼 정한 자리에서 한 번씩."""
     out = {} if out is None else out
     out['dry_run'] = dry_run
     c = setup(cfg, push_cfg, flat)
     m, o = c['move'], plan['orient']
     spots = plan.get('spots') or [plan['xy']]
+    if edge:
+        spots = [[x, plan['xy'][1]] for x in edge_xs(plan, edge['cfg'], cfg, flat['wall_x'])]
     highs, zero = [travel_z(x, y, m) for x, y in spots], zero_from_camera(plan, cfg)      # 못 하는 자리나 높이면 판을 집기 전에 멈춘다
+    if edge and min(highs) < zero + edge['cfg']['view_mm']:
+        raise PushAbort(f"먼 자리라 판을 블록 윗면 {edge['cfg']['view_mm']:.0f} mm 위로 올려 찍을 수 없음 → -p edge:=false")
     out['zero_z'] = round(zero, 2)
     out['grip_width'] = round(pick(robot, hand, watch, c, log), 1)
     why = None
     try:
+        if edge:
+            robot.movel([*spots[0], highs[0], *o], m['vel'], m['acc'])
+            out['edge_xs'] = [x for x, _ in spots]
+            try:
+                cover(robot, edge['see'], [x for x, _ in spots], plan['xy'][1], o, zero, edge['cfg'], edge['nominal'], edge['offset'],
+                      lambda x, y, r: tamp_spot(robot, dict(plan, xy=[x, y]), zero, cfg, flat, log, r), log, out, dry_run, sleep, end='block')
+            except EdgeAbort as e:
+                raise PushAbort(str(e)) from None
+            spots = []
         for k, ((x, y), high) in enumerate(zip(spots, highs)):
             if k:                                           # 앞 자리에서 판을 곧게 올린 뒤 옆으로
                 robot.movel([*robot.current_pos()[:2], min(highs[k - 1], high), *o], m['mid_vel'], m['mid_vel'])
@@ -162,13 +224,17 @@ def run_tamp(robot, hand, watch, plan, cfg, push_cfg, flat, log, dry_run=False, 
                 robot.movel([x, y, zero + cfg['hover_mm'], *o], m['mid_vel'], m['mid_vel'])
                 log.info(f"판 바닥이 블록 윗면 {cfg['hover_mm']:.0f} mm 위. 네 변이 모두 빈 자리 안쪽에 있는지, 간격이 양쪽 비슷한지 볼 것")
                 sleep(m['hover_s'])
+            elif feel:
+                tamp_feel(robot, dict(plan, xy=[x, y]), zero, cfg, flat, log, feel, out.setdefault('spots', []))
             elif len(spots) == 1:
                 tamp_spot(robot, plan, zero, cfg, flat, log, out)
             else:
                 out.setdefault('spots', []).append({'xy': [x, y]})
                 tamp_spot(robot, dict(plan, xy=[x, y]), zero, cfg, flat, log, out['spots'][-1])
-        if len(spots) > 1 and not dry_run:                 # 여러 자리면 평균 (내려간 양) 과 합 (횟수), 최대 (힘)
-            got = out['spots']
+        if (edge or feel or len(spots) > 1) and not dry_run:      # 여러 자리면 평균 (내려간 양) 과 합 (횟수), 최대 (힘)
+            got = [g for g in out.get('spots', []) if 'plate_settle_mm' in g]
+            if not got:
+                raise PushAbort('다진 자리가 없음')
             out.update(taps=sum(g['taps'] for g in got), force_n=max(g['force_n'] for g in got), tap_reason=got[-1]['tap_reason'],
                        **{k: round(float(np.mean([g[k] for g in got])), 2) for k in ('plate_before_mm', 'plate_after_mm', 'plate_settle_mm')})
     except PushAbort as e:

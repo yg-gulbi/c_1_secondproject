@@ -87,8 +87,15 @@ def test_last_stopped_repair_is_found(tmp_path):
     for bad in (rec(done=True), rec(holding=True), rec(stage='tamp'), rec(backs=[1, 2]), rec(tamp_compare=None)):
         put(3, bad)
         assert last_back(d, 'lower', 'P', 1) is None, bad      # 나중 보수가 블록을 뺐으면 그 앞 기록은 쓰지 않음
+    out = [{'where': 'road'}] * 2                              # 블록만 다 빼 두고 다지기 전에 멈춤 (12-30 12:13 실제) → 고르기부터
+    for stage in ('push', 'tamp', None):
+        put(3, rec(stage=stage, lifts=out, tamp_compare=None))
+        assert last_back(d, 'lower', 'P', 1)['resume'] == 'push'
+    for bad in (dict(lifts=[{'where': 'road'}, {'where': 'back'}]), dict(lifts=out, holding=True), dict(lifts=out[:1])):
+        put(3, rec(**{**dict(stage='tamp', tamp_compare=None), **bad}))
+        assert last_back(d, 'lower', 'P', 1) is None, bad
     put(3, rec(backs=[1], before='b.npz'))
-    assert last_back(d, 'lower', 'P', 1)['before'] == 'b.npz'
+    assert last_back(d, 'lower', 'P', 1)['before'] == 'b.npz' and last_back(d, 'lower', 'P', 1)['resume'] == 'back'
     os.utime(tmp_path / 'repair_2026_3.json', (0, 0))
     assert last_back(d, 'lower', 'P', 1) is None
 
@@ -119,9 +126,11 @@ def test_resume_lays_only_what_is_left(tmp_path):
             did.append((plan['cells'], plan['cell_xy'], spot['xy'], off, y))
             return {'seat_xy': [plan['cell_xy'][0] - 2.0, y]}
         res = {'cells': [{'cell_id': i, 'status': state, 'dev_mm': None} for i in (1, 2, 3, 4)]}
-        env = dict(vars(N), d=str(tmp_path), area='lower', pattern='P', cell=1, stop_after='back', shoot=lambda n, road=False: shots.append(n), measure=lambda s: (res, []), lift=Q,
+        from types import SimpleNamespace as N_
+        seen = [N_(cell_id=i, center_uv=q) for i, q in ((1, (372.7, -123.0)), (4, (422.9, -120.4)), (3, (422.9, -120.4)), (2, (422.9, -120.4)))]
+        env = dict(vars(N), d=str(tmp_path), area='lower', pattern='P', cell=1, stop_after='back', shoot=lambda n, road=False: shots.append(n), measure=lambda s: (res, seen), frame=N_(to_base=lambda u, v: (float(u), float(v))), lift=Q,
                    st=Any(), log=Any(), hand=Any(), robot=None, r=None, record={}, flat={'areas': {'lower': {'y': -118.15}}}, ForceWatch=lambda r: None, t_start=0.0,
-                   shoot_plate=lambda n: (0, 1, 2, 3), still_there=lambda *a: True, stack_top=lambda *a: None, run_reinstall=lay, go_home=lambda *a: None,
+                   shoot_plate=lambda n: (0, 1, 2, 3), pick_places=lambda shot, p, s, q, c, log: list(zip(s, q)), go_near=lambda at, taken: shots.append(taken), kept=None, stack_top=lambda *a: None, run_reinstall=lay, go_home=lambda *a: None,
                    jcfg={'tolerance_mm': 1.0})
         exec(body, env)
         try:
@@ -135,3 +144,19 @@ def test_resume_lays_only_what_is_left(tmp_path):
     did, q = go([{}], 'MISSING')
     assert [d[0] for d in did] == [[4, 3, 2]] and q['done']
     assert go([], 'OK') == ([], None)
+
+
+def test_resumed_blocks_go_to_where_the_photo_says_now():
+    """앞 보수가 배치를 10 mm 틀리게 봤어도 이어서 깔 때는 지금 사진의 자리에. 기억한 자리에서 집은 블록은 손에서 치우친 채라 뺀 손 자리에."""
+    from types import SimpleNamespace as NS
+
+    from paving_inspect.repair_node import lay_cells, relay_cells
+    frame = NS(to_base=lambda u, v: (float(u), float(v)))
+    old = [{'cells': [1], 'xy': [379.7, -123.0], 'cell_xy': [379.7, -123.0]}, {'cells': [2], 'xy': [404.4, -123.0], 'cell_xy': [404.4, -123.0]}]
+    now = relay_cells(old, [NS(cell_id=1, center_uv=(369.7, -123.0)), NS(cell_id=2, center_uv=(394.4, -123.0))], frame, [0.0, 0.0])
+    assert [p['cell_xy'] for p in now] == [[369.7, -123.0], [394.4, -123.0]]
+    was, found = [{'place_xy': [259.0, 53.0]}, {'place_xy': [291.0, 57.0]}], [{'place_xy': [250.0, 52.0]}, {'place_xy': [291.0, 57.0]}]
+    got = lay_cells(now, was, found)
+    assert [p['cell_xy'] for p in got] == [[369.7, -123.0], [404.4, -123.0]] and 'grip_xy' not in got[0]
+    assert relay_cells(got[1:], [NS(cell_id=2, center_uv=(394.0, -123.0))], frame, [0.0, 0.0])[0]['grip_xy'] == [404.4, -123.0]
+    assert lay_cells(old, was, found) == old                    # 이어서 한 것이 아니면 그대로

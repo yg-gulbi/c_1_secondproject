@@ -497,6 +497,16 @@ def test_go_look_skips_home_when_already_high_and_pointing_down(monkeypatch, pos
         assert all(p[2] >= min(pos[2], VIEW[2]) - 1e-6 for _, p in rb.log)          # 가는 동안 지금 높이·촬영 높이 아래로 안 내려감
 
 
+def test_go_look_comes_straight_down_first_from_the_both_sidewalks_view(monkeypatch):
+    """12-30 13:56 실제: 양쪽 검사가 끝난 높이 336 에서 그대로 옆으로 가라고 해 컨트롤러가 거절 (Pose is NOT REACHABLE)."""
+    import paving_inspect.repair_lift_node as n
+    monkeypatch.setattr(n, 'check_tcp', lambda robot, r: None)
+    rb, view = Mover([538.1, -67.3, 335.8, 171.7, -179.9, 171.7]), [542.75, -202.71, 170.16, 0.0, 180.0, 0.0]
+    n.go_look(rb, R, V, view)
+    p = [q for _, q in rb.log]
+    assert p[0][:3] == [538.1, -67.3, 233.0] and p[1][:3] == [542.75, -202.71, 233.0] and rb.pos == view
+
+
 # ---- 12-28 사용자: 빼낸 블록을 적재대 판의 빈 곳에 (plate_spot)
 def test_reinstall_picks_up_turned_and_lays_straight_and_lets_go_at_once():
     turned = [131.15, 179.97, -49.0]
@@ -547,6 +557,7 @@ class Quick(Robot):
 def lift_quick(stop=(None, None), touch=TOUCH_Z):
     from paving_inspect.repair_lift import quick
     cfg = quick(CFG)
+    cfg['soft'] = dict(cfg['soft'], use=False)    # 무르게 물고 드는 것은 test_soft_lift.py 에서 봄 (이 가짜 로봇에는 순응이 없음)
     r = Quick(cfg, stop=stop, touch=touch)
     return r, run_lift(r, Hand(r), dict(PLAN, touch_expect_z=TOUCH_Z), cfg, INSP['probe'], Log(), sleep=lambda s: None)
 

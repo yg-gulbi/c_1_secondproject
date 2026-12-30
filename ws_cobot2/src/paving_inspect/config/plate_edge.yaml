@@ -1,0 +1,65 @@
+# 다짐판을 경계석·벽·옆 블록에 붙여 인도 전체를 다지기 (plate_edge.py 재기, plate_cover.py 동작). 12-30 사용자. 길이 mm.
+# 아래 touch 말고는 모두 method: camera 의 값. 04 tamp_flat 과 07 repair_tamp·repair 가 같이 쓴다. -p edge:=true 면 camera, false 면 fixed.
+# 값은 계산과 가짜 깊이 영상(test/plate_scene.py)으로만 정했다. 실물 사진으로 맞춰 봐야 함 (처음엔 dry_run:=true, 사진은 log_dir 에 남음).
+
+# 판을 대는 방법. 하나만 켜고 나머지는 주석으로 둔다 (바꾸면 HMI 를 닫고 paving_inspect 다시 빌드)
+method: touch                    # 정해 둔 자리로 내린 뒤 양쪽 경계석을 살살 대 보고 맞춤 (12-30 사용자, plate_touch.py). ② 와 부분 보수 모두
+# method: camera                 # ycs: 카메라로 틈을 보며 붙임 (plate_cover.py). 12-30 14:06 실물에서 경계석에 걸쳐 멈춤
+# method: fixed                  # 기존: 정해 둔 자리에서 한 번
+
+touch:
+  up_mm: 3.0                     # 자갈에 닿은 높이보다 이만큼 위에서 옆으로 (경계석 윗면은 자갈 위 약 9 이상)
+  reach_mm: 5.0                  # 정해 둔 자리에서 한쪽으로 최대 (판 여유는 한쪽 약 1~2)
+  vel: 3.0                       # 미는 속도 mm/s
+  push_n: 4.0                    # 옆 힘이 이만큼 변하면 닿은 것
+  stiffness: [3000, 2000, 3000, 200, 200, 200]      # 미는 동안. Y 2000 N/m = 1 mm 에 2 N
+  off_mm: 0.3                    # 닿은 뒤 떼는 거리
+  room_max_mm: 6.0               # 좌우로 움직인 폭이 이보다 크면 잘못 잰 것
+  one_mm: 0.6                    # 두 자리 차이가 이보다 작으면 가운데 한 번만 두드림
+
+target_mm:
+  curb: 0.5                      # 경계석과 판 사이 남길 틈
+  end: 0.5                       # 줄 끝 벽과 판 사이
+  block: 0.8                     # 옆 블록과 판 사이 (07). 블록은 닿으면 밀려나서 조금 더 둠
+tol_mm: 0.25                     # 목표와 이 안이면 더 옮기지 않음
+back_mm: 1.0                     # 판이 바깥 면에 닿았거나 얹혀 보이면 목표보다 이만큼 더 물러남
+min_gap_mm: 0.1                  # 내려가서 본 틈이 이보다 작으면 다시 맞춤
+max_step_mm: 3.0                 # 한 번에 옮기는 양의 상한
+tries: 4                         # 한 높이에서 찍고 옮기기를 되풀이하는 횟수
+x_limit_mm: 4.0                  # 정해 둔 자리에서 이보다 더 옮겨야 하면 경계석을 잘못 본 것으로 보고 멈춤 (판은 반납)
+y_limit_mm: 4.0                  #   Y: 카메라-로봇 차이 1.4 + 인도 여유 (80 - 76) / 2 + 쥔 자리 1 이 들어가는 값
+view_mm: 80.0                    # 높은 곳: 판 바닥이 블록 윗면보다 이만큼 위. 반대쪽 경계석이 화면에 드는 높이 (약 80 부터)
+low_mm: 8.0                      # 낮은 곳: 이 높이에서 다시 찍고 바로 아래로 재며 내려감 (repair_tamp.yaml start_mm 와 같게)
+zero_tcp_z: 74.5                 # 04 tamp_flat 에서 판 바닥이 블록 윗면일 때 TCP Z (repair_tamp.yaml zero.tcp_z). 07 은 카메라로 구한 값을 씀
+fallback_extra_mm: 0.5           # 인도 폭을 못 재서 정해 둔 폭(nominal_width_mm)으로 반대쪽에 붙일 때 더 남길 틈
+nominal_width_mm: 79.0           # 인도 안쪽 폭. 찾을 범위를 잡는 데만 씀 (depth_step.yaml beds upper 115~194)
+settle_s: 0.3                    # 옮긴 뒤 흔들림이 멎기를 기다림
+hover_s: 3.0                     # dry_run 에서 낮은 곳에 떠 있는 시간
+move:
+  vel: 30                        # 찍는 높이 사이, 맞추는 동안의 속도 mm/s
+  acc: 60
+camera:                          # depth_step.yaml camera 위에 덮어씀. 맞출 때마다 찍으므로 장 수를 줄임 (Wi-Fi 로는 한 장 약 3 s)
+  frames: 3
+  min_frames: 2
+  frames_timeout_s: 20.0
+
+measure:
+  plate:
+    size_mm: [70.0, 76.0]        # 판 X, Y (도면 06_tamper.stl, repair_tamp.yaml plate.size_mm)
+    below_tcp_mm: 45.5           # 판 바닥 = TCP Z - 이 값 (repair_tamp.yaml zero: 74.5 - 블록 윗면 29)
+    thick_mm: 8.0
+  outside_top_z: 30.0            # 경계석·블록 윗면의 로봇 높이 (블록 29, 경계석 31.5). 판에 가리는지 계산할 때만 씀
+  z_range: [0.0, 200.0]          # 띠를 화면에서 고를 때 볼 높이 범위 (카메라 높이는 보정 오차로 약 11 높게 나옴)
+  search_mm: 6.0                 # 대략 자리에서 이만큼 안팎을 찾음
+  lead_mm: 6.0                   # 바깥 면(경계석 윗면 등) 높이를 이 폭에서 잼
+  bin_mm: 0.25                   # 높이 칸 (컬러 화소 약 0.35 mm, 깊이 화소 약 0.7 mm)
+  min_points: 3                  # 칸에 이만큼 점이 있어야 씀
+  tol_mm: 1.5                    # 바깥 면 높이에서 이보다 벗어나면 면이 끝난 것. 경계석이 블록보다 2.5 높아서 그보다 작게
+  plate_tol_mm: 4.0              # 판 윗면 높이에서 이 안이면 판 (판 옆면 점까지)
+  hidden_mm: 1.0                 # 바깥 면과 판 사이가 이만큼 넘게 안 찍히면 모름 (판에 가림)
+  face_mm: 0.5                   # 카메라가 안쪽에 있어 바깥 면의 옆면이 보이면 그 끝이 이만큼 바깥으로 보임 (가짜 영상에서 0.25~0.5)
+  bands:                         # 판 가운데에서 잰 띠 (카메라 쪽이 +). 판에 가리지 않는 곳 (plate_edge.py 맨 위 설명)
+    near_x: 25.0                 # 카메라 쪽 경계석: X 로 ±이만큼
+    far_x: [42.0, 62.0]          # 반대쪽 경계석: 카메라 쪽 X 끝 바깥 (판 끝 35 + 7 부터)
+    cam_y: [10.0, 35.0]          # 카메라 쪽 X 끝: Y 로 이 구간
+    far_y: [25.0, 37.0]          # 먼 쪽 X 끝: 카메라 쪽 경계석에 붙은 좁은 띠

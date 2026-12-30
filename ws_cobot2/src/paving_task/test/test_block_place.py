@@ -507,6 +507,9 @@ class Param:
 def run(monkeypatch, world, link=None, **params):
     """main() 을 가짜 두산 함수로 실행. link: HMI 대신 쓸 것 (없으면 HMI 없이)."""
     W = world
+    edge = params.pop("edge", None)                             # 카메라로 붙여 다지기 (plate_edge.yaml). 안 주면 전 방식
+    touch = params.pop("touch", None)                           # 살살 대 보고 맞추기
+    monkeypatch.setattr(LV, "plate_method", lambda log: ("touch", touch) if touch else ("camera", edge) if edge else ("fixed", None))
     import os
     import tempfile
     home = tempfile.gettempdir() + "/paving_test_home"          # 크래시 기록이 실제 ~/.ros/log 에 섞이지 않게
@@ -2149,6 +2152,16 @@ def test_inspect_second_sidewalk_ends_where_both_are_seen(monkeypatch):
     assert w.p[2] < 600 and math.hypot(*w.p[:3]) < 850                       # 작업 범위 (inspect.yaml workspace)
 
 
+@pytest.mark.parametrize("short, ok", [(5.0, True), (40.0, False)])
+def test_inspect_ends_well_a_little_short_of_the_both_view(monkeypatch, short, ok):
+    """12-30 13:48 실제: 두 인도를 보는 자리 5 mm 앞에서 이동이 끝나 알람 -> [시작]이 안 켜졌음. 많이 모자라면 전처럼 알람."""
+    w, k = inspect_world(monkeypatch), Inspecting(off=12)
+    k.w, k.waited, real = w, None, w.go
+    w.go = lambda p, vel: real([p[0] - short, *p[1:]] if abs(p[2] - 340.2) < 1 else p, vel)
+    run(monkeypatch, w, link=k, hmi=True, wait_hmi=True, area="lower")
+    assert (k.error is None) == ok, k.error
+
+
 def test_inspect_stopped_before_the_view(monkeypatch):
     w, k = inspect_world(monkeypatch), Inspecting(stop_at=2)
     run(monkeypatch, w, link=k, hmi=True, wait_hmi=True, area="lower")
@@ -2325,6 +2338,125 @@ def test_plate_finds_the_groove_without_touching_walls(monkeypatch, off):
     run(monkeypatch, w, link=k, area="lower", **FLAT)
     assert "5자리 중 5자리" in tamped(w)[0] and not w.on_curb and not w.bad and w.max_force < 25, (tamped(w), w.bad, w.max_force)
     assert not any("다짐판" in m and "밀기" in m for m in w.out) and sum("옮겨서 다시" in m for m in w.out) <= 4
+
+
+class Seen(World):
+    """다짐판을 쥔 손목 카메라까지 흉내: ycs 의 가짜 깊이 영상 (plate_scene). 홈과 벽은 World 와 같은 자리."""
+    dark, shots = False, 0
+
+    def depth_shots(self, n, gap):
+        import sys as _s
+        _s.path.insert(0, os.path.dirname(__file__) + "/../../paving_inspect/test")
+        import plate_scene as PS
+        self.g2c = PS.HAND_EYE
+        self.shots += 1
+        self.sleep(.2)
+        a = "upper" if self.p[1] > 0 else "lower"
+        mid, half, (x0, x1) = LV.PLATE_Y[a] - self.plate_off - LV.CAM_DY, 38 + PLATE_ROOM, self.beds[a]["x"]
+        at = (self.p[0], self.p[1] - LV.CAM_DY, self.p[2])
+        T = PS.camera(at)
+        d = PS.render(T, [(200., 800., -300., 300., -40., 0.)] + PS.sidewalk(mid - half, mid + half, x0, x1)[1:] + PS.plate_boxes(at))
+        self.at_y.append(self.p[1])
+        T_robot = PS.camera(self.p[:3])
+        assert abs(T_robot[1, 3] - T[1, 3] - LV.CAM_DY) < 1e-6
+        return [np.zeros_like(d) if self.dark else d] * n, PS.K
+
+
+def edge_cfg():
+    import yaml
+    with open(os.path.dirname(__file__) + "/../../paving_inspect/config/plate_edge.yaml", encoding="utf-8") as f:
+        return yaml.safe_load(f)
+
+
+@pytest.mark.parametrize("area, off", [("lower", 0.0), ("upper", 0.0), ("lower", 1.1), ("lower", -1.5)])
+def test_whole_tamping_against_both_curbs(monkeypatch, area, off):
+    """12-30 ycs: 자리마다 카메라 쪽과 반대쪽 경계석에 붙여 두 번. 경계석은 안 두드리고, 판은 한 번만 집고, 다 다지면 묻지 않고 놓는다."""
+    w, k = Seen(droop=1.0), FlatLink("start")
+    w.plate_off, w.at_y = off, []
+    monkeypatch.setattr(LV, "PROBE_STIFF", 500.0)
+    monkeypatch.setattr(FlatLink, "area", lambda self: area)
+    monkeypatch.setattr(FlatLink, "codes", lambda self: {area: PL.CODES["1"]})
+    run(monkeypatch, w, link=k, area=area, edge=edge_cfg(), **FLAT)
+    text = [m for m in w.out if "번 두드림" in m]
+    assert "5자리 중 5자리" in tamped(w)[0] and len(text) == 10, [m for m in w.out if "다지기" in m or "자리" in m][-30:]
+    assert not w.on_curb and not w.bad and w.max_force < 25 and w.plates == 1 and not w.tool, (w.on_curb, w.bad, w.max_force)
+    ys = [float(m.split("Y ")[1].split(",")[0]) for m in text]
+    mid = LV.PLATE_Y[area] - off
+    assert max(ys) - mid > .3 and min(ys) - mid < -.3 and max(abs(y - mid) for y in ys) < PLATE_ROOM, (ys, mid)      # 양쪽으로 갔고 닿지 않음
+    assert k.did == ["flat"] and k.ended[-1][0] == "DONE"
+
+
+def test_whole_tamping_blind_camera_asks(monkeypatch):
+    """아무것도 안 보이면 정해 둔 자리에서 한 번씩만 다지고, 다 다진 것이 아니므로 묻는다."""
+    w, k = Seen(droop=1.0), FlatLink("start", picks=("use",))
+    w.dark, w.at_y = True, []
+    monkeypatch.setattr(LV, "PROBE_STIFF", 500.0)
+    run(monkeypatch, w, link=k, area="lower", edge=edge_cfg(), **FLAT)
+    assert "5자리 중 0자리" in k.said[0] and not w.tool and not w.on_curb and k.ended[-1][0] == "DONE", (k.said, k.ended)
+
+
+def test_whole_tamping_far_off_curb_stops_and_returns_the_plate(monkeypatch):
+    """경계석이 정한 자리에서 너무 멀게 보이면 멈추고 판을 돌려놓고 묻는다."""
+    w, k = Seen(droop=1.0), FlatLink("start", picks=("use",))
+    w.plate_off, w.at_y = 5.0, []
+    run(monkeypatch, w, link=k, area="lower", edge=edge_cfg(), **FLAT)
+    assert any("다지기를 그만둠" in m for m in w.out) and not w.tool and not w.on_curb and "0자리" in k.said[0], k.said
+
+
+@pytest.mark.parametrize("area, off", [("lower", 0.0), ("upper", 0.0), ("lower", 1.0), ("lower", -0.8), ("lower", 2.5)])
+def test_whole_tamping_feels_both_curbs(monkeypatch, area, off):
+    """12-30 사용자 "다지는걸 할때 전부다 이 방식을": 자리마다 홈 안에서 양쪽 경계석을 살살 대 보고 두 번. 경계석은 안 두드린다."""
+    w, k = World(droop=1.0), FlatLink("start")
+    w.plate_off = off
+    monkeypatch.setattr(LV, "PROBE_STIFF", 500.0)
+    monkeypatch.setattr(FlatLink, "area", lambda self: area)
+    monkeypatch.setattr(FlatLink, "codes", lambda self: {area: PL.CODES["1"]})
+    run(monkeypatch, w, link=k, area=area, touch=edge_cfg()["touch"], **FLAT)
+    text = [m for m in w.out if "번 두드림" in m]
+    assert "5자리 중 5자리" in tamped(w)[0] and len(text) == 5 and all("10번 두드림" in m and "양쪽 경계석" in m for m in text), text
+    assert not w.on_curb and not w.bad and w.max_force < 25 and w.plates == 1 and not w.tool, (w.on_curb, w.bad, w.max_force)
+    mid = LV.PLATE_Y[area] - off
+    for m in text:
+        a, b = (float(q) for q in m.split("붙여 Y ")[1].split(")")[0].split(", "))
+        assert abs(a - (mid - PLATE_ROOM + .3)) < .25 and abs(b - (mid + PLATE_ROOM - .3)) < .25, (a, b, mid)
+    assert k.did == ["flat"] and k.ended[-1][0] == "DONE"
+
+
+def test_tamping_between_blocks_feels_the_curbs_too(monkeypatch):
+    """블록을 놓다가 그 자리만 고르고 다질 때도 같은 방식."""
+    w = World(droop=1.0)
+    monkeypatch.setattr(LV, "PROBE_STIFF", 500.0)
+    w.plate_err = 1.0                                           # 땅이 설계보다 높아 두드려야 함
+    w.heals, w.sink = [0.73], 1.0
+    w.dent("lower", "1", 4, 3.0)
+    no_hmi(monkeypatch, w, area="lower", touch=edge_cfg()["touch"])
+    assert any("번 두드림" in m and "양쪽 경계석" in m for m in w.out) and not w.on_curb and not w.bad and len(w.blocks) == 12, [m for m in w.out if "다지기" in m]
+
+
+def test_a_felt_place_that_sits_on_the_curb_is_not_tapped(monkeypatch):
+    """대 본 값이 틀려 붙인 자리가 경계석에 얹히면 그 자리는 두드리지 않고 처음 자리에서 두드린다."""
+    import paving_inspect.plate_touch as PT
+    w, k = World(droop=1.0), FlatLink("start")
+    monkeypatch.setattr(LV, "PROBE_STIFF", 500.0)
+    monkeypatch.setattr(FlatLink, "area", lambda self: "lower")
+    monkeypatch.setattr(FlatLink, "codes", lambda self: {"lower": PL.CODES["1"]})
+    monkeypatch.setattr(PT, "find_ys", lambda robot, x, y, *a, **q: [y - 4.0, y + 4.0])
+    run(monkeypatch, w, link=k, area="lower", touch=edge_cfg()["touch"], **FLAT)
+    assert not w.on_curb and w.max_force < 25 and "5자리 중 5자리" in tamped(w)[0] and any("두드리지 않음" in m for m in w.out), (w.on_curb, tamped(w))
+
+
+def test_edge_switch_reads_the_shared_config(monkeypatch, tmp_path):
+    """plate_edge.yaml 의 use 한 줄로 전 방식으로 돌아감 (부분 보수와 같은 스위치)."""
+    import ament_index_python.packages as A
+    (tmp_path / "config").mkdir()
+    monkeypatch.setattr(A, "get_package_share_directory", lambda n: str(tmp_path))
+    said = []
+    log = types.SimpleNamespace(warn=said.append)
+    assert LV.plate_method(log) == ("fixed", None) and said                 # 파일이 없으면 전 방식
+    for use in ("camera", "touch", "fixed"):
+        (tmp_path / "config" / "plate_edge.yaml").write_text(f"method: {use}\ntouch: {{up_mm: 3.0}}\n")
+        got = LV.plate_method(log)
+        assert got[0] == use and (got[1] is None) == (use == "fixed") and (use != "touch" or got[1] == {"up_mm": 3.0})
 
 
 def test_crooked_grip_is_redone(monkeypatch):
