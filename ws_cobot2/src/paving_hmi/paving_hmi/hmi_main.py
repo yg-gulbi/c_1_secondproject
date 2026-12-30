@@ -1529,6 +1529,11 @@ class MainWindow(QMainWindow):
 
     # ---------------------------------------------------------------- 동작
     # ---- 12-23 chan (리뷰 1·5·6): 공통 잠금
+    def insp_more(self):
+        """12-30 chan: 이번 ④ 요청에 아직 남은 인도가 있는지 (대기열 또는 보냈는데 시작 확인 전). 앞 인도가 끝난 순간 다음 인도를
+        바로 보내 대기열은 비어도 insp_pending 이 남아 있음 → 둘 다 봄 (예전엔 대기열만 봐서 한쪽 끝나면 완료 팝업이 떴음)."""
+        return bool(getattr(self, "insp_queue", None) or getattr(self, "insp_pending", None))
+
     def insp_busy(self):
         m = self.node.insp_meas or {}
         return bool(self.insp_queue or self.insp_pending
@@ -2732,8 +2737,12 @@ class MainWindow(QMainWindow):
                 if s["stage_st"][i] == P.S_DOING and prev[0][i] != P.S_DOING:     # 12-28 chan: 공정 시작
                     self.tts.say(TTS.stage_start_text(i, again=prev[0][i] == P.S_ALARM))
                 elif s["stage_st"][i] == P.S_DONE and prev[0][i] in (P.S_DOING, P.S_ALARM):   # 12-28 jhk: 건너뛴 공정(대기 → 완료)은 끝났다고 안 함
+                    if i == 3 and self.insp_more():
+                        # 12-30 사용자 "양쪽 할때 한쪽 끝나면 한쪽 팝업 바로 띄우면서 바로 읽더라 다 하고 하게": 남은 인도가 있으면 말·팝업 안 함
+                        self.log("INFO", "④ 한쪽 인도 검사 끝 → 남은 인도까지 끝나면 안내")
+                        continue
                     self.tts.say(TTS.stage_done_text(i, s))
-                    if i == 3 and getattr(self, "tts_all_wait", False) and not getattr(self, "insp_queue", None):
+                    if i == 3 and getattr(self, "tts_all_wait", False):
                         self.tts_all_wait = False
                         self.tts.say("모든 공정이 끝났습니다.")
                         self.popup_done(s)

@@ -51,6 +51,7 @@ DR_init.__dsr__model = ROBOT_MODEL
 
 # ===================================== 1. 적재대 (잡기) =====================================
 RACK_VIEW = (320.0, 15.0, 275.0)    # 네 칸이 다 보이는 TCP (자세는 PLACE_ORI)
+BOTH_VIEW_MM = 520.0    # ④ 양쪽 검사 뒤 두 인도가 다 보이는 카메라 거리 (12-30 chan, depth_step.yaml view.both_distance_mm 가 있으면 그 값)
 N_SLOTS = 4
 BLOCK_H = 15.0          # 블록 두께
 MAX_STACK = 0              # 0 = 최대 개수 제한 없음 (12-24 사용자). 너무 높으면 stock_depth.RACK_TOP_MAX 에서 막음 (약 12층)
@@ -3453,6 +3454,25 @@ def main(args=None):
 
     HOME_J = [0.0, 0.0, 90.0, 0.0, 90.0, 0.0]      # 수동 [홈] (검사 노드 home_j 와 같음)
 
+    def both_view(di, code):
+        """12-30 chan (사용자 "양쪽 도로 나오는 시야로"): 두 인도 가운데를 BOTH_VIEW_MM 거리에서 보는 TCP posx (공구 자세는 한 인도 촬영과 같음).
+        D435 컬러 세로 화각 약 42° → 520 mm 에서 약 400 mm (두 인도 y -158~189 = 347 mm). 작업 범위 밖이거나 못 구하면 None (그 인도 위에 그대로)."""
+        try:
+            from paving_inspect.depth_step import view_pose
+            from paving_inspect.depth_step_node import Workspace, grid_extent, scene
+            eu, ev = di.insp["area"].get("size_uv") or grid_extent(di.insp["layout"])
+            mid = np.mean([scene(di.insp, a, [], code, di.cfg["layout"])[1].to_base(eu / 2, ev / 2) for a in ("upper", "lower")], 0)
+            v = di.cfg["view"]
+            p = view_pose([*mid, di.cfg["surface"]["expected_top_z"]], float(v.get("both_distance_mm", BOTH_VIEW_MM)), v["tool_orient"], di.hand_eye)
+            why = Workspace(**{k: tuple(q) if isinstance(q, list) else q for k, q in di.insp["workspace"].items()}).check(p)
+            if why:
+                log.warning(f"[단차] 양쪽 보는 자리가 작업 범위 밖 ({why}) → 이 인도 위에서 끝냄")
+                return None
+            return p
+        except Exception as e:                                  # noqa: BLE001  못 가도 검사 결과는 그대로
+            log.warning(f"[단차] 양쪽 보는 자리 계산 실패 ({e!r}) → 이 인도 위에서 끝냄")
+            return None
+
     def depth_step(area, code, tol, off):
         """HMI [④ 단차 검사]: 위로 → 홈 → 인도 위(전체) → 블록 3개씩 4자리 → 판정 → 인도 위에 그대로 (AR 로 결과, 12-29). 블록에 닿지 않고 그리퍼는 안 씀.
         paving_inspect 의 depth_step 을 따로 켜지 않아도 되고, 두 프로그램이 로봇을 같이 움직일 일이 없음 (12-28)."""
@@ -3493,7 +3513,11 @@ def main(args=None):
                 log.info(f"[단차] {line}")
             link.inspect_result(out, off)
             link.checkpoint()
-            if di.per_cell:                                     # 인도 전체가 보이는 자리에서 기다림
+            both = both_view(di, code) if off else None         # 12-30 사용자 "양쪽 도로 나오는 시야로 가게해서 띄워주는게": 양쪽 중 뒤 인도(번호가 이어짐)면
+            if both is not None:                                #   두 인도가 다 보이는 자리로 가서 끝냄 (AR 에 양쪽 결과)
+                move(*both[:3], vel, acc, ori=both[3:])
+                wait(settle)
+            elif di.per_cell:                                   # 인도 전체가 보이는 자리에서 기다림
                 move(*pose[:3], vel, acc, ori=pose[3:])
             # 12-29 사용자 "원점복귀 지우고 거기서 검사 완료 띄우고 AR 에 단차 이격이랑 2D 3D 결과": [확인] 기다림·원점 복귀 없이
             #   인도 전체가 보이는 자리에 그대로 둠 → 바로 완료 (완료 팝업이 원점 복귀 뒤에야 뜨던 것도 같이 해결)

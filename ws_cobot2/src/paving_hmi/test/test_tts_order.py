@@ -16,6 +16,7 @@ def said(*steps, full=True, queue=()):
     w.stage_lbls, w.changed, w.inspect_alive = [MagicMock() for _ in range(5)], lambda *a: False, lambda: True
     w.insp_done_in_run = lambda s: M.MainWindow.insp_done_in_run(w, s)
     w.insp_follows = lambda s: M.MainWindow.insp_follows(w, s)
+    w.insp_pending, w.insp_more = None, lambda: M.MainWindow.insp_more(w)       # 12-30: 남은 인도가 있으면 ④ 끝 안내를 미룸
     w.popup_done = lambda s: w.tts.say("[시공 완료 창]")
     for st, state in steps:
         s = {"stage_st": list(st), "state": state, "stage": -1, "ok": 12, "skip": 0, "plan": {"rows": 3, "cols": 4, "steps": [True] * 4},
@@ -40,4 +41,4 @@ def test_skipped_stage_is_not_said_to_be_finished():
 
 def test_two_beds_wait_for_the_second_inspection():
     t = said(((D, D, G, W), P.RUNNING), ((D, D, D, W), P.DONE), ((D, D, D, G), P.DONE), ((D, D, D, D), P.DONE), queue=[1])
-    assert not any("모든 공정" in q for q in t)
+    assert not any("모든 공정" in q or "단차 검사가 끝났" in q for q in t)      # 12-30: 앞 인도 끝에는 '끝났습니다'도 안 함

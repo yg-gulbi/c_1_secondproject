@@ -151,3 +151,17 @@ def test_hmi_sends_shown_eta_to_web():
     H.MainWindow.eta_send(w, {"mode": "run", "remain": 1200.0, "lo": 900.0, "hi": 1500.0})
     H.MainWindow.eta_send(w, {"mode": "run", "remain": 1200.0, "lo": 900.0, "hi": 1500.0})
     assert sent == [{"text": "남은 약 20분", "top": "끝 11:46", "mode": "run", "remain": 1200.0, "lo": 900.0, "hi": 1500.0}]
+
+
+def test_inspection_waits_for_the_last_sidewalk():
+    """12-30 사용자 "양쪽 할때 한쪽 끝나면 한쪽 팝업 바로 띄우면서 바로 읽더라 다 하고 하게": 앞 인도가 끝난 순간 다음 인도를
+    이미 보냈어도 (대기열은 비고 insp_pending 만 남음) 남은 인도로 봄 → 말·완료 팝업은 마지막 인도 뒤에."""
+    from types import SimpleNamespace
+    from paving_hmi import hmi_main as H
+    more = lambda q, p: H.MainWindow.insp_more(SimpleNamespace(insp_queue=q, insp_pending=p))
+    assert more([("lower", 12, False, None)], None)          # 앞 인도 끝, 다음 인도 아직 안 보냄
+    assert more([], {"area": "lower"})                       # 다음 인도를 보냈고 시작 확인 전
+    assert not more([], None)                                # 마지막 인도까지 끝
+    import inspect
+    src = inspect.getsource(H.MainWindow.update_stages)
+    assert src.index("self.insp_more()") < src.index("TTS.stage_done_text(i, s)")

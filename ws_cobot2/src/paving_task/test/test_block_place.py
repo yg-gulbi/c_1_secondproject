@@ -2074,13 +2074,14 @@ def test_inspect_cancel_stops_the_robot():
 
 
 class Inspecting(Answers):
-    def __init__(self, stop_at=None):
+    def __init__(self, stop_at=None, off=0):
+        self.off = off
         super().__init__()
         self.got, self.n, self.stop_at, self.error = None, 0, stop_at, None
 
     def wait_start(self, manual):
         try:
-            manual(("inspect", "lower", PL.CODES["1"], 2.0, 0))
+            manual(("inspect", "lower", PL.CODES["1"], 2.0, self.off))
         except Exception as e:                                  # noqa: BLE001  실제로는 serve_controls 가 받음
             self.error = e
         raise KeyboardInterrupt
@@ -2136,6 +2137,16 @@ def test_inspect_goes_to_the_view_and_touches_nothing(monkeypatch):
     assert k.got["n"] == [2, 5, 8, 11] and len(w.at) == 6                                # 카메라 확인, 전체, 3개씩 4자리
     assert all(abs(p[2] - 170.2) < 0.5 and math.hypot(*p[:2]) < 650.5 for p in w.at[1:])  # 높이는 그대로, 팔이 다 펴지지 않음
     assert w.w == 95.0 and not w.bad and w.max_force == 0
+
+
+def test_inspect_second_sidewalk_ends_where_both_are_seen(monkeypatch):
+    """12-30 사용자 "양쪽 도로 나오는 시야로 가게해서": 양쪽 중 뒤 인도(번호 이어짐, off > 0)는 두 인도 가운데가 보이는 자리에서 끝냄."""
+    w, k = inspect_world(monkeypatch), Inspecting(off=12)
+    k.w, k.waited = w, None
+    run(monkeypatch, w, link=k, hmi=True, wait_hmi=True, area="lower")
+    assert k.error is None and k.got["n"] == [2, 5, 8, 11]
+    assert np.allclose(w.p[:3], [542.5, -67.9, 340.2], atol=1.5), w.p        # y = 두 인도 가운데(15.4) - 카메라 치우침, 카메라 → 윗면 520 mm
+    assert w.p[2] < 600 and math.hypot(*w.p[:3]) < 850                       # 작업 범위 (inspect.yaml workspace)
 
 
 def test_inspect_stopped_before_the_view(monkeypatch):
