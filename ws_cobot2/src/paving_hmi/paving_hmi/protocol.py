@@ -58,6 +58,7 @@ STATUS_TOPIC = "/paving/status"
 JOINT_TOPIC = "/dsr01/joint_states"
 STOCK_REQ_TOPIC = "/paving/stock_request"   # 관제 → 재고 측정 노드(paving_stock): {"need": N}
 STOCK_TOPIC = "/paving/stock_count"         # 재고 측정 노드 → 관제: 기둥별 개수·높이·실패 (transient_local, 1초마다)
+ETA_TOPIC = "/paving/eta"                   # 12-30 chan: HMI 가 보여 주는 남은 시간 그대로 → 웹 (transient_local, 1초마다). {"text", "top", "remain", "lo", "hi", "mode"}
 STOCK_LINK_TIMEOUT = 3.0                    # 이 시간 동안 소식이 없으면 재고 측정 노드 없음
 # 단차 검사 노드(paving_inspect) 와 직접 주고받음. 이름은 paving_inspect/topics.py 와 같게
 INSPECT_REQ_TOPIC = "/paving/inspect_request"        # 관제 → 검사: {"cells": [설치번호...] 생략시 전체, "tol": mm}

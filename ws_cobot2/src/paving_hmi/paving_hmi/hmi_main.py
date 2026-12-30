@@ -138,6 +138,8 @@ class HmiNode(Node):
         self.depth_pub = self.create_publisher(String, P.DEPTH_VIEW_TOPIC,
                                                QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))   # 12-28 chan: ④ 깊이 그림 → 웹
         self.insp_dec_pub = self.create_publisher(String, P.INSPECT_DECISION_TOPIC, 10)
+        self.eta_pub = self.create_publisher(String, P.ETA_TOPIC,
+                                             QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))     # 12-30 chan: 남은 시간 → 웹 (사용자 "hmi 에서 시간 발행하고 UI 는 받아서")
         self.create_subscription(String, P.INSPECT_TOPIC, self.on_inspect,
                                  QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.insp_meas, self.insp_time = None, 0.0
@@ -2984,6 +2986,7 @@ class MainWindow(QMainWindow):
         """12-24 chan: 설치 남은 시간 (eta.py). 계획·속도가 바뀌면 시뮬을 다시 돌림 (1초 안)."""
         if ETA_SIM is None:
             self.lbl_eta.setText("남은 시간: 작업 노드 패키지(paving_task)가 없어 계산 못 함")
+            self.eta_send()
             return
         if not hasattr(self, "eta"):
             self.eta, self.eta_key, self.eta_saved = ETA.Eta.load(), None, True
@@ -2991,6 +2994,7 @@ class MainWindow(QMainWindow):
         if not plan:
             self.lbl_eta.setText("남은 시간: 계획 없음")
             self.lbl_eta_top.setText("")
+            self.eta_send()
             return
         key = (json.dumps(plan, sort_keys=True), s.get("speed_pct"))
         if key != self.eta_key:
@@ -3007,6 +3011,7 @@ class MainWindow(QMainWindow):
         rd = self.flat_eta_apply(rd, s, plan)          # 12-29 chan (H-7): ② 포함
         self.lbl_eta.setText(ETA.text(rd))
         self.lbl_eta_top.setText(ETA.top_text(rd))    # 12-24 chan: 시작 · 남은 (1초 단위) · 종료 예정
+        self.eta_send(rd)
         # 12-28 chan: task_sim 은 "[모의]" 가 없어 실기로 저장되던 것 → status.sim 도 봄
         real = not str(s.get("action", "")).startswith("[모의]") and not s.get("sim")
         if r and r["mode"] == "done" and self.eta.learned and not self.eta_saved:
@@ -3018,6 +3023,23 @@ class MainWindow(QMainWindow):
                         mae=r.get("mae"), learned=r.get("learned"), saved=saved)     # 12-28 chan: DB(eta_results)
         elif r and r["mode"] != "done":
             self.eta_saved = False
+
+    def eta_send(self, r=None):
+        """12-30 chan (사용자 "hmi 에서 시간 발행하고 UI 는 받아서"): 화면에 보이는 남은 시간 글자를 그대로 웹에 보냄. 바뀌었거나 1초 지나면."""
+        node = getattr(self, "node", None)
+        if node is None or not hasattr(node, "eta_pub"):
+            return
+        msg = {"text": self.lbl_eta.text(), "top": self.lbl_eta_top.text()}
+        if r:
+            msg.update({k: r.get(k) for k in ("mode", "remain", "lo", "hi")})
+        now = time.monotonic()
+        if msg == getattr(self, "eta_sent", None) and now - getattr(self, "eta_sent_t", 0.0) < 1.0:
+            return
+        self.eta_sent, self.eta_sent_t = msg, now
+        try:
+            node.eta_pub.publish(String(data=json.dumps(msg, ensure_ascii=False, default=float)))
+        except Exception as e:                      # noqa: BLE001  보내기 실패가 화면을 멈추면 안 됨
+            self.log("WARN", f"남은 시간 보내기 실패: {e!r}")
 
     def flat_eta_apply(self, r, s, plan):
         """12-29 chan (H-7): ② 가 켜져 있고 아직 안 끝났으면 ② 남은 시간을 더함. ③ 이 시작됐으면(설치 칸이 하나라도 끝남) 0.

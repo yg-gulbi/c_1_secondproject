@@ -137,3 +137,17 @@ def test_inspect_eta_1228():
     d = ETA.with_inspect({"mode": "done", "remain": 0.0, "lo": 0.0, "hi": 0.0, "end": None, "took": 300.0}, 30.0, True)
     assert d["mode"] == "inspect" and "검사 중" in ETA.text(d) and "④" in ETA.top_text(d)
     assert ETA.with_inspect(r, 0.0) is r
+
+
+def test_hmi_sends_shown_eta_to_web():
+    """12-30 사용자 "hmi 에서 시간 발행하고 UI 는 받아서": 화면 글자 그대로 보내고, 같은 값은 1초 안에 다시 안 보냄."""
+    import json
+    from types import SimpleNamespace
+    from paving_hmi import hmi_main as H
+    sent = []
+    w = SimpleNamespace(node=SimpleNamespace(eta_pub=SimpleNamespace(publish=lambda m: sent.append(json.loads(m.data)))),
+                        lbl_eta=SimpleNamespace(text=lambda: "남은 약 20분"), lbl_eta_top=SimpleNamespace(text=lambda: "끝 11:46"),
+                        log=lambda *a: None)
+    H.MainWindow.eta_send(w, {"mode": "run", "remain": 1200.0, "lo": 900.0, "hi": 1500.0})
+    H.MainWindow.eta_send(w, {"mode": "run", "remain": 1200.0, "lo": 900.0, "hi": 1500.0})
+    assert sent == [{"text": "남은 약 20분", "top": "끝 11:46", "mode": "run", "remain": 1200.0, "lo": 900.0, "hi": 1500.0}]

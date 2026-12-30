@@ -228,6 +228,8 @@ class DashNode(Node):
         self.defect_n = {"defect": 0, "ok": 0, "unknown": 0}
         self.user, self.eta, self.eta_key, self.eta_r, self.eta_last = None, None, None, None, None
         self.feta, self.ieta, self.insp_t0, self.insp_did = None, None, None, None      # 12-30 chan: ②·④ 남은 시간 (HMI 와 같게)
+        self.eta_hmi, self.eta_hmi_time = None, 0.0     # 12-30 chan: HMI 가 보낸 남은 시간 (있으면 이것을 그대로 씀)
+        self.create_subscription(String, P.ETA_TOPIC, self.on_eta_hmi, QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         # 12-28 chan: CCTV (카메라·사람 감지는 별도 스레드, 결과는 /paving/cctv)
         self.cctv_pub = self.create_publisher(String, P.CCTV_TOPIC, 10)
         self.cctv_d, self.cctv_jpg, self.cctv_seq, self.cctv_hist = None, None, 0, deque(maxlen=20)
@@ -431,11 +433,30 @@ class DashNode(Node):
             return ETA.with_inspect(r, self.ieta.remain(len(P.plan_areas(plan))))
         return r
 
+    def on_eta_hmi(self, msg):
+        try:
+            m = json.loads(msg.data)
+        except json.JSONDecodeError:
+            return
+        if isinstance(m, dict) and m.get("text") is not None:
+            with self.lock:
+                self.eta_hmi, self.eta_hmi_time = m, time.time()
+
+    ETA_HMI_FRESH_S = 5.0                                   # HMI 값이 이보다 오래되면 (HMI 꺼짐) 웹이 직접 계산한 값
+
+    def eta_shown(self):
+        """12-30 chan (사용자 "hmi 에서 시간 발행하고 UI 는 받아서"): HMI 값이 살아 있으면 그대로, 아니면 웹 계산 (글자에 표시)."""
+        if self.eta_hmi and time.time() - self.eta_hmi_time < self.ETA_HMI_FRESH_S:
+            return dict(self.eta_hmi, src="hmi")
+        if self.eta_r:
+            return dict(self.eta_r, src="web", text=(self.eta_r.get("text") or "") + " (HMI 연결 없음 · 웹 계산)")
+        return None
+
     def extra(self):
         s = self.status or {}
         n = self.defect_n
         judged = n["defect"] + n["ok"]
-        return {"eta": self.eta_r, "eta_last": self.eta_last, "tts": list(self.tts)[-8:][::-1],
+        return {"eta": self.eta_shown(), "eta_last": self.eta_last, "tts": list(self.tts)[-8:][::-1],
                 "voice": list(self.voice)[-6:][::-1], "user": self.user,
                 "defects": {"n": dict(n), "rate": round(100.0 * n["defect"] / judged, 1) if judged else None,
                             "last": list(self.defects)[-6:][::-1]},
