@@ -54,14 +54,19 @@ def inside(px, py, quad):
     return (s >= 0).all(0) | (s <= 0).all(0)
 
 
-def _geometry(area, code):
-    """paving_inspect 설정·코드로 칸 꼭짓점 {cid: (4,2)} 와 줄눈 [(a, b, [가운데, 끝1, 끝2])] (BASE mm)."""
+def _geometry(area, code, shift=(0.0, 0.0)):
+    """paving_inspect 설정·코드로 칸 꼭짓점 {cid: (4,2)} 와 줄눈 [(a, b, [가운데, 끝1, 끝2])] (BASE mm).
+    shift: 검사가 블록 자리를 영상에 맞춘 양 (결과의 shift_mm, 인도 좌표 u·v mm). 12-30 사용자 "블럭에 그리게 해주면 안됨, 임의로 그린거잖아":
+    예전엔 설계 자리(scene) 그대로 그려 실제 블록과 어긋났음 → 검사(measure_aligned)와 같게 옮긴 자리에 그림."""
     from paving_inspect.depth_hmi import DepthInspect
     from paving_inspect.depth_step import joints
     from paving_inspect.depth_step_node import scene
     from paving_inspect.pattern_cells import cell_size
     di = DepthInspect(None)
     cells, frame, block = scene(di.insp, area, [], code, di.cfg["layout"])
+    du, dv = (float(q) for q in (shift or (0.0, 0.0))[:2])
+    for c in cells:                                  # depth_step.measure_aligned 의 move() 와 같음
+        c.center_uv = (c.center_uv[0] + du, c.center_uv[1] + dv)
     boxes = {}
     for c in cells:
         u, v = c.center_uv
@@ -98,7 +103,11 @@ def load(path, geometry=_geometry):
     with open(path, encoding="utf-8") as f:
         r = json.load(f)
     area, code = r.get("area") or "upper", str(r.get("pattern") or "2")
-    boxes, jgeo = geometry(area, code)
+    shift = r.get("shift_mm") or (0.0, 0.0)
+    try:
+        boxes, jgeo = geometry(area, code, shift)
+    except TypeError:                               # 시험용 geometry(area, code)
+        boxes, jgeo = geometry(area, code)
     cells = {c["cell_id"]: c for c in r.get("cells") or []}
     jres = {(j["cell_a"], j["cell_b"]): j for j in r.get("joints") or []}
     allp = np.concatenate(list(boxes.values()))

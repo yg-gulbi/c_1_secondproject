@@ -2,6 +2,7 @@
 import json
 
 import numpy as np
+import pytest
 
 from paving_hmi import depth_view as DV
 
@@ -86,3 +87,32 @@ def test_encode_for_web(tmp_path):
     q = np.frombuffer(base64.b64decode(g["b64"]), np.int8).reshape(g["h"], g["w"])
     assert q.max() == 40 and (q == -128).any()                          # 2.0 mm × 20, 칸 밖 = 없음
     json.dumps(m)
+
+
+def test_ar_follows_found_blocks_not_plan():
+    """12-30 사용자 "블럭에 그리게 해주면 안됨, 임의로 그린거잖아": 검사가 블록 자리를 영상에 맞춘 shift_mm 만큼 옮겨 그림 (render 와 같음)."""
+    import numpy as np
+    pytest.importorskip("paving_inspect.depth_hmi")
+    from paving_hmi import depth_view as DVW
+    try:
+        b0, j0 = DVW._geometry("upper", "1")
+    except Exception as e:                                        # noqa: BLE001  paving_inspect 설정이 없는 PC
+        pytest.skip(f"paving_inspect 설정 없음: {e}")
+    b1, j1 = DVW._geometry("upper", "1", (6.0, -3.0))
+    d = [np.linalg.norm(b1[k] - b0[k], axis=1) for k in b0]
+    assert all(np.allclose(x, np.hypot(6, 3), atol=1e-6) for x in d)      # 모든 칸이 같은 만큼 (인도 좌표 6, -3 mm)
+    assert np.allclose(np.linalg.norm(np.subtract(j1[0][2][0], j0[0][2][0])), np.hypot(6, 3))
+
+
+def test_load_passes_shift(tmp_path):
+    import json
+    from paving_hmi import depth_view as DVW
+    got = []
+    p = tmp_path / "depth_x.json"
+    p.write_text(json.dumps({"area": "lower", "pattern": "1", "shift_mm": [4.0, -2.0], "cells": [], "joints": []}))
+
+    def geo(area, code, shift=(0.0, 0.0)):
+        got.append(tuple(shift))
+        return {1: np.array([[0, 0], [10, 0], [10, 5], [0, 5]], float)}, []
+    DVW.load(str(p), geometry=geo)
+    assert got == [(4.0, -2.0)]
