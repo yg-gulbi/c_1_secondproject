@@ -781,7 +781,7 @@ class FlatView(QWidget):
 class ForceGraph(QWidget):
     def __init__(self):
         super().__init__()
-        self.setMinimumHeight(120)
+        self.setMinimumHeight(70)                 # 12-30 chan: 120 → 70, 남는 높이는 늘어남 (오른쪽 칸 한 화면에)
         self.data = deque(maxlen=200)
         self.limit = P.FORCE_DANGER_N      # 위험선 (2026-12-14: 9 N 고정)
         self.warn = P.FORCE_WARN_N         # 경고선 (8 N 고정)
@@ -1138,6 +1138,14 @@ class MainWindow(QMainWindow):
         """12-24 chan: 옆 칸 레이아웃 → 세로 스크롤 영역 (가로 스크롤 없음, 너비는 내용에 맞춤)."""
         w = QWidget()
         w.setLayout(layout)
+        # 12-30 chan (사용자 "양쪽에 알람이랑 사용자 쪽에 스크롤 … 화면 하나에 다 들어오게"): 칸 사이·안쪽 여백을 줄여
+        #   바쁜 상태(계획 여러 줄·알람 버튼)에서도 1920x1011 에 스크롤 없이 들어가게. 스크롤 영역은 더 작은 화면용으로만 남김
+        layout.setSpacing(4)
+        layout.setContentsMargins(0, 0, 0, 0)
+        for gb in w.findChildren(QGroupBox):
+            if gb.layout() is not None:
+                gb.layout().setContentsMargins(6, 4, 6, 4)
+                gb.layout().setSpacing(3)
         sa = QScrollArea()
         sa.setWidget(w)
         sa.setWidgetResizable(True)
@@ -1220,7 +1228,7 @@ class MainWindow(QMainWindow):
         self.lbl_plan.setTextFormat(Qt.RichText)
         gv.addWidget(self.lbl_plan)
         self.btn_plan = QPushButton("시공 계획 짜기 · 적용")
-        self.btn_plan.setMinimumHeight(40)
+        self.btn_plan.setMinimumHeight(34)
         self.btn_plan.clicked.connect(self.apply_plan)
         gv.addWidget(self.btn_plan)
         self.update_need()
@@ -1243,7 +1251,7 @@ class MainWindow(QMainWindow):
         self.lbl_hint.setWordWrap(True)
         self.lbl_hint.setStyleSheet("color: #5d6d7e;")
         self.lbl_hint.setFont(QFont(FONT, 9))
-        self.lbl_hint.setMinimumHeight(48)
+        self.lbl_hint.setMinimumHeight(30)              # 12-30 chan: 48 → 30 (한 화면에, 두 줄까지)
         self.lbl_hint.setAlignment(Qt.AlignLeft | Qt.AlignTop)
         grid.addWidget(self.lbl_hint, 3, 0, 1, 2)
         v.addWidget(g3)
@@ -1377,13 +1385,13 @@ class MainWindow(QMainWindow):
         self.lbl_alarm = QLabel("알람 없음")
         self.lbl_alarm.setWordWrap(True)
         self.lbl_alarm.setAlignment(Qt.AlignLeft | Qt.AlignTop)
-        self.lbl_alarm.setFixedHeight(96)               # 12-14 사용자: 글자가 너무 작음 → 9 → 12pt, 제목 14pt 굵게. 12-24 chan: 140 → 96 (전체화면에서 안전 감시까지 한 화면에)
+        self.lbl_alarm.setFixedHeight(76)               # 12-14 사용자: 글자가 너무 작음 → 9 → 12pt, 제목 14pt 굵게. 12-24 chan: 140 → 96 (전체화면에서 안전 감시까지 한 화면에)
         self.lbl_alarm.setFont(QFont(FONT, 12))
         self.lbl_alarm.setTextFormat(Qt.RichText)
         self.alarm_box.addWidget(self.lbl_alarm)
         self.alarm_btns = QHBoxLayout()
         self.alarm_box.addLayout(self.alarm_btns)
-        g3.setMinimumHeight(150)                        # 12-24 chan: 210 → 150 (위와 같은 이유)
+        g3.setMinimumHeight(110)                        # 12-24 chan: 210 → 150, 12-30: 150 → 110·글자 칸 96 → 76 (한 화면에)
         v.addWidget(g3)
 
         g = QGroupBox("로봇 상태")
@@ -1456,9 +1464,7 @@ class MainWindow(QMainWindow):
         gl.addWidget(self.btn_rearm, 3, 0, 1, 2)
         gl.addWidget(self.btn_safe_reset, 3, 2, 1, 2)
         v.addWidget(g4)
-        v.addWidget(g2)          # 12-24 chan: 힘 그래프를 안전 감시 아래로 (전체화면에서 안전 감시가 스크롤에 가려지지 않게)
-
-        v.addStretch(1)
+        v.addWidget(g2, 1)       # 12-24 chan: 힘 그래프를 안전 감시 아래로. 12-30: 남는 높이는 그래프가 가짐 (모자라면 줄어듦)
         for w in (g, g2, g3, g4):
             w.setFixedWidth(340)
         return v
