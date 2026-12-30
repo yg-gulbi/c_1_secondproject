@@ -496,7 +496,7 @@ class DbLogger(Node):
             r = pick(reasons, i)
             self.db.execute("INSERT INTO inspect_rounds (ts, run_id, seq, round, cell, install_no, dz_mm, judge, status, "
                             "reason) VALUES (?,?,?,?,?,?,?,?,?,?)",
-                            (now(), self.run_for_result(), m.get("seq"), self.insp_round, i + off, order.get(i + off), d,
+                            (now(), self.insp_rid(m), m.get("seq"), self.insp_round, i + off, order.get(i + off), d,
                              JUDGE_TEXT.get(j, "" if j is None else str(j)), None if pick(status, i) is None
                              else str(pick(status, i)), None if r is None else (r if isinstance(r, str)
                                                                                  else json.dumps(r, ensure_ascii=False))))
@@ -510,7 +510,16 @@ class DbLogger(Node):
         if key == self.insp or not m.get("seq"):
             return
         self.insp = key
-        if m.get("state") == "done":                  # 검사 끝: 칸별 단차·판정·사유·기울기·메모 전체
+        # 12-30 chan (2차 점검 25): 검사가 시작될 때의 시공 번호를 기억 (끝나기 전에 다음 시공이 시작돼도 그 시공에 붙음)
+        if not hasattr(self, "insp_run"):
+            self.insp_run = {}
+        if m.get("seq") not in self.insp_run:
+            self.insp_run[m.get("seq")] = self.run_for_result()
+            for k in list(self.insp_run)[:-20]:           # 오래된 것 정리
+                self.insp_run.pop(k, None)
+        if m.get("refused"):                          # 12-30 chan (2차 점검 16): 거절 = 새로 잰 것 없음 (단차는 이전 값) → 사건만
+            self.event("WARN", "inspect", m.get("msg") or "단차 검사 거절")
+        elif m.get("state") == "done":                # 검사 끝: 칸별 단차·판정·사유·기울기·메모 전체
             keep = {k: m.get(k) for k in ("dz", "judge", "status", "reasons", "tilt", "notes", "actions",
                                            "ref_z", "tol", "summary", "csv", "rows", "cols")}
             self.event("INFO", "inspect", json.dumps(keep, ensure_ascii=False))
@@ -531,7 +540,7 @@ class DbLogger(Node):
             self.event("WARN", "inspect", f"줄눈 단차를 못 남김 (파일 {path}: {e})")
             return
         js = d.get("joints") or (d.get("result") or {}).get("joints") or []
-        rows = [(now(), self.run_or_last(), m.get("seq"), self.insp_round, m.get("area") or d.get("area"), j.get("cell_a"),
+        rows = [(now(), self.insp_rid(m, self.run_or_last()), m.get("seq"), self.insp_round, m.get("area") or d.get("area"), j.get("cell_a"),
                  j.get("cell_b"), j.get("status"), j.get("step_mm"), j.get("worst_mm"), j.get("height_mm"), j.get("err_mm"),
                  j.get("cause"), j.get("reason"), str(path)) for j in js if isinstance(j, dict)]
         self.db.executemany("INSERT INTO inspect_joints (ts, run_id, seq, round, area, cell_a, cell_b, status, step_mm, worst_mm, "
@@ -708,7 +717,12 @@ class DbLogger(Node):
             self.end_run("완료", s)
         # 12-29 chan (버그 27): 운전·일시정지에서 바로 대기로 와도 (모의 노드 등) 시공을 닫음
         if st in (P.IDLE, P.READY) and pst not in (None, P.IDLE, P.READY) and self.run_id is not None:
-            self.end_run("중단 (새 계획)", p)
+            # 12-30 chan (2차 점검 37): ① 재고 측정만 하고 대기로 돌아온 것도 '중단 (새 계획)' 이었음 → 끝난 까닭을 나눔
+            sst = s.get("stage_st") or p.get("stage_st") or []
+            only_stock = p.get("stage") in (0, -1, None) and sst[:1] == [P.S_DONE] and not any(x in (P.S_DOING, P.S_DONE) for x in sst[1:])
+            why = ("① 재고 측정 끝" if only_stock else
+                   "중단 (새 계획)" if s.get("plan") != p.get("plan") else "중단 (대기로 돌아옴)")
+            self.end_run(why, p)
 
         if st != pst:
             self.event("ERROR" if st == P.ESTOP else "INFO", "state", f"상태: {P.STATE_TEXT.get(st, st)}")
@@ -830,6 +844,10 @@ class DbLogger(Node):
             # 12-29 chan (버그 26): 측정 중 정지·비상정지·알람 → 끝난 측정이 아님. 개수·사진을 남기지 않고 사건만
             self.event("WARN", "stock", f"재고 측정 중단 ({P.STATE_TEXT.get(s.get('state'), s.get('state'))}) → 측정값 저장 안 함")
             return
+        if measured and not any(measured) and not any(failed):      # measured 를 안 보내는 옛 노드는 그대로
+            # 12-30 chan (2차 점검 26): 한 칸도 안 재고 실패 표시도 없음 = 측정한 것이 없음 → 성공 100%·0장으로 세지 않게 사건만
+            self.event("WARN", "stock", "재고 측정이 끝났지만 잰 칸이 없음 → 측정값 저장 안 함")
+            return
         self.stock_meas += 1
         t = now()
         self.save_stock_photo(t)                               # 12-29 chan
@@ -853,6 +871,11 @@ class DbLogger(Node):
         self.db.execute("INSERT INTO resume_points (ts, run_id, state, stage, cell, raw) VALUES (?,?,?,?,?,?)",
                         (now(), self.run_id, s.get("state"),
                          P.STAGES[stg] if isinstance(stg, int) and 0 <= stg < 4 else str(stg), r.get("cell"), key))
+
+    def insp_rid(self, m, default=None):
+        """검사 결과가 붙을 시공 번호: 그 검사가 시작될 때의 시공 (모르면 지금 기준)."""
+        rid = getattr(self, "insp_run", {}).get(m.get("seq"))
+        return rid if rid is not None else (default if default is not None else self.run_for_result())
 
     def run_for_result(self):
         """12-29 chan (버그 25): 완료 뒤 자동 ④ 처럼 새 시공이 시작되기 전 결과는 끝난 그 시공에 붙임."""

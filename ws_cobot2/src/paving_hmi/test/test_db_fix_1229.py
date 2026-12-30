@@ -16,7 +16,7 @@ def fake():
     db.executescript(L.SCHEMA)
     o = types.SimpleNamespace(db=db, run_id=None, last_run=None, last_end=0.0, blocks={}, insp_round=0, status=None,
                               event=lambda *a: None, cycle=lambda *a: None, LATE_S=120.0)
-    for f in ("start_run", "end_run", "update_blocks", "run_for_result", "inspect_rounds"):
+    for f in ("start_run", "end_run", "update_blocks", "run_for_result", "inspect_rounds", "insp_rid"):
         setattr(o, f, types.MethodType(getattr(L.DbLogger, f), o))
     return o
 

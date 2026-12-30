@@ -119,6 +119,7 @@ class HmiLink:
     flat_last = FLAT_LAST                        # 12-29 chan: 이번 평탄화 요청의 인도 하나 쓸기 한도
     flat_busy = False                            # v2 평탄화 노드가 로봇을 움직이는 중 (일시정지를 못 받음)
     insp, insp_cancel = None, False             # 이 노드가 직접 재는 ④ (InspectState), 취소 요청
+    manual_busy = manual_paused = pause_cli = resume_cli = None     # 12-30 chan: __init__ 없이 만든 시험용 객체에도 있게
 
     def __init__(self, robot_id, n_cells, rows, cols, stock_rows, stock_cols, max_stack,
                  calib, wait_start, logger, area="upper", inspect_here=False):
@@ -154,13 +155,24 @@ class HmiLink:
         self.can_reset, self.on_reset, self.reset_req, self.waiting = None, None, False, False
 
         # 비상정지용 move_stop (이 노드의 클라이언트, 이 스레드의 executor 가 응답을 받음)
-        self.stop_cli = None
+        self.stop_cli = self.pause_cli = self.resume_cli = None
         try:
             from dsr_msgs2.srv import MoveStop
             self.MoveStop = MoveStop
             self.stop_cli = self.node.create_client(MoveStop, f"/{robot_id}/dsr_controller2/motion/move_stop")
         except ImportError:
             self.log.warn("[HMI] dsr_msgs2 없음 -> 비상정지 때 move_stop 을 못 부름")
+        # 12-30 chan (사용자 "수동일때 … 전부 막아 자동때처럼", "일시정지지? 비상정지가 아니라?"): 수동 이동(관절·직교·홈) 도중 CCTV 침입 →
+        #   그 자리에서 move_pause, [재개] → move_resume (이동은 끝나지 않고 기다림, 상태는 PAUSED)
+        try:
+            from dsr_msgs2.srv import MovePause, MoveResume
+            self.MovePause, self.MoveResume = MovePause, MoveResume
+            self.pause_cli = self.node.create_client(MovePause, f"/{robot_id}/dsr_controller2/motion/move_pause")
+            self.resume_cli = self.node.create_client(MoveResume, f"/{robot_id}/dsr_controller2/motion/move_resume")
+        except ImportError:
+            pass
+        self.manual_busy = None          # 하는 중인 수동 조작 글자 (serve_controls)
+        self.manual_paused = None        # CCTV 로 멈춘 수동 이동: 멈추기 전 상태
 
         self.order = install_order(rows, cols)
         self.cells_per_area = rows * cols
@@ -281,17 +293,21 @@ class HmiLink:
             off = off if isinstance(off, int) and off >= 0 else 0
             why = ("작업 노드가 일하는 중" if self.st["state"] not in (READY, STOPPED, DONE, IDLE) or self.started.is_set() else
                    "이 인도의 시공 계획을 먼저 적용하세요" if not code else None)
-            # 고른 칸만 (cells) 요청해도 전체를 잼: 단차는 이웃 칸과의 차이이고, 한 번 찍으면 모두 나옴
-            self.insp.start(range(1, self.cells_per_area + 1), tol, off)
-            self.insp.s.update(area=area, near=[False] * self.cells_per_area, seq=max(self.insp.s["seq"], int(time.time())))      # 노드를 다시 켜도 지난 번호와 안 겹치게
-            self.insp_cancel = False
-            if not why:
+            if why:
+                # 12-30 chan (2차 점검 16): 거절이면 start() 를 안 부름 (예전엔 이전 검사 결과를 비운 뒤 실패로 끝냄).
+                #   단차·판정·구역은 그대로 두고 새 번호 + 거절 표시만 → HMI 는 재검사 횟수를 안 셈
+                self.insp.s.update(state="done", current=-1, ask=None, csv=None, error=True, refused=True,
+                                   seq=max(self.insp.s["seq"] + 1, int(time.time())), req_area=area,
+                                   msg=f"단차 검사 안 함: {why} (이전 결과는 그대로)")
+            else:
+                # 고른 칸만 (cells) 요청해도 전체를 잼: 단차는 이웃 칸과의 차이이고, 한 번 찍으면 모두 나옴
+                self.insp.start(range(1, self.cells_per_area + 1), tol, off)
+                self.insp.s.update(area=area, near=[False] * self.cells_per_area, refused=False, req_area=area,
+                                   seq=max(self.insp.s["seq"], int(time.time())))      # 노드를 다시 켜도 지난 번호와 안 겹치게
+                self.insp_cancel = False
                 self.controls.append(("inspect", area, code, tol, off))
         self.log.info(f"[HMI] 단차 검사 요청: {AREA_KO.get(area, area)} (허용 {tol:.1f} mm)" + (f" -> 안 함: {why}" if why else ""))
-        if why:
-            self.inspect_done(why)
-        else:
-            self._pub_inspect()
+        self._pub_inspect()
 
     def inspect_placed(self, off):
         """이 인도에서 놓은 것으로 아는 칸 번호 (1부터)."""
@@ -399,6 +415,21 @@ class HmiLink:
                 self.started.set()
             elif cmd == "start" and s["state"] == DONE:
                 s["action"] = "모두 끝났습니다. 새로 하려면 [계획 적용]을 다시 누르세요"
+            elif cmd == "pause" and c.get("reason") == "cctv" and s["state"] in (READY, STOPPED, DONE, IDLE) and self.manual_busy:
+                if self._call_motion(self.pause_cli, "MovePause", "move_pause"):
+                    self.manual_paused = s["state"]
+                    s["state"] = PAUSED
+                    s["action"] = f"작업구역에 사람이 있음 (CCTV): {self.manual_busy} 일시정지 -> 사람이 나간 뒤 [재개]"
+            elif cmd == "resume" and s["state"] == PAUSED and self.manual_paused:
+                if self._call_motion(self.resume_cli, "MoveResume", "move_resume"):
+                    s["state"], self.manual_paused = self.manual_paused, None
+                    s["action"] = f"{self.manual_busy or '수동 조작'} 이어서"
+            elif cmd == "stop" and s["state"] == PAUSED and self.manual_paused:
+                self._call_move_stop()                                 # 멈춘 수동 이동을 끝냄 (이어 가지 않음)
+                s["state"], self.manual_paused = self.manual_paused, None
+                self.stop_reason = "HMI [정지] (수동 조작)"           # 이동이 끝나 돌아와도 다음 동작으로 가지 않게
+                self.controls.clear()
+                s["action"] = "수동 조작 정지"
             elif cmd == "pause" and s["state"] == RUNNING and self.flat_busy and c.get("reason") == "cctv":
                 self._request_stop("작업구역에 사람이 있음 (CCTV). 평탄화는 일시정지가 안 돼 정지")
             elif cmd == "pause" and s["state"] == RUNNING and self.flat_busy:
@@ -596,12 +627,25 @@ class HmiLink:
     def _request_stop(self, why, state=STOPPED, alarm=None):
         """lock 잡은 상태에서 부름."""
         self.stop_reason = why
+        # 12-30 chan (2차 점검 01): 정지 전에 쌓인 수동 조작이 정지 뒤에 실행됐음 → 대기열을 버림
+        # 12-30 chan (2차 점검 32): 수동 이동 일시정지 뒤 비상정지·오류가 오면 이동이 끝날 때 READY 로 되돌리던 것 → 되돌리기 예약 취소
+        self.controls.clear()
+        self.manual_paused = None
         self.st["state"] = state
         self.st["action"] = f"{why} -> 작업을 끝냅니다"
         if alarm:
             self.alarm_id += 1
             self.st["alarm"] = {"id": self.alarm_id, "cell": None, "value": None, "limit": None,
                                 "unit": "", **alarm}
+
+    def _call_motion(self, cli, name, srv):
+        """12-30 chan: move_pause / move_resume (응답은 이 노드의 executor 가 받음). 못 보내면 False."""
+        if cli is None or not cli.service_is_ready():
+            self.log.error(f"[HMI] {srv} 서비스 없음 -> 필요하면 TP 비상정지를 누르세요")
+            return False
+        cli.call_async(getattr(self, name).Request())
+        self.log.warn(f"[HMI] CCTV -> {srv} 보냄")
+        return True
 
     def _call_move_stop(self):
         if self.stop_cli is None or not self.stop_cli.service_is_ready():
@@ -643,8 +687,12 @@ class HmiLink:
     def serve_controls(self, handler):
         """쌓인 수동 조작·속도를 작업 스크립트 스레드에서 실행. handler(이름) 는 두산 함수를 부르는 쪽."""
         self.apply_speed()
-        while handler and self.controls:
-            what = self.controls.pop(0)
+        while handler:
+            with self.lock:                         # 12-30 chan (2차 점검 01): 꺼내기와 지난 정지 이유 지우기를 한 번에 (사이에 온 정지를 안 지움)
+                if not self.controls:
+                    break
+                what = self.controls.pop(0)
+                self.stop_reason = None             # 지난 정지 이유가 남아 있으면 수동 동작이 바로 멈춤
             if what[0] == "inspect":
                 text = f"④ 단차 검사 ({AREA_KO[what[1]]})"
             elif isinstance(what, tuple) and what[0] == "move_line":     # 12-29 chan
@@ -656,13 +704,22 @@ class HmiLink:
                         "gripper_close": "수동: 그리퍼 닫기", "stock_measure": "수동: 재고 측정"}[what]
             self.action(text)
             with self.lock:
-                self.stop_reason = None         # 지난 정지 이유가 남아 있으면 수동 동작이 바로 멈춤
+                if self.stop_reason:                # 꺼낸 뒤 정지가 옴: 실행 안 함
+                    self.action(f"{text} 안 함 (정지)")
+                    continue
+                self.manual_busy = text if (what in ("home",) or (isinstance(what, tuple) and what[0] in ("move_joint", "move_line"))) else None
             try:
                 handler(what)
                 self.action(text + " 완료")
             except Exception as e:
                 self.log.error(f"[HMI] {text} 실패: {e}")
                 self.action(f"{text} 실패: {e}")
+            finally:
+                with self.lock:
+                    self.manual_busy = None
+                    if self.manual_paused and self.st["state"] == PAUSED:     # 멈춘 채 이동이 끝남: 이 일시정지만 되돌림 (ESTOP·ALARM 은 그대로)
+                        self.st["state"] = self.manual_paused
+                    self.manual_paused = None
 
     def apply_speed(self):
         v, self.speed_req = self.speed_req, None

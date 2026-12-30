@@ -188,6 +188,11 @@ class ArView(QWidget):
 
     def showEvent(self, ev):
         super().showEvent(ev)
+        # 12-30 chan (2차 점검 28): 다시 열면 지난 영상을 버리고 새 JPEG 이 온 뒤에만 그림 (닫기 전 장면이 남던 것)
+        c = self.ctx() or {}
+        jp = c.get("jpeg")
+        self.img, self.jpeg_id = None, (id(jp) if jp is not None else None)
+        self.show_t = time.time()
         self.timer.start(50)                    # 20 Hz (12-28 chan: 10 → 20, 이동 중 더 매끄럽게)
         self._want(True)
 
@@ -205,7 +210,7 @@ class ArView(QWidget):
     def tick(self):
         self.c = self.ctx() or {}
         jp = self.c.get("jpeg")
-        if jp is not None and id(jp) != self.jpeg_id:
+        if jp is not None and id(jp) != self.jpeg_id and self.c.get("jpeg_t", time.time()) >= getattr(self, "show_t", 0) - 0.5:
             self.jpeg_id = id(jp)
             self.img = self.decode(jp)
             self.img_t = self.c.get("jpeg_t", time.time())

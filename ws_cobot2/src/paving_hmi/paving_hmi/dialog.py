@@ -152,9 +152,11 @@ class PlanTalk:
                                  system=self.SYSTEM, json_out=True)
                 d = _json(raw)
                 if d is not None:
-                    return ({"kw": PV.parse_keywords(str(d.get("keywords") or "")), "keep": bool(d.get("keep")),
-                             "yes": bool(d.get("yes")), "no": bool(d.get("no")), "cancel": bool(d.get("cancel"))},
-                            "gemini")
+                    # 12-30 chan (2차 점검 35): {"yes":"false","no":true} 에서 bool("false") 가 참이라 동의·거절이 둘 다 참이었음
+                    #   → 진짜 true 만 참. 거절·취소가 같이 있으면 동의가 아님
+                    t = {k: d.get(k) is True for k in ("keep", "yes", "no", "cancel")}
+                    t["yes"] = t["yes"] and not (t["no"] or t["cancel"])
+                    return ({"kw": PV.parse_keywords(str(d.get("keywords") or "")), **t}, "gemini")
             except Exception:          # noqa: BLE001  → 낱말
                 pass
         kw = PV.rule_keywords(text)

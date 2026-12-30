@@ -244,9 +244,11 @@ def part_stock(con, rid=None, lim=500):
     if not has_table(con, "stock_counts"):
         return _missing("stock_counts", cols)
     w, a = _run(rid)
-    r = con.execute(f"SELECT COUNT(DISTINCT ts), COUNT(*), SUM(failed), SUM(count) FROM stock_counts WHERE 1=1{w}", a).fetchone()
+    # 12-30 chan (2차 점검 26): 성공률 분모 = 실제로 잰 칸(측정됨 또는 실패). 안 잰 칸은 빼서 측정 없이 100% 가 안 나오게
+    r = con.execute(f"SELECT COUNT(DISTINCT ts), COUNT(*), SUM(failed), SUM(count), "
+                    f"SUM(CASE WHEN measured = 1 OR failed = 1 THEN 1 ELSE 0 END) FROM stock_counts WHERE 1=1{w}", a).fetchone()
     last = con.execute(f"SELECT ts, SUM(count) FROM stock_counts WHERE 1=1{w} GROUP BY ts ORDER BY ts DESC LIMIT 1", a).fetchone()
-    summ = (f"측정 {r[0]}회 · 칸 {r[1]}개 기록 · 실패 칸 {r[2] or 0} · <b>칸 측정 성공률 {pct(r[1] - (r[2] or 0), r[1])}</b>"
+    summ = (f"측정 {r[0]}회 · 칸 {r[1]}개 기록 · 실패 칸 {r[2] or 0} · <b>칸 측정 성공률 {pct((r[4] or 0) - (r[2] or 0), r[4] or 0)}</b>"
             + (f" · 마지막 측정 블록 {last[1] or 0}장 ({(last[0] or '')[:19]})" if last else ""))
     rows = con.execute(f"SELECT substr(ts, 1, 19), run_id, meas, slot, count, ROUND(height_mm, 1), "
                        f"CASE measured WHEN 1 THEN '예' WHEN 0 THEN '아니오' END, CASE failed WHEN 1 THEN '실패' ELSE '' END "
