@@ -2,7 +2,7 @@
 
 2026-12-30 · 브랜치 `ppo-통합용` · 기준 `jhkzzinzzinmak` (`a7eca9d`)
 
-이 브랜치를 합치거나 고칠 때 보는 목록입니다. 돌리기 전에 볼 것은 [ppo-주의사항.md](ppo-주의사항.md)에 있습니다. 배경과 시험 결과는 [ppo-통합용.md](ppo-통합용.md)에 있습니다. 파일 경로는 `ws_cobot2/src/paving_flatten/` 기준입니다.
+이 브랜치를 합치거나 고칠 때 보는 목록입니다. 합치는 방법은 [ppo-주의사항.md](ppo-주의사항.md)에 있습니다. 배경과 시험 결과는 [ppo-통합용.md](ppo-통합용.md)에 있습니다. 파일 경로는 `ws_cobot2/src/paving_flatten/` 기준입니다.
 
 ## 1. 작업마다 쓰는 코드
 
@@ -76,15 +76,9 @@ launch의 `find`와 `pick`은 v2만 씁니다. `blade_side`와 카메라 보정�
 
 이 자리는 출발값이고, 실제 자리는 찍을 때마다 사진의 벽에 맞춥니다. 인도, 카메라, 받침을 옮기면 이 값부터 다시 재야 합니다.
 
-## 4. 합칠 때 지킬 것
+`test_ppo_node.py`의 `test_same_as_real_runs`는 `SAME`이 바뀌면 실패합니다. 나머지 값은 이 시험이 잡지 못하므로 위 표와 직접 비교합니다.
 
-- `ppo_sweep/`의 파일과 바깥의 같은 이름 파일(`flatten_node.py`, `stroke_node.py`, `height_map.py` 등)은 내용이 다릅니다. 서로 덮어쓰거나 하나로 합치지 않습니다.
-- PPO의 파일을 v2에 맞추거나, v2의 값을 PPO에 맞추지 않습니다.
-- `serve_node.py`가 충돌하면 `FlattenPPO`와 `FlattenRegion`을 고르는 부분을 남깁니다.
-- HMI가 전체 쓸기 요청에 `region`, `exclude`, `d`를 넣기 시작하면 PPO가 아니라 v2가 돕니다. 전체 쓸기는 `area`만 보내야 합니다.
-- 합친 뒤 `test_ppo_node.py`를 돌립니다. `SAME`이 바뀌면 `test_same_as_real_runs`가 실패합니다. 위 표의 나머지 값은 이 시험이 잡지 못하므로 직접 비교합니다.
-
-## 5. 아직 하지 않은 것
+## 4. 아직 하지 않은 것
 
 - 이 통합본으로 한 실제 로봇 시험. 아래쪽, 위쪽, 양쪽 모두 남음
 - PPO로 양쪽을 이어서 하는 모의 시험

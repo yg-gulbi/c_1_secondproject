@@ -1,84 +1,82 @@
-# ppo-통합용 · 쓰기 전 주의사항
+# ppo-통합용 · 합칠 때 주의사항
 
-이 브랜치를 받아 HMI로 평탄화를 돌리는 팀원이 보는 문서입니다. 값과 파일 목록은 [ppo-고정항목.md](ppo-고정항목.md)에 있습니다.
+`ppo-통합용`을 다른 통합본과 합치는 팀원이 보는 문서입니다. 고정한 값의 목록은 [ppo-고정항목.md](ppo-고정항목.md)에 있습니다.
 
-> **이 통합본으로는 아직 실제 로봇을 돌려 보지 않았습니다.** 2026-12-30에 합격한 실기는 합치기 전 코드로 했습니다. 처음에는 비상정지에 손을 두고 **아래쪽 인도만** 돌리세요. 그다음 위쪽, 마지막에 양쪽 순서로 합니다.
+**합친 뒤에도 이래야 합니다:** 인도 전체 쓸기는 PPO, 블록을 놓다가 그 자리만 고르기는 v2, HMI "부분 보수"는 보수 파트 코드.
 
-## 1. 무엇이 달라졌나
+## 1. 어느 브랜치와 합치나
 
-| HMI에서 하는 일 | 도는 코드 |
+2026-12-30에 충돌만 계산해 본 결과입니다. 실제로 합치지는 않았습니다.
+
+| 합칠 브랜치 | 결과 |
 | --- | --- |
-| 바닥 평탄화 (아래쪽, 위쪽, 양쪽) | **PPO** (전에는 v2) |
-| 블록을 놓다가 그 자리만 고르기 | v2 (그대로) |
-| 부분 보수 (로봇) | 보수 파트 코드 (그대로) |
+| `jhkzzinzzinmak`, `CHAN` (`a7eca9d`) | 충돌 없음 |
+| `v2-통합용` (`48f9812`) | 6개 파일 충돌. PPO 때문인 것은 2개 (아래 2번) |
+| `flatten-v1` | **합치지 않습니다.** 필요한 PPO 코드는 이미 `ppo_sweep/`에 있고, 합치면 v2 파일이 PPO용으로 바뀔 수 있습니다 |
 
-- **HMI에서 정한 쓸기 횟수는 PPO에 적용되지 않습니다.** 3회로 정해도 합격할 때까지 최대 15회 씁니다. 중간에 멈추려면 HMI의 정지를 누릅니다.
-- 터미널에서 `flatten_region`으로 돌리면 인도 전체라도 v2입니다. PPO는 `flatten_serve`(HMI)로만 돕니다.
+## 2. `v2-통합용`과 충돌하는 파일
 
-## 2. 처음 받았을 때
+아래 경로는 모두 `ws_cobot2/src/paving_flatten/` 안입니다.
 
-저장소 폴더에서 새 터미널로 합니다. 로봇은 움직이지 않습니다.
+| 파일 | 원인 | 푸는 법 |
+| --- | --- | --- |
+| `paving_flatten/serve_node.py` | PPO | **양쪽 다 남김.** `from .ppo_node import FlattenPPO, whole` 줄이 꼭 있어야 함 |
+| `config/areas.json` | PPO | **양쪽 다 남김.** `upper`의 `"ppo": {...}` 줄을 지우지 않음 |
+| `paving_flatten/region_node.py`, `paving_flatten/repair.py`, `test/test_region_node.py`, `test/test_repair.py` | v2끼리의 차이. PPO가 없어도 `jhkzzinzzinmak`과 충돌함 | v2 담당이 정함 |
+
+`serve_node.py`는 합친 뒤 이 부분이 그대로 있어야 합니다. 없으면 오류 없이 전체 쓸기가 v2로 돌아갑니다.
+
+```python
+if self.method == "ppo" and whole(d):
+    node = FlattenPPO(d)
+else:
+    node = FlattenRegion()
+    node.asked = d
+node.each, node.tell = False, tell
+```
+
+## 3. 하면 안 되는 것
+
+- **`ppo_sweep/`를 바깥 파일과 합치거나 중복이라고 지우지 않습니다.** `flatten_node.py`, `stroke_node.py`, `height_map.py` 등은 이름만 같고 내용이 다릅니다.
+- **v2에서 고친 것을 `ppo_sweep/`에 옮기지 않습니다.** 합격한 실기와 다른 쓸기가 됩니다.
+- `ppo_node.py`의 `SAME`을 launch나 v2 값에 맞추지 않습니다.
+- `areas.json`의 `ppo` 값과 v2의 `bed`, `view`를 하나로 합치지 않습니다. 서로 다른 것이 맞습니다.
+- `models/ppo_sweep.pt`와 `setup.py`에서 이 파일을 설치하는 줄을 빼지 않습니다. 빠지면 PPO가 움직이지 않습니다.
+
+## 4. 바꾸면 PPO도 같이 바뀌는 것
+
+`ppo_sweep/` 밖에 있지만 PPO가 쓰는 것입니다. 바꿔야 하면 평탄화 담당에게 먼저 알립니다.
+
+| 무엇 | PPO에 미치는 영향 |
+| --- | --- |
+| HMI의 전체 쓸기 요청 형식 | `region`, `exclude`, `d`를 넣으면 PPO 대신 v2가 돕니다. 지금처럼 `area`(와 `last`)만 보내야 합니다 |
+| `region_node.py`의 `SAID`, `stroke_node.py`의 `Halted`와 `execute` | PPO가 가져다 씁니다. 이름을 바꾸거나 지우면 평탄화 노드가 켜지지 않거나 정지가 안 됩니다 |
+| `paving.launch.py`의 `blade_side`, `handeye` | PPO와 v2가 함께 씁니다. `find`, `pick`은 v2만 씁니다 |
+| `config/site.json` | 인도 크기. PPO와 v2가 함께 씁니다 |
+
+HMI에서 정한 쓸기 횟수(`last`)는 PPO에 적용되지 않습니다. 합격할 때까지 최대 15회이고, 일부러 그렇게 했습니다.
+
+## 5. 합친 뒤 확인
+
+저장소 폴더에서 합니다. 로봇은 움직이지 않습니다.
+
+PPO 파일이 그대로인지 봅니다. **아무것도 나오지 않아야 합니다.**
 
 ```bash
-git fetch origin && git switch ppo-통합용
-source /opt/ros/jazzy/setup.bash
-source ~/cobot2_ws/install/setup.bash
+git diff --stat origin/ppo-통합용 HEAD -- ws_cobot2/src/paving_flatten/paving_flatten/ppo_sweep \
+  ws_cobot2/src/paving_flatten/paving_flatten/ppo_node.py ws_cobot2/src/paving_flatten/models
+```
+
+빌드하고 가상 로봇으로 시험합니다. 6개가 통과해야 합니다. `ROS_DOMAIN_ID=87`은 실제 로봇과 섞이지 않게 하는 값이므로 빼지 않습니다.
+
+```bash
+source /opt/ros/jazzy/setup.bash && source ~/cobot2_ws/install/setup.bash
+export ROS_DOMAIN_ID=87 ROS_LOCALHOST_ONLY=1
 cd ws_cobot2 && colcon build && source install/setup.bash
-python3 -c "import torch; print(torch.__version__)"
+cd src/paving_flatten/test && python3 -m pytest -q test_ppo_node.py
 ```
 
-- 마지막 줄에서 오류가 나면 PyTorch를 설치해야 합니다. GPU는 없어도 됩니다.
-- PyTorch가 없으면 전체 쓸기는 로봇을 움직이지 않고 HMI에 이유를 띄웁니다. v2로 저절로 바뀌지는 않습니다.
-- HMI가 켜져 있었다면 껐다 켭니다. 그전에는 옛 코드가 돕니다.
+- 전부 건너뛰었다고(skipped) 나오면 `python3`에 PyTorch가 없는 것입니다. 통과가 아닙니다.
+- `test_serve_node.py`의 양쪽 인도 시험(v2)과 `paving_hmi`의 `test_widgets_paint`는 합치기 전부터 실패합니다.
 
-## 3. 돌리기 전에 볼 것
-
-- [ ] 그리퍼가 비어 있다.
-- [ ] 스크래퍼가 받침에 꽂혀 있다.
-- [ ] 쓸 인도에 블록, 공구, 손이 없다. **PPO는 블록을 피하지 않습니다.** 블록이 놓인 인도에는 전체 쓸기를 하지 않습니다.
-- [ ] 로봇, 카메라, 인도, 스크래퍼 받침을 옮기지 않았다. 옮겼으면 돌리지 말고 평탄화 담당에게 알립니다.
-- [ ] 위쪽만 할 때도 로봇이 아래쪽으로 가서 스크래퍼를 집고 돌아옵니다. 양쪽 모두 비워 둡니다.
-
-## 4. 돌리기
-
-**먼저 기본 촬영 자세로 보냅니다. 로봇이 실제로 움직입니다.** 로봇과 카메라(bringup)가 켜져 있어야 합니다. 아래쪽 촬영 자세로 가서 높이만 재고 끝납니다.
-
-```bash
-echo '{"kind": "check", "area": "lower"}' > /tmp/check_lower.json
-ros2 run paving_flatten flatten_region --ros-args -p request:=/tmp/check_lower.json -p go:=true -p each:=false \
-  -p handeye:=$(ros2 pkg prefix --share paving_vision)/config/T_gripper2camera.npy
-```
-
-도착했는지 봅니다. 조회만 하며 움직이지 않습니다. `[-21.4, 37.0, 26.9, 0.3, 116.1, -21.1]`에 가까우면 됩니다.
-
-```bash
-ros2 service call /dsr01/dsr_controller2/aux_control/get_current_posj dsr_msgs2/srv/GetCurrentPosj
-```
-
-HMI를 켭니다. 켤 때는 평탄화가 움직이지 않고, HMI에서 평탄화를 시작하면 **로봇이 실제로 움직입니다.**
-
-```bash
-ros2 launch paving_hmi paving.launch.py real_robot:=true
-```
-
-## 5. 문제가 생기면
-
-| 상황 | 할 일 |
-| --- | --- |
-| 위험해 보임 | 비상정지를 누름 |
-| 정지를 눌렀거나 힘 때문에 멈춤 | 로봇은 그 자리에 서 있습니다. 스크래퍼를 쥐고 있으면 손으로 받치고 뺀 뒤 HMI를 껐다 켭니다. 다시 켜기 전에는 평탄화 요청을 받지 않습니다 |
-| "PPO 를 쓸 수 없어 움직이지 않음" | 2번의 PyTorch 확인부터 다시 |
-| "60초 동안 지도를 쓸 수 없음" | 인도 위의 손이나 물건을 치우고 다시 |
-| "쓸기 횟수를 다 씀" | 15회 안에 합격하지 못함. 표면을 보고 다시 돌릴지 정함 |
-| PPO 대신 v2로 돌리고 싶음 | HMI를 끄고 `paving.launch.py`의 `flatten_serve` 설정에 `"method": "v2"`를 넣은 뒤 다시 빌드 |
-
-## 6. 결과를 볼 때
-
-- 합격해도 벽 옆 끝과 구석에 3 mm 가까이 낮은 곳이 남을 수 있습니다. 합격 계산은 벽 옆 4 mm를 보지 않으므로 눈으로 확인합니다.
-- 실행 기록은 `~/c1_logs/flatten/` 아래에 시각별로 남습니다. 실패해도 지우지 마세요. 공개 저장소에는 올리지 않습니다.
-
-## 7. 합치거나 고칠 때
-
-- `ppo_sweep/` 폴더에는 v2와 이름만 같고 내용이 다른 파일이 있습니다. 서로 덮어쓰지 않습니다.
-- 전체 쓸기 요청에 영역 좌표(`region`)나 높이(`d`)를 넣으면 PPO가 아니라 v2가 돕니다.
-- 고정한 값을 바꾸면 합격한 실기와 다른 쓸기가 됩니다. 바꾸기 전에 평탄화 담당에게 알립니다.
+이 통합본은 **아직 실제 로봇으로 돌려 보지 않았습니다.** 합친 뒤 첫 실기는 비상정지에 손을 두고 아래쪽, 위쪽, 양쪽 순서로 합니다.
