@@ -41,7 +41,8 @@ function render(d){
  else{$("map").innerHTML='<p class="hint">시공 계획 없음</p>';$("legend").innerHTML="";}
  stock(d,s);
  extra(d.extra||{},s);                 // 12-28 chan
- if(d.cell2d)draw_sec(d.cell2d,s);   // 2026-12-15: 위에서 본 2D 는 뺌 (사용자 "단면도만")
+ if(d.cell2d){const v=(d.cell2d.flat||{}).v2;   // 12-30 chan: v2·PPO 지도가 오면 높이 지도, 아니면 예전 단면 (v1 잰 점)
+  if(v&&Object.values(v).some(r=>r.map||r.expect))draw_flatmap(d.cell2d);else draw_sec(d.cell2d,s);}
 }
 // ---------------------------------------------------------------- CCTV (12-28 chan)
 let cctvRetry=0;
@@ -148,6 +149,9 @@ function stock(d,s){
    need:s.plan?s.stock.need:m.need}:Object.assign({},s.stock); let ph="";
  // 12-13: 설치 중에는 '필요' = 아직 놓을 칸(대기 0 + 실패 3). 처음 개수와 비교해 설치 중 '부족'이 잘못 뜨던 문제
  const pc=(s.place&&s.place.cells)||[]; if(pc.some(c=>c!=0)) k.need=pc.filter(c=>c==0||c==3||(c==1&&s.place.phase=="집기")).length;  // 집기 전 작업 중 칸도 필요
+ const piles=(s.stock||{}).piles; $("stockh").textContent=piles&&piles.length?"적재대 (3장씩 쌓기)":"적재 기둥";
+ if(piles&&piles.length){$("pillars").innerHTML=pile_html(piles,k.current>=0);$("stockinfo").textContent=pile_text(piles)+(k.need?` · 필요 ${k.need}개`:"");}
+ else{
  k.counts.forEach((c,i)=>{const f=(k.failed||[])[i];
   ph+=`<div class="pillar ${i==k.current?"cur":""}"><b>기둥 ${i+1}${i===k.next?" ◀ 다음":""}</b><div class="stack">${"<span></span>".repeat(c||0)}</div>
   <div style="color:${f?"#c0392b":c==null?"#7f8c8d":"#17202a"}">${f?"측정 실패":c==null?"측정 전":c+"개 · "+k.heights[i].toFixed(1)+" mm"}</div></div>`;});
@@ -155,6 +159,7 @@ function stock(d,s){
  const have=k.counts.reduce((a,c)=>a+(c||0),0), meas=k.counts.some(c=>c!=null);
  $("stockinfo").textContent=(m?"[재고 측정] ":"")+(meas?(k.need?`적재 ${have}개 / 필요 ${k.need}개${have<k.need?" ⚠ 부족":""}`:`적재 ${have}개`):`필요 ${k.need}개 (측정 전)`)
   +(m&&m.state=="measuring"?" · 측정 중…":"")+(m&&m.failed.some(x=>x)?" (측정 실패 기둥은 세지 않음)":"");
+ }
  // 알람
  const ia=d.insp_meas&&d.insp_ok&&d.insp_meas.ask?{...d.insp_meas.ask,msg:"[단차 검사] "+d.insp_meas.ask.msg,unit:d.insp_meas.ask.unit||""}:null;
  const a=s.alarm||ia||(s.config_error?{code:"CONFIG_INVALID",msg:s.config_error+" → 파일을 고친 뒤 작업 노드를 다시 실행",actions:[]}:null);
@@ -238,4 +243,96 @@ function flatv2(f){
   const h={run:r.phase=="sweep"?"쓸기 중":"판정·길 계산",pass:"합격",fail:"불합격",ended:"끝 · 판정은 양쪽 끝나면"}[r.state]||"대기";
   return `② ${nm} ${h} · 쓸기 ${r.strokes??0}${L?"/"+L:""}${r.worst_mm!=null?" · 최대 차이 "+Number(r.worst_mm).toFixed(1)+" mm":""}`;
  }).join("  |  ");
+}
+
+// ---------------------------------------------------------------- 3장씩 쌓는 적재대 (12-30 chan, HMI StockView.paint_piles · protocol.piles_summary 와 같은 계산)
+function main_pile(ps){let b=null;(ps||[]).forEach(p=>{if((p.layers||0)>1&&(p.where||"rack")=="rack"&&(!b||(p.layers||0)>(b.layers||0)))b=p;});return b;}
+function pile_lines(p){const ln=p.lines||[];return ln.length&&ln.every(x=>Number.isInteger(x))?ln:[0,0,0].map(()=>p.layers|0);}
+function pile_tops(p){const t=(p.angle||0)*Math.PI/180, vx=-Math.sin(t), vy=Math.cos(t), o={};
+ (p.blocks||[]).forEach(b=>{const v=(b.x-p.x)*vx+(b.y-p.y)*vy;o[Math.max(0,Math.min(2,Math.round(v/24.5)+1))]=b.defect===true;});return o;}
+function piles_sum(ps){const m=main_pile(ps), lines=m?pile_lines(m):[], stack=m?(m.total|0)||lines.reduce((a,b)=>a+b,0):0, aside=(ps||[]).filter(p=>p!==m);
+ const rack=aside.filter(p=>(p.where||"rack")=="rack").reduce((a,p)=>a+(p.total|0),0), road=aside.filter(p=>p.where=="road").reduce((a,p)=>a+(p.total|0),0);
+ const bad=(ps||[]).reduce((a,p)=>a+(p.blocks||[]).filter(b=>b.defect===true).length,0);
+ return {layers:lines.length?Math.max(...lines):0,lines,stack,rack,road,bad,total:stack+rack+road,m};}
+function pile_text(ps){const q=piles_sum(ps);return (q.lines.length?`적재대 ${q.layers}층 (줄별 ${q.lines.join(", ")}장)`:"적재대 더미 없음")
+ +(q.rack||q.road?" · 꺼내 둔 블록 "+[q.rack?`판 ${q.rack}장`:"",q.road?`도로 ${q.road}장`:""].filter(x=>x).join(" · "):"")+(q.bad?` · 맨 위 불량 ${q.bad}장`:"")+` · 모두 ${q.total}장`;}
+function pile_html(ps,measuring){const q=piles_sum(ps), tops=q.m?pile_tops(q.m):{}, cap=Math.max(q.layers,3);
+ let h=`<div class="piles"><div class="pmain"><b>적재대 ${q.layers}층 · ${q.stack}장${measuring?" · 재는 중":""}</b><div class="pcols">`;
+ h+=`<div class="pnum">${Array.from({length:cap},(_,k)=>`<i>${cap-k}층</i>`).join("")}</div>`;
+ (q.lines.length?q.lines.slice(0,3):[0,0,0]).forEach((n,i)=>{h+=`<div class="pcol"><div class="pst" style="--cap:${cap}">`;
+  for(let k=0;k<n;k++)h+=`<span class="${k==n-1&&tops[i]===true?"bad":k%2?"lt":""}"></span>`;
+  h+=`</div><small>${i+1}줄 ${n}장${tops[i]===true?" · 불량":""}</small></div>`;});
+ h+=`</div></div><div class="paside"><b>꺼내 둔 블록</b>`;
+ [["판",q.rack],["도로",q.road]].forEach(([nm,n])=>{h+=`<div>${nm} ${n}장</div><div class="pbox">${"<span></span>".repeat(Math.min(n,9))}</div>`;});
+ return h+`<div class="${q.bad?"WARN":""}" style="font-weight:700">모두 ${q.total}장${q.bad?`<br>맨 위 불량 ${q.bad}장`:""}</div></div></div>`;}
+// ---------------------------------------------------------------- ② 평탄화 높이 지도 (12-30 chan, 사용자 "웹에 높이 지도 넣고")
+// HMI flat_v2.Flat2DV2 와 같은 그림: 색 = 목표와 차이 (파랑 낮음 · 흰 목표 · 주황 높음, ±3 mm), 0.5 mm 등고선, 굵은 선 = 목표 높이,
+//   왼쪽 = 로봇 쪽 (u 작음), 위 = 먼 쪽 (v 큼), 보라 화살표 = 다음 쓸기. 쓰는 동안은 예상 지도(expect), 찍으면 그 지도로.
+//   아래: 지금 인도의 가운데 줄 단면 (높이 2배, HMI sand_view Z_EX 와 같음) · 최대 차이 추이.
+const FV_RANGE=3, FV_STEP=0.5, FV_UP=8, FV_ZEX=2, FV_COL={wait:"#95a5a6",run:"#e67e22",pass:"#28b463",fail:"#c0392b",ended:"#5d6d7e"};
+function diff_rgb(d){if(d==null)return [127,140,141];const t=Math.max(-1,Math.min(1,d/FV_RANGE));
+ if(t<0){const a=-t;return [255-214*a,255-127*a,255-70*a];}return [255-25*t,255-129*t,255-221*t];}
+function fv_local(g,x,y){const r=g.yaw*Math.PI/180, c=Math.cos(r), s_=Math.sin(r), dx=x-g.center[0], dy=y-g.center[1];
+ return [c*dx+s_*dy+g.length/2, -s_*dx+c*dy+g.width/2];}
+function fv_sample(d,fu,fv){const nu=d.length, nv=d[0].length, u=Math.max(0,Math.min(nu-1,fu)), v=Math.max(0,Math.min(nv-1,fv)), i=Math.min(nu-2,Math.floor(u)), j=Math.min(nv-2,Math.floor(v));
+ if(nu<2||nv<2)return d[0][0];const a=u-i, b=v-j, q=(ii,jj)=>d[ii][jj];
+ const vs=[q(i,j),q(i+1,j),q(i,j+1),q(i+1,j+1)]; if(vs.some(x=>x==null)){const k=vs.filter(x=>x!=null);return k.length?k.reduce((x,y)=>x+y,0)/k.length:null;}
+ return (1-a)*(1-b)*vs[0]+a*(1-b)*vs[1]+(1-a)*b*vs[2]+a*b*vs[3];}
+const fvCache=new WeakMap();
+function fv_image(m){if(fvCache.has(m))return fvCache.get(m);
+ const d=m.d, nu=d.length, nv=nu?d[0].length:0; if(!nu||!nv)return null;
+ const W=nu*FV_UP, H=nv*FV_UP, z=new Float32Array(W*H), c=document.createElement("canvas"); c.width=W; c.height=H;
+ for(let y=0;y<H;y++)for(let x=0;x<W;x++){const v=fv_sample(d,(x+.5)/FV_UP-.5,(H-1-y+.5)/FV_UP-.5);z[y*W+x]=v==null?NaN:v;}
+ const g=c.getContext("2d"), im=g.createImageData(W,H);
+ for(let y=0;y<H;y++)for(let x=0;x<W;x++){const k=y*W+x, v=z[k], lv=Math.floor(v/FV_STEP);
+  let rgb=diff_rgb(isNaN(v)?null:v);
+  const nb=[x>0?z[k-1]:v,y>0?z[k-W]:v];
+  if(!isNaN(v)&&nb.some(n=>!isNaN(n)&&(n>=0)!=(v>=0)))rgb=[60,60,60];                       // 목표 높이 선 (굵게)
+  else if(!isNaN(v)&&nb.some(n=>!isNaN(n)&&Math.floor(n/FV_STEP)!=lv))rgb=rgb.map(q=>q*0.72); // 0.5 mm 등고선
+  im.data.set([rgb[0],rgb[1],rgb[2],255],4*k);}
+ g.putImageData(im,0,0); fvCache.set(m,c); return c;}
+function fv_arrow(g,a,b,col){const dx=b[0]-a[0], dy=b[1]-a[1], L=Math.hypot(dx,dy)||1, ux=dx/L, uy=dy/L;
+ g.strokeStyle=col; g.fillStyle=col; g.lineWidth=3; g.beginPath(); g.moveTo(a[0],a[1]); g.lineTo(b[0]-ux*8,b[1]-uy*8); g.stroke();
+ g.beginPath(); g.moveTo(b[0],b[1]); g.lineTo(b[0]-ux*12-uy*6,b[1]-uy*12+ux*6); g.lineTo(b[0]-ux*12+uy*6,b[1]-uy*12-ux*6); g.closePath(); g.fill();}
+function draw_flatmap(c){
+ const cv=$("cv_sec"), g=cv.getContext("2d"), W=cv.width, H=cv.height, f=c.flat||{}, v=f.v2||{}, lim=f.limit;
+ const names=["upper","lower"].filter(k=>v[k]), NM={upper:"위쪽 인도",lower:"아래쪽 인도"};
+ const cur=names.find(k=>v[k].state=="run")||names.find(k=>v[k].map)||names[0];
+ g.clearRect(0,0,W,H); g.font="11px sans-serif";
+ const secH=118, top=4, mapH=(H-secH-top-10)/Math.max(names.length,1), ml=34;
+ names.forEach((k,idx)=>{const r=v[k], m=r.expect||r.map, y0=top+idx*mapH, L=r.limit||lim;
+  g.fillStyle=FV_COL[r.state]||"#5d6d7e"; g.font="bold 12px sans-serif"; g.textAlign="left";
+  const st={run:r.phase=="sweep"?"쓸기 중":"찍은 지도 판정·길 계산",pass:"합격",fail:"불합격",ended:"끝"}[r.state]||"대기";
+  g.fillText(`${NM[k]} · ${st} · 쓸기 ${r.strokes??0}${L?"/"+L:""}${r.worst_mm!=null?" · 최대 차이 "+Number(r.worst_mm).toFixed(1)+" mm":""}${r.expect?" · 예상 (찍으면 실제 값)":""}`,ml,y0+12);
+  const bx=ml, by=y0+18, bw=W-ml-8, bh=mapH-24;
+  if(!m||!m.d||!m.d.length){g.fillStyle="#d5d8dc";g.fillRect(bx,by,bw,bh);g.fillStyle="#566573";g.textAlign="center";g.fillText("아직 찍은 지도 없음",bx+bw/2,by+bh/2);return;}
+  const gm=m.geom, sc=Math.min(bw/gm.length,bh/gm.width), rw=gm.length*sc, rh=gm.width*sc, rx=bx+(bw-rw)/2, ry=by+(bh-rh)/2;
+  const img=fv_image(m), nu=m.d.length, nv=m.d[0].length;
+  if(img){g.imageSmoothingEnabled=true;g.drawImage(img,rx,ry+rh-nv*m.cell*sc,nu*m.cell*sc,nv*m.cell*sc);}
+  g.strokeStyle="#2c3e50";g.lineWidth=1.5;g.strokeRect(rx,ry,rw,rh);
+  const P=(x,y)=>{const [u,w]=fv_local(gm,x,y);return [rx+u*sc,ry+rh-w*sc];};
+  if(k==cur){g.strokeStyle="rgba(27,79,114,.35)";g.setLineDash([4,3]);g.beginPath();g.moveTo(rx,ry+rh/2);g.lineTo(rx+rw,ry+rh/2);g.stroke();g.setLineDash([]);}
+  if(r.next){const a=P(r.next[0],r.next[1]), b=P(r.next[2],r.next[3]); fv_arrow(g,a,b,"#8e44ad");
+   g.fillStyle="#6c3483";g.font="bold 11px sans-serif";g.textAlign="center";g.fillText("다음 쓸기",(a[0]+b[0])/2,(a[1]+b[1])/2-8);}
+  const t=c.tcp; if(t&&c.scraper){const q=P(t[0],t[1]); if(q[0]>=rx-6&&q[0]<=rx+rw+6&&q[1]>=ry-6&&q[1]<=ry+rh+6){g.fillStyle="#f1c40f";g.strokeStyle="#7d6608";g.lineWidth=1.5;g.beginPath();g.arc(q[0],q[1],6,0,7);g.fill();g.stroke();}}
+  g.save();g.fillStyle="#5d6d7e";g.font="10px sans-serif";g.translate(bx-6,ry+rh/2);g.rotate(-Math.PI/2);g.textAlign="center";g.fillText("◀ 로봇 쪽 = 왼쪽",0,0);g.restore();});
+ // 가운데 줄 단면 (높이 2배)
+ const r=v[cur]||{}, m=r.expect||r.map, sy=H-secH, sx0=ml, sw=W-ml-8;
+ g.fillStyle="#5d6d7e";g.font="bold 11px sans-serif";g.textAlign="left";g.fillText(`${NM[cur]||""} 가운데 줄 단면 (높이 ${FV_ZEX}배)`,sx0,sy+10);
+ if(m&&m.d&&m.d.length){const nu=m.d.length, j=Math.floor(m.d[0].length/2), kx=sw/(nu*m.cell), kz=kx*FV_ZEX, zc=sy+16+(secH-46)/2;
+  const lim_=(secH-46)/2/kz;
+  g.strokeStyle="#eaecee";g.lineWidth=1;[-1,1].forEach(q=>{const yy=zc-q*Math.min(lim_,2)*kz;g.beginPath();g.moveTo(sx0,yy);g.lineTo(sx0+sw,yy);g.stroke();});
+  g.strokeStyle="#1b4f72";g.setLineDash([5,3]);g.beginPath();g.moveTo(sx0,zc);g.lineTo(sx0+sw,zc);g.stroke();g.setLineDash([]);
+  g.fillStyle="#7f8c8d";g.font="10px sans-serif";g.textAlign="right";g.fillText("목표",sx0-3,zc+3);
+  g.fillStyle="rgba(214,137,16,.25)";g.strokeStyle="#b9770e";g.lineWidth=2;g.beginPath();let st=false;
+  for(let i=0;i<nu;i++){const d=m.d[i][j]; if(d==null)continue; const x=sx0+(i+.5)*m.cell*kx, y=zc-Math.max(-lim_,Math.min(lim_,d))*kz; st?g.lineTo(x,y):(g.moveTo(x,y),st=true);}
+  g.stroke();
+  g.fillStyle="#5d6d7e";g.textAlign="left";g.fillText("◀ 로봇 쪽",sx0,sy+secH-18);g.textAlign="right";g.fillText("먼 쪽 ▶",sx0+sw,sy+secH-18);}
+ const tr=r.trend||[]; g.fillStyle="#17202a";g.font="11px sans-serif";g.textAlign="left";
+ g.fillText(tr.length?"최대 차이 추이: "+tr.slice(-8).map(([n,w])=>`${n}회 ${w.toFixed(1)}`).join(" → ")+" mm":"최대 차이 추이: 찍은 지도가 오면",sx0,H-4);
+ $("secinfo").textContent=flatv2(f)+(c.tamp&&c.tamp.state=="running"?` · 다지기 ${c.tamp.area=="lower"?"아래쪽":"위쪽"} ${c.tamp.spot||"-"}/${c.tamp.spots||"-"} 자리`:"");
+ $("seclg").innerHTML=`<span style="background:linear-gradient(90deg,rgb(41,128,185),#fff,rgb(230,126,34));color:#17202a">-${FV_RANGE} · 목표 · +${FV_RANGE} mm</span>`
+  +[["#3c3c3c","목표 높이 선"],["#8e44ad","다음 쓸기"],["#f1c40f","날 (스크래퍼)"],["#b9770e","단면"]].map(([b,t2])=>`<span style="background:${b};color:${b=="#f1c40f"?"#17202a":"#fff"}">${t2}</span>`).join("")
+  +`<span style="background:#eaecee;color:#17202a">등고선 ${FV_STEP} mm</span>`;
+ $("secstat").textContent="";
 }

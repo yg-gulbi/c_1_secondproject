@@ -227,6 +227,7 @@ class DashNode(Node):
         self.tts, self.voice, self.defects = deque(maxlen=20), deque(maxlen=20), deque(maxlen=30)
         self.defect_n = {"defect": 0, "ok": 0, "unknown": 0}
         self.user, self.eta, self.eta_key, self.eta_r, self.eta_last = None, None, None, None, None
+        self.feta, self.ieta, self.insp_t0, self.insp_did = None, None, None, None      # 12-30 chan: ②·④ 남은 시간 (HMI 와 같게)
         # 12-28 chan: CCTV (카메라·사람 감지는 별도 스레드, 결과는 /paving/cctv)
         self.cctv_pub = self.create_publisher(String, P.CCTV_TOPIC, 10)
         self.cctv_d, self.cctv_jpg, self.cctv_seq, self.cctv_hist = None, None, 0, deque(maxlen=20)
@@ -378,6 +379,7 @@ class DashNode(Node):
         key = (json.dumps(plan, sort_keys=True), s.get("speed_pct"))
         if key != self.eta_key:
             self.eta_key = key
+            self.insp_did = None                       # 새 계획 → ④ 다시 더함
             try:
                 self.eta.set_sim(ETA_SIM.simulate(plan, (s.get("stock") or {}).get("counts"),
                                                   float(s.get("speed_pct") or 100.0)))
@@ -385,8 +387,49 @@ class DashNode(Node):
                 self.eta.sim = None
                 self.get_logger().warn(f"남은 시간 계산 실패: {e!r}")
         r = self.eta.update(s, time.monotonic())
+        try:                                         # 12-30 chan (사용자 "hmi 랑 UI 랑 예상 시간이 달라"): HMI 처럼 ②·④ 를 더함
+            r = self.eta_insp(self.eta_flat(r, s, plan, ETA), s, plan, ETA)
+        except Exception as e:                       # noqa: BLE001  ETA 가 웹을 멈추면 안 됨
+            self.get_logger().warn(f"②·④ 남은 시간 계산 실패: {e!r}")
         return {"text": ETA.text(r), "top": ETA.top_text(r), "mode": (r or {}).get("mode"),
                 "remain": (r or {}).get("remain"), "lo": (r or {}).get("lo"), "hi": (r or {}).get("hi")}
+
+    # HMI hmi_main.flat_eta_apply 와 같음: ② 가 켜져 있고 설치가 아직이면 FlatEta 로 ② 남은 시간 (끝난 인도 0, 하는 중이면 쓴 만큼 빼고)
+    def eta_flat(self, r, s, plan, ETA):
+        steps = plan.get("steps") or [True] * 4
+        if not r or len(steps) < 2 or not steps[1] or (s.get("ok", 0) + s.get("skip", 0)) > 0:
+            return r
+        if self.feta is None:
+            self.feta = ETA.FlatEta.load()
+        names, areas = P.plan_areas(plan), self.flat_v2["areas"]
+        if names and all((areas.get(a) or {}).get("state") in ("pass", "fail") for a in names):
+            return r
+        sec = 0.0
+        for a in names:
+            x = areas.get(a) or {}
+            if x.get("state") in ("pass", "fail", "ended"):
+                continue
+            sec += self.feta.area(x.get("limit") or plan.get("passes"), x.get("strokes") or 0 if x.get("state") == "run" else 0)
+        return ETA.with_flat(r, sec)
+
+    # HMI hmi_main.insp_eta_apply 와 같음: ④ 재는 중이면 남은 만큼, 아직이면 인도 수 × 한 번 (InspEta). 이번 실행에서 ④ 를 이미 했으면 안 더함
+    def eta_insp(self, r, s, plan, ETA):
+        if not r:
+            return r
+        if self.ieta is None:
+            self.ieta = ETA.InspEta.load()
+        m = self.insp_meas or {}
+        alive = time.time() - self.insp_time < P.INSPECT_LINK_TIMEOUT
+        if alive and m.get("state") in ("measuring", "deciding"):
+            self.insp_t0 = self.insp_t0 or time.monotonic()
+            return ETA.with_inspect(r, self.ieta.remain(1, time.monotonic() - self.insp_t0), True)
+        if self.insp_t0 is not None:
+            self.insp_t0, self.insp_did = None, s.get("run_id") or True     # ④ 끝남 → 이번 실행은 더하지 않음
+        steps = plan.get("steps") or [True] * 4
+        done_in_run = any(v is not None for v in ((s.get("inspect") or {}).get("dz") or []))
+        if steps[3] and not done_in_run and not self.insp_did and s.get("state") != P.DONE:
+            return ETA.with_inspect(r, self.ieta.remain(len(P.plan_areas(plan))))
+        return r
 
     def extra(self):
         s = self.status or {}
@@ -451,9 +494,24 @@ class DashNode(Node):
                     prev.update(state="ended", phase=None)
                 f["cur"] = name
             r["state"] = "run" if st == "running" else ("pass" if d.get("pass") else "fail") if st in ("done", "failed", "rejected") else r.get("state")
-            for k in ("strokes", "worst_mm", "limit", "phase", "reason"):
+            for k in ("strokes", "worst_mm", "limit", "phase", "reason", "target_z"):
                 if d.get(k) is not None:
                     r[k] = d[k]
+            # 12-30 chan (사용자 "웹에 높이 지도 넣고"): HMI flat_v2.V2State 와 같게 찍은 지도·예상 지도·다음 쓸기·추이
+            if st == "running":
+                r["next"] = d.get("next") if d.get("phase") == "sweep" else None
+                if d.get("phase") == "sweep" and d.get("expect"):
+                    r["expect"] = d["expect"]
+            elif st in ("done", "failed", "rejected"):
+                r["next"] = None
+            if d.get("map"):
+                r["map"], r["expect"] = d["map"], None
+                r.setdefault("first", d["map"])
+            if d.get("measured") and d.get("worst_mm") is not None:
+                tr = r.setdefault("trend", [])
+                n = int(d.get("strokes") or 0)
+                if not tr or tr[-1][0] != n:
+                    tr.append([n, round(float(d["worst_mm"]), 2)])
 
     def on_flat_status(self, msg):
         try:

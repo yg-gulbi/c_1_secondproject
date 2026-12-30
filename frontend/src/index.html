@@ -22,7 +22,8 @@
  <section class="grow cctv"><h2>CCTV · 접근 감시 <span class="hint" id="cctvinfo"></span></h2>
   <img id="cctv" src="/cctv.mjpg" alt="CCTV 화면 없음"><div id="cctvst" class="hint"></div>
  </section>
- <section class="grow"><h2>평탄화 단면 (x–z) <span class="hint" id="secinfo"></span></h2>
+ <!-- 12-30 chan (사용자 "웹에 높이 지도 넣고 … 전부 바꿔"): ② v2·PPO 가 찍은 높이 지도 (HMI ② 2D 와 같은 색·방향), 없으면 예전 단면 -->
+ <section class="grow"><h2 id="sech">평탄화 높이 지도 (②) <span class="hint" id="secinfo"></span></h2>
   <canvas id="cv_sec" width="640" height="440"></canvas>
   <div class="lg" id="seclg"></div><div class="hint" id="secstat"></div>
  </section>
@@ -38,7 +39,7 @@
   <canvas id="cv_insp" width="640" height="340"></canvas>
  </section>
  <section>
-  <h2 style="margin-top:10px">적재 기둥</h2><div class="pillars" id="pillars"></div><div class="hint" id="stockinfo"></div>
+  <h2 style="margin-top:10px" id="stockh">적재대</h2><div class="pillars" id="pillars"></div><div class="hint" id="stockinfo"></div>
  </section>
 </div>
 <div class="col">
