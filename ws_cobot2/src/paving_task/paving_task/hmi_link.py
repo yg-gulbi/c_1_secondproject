@@ -70,6 +70,9 @@ INSPECT_REQ_TOPIC = "/paving/inspect_request"
 INSPECT_TOPIC = "/paving/inspect_result"     # 검사 노드 -> 작업·HMI (transient_local)
 INSPECT_DECISION_TOPIC = "/paving/inspect_decision"
 HEARTBEAT_TIMEOUT = 3.0                       # HMI 신호가 이만큼 끊기면 일시정지 [s]
+PATCH_OK = 2.5                                   # v2 메꾸기의 합격 기준 [mm] (12-30 사용자: 2.0 보다 널널하게). 우리 검사 level.OFF_MAX 와 같음
+PATCH_DIG, PATCH_EVERY = 2.2, 2                # 포설 중 메꾸기: 처음 파임 [mm] (작을수록 날이 더 내려감, v2 기본 2.4), 이만큼 쓸 때마다 찍음 (기본 5).
+#   12-30 18:20 실제: 2.4 로 시작해 10번 쓸어도 2.77 → 2.62 mm. 찍을 때마다 1.8 이 가장 잘 맞았음
 LINK_WAIT = 5.0                               # 요청 뒤 이 시간 안에 응답이 없으면 그 노드 없음 [s]
 INSPECT_SILENT = 60.0                         # 검사 중 무소식 허용 [s] (12-13: 5 s 였는데 접촉 측정 이동 중에는 검사 노드가
                                               #  상태를 못 보내 10 s 가까이 조용해서 '끊김'으로 잘못 멈췄다)
@@ -153,6 +156,8 @@ class HmiLink:
         #   (wait_start 안, 작업 스레드에서 부름). 블록을 들고 있거나 밀기 중이면 초기화 안 함
         #   정지 명령 직후엔 상태가 STOPPED 여도 작업 스레드가 아직 멈추는 중 → 초기화는 작업 스레드가 wait_start 에 들어온 뒤 (_take_reset)
         self.can_reset, self.on_reset, self.reset_req, self.waiting = None, None, False, False
+        # 12-30 사용자 "걸려도 재시도나 정지후에 다시 시작 누르면 되게": 평탄화가 움직이다 멈췄는지 / [재시도] 때 스크래퍼를 받침에 돌려놓는 함수 (작업 스크립트가 넣음)
+        self.flat_stuck, self.on_flat_retry = False, None
 
         # 비상정지용 move_stop (이 노드의 클라이언트, 이 스레드의 executor 가 응답을 받음)
         self.stop_cli = self.pause_cli = self.resume_cli = None
@@ -848,9 +853,15 @@ class HmiLink:
                 self.log.info(f"[HMI] 평탄화 합격 ({AREA_KO[area]})")
                 return
             why = m.get("reason") or "이유 없음"
-            if m.get("holding"):                     # 쥔 채 끝남: v2 는 노드를 다시 켤 때까지 요청을 안 받음
-                self.alarm("FLAT_FAIL", f"평탄화 실패: {why}. 스크래퍼를 쥔 채 멈췄습니다. 스크래퍼를 치우고 HMI 를 껐다 켜세요 (평탄화 노드도 같이 다시 켜짐)")
-                raise StopJob("평탄화 실패")
+            if m["state"] != "rejected" and (m.get("holding") or m.get("blocked")):      # 움직이다 멈춤 (12-30 사용자: 껐다 켜지 않고 이어서)
+                self.flat_stuck = True               # 여기서 정지하면 다음 [시작] 때 작업 스크립트가 돌려놓음
+                self.ask("FLAT_FAIL", f"평탄화하다 멈춤: {why}. 걸린 곳을 확인하세요. [재시도]를 누르면 로봇이 곧게 올라가 "
+                         + ("스크래퍼를 받침에 돌려놓고 " if m.get("holding") else "") + "다시 평탄화합니다 / [정지]", ["retry", "stop"])
+                if self.on_flat_retry is None:
+                    raise StopJob("평탄화 실패")
+                self.on_flat_retry()
+                self.flat_stuck = False
+                continue
             parts = m.get("areas") or {area: m}
             text = ", ".join(f"{AREA_KO.get(a, a)} 최대 차이 {d['worst_mm']:+.1f} mm" for a, d in parts.items() if d.get("worst_mm") is not None)
             # 끝까지 재 본 결과가 있을 때만 그대로 쓸 수 있음. both 는 두 인도 모두
@@ -866,7 +877,7 @@ class HmiLink:
             if choice != "retry":
                 raise StopJob("평탄화 불합격")
 
-    def run_patch(self, area, region, exclude, d, last, cells):
+    def run_patch(self, area, region, exclude, d, last, cells, row=None):
         """놓을 자리만 v2 로 고름 (12-29 사용자: 영역은 놓인 블록 뒤부터, 나머지는 v2). 반환: v2 의 마지막 답. 할 수 없으면 None (부른 쪽이 전처럼 직접 고름)."""
         if self._flat_gone():
             self.log.warn("[HMI] 평탄화 노드가 없어 메꾸기를 직접 함")
@@ -874,13 +885,14 @@ class HmiLink:
         self.flat_busy = True
         try:
             self.checkpoint()
-            m = self._ask_flat(area, dict(region=region, exclude=exclude, d=round(d, 2), last=last), cells)
+            m = self._ask_flat(area, dict(region=region, exclude=exclude, d=round(d, 2), last=last, dig=PATCH_DIG, every=PATCH_EVERY, ok=PATCH_OK, row=row), cells)
         finally:
             self.flat_busy = False
             self.think(None)
         if m and m["state"] != "rejected" and (m.get("holding") or m.get("blocked")):       # 움직이다 멈춤: 이어서 움직이지 않음
-            self.alarm("FLAT_FAIL", f"메꾸기 실패: {m.get('reason')}. " + ("스크래퍼를 쥔 채 멈췄습니다. 스크래퍼를 치우고" if m.get("holding") else "로봇과 스크래퍼를 확인하고")
-                       + " HMI 를 껐다 켜세요")
+            self.flat_stuck = True
+            self.alarm("FLAT_FAIL", f"메꾸기 실패: {m.get('reason')}. 걸린 곳을 확인하고 [정지] -> [시작]을 누르세요."
+                       + (" 로봇이 스크래퍼를 받침에 돌려놓고 이어서 합니다" if m.get("holding") else ""))
             raise StopJob("메꾸기 실패")
         if m is None or m["state"] == "rejected" or "judged_mm2" not in m:
             self.log.warn(f"[HMI] v2 메꾸기를 못 함: {(m or {}).get('reason') or '답 없음'} -> 직접 고름")
@@ -902,7 +914,7 @@ class HmiLink:
         last = max(1, min(int(self.plan.get("passes") or FLAT_LAST), FLAT_MAX))     # 12-29 chan: 계획의 횟수 = 인도 하나 쓸기 한도
         last = patch["last"] if patch else last
         self.flat_last = last
-        self._pub(self.flat_req_pub, {"req_id": rid, "kind": "fix", "area": area, "last": last, **(patch or {})})
+        self._pub(self.flat_req_pub, {"req_id": rid, "kind": "fix", "area": area, "last": last, "again": True, **(patch or {})})      # again: 멈춘 뒤의 요청은 늘 사람이 [재시도]·[시작] 을 누른 것
         self.log.info(f"[HMI] 메꾸기 요청 {cells}, 최대 {last}번 ({rid})" if patch else f"[HMI] 평탄화 요청 {AREA_KO[area]} 인도마다 최대 {last}번 ({rid})")
         with self.lock:
             if not patch:
@@ -930,7 +942,8 @@ class HmiLink:
                     self._show_flat(m, names, stop)
                 if m.get("state") in ("done", "rejected", "failed"):
                     if stop:
-                        raise StopJob(stop + (". 스크래퍼를 쥔 채 멈춤: 치우고 HMI 를 껐다 켜세요 (평탄화 노드도 같이 다시 켜짐)" if m.get("holding") else ""))
+                        self.flat_stuck = self.flat_stuck or bool(m.get("holding") or m.get("blocked"))
+                        raise StopJob(stop + (". 스크래퍼를 쥔 채 멈춤: [시작]을 누르면 받침에 돌려놓고 이어서 합니다" if m.get("holding") else ""))
                     return m
             if stop and now - stop_t > (FLAT_STOP_WAIT if heard else LINK_WAIT):
                 raise StopJob(f"{stop}. 평탄화 노드가 멈췄다는 답이 없음: 로봇을 확인하세요")

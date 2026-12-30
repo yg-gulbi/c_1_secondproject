@@ -8,13 +8,16 @@ flatten_region 과 같은 값을 받는다. go 를 주지 않으면 요청을 �
   {"req_id": "20261226-0001", "kind": "fix" | "check", "region": {...}, "exclude": [...], "d": null}
   {"req_id": "...", "kind": "fix", "area": "lower" | "upper" | "both"}      인도 전체. both 는 아래쪽, 위쪽 순서로 하고 답의 areas 에 인도마다의 결과를 넣는다
   선택 "last": 1~50  인도 하나의 쓸기 한도 (12-29 chan, HMI 계획의 횟수). 없으면 repair.LAST(10). PPO 는 이 값을 쓰지 않고 늘 최대 15 (ppo_node.SAME). 합격하면 그 전에 끝남
+  선택 "ok": 1~4 mm  이 요청의 합격 기준 (없으면 repair.PASS). "row": region 과 같은 네모. 찍은 지도에서 이 자리가 합격이면 나머지가 남아도 끝내고,
+       시작할 때보다 repair.WORSE 넘게 나빠져도 끝낸다 (12-30 jhk, 포설 중 메꾸기)
   {"req_id": "...", "kind": "stop"}      지금 하는 일을 그 자리에서 멈춘다. 어느 요청이 실행 중이든 듣는다
 답 result_topic (기본 /paving/flat_result, 마지막 값 유지)
   {"req_id", "seq", "state": "accepted" | "running" | "done" | "rejected" | "failed", "reason", "holding": 스크래퍼를 쥐고 있는지, ...}
   done 과 failed 는 스크래퍼를 반납하고 찍는 자리로 돌아온 뒤, 또는 멈춘 뒤에만 보낸다. seq 는 노드를 다시 켜도 늘기만 한다.
 
 같은 req_id 는 한 번만 실행하고, 끝난 요청이 다시 오면 그 답을 다시 보낸다 (노드를 다시 켜면 잊는다). 실행 중에 다른 요청이 오면 거절한다.
-멈췄거나 스크래퍼를 쥔 채 끝났으면 사람이 확인하고 노드를 다시 켤 때까지 모든 요청을 거절한다.
+멈췄거나 스크래퍼를 쥔 채 끝났으면 사람이 확인하고 노드를 다시 켤 때까지 요청을 거절한다.
+  단, 요청에 "again": true 가 있으면 다시 받는다 (12-30 jhk 사용자). 작업 노드가 HMI [재시도]·[시작] 을 받아 스크래퍼를 받침에 돌려놓은 뒤에 붙인다. 로봇 상태와 그리퍼 폭은 시작할 때 check 가 다시 본다.
 """
 import json
 import queue
@@ -29,7 +32,7 @@ from rclpy.qos import DurabilityPolicy, QoSProfile
 from rclpy.signals import SignalHandlerOptions
 from std_msgs.msg import String
 
-from . import repair, stroke_node
+from . import region, repair, stroke_node
 from .ppo_node import FlattenPPO, whole
 from .region_node import SAID, FlattenRegion
 
@@ -67,6 +70,10 @@ class Serve(Node):
             last = d.get("last")                                       # 12-29 chan: 쓸기 한도 (없으면 repair.LAST)
             if last is not None and (isinstance(last, bool) or not isinstance(last, int) or not 1 <= last <= repair.MAX_LAST):
                 raise ValueError(f"last 는 1~{repair.MAX_LAST} 정수여야 함: {last!r}")
+            if d.get("ok") is not None and not 1 <= float(d["ok"]) <= 4:
+                raise ValueError(f"ok 는 1~4 mm 여야 함: {d['ok']!r}")
+            if d.get("row"):
+                region.request({"region": d["row"]})
         except (ValueError, KeyError, TypeError, AttributeError) as e:
             return self.say(None, False, state="rejected", reason=f"요청을 읽을 수 없음: {e!r}")
         with self.lock:
@@ -79,6 +86,9 @@ class Serve(Node):
                 return
             if req_id in self.last:                                    # 같은 요청은 다시 실행하지 않는다
                 return self.say(req_id, **{k: v for k, v in self.last[req_id].items() if k not in ("req_id", "seq")})
+            if self.blocked and self.now is None and d.get("again") is True:
+                self.get_logger().info(f"사람이 확인하고 다시 시작함. 잠금을 풂: {self.blocked}")
+                self.blocked = None
             if why := self.blocked or (self.now and f"다른 요청 {self.now} 을 실행 중"):
                 return self.say(req_id, False, state="rejected", reason=why)
             self.now, self.halted = req_id, False

@@ -27,6 +27,9 @@ from .repair_place import PlaceError, placed_height, plan_place
 from .tcp_check import check_tcp
 
 
+FAR_X, DOWN_X = 560.0, 540.0                                 # 이보다 먼 촬영 자리는 / 이 X 에서 미리 내려옴 (적재대 위는 높게 지나감)
+
+
 def go_look(robot, r, v, pose, down_deg=10.0):
     """촬영 자세로 간다. 이미 촬영 높이(raise_z) 이상이고 공구가 아래를 보고 있으면 홈을 거치지 않고
     그 높이(촬영 자세와 둘 중 높은 쪽)에서 옆으로 옮긴 뒤 내려간다. 아니면 depth_step_node.go_view (위로 → 홈 → 촬영 자세).
@@ -42,6 +45,14 @@ def go_look(robot, r, v, pose, down_deg=10.0):
         cur[2] = top
         robot.movel(cur, v['vel'], v['acc'])
     z = max(cur[2], pose[2])
+    if pose[0] > FAR_X and z > pose[2] + 0.5:                  # 12-30 18:38 실제: 끝 줄 (618, -200) 을 233 으로 가려다 '닿지 않음' → 먼 자리는 DOWN_X 에서 촬영 높이로 내려온 뒤 옆으로
+        if cur[0] < DOWN_X:
+            t = (DOWN_X - cur[0]) / (pose[0] - cur[0])
+            robot.movel([DOWN_X, cur[1] + t * (pose[1] - cur[1]), z, *pose[3:6]], v['vel'], v['acc'])
+            robot.movel([DOWN_X, cur[1] + t * (pose[1] - cur[1]), *pose[2:6]], v['vel'], v['acc'])
+        else:                                                  # 이미 먼 쪽: 제자리에서 내려옴
+            robot.movel([*cur[:2], pose[2], *cur[3:6]], v['vel'], v['acc'])
+        z = pose[2]
     robot.movel([pose[0], pose[1], z, *pose[3:6]], v['vel'], v['acc'])
     if z > pose[2] + 0.5:
         robot.movel(list(pose), v['vel'], v['acc'])

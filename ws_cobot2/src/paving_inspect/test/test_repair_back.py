@@ -9,6 +9,7 @@ from paving_inspect.repair_node import last_back
 from paving_common.robot_io import ProbeResult
 from test_repair_lean import O, SHALLOW, Force
 from test_repair_lift import CFG, Hand, Log, Robot
+from test_repair_scrap import load
 
 Q = quick(CFG)
 Q['place'] = dict(Q['place'], stay=True)
@@ -64,8 +65,13 @@ def test_three_blocks_are_pressed_one_by_one():
 
 def test_caught_block_still_goes_back_to_the_plate():
     with pytest.raises(LiftAbort, match='도로에 되돌려') as e:
-        lay([], floor=22.2)
+        lay([], floor=27.0)
     assert not e.value.holding
+
+
+def test_slightly_caught_block_is_laid_and_pressed_anyway():
+    r, _, out = lay([False, False], floor=22.2)
+    assert out['forced'] and out['done'] and out['where'] == 'gap' and out['press_z']
 
 
 def rec(**kw):
@@ -130,7 +136,7 @@ def test_resume_lays_only_what_is_left(tmp_path):
         seen = [N_(cell_id=i, center_uv=q) for i, q in ((1, (372.7, -123.0)), (4, (422.9, -120.4)), (3, (422.9, -120.4)), (2, (422.9, -120.4)))]
         env = dict(vars(N), d=str(tmp_path), area='lower', pattern='P', cell=1, stop_after='back', shoot=lambda n, road=False: shots.append(n), measure=lambda s: (res, seen), frame=N_(to_base=lambda u, v: (float(u), float(v))), lift=Q,
                    st=Any(), log=Any(), hand=Any(), robot=None, r=None, record={}, flat={'areas': {'lower': {'y': -118.15}}}, ForceWatch=lambda r: None, t_start=0.0,
-                   shoot_plate=lambda n: (0, 1, 2, 3), pick_places=lambda shot, p, s, q, c, log: list(zip(s, q)), go_near=lambda at, taken: shots.append(taken), kept=None, stack_top=lambda *a: None, run_reinstall=lay, go_home=lambda *a: None,
+                   shoot_plate=lambda n: (0, 1, 2, 3), pick_places=lambda shot, p, s, q, c, log: list(zip(s, q)), go_near=lambda at, taken, wide: shots.append(taken), kept=None, stack_top=lambda *a: None, run_reinstall=lay, go_home=lambda *a: None,
                    jcfg={'tolerance_mm': 1.0})
         exec(body, env)
         try:
@@ -160,3 +166,26 @@ def test_resumed_blocks_go_to_where_the_photo_says_now():
     assert [p['cell_xy'] for p in got] == [[369.7, -123.0], [404.4, -123.0]] and 'grip_xy' not in got[0]
     assert relay_cells(got[1:], [NS(cell_id=2, center_uv=(394.0, -123.0))], frame, [0.0, 0.0])[0]['grip_xy'] == [404.4, -123.0]
     assert lay_cells(old, was, found) == old                    # 이어서 한 것이 아니면 그대로
+
+
+def test_row_goes_back_to_the_middle_of_the_gap():
+    """12-30 21:09 실제: 기억한 X 401.2 에 내려 걸림. 다진 뒤 빈 자리 가운데 397.1 에 깔아야 함."""
+    from paving_inspect.repair_node import gap_cells
+    row, was, now = [{'cells': [3, 2, 1], 'kind': 'H', 'xy': [401.2, -120.4], 'cell_xy': [401.2, -120.4]}], [{'place_xy': [253.0, 63.0]}], [{'place_xy': [251.6, 65.5]}]
+    assert gap_cells(row, was, now, 397.08)[0]['cell_xy'] == [397.08, -120.4] and row[0]['cell_xy'] == [401.2, -120.4]
+    for same in (gap_cells(row, was, was, 397.08), gap_cells(row, was, now, None), gap_cells(row, was, now, 380.0),       # 기억한 자리에서 집음, 이어서 하기, 너무 멂
+                 gap_cells([dict(row[0], kind='V')], was, now, 397.08)):
+        assert same[0]['cell_xy'] == [401.2, -120.4]
+    assert gap_cells(row * 2, was * 2, now * 2, 397.08) == row * 2
+
+
+@pytest.mark.parametrize('area', ['upper', 'lower'])
+def test_last_row_is_not_repaired(area):
+    """12-30 사용자 "그냥 빼자": 끝 줄 10~12번은 로봇이 움직이기 전에 거절. 9번까지는 전처럼."""
+    from paving_inspect.repair_node import too_far
+    from paving_inspect.depth_step_node import scene
+    dcfg = load('depth_step.yaml')
+    cells, frame, _ = scene(load('inspect.yaml'), area, [], 'VVVHHHVVVHHH', dcfg['layout'])
+    x = load('repair.yaml')['skip_x']
+    assert too_far(cells, list(range(1, 13)), frame, x) == [10, 11, 12]
+    assert too_far(cells, list(range(1, 10)), frame, x) == [] and too_far(cells, [12], frame, None) == []

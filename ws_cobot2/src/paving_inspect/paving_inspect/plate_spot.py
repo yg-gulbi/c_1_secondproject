@@ -66,10 +66,10 @@ def plan_plate(bgr, depths, K, T, plan, near, cfg, placed=()):
     keep = [(*q['xy'], q['angle'], (-side, side, -end, end)) for _, q in placed if 'angle' in q]
     s = find_free(bgr, middle(depths), k4(K), T, c['size_mm'][plan['kind']], near, cfg['grip']['open_mm'],
                   (f['half_u_mm'], f['thick_mm']), c['body_half_mm'], c['tall_mm'], c['margin_mm'], keep=keep)
-    if s is None:
+    if s is None or not s['on_plate']:                      # 판이 차면 늘 도로 (12-30 사용자 "항상 도로에다가 놓으라고 했는데"). 판 옆 책상은 쓰지 않음
         return None
     down = s['z'] - (plan['touch_expect_z'] - K_TOP)        # 손끝을 댈 블록의 윗면에서 바닥까지
-    return {'xy': [round(s['x'], 1), round(s['y'], 1)], 'place': '판' if s['on_plate'] else '판 옆', 'road_mm': round(s['z'], 1), 'angle': round(s['angle'], 1),
+    return {'xy': [round(s['x'], 1), round(s['y'], 1)], 'place': '판', 'road_mm': round(s['z'], 1), 'angle': round(s['angle'], 1),
             'road_from_top_mm': round(down, 2), 'tcp_from_grip_mm': round(down + c['block_mm'] - min(plan['dev_mm'].values()), 2),
             'orient': [*p['orient_xy'], round(tool_rz(p['orient_xy'][0], s['angle'], p['rz_near']), 2)]}
 

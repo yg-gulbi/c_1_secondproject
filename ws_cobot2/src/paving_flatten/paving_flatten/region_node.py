@@ -23,14 +23,14 @@ from . import sand_sim as sim
 from .flatten_node import NEAR, Refused
 from .height_map import transform
 
-SAID = {"flat": "합격", "limit": "쓸기 횟수를 다 씀", "stuck": "더 나아지는 쓸기 없음", "no_room": "날이 들어갈 자리 없음", "short": "자갈이 모자라 합격할 수 없음", "extra": "자갈이 남아 합격할 수 없음"}
+SAID = {"flat": "합격", "row": "놓을 줄이 합격", "worse": "쓸수록 나빠져 멈춤", "limit": "쓸기 횟수를 다 씀", "stuck": "더 나아지는 쓸기 없음", "no_room": "날이 들어갈 자리 없음", "short": "자갈이 모자라 합격할 수 없음", "extra": "자갈이 남아 합격할 수 없음"}
 
 
 class FlattenRegion(flatten_node.Flatten):
     def __init__(self):
         super().__init__()
         p = lambda name, default: self.declare_parameter(name, default).value
-        self.goal, self.used, self.blocks = None, None, []
+        self.goal, self.used, self.blocks, self.worst0 = None, None, [], None      # worst0: 요청을 시작할 때의 최대 차이 (self.first 는 처음 찍은 지도의 폴더 이름)
         self.asked, self.tell, self.halt = None, lambda **_: None, threading.Event()       # serve_node 가 넣는 요청, 진행을 알리는 함수, 정지 요청
         self.asked_file, self.machine = p("request", ""), p("machine", "") or os.path.join(get_package_share_directory("paving_flatten"), "config", "robot.json")
 
@@ -145,7 +145,7 @@ class FlattenRegion(flatten_node.Flatten):
     def told(self, z, n):
         """지금까지의 판정과 계획."""
         r = self.job.result(z)
-        return dict({"pass": r["flat"]}, strokes=n, curb_z=round(self.top, 2), d=self.depth, target_from="region_mean" if self.depth is None else "d", method="greedy", target_z=round(r["target"], 2), level_z=round(r["level"], 2),
+        return dict({"pass": r["flat"]}, why=r["why"], strokes=n, curb_z=round(self.top, 2), d=self.depth, target_from="region_mean" if self.depth is None else "d", method="greedy", target_z=round(r["target"], 2), level_z=round(r["level"], 2),
                     **{k: r[k] for k in ("worst_mm", "spots", "fill_mL", "remove_mL", "short_mL", "extra_mL", "lost_mm2", "judged_mm2", "zones")})
 
     # ---- 지도에서 할 일로
@@ -162,8 +162,15 @@ class FlattenRegion(flatten_node.Flatten):
         if self.goal is None:
             self.goal = region.goal(task, z, self.top, self.depth)
         task.target = self.goal
+        ask = self.asked or {}
+        if self.worst0 is None:
+            self.worst0 = float(task.worst(z))
+        row = ask.get("row")                                           # 12-30 jhk: 먼저 합격하면 끝내는 자리 (region 과 같은 네모)
+        if row:
+            u = float(area.to_local(np.array([[*row["center"], 0.0]]))[0][0])
+            row = u - row["length"] / 2, u + row["length"] / 2
         self.area, self.job = area, repair.Job(task, z, self.top, np.random.default_rng(0), used=used, workers=8,
-                                                last=(self.asked or {}).get("last"), every=(self.asked or {}).get("every"))       # 12-29 chan: 요청의 쓸기 한도
+                                                last=ask.get("last"), every=ask.get("every"), ok=ask.get("ok"), row=row or None, first=self.worst0 if row else None)       # 12-29 chan: 요청의 쓸기 한도
 
     def last_check(self, act, area):
         """벽을 피해 옮긴 뒤에도 블록과 NEAR 넘게 떨어져 있는지."""
@@ -237,14 +244,14 @@ class FlattenRegion(flatten_node.Flatten):
             return self.answer("done", "판정만 함", **self.told(z, 0))
         n, p, shot, before, did, self.past = 0, job.task.robot.params(dig=float((self.asked or {}).get("dig") or repair.FINE)), 0, z, [], []
         while True:
-            self.log(f"{n}번 쓴 뒤 목표와의 최대 차이 {self.job.task.worst(z):.2f} mm {'(찍은 지도)' if n == shot else '(예상, 찍지 않음)'} (합격 {repair.PASS} 이하)")
+            self.log(f"{n}번 쓴 뒤 목표와의 최대 차이 {self.job.task.worst(z):.2f} mm {'(찍은 지도)' if n == shot else '(예상, 찍지 않음)'} (합격 {self.job.ok} 이하)")
             self.tell(state="running", reason="", strokes=n, worst_mm=round(float(self.job.task.worst(z)), 2), measured=n == shot,
                       phase="judge", target_z=round(float(self.job.task.target), 2), limit=self.job.limit,   # 12-29 chan: HMI 지도·한도
                       **({"map": self.map_msg(z, area)} if n == shot else {}))
             act, expect = self.one(n, z, area, p)
             if act is None:
                 why = self.job.why
-                return self.answer("done" if why in ("flat", "short", "extra") else "failed" if why else "running", SAID.get(why, "계획만 했거나 작업자가 끝냄"), **self.told(z, n))
+                return self.answer("done" if why in ("flat", "row", "short", "extra") else "failed" if why else "running", SAID.get(why, "계획만 했거나 작업자가 끝냄"), **self.told(z, n))
             n += 1
             did.append(np.array(act, float))
             if self.job.waiting:                                       # 고른 경로가 남았다. 찍지 않고 예상 지도로 다음 쓸기를 확인한다

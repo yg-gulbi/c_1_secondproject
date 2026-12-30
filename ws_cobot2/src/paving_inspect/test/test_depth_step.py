@@ -264,6 +264,20 @@ def test_empty_bed_is_not_blocks():
     assert all(c['status'] == UNCERTAIN for c in r['cells'])
 
 
+def test_one_line_of_blocks_uses_the_slope_from_the_wide_photo():
+    """12-30 20:48 실제: 첫 가로 줄을 빼고 그 위에서 찍으니 한 줄로 선 세로 블록만 보여 no_level. 넓게 찍은 사진의 기울기를 주면 찾는다."""
+    cells = scene(INSP, 'upper', [], 'HHHVVVVVVHHH', CFG['layout'])[0]
+    gone = (1, 2, 3, 10, 11, 12)
+    shot = [render(cam(), dz={7: 1.0}, gone=gone, cells=cells)] * 2
+    look = lambda shots, **more: measure_steps(shots, K, cam(), cells, FRAME, BLOCK, CFG['surface'], CFG['joint'], {**CFG['level'], **more}, cells)
+    assert look(shot)['level']['reason'] == 'no_level'
+    r = look(shot, line_slope=0.0)
+    assert r['level']['status'] == OK, r['level']
+    dev = {c['cell_id']: c['dev_mm'] for c in r['cells'] if c['status'] == OK}
+    assert set(dev) == {4, 5, 6, 7, 8, 9} and abs(dev[7] - 1.0) < 0.6 and abs(dev[5]) < 0.5
+    assert look([render(cam(), gone=range(1, 13), cells=cells)] * 2, line_slope=0.0)['level']['status'] == UNCERTAIN      # 빈 바닥은 그대로 거절
+
+
 def test_half_missing_uses_upper_plane():
     r = full([render(cam(), gone=(1, 2, 3, 4, 5, 6))] * 2, cam())
     assert [c['status'] for c in r['cells']] == [MISSING] * 6 + [OK] * 6

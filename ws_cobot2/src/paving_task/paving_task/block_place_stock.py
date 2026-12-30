@@ -1653,8 +1653,12 @@ def main(args=None):
         if hit is None and "z" not in end:                      # 힘 값을 못 읽음, 시간 초과
             stop_with("ROBOT_ERROR", f"{tag}: 기울여 내려가다 멈춤: {why}")
         up = (hit if hit is not None else end["z"]) - dz - job["gravel"]
-        (log.warn if up > PLACE_TILT_HIGH else log.info)(
+        text = (
             f"  {tag}: {deg:.0f}° 기울여 내림, 뒤쪽 모서리가 자갈 {up:+.1f} mm 에서 {'닿음' if hit is not None else '멈춤'} -> 놓음")
+        if up > PLACE_TILT_HIGH:                # rclpy 는 같은 줄에서 등급이 바뀌면 오류를 내 작업이 멈춤 (12-30) → 줄을 나눔
+            log.warn(text)
+        else:
+            log.info(text)
         check_held(d)
         release(AFTER[d])
         prog["holding"], prog["grip_up"] = False, 0.0
@@ -2162,7 +2166,11 @@ def main(args=None):
             m = sum(1 for j in jobs if j["area"] == area)
             order = [first_n + i for i in CL.put_order(jobs[first_n:first_n + m])]
             undo, msg = compare_photo(prog["from_file"], done, order)
-            (log.warn if undo or "더 많음" in msg else log.info)(f"{AREA_KO[area]} 진행 기록과 사진 비교: {msg}")
+            text = (f"{AREA_KO[area]} 진행 기록과 사진 비교: {msg}")
+            if undo or "더 많음" in msg:                # rclpy 는 같은 줄에서 등급이 바뀌면 오류를 내 작업이 멈춤 (12-30) → 줄을 나눔
+                log.warn(text)
+            else:
+                log.info(text)
             link.action(f"{AREA_KO[area]} 기록과 사진 비교: {msg}")
             for k in undo:
                 prog["done"][k] = False
@@ -2508,6 +2516,11 @@ def main(args=None):
             base = rest_force()
             ok = slide(dock(30), 50, base) and slide(dock(0), 10, base)
             w = grip() if ok else None
+            if ok and LV.HIGH_GRIP[0] < w <= LV.HIGH_GRIP[1]:   # 홈 위쪽을 묾: 사람에게 묻기 전에 조금 낮춰 한 번 더 (12-30)
+                log.info(f"  스크래퍼 홈 위를 문 듯 (폭 {w:.1f} mm) -> {LV.PICK_LOWER:.0f} mm 낮춰 다시")
+                release(45)
+                ok = slide(dock(10), 10, base) and slide(dock(-LV.PICK_LOWER), 10, base)
+                w = grip() if ok else None
             if ok and abs(w - LV.HELD) <= LV.HELD_TOL:
                 prog["tool"] = True
                 move(*dock(30)[:3], 10, DOWN_ACC, ori=LV.PICK[3:])
@@ -2617,10 +2630,10 @@ def main(args=None):
         move(*plate_dock(40)[:3], 20, DOWN_ACC, ori=LV.PLATE_PICK[3:])
         move(*plate_dock(80)[:3], DOWN_VEL, DOWN_ACC, ori=LV.PLATE_PICK[3:])
 
-    def tap(x, y, z, low):
-        """닿은 높이 z 위 10 mm 에서 low 까지 LV.TAPS 번 두드리기 (순응 제어). 한도를 넘으면 바로 들고, 다음부터 덜 내려감.
+    def tap(x, y, z, low, lift=LV.TAP_LIFT):
+        """닿은 높이 z 위 lift (10 mm) 에서 low 까지 LV.TAPS 번 두드리기 (순응 제어). 한도를 넘으면 바로 들고, 다음부터 덜 내려감.
         반환: (가장 큰 힘, 두드린 횟수, 한도를 넘은 횟수, 끝까지 했는지). 닿은 높이까지 줄여도 넘으면 그만둠."""
-        up = [x, y, z + LV.TAP_LIFT, *LV.PLATE_ORI]
+        up = [x, y, z + lift, *LV.PLATE_ORI]
         hits = overs = 0
         move(*up[:3], 30, DOWN_ACC, ori=LV.PLATE_ORI)
         set_ref_coord(DR_BASE)
@@ -2636,7 +2649,7 @@ def main(args=None):
                 link.checkpoint()
                 hits += 1
                 for p in ([x, y, low, *LV.PLATE_ORI], up):
-                    over, least = False, (z + LV.TAP_LIFT - low) / LV.TAP_VEL
+                    over, least = False, (z + lift - low) / LV.TAP_VEL
                     amovel(posx(*p), vel=LV.TAP_VEL, acc=LV.TAP_ACC, ref=DR_BASE, mod=DR_MV_MOD_ABS)
                     t0 = time.monotonic()
                     while True:
@@ -2666,16 +2679,31 @@ def main(args=None):
             release_compliance_ctrl()
         return peak, hits, overs, True
 
+    def feel_arm():
+        """plate_touch 가 쓰는 로봇."""
+        from types import SimpleNamespace as NS
+        return NS(dr=NS(DR_BASE=DR_BASE, DR_MV_MOD_ABS=DR_MV_MOD_ABS, set_ref_coord=set_ref_coord, task_compliance_ctrl=lambda s: task_compliance_ctrl(stx=s),
+                        release_compliance_ctrl=release_compliance_ctrl, amovel=amovel, check_motion=check_motion, get_tool_force=lambda ref: base_ft() or stop_with("ROBOT_ERROR", "툴 힘 값을 읽지 못함")),
+                  ws=NS(check=lambda p: None), posx=posx, _move_stop=move_stop, current_pos=lambda: list(get_current_posx(ref=DR_BASE)[0])[:6],
+                  movel=lambda p, vel, acc: move(*p[:3], vel, acc, ori=tuple(p[3:])))
+
+    def feel_end(x, y, hit, sign):
+        """줄 끝 자리에서 땅에 닿은 뒤(hit): 조금 들어 X 로 끝 경계석을 살살 대 보고 (순응 제어), 붙여서 두드릴 X 를 돌려줌 (12-30 사용자). 못 찾으면 None."""
+        from paving_inspect.plate_touch import FeelError, find_end
+        c = LV.END_TOUCH
+        up = hit + c["up_mm"]
+        move(x, y, up, 10, DOWN_ACC, ori=LV.PLATE_ORI)
+        try:
+            return find_end(feel_arm(), x, y, up, LV.PLATE_ORI, sign, c, log, sleep=time.sleep, clock=time.monotonic)
+        except FeelError as e:
+            log.warn(f"  {e} -> 지금 자리에서 두드림")
+            return None
+
     def feel_curbs(x, y, hit, c):
         """판이 (x, y) 홈 안에서 땅에 닿은 뒤(hit): 조금 들어 양쪽 경계석을 살살 대 보고 두드릴 Y 들을 돌려줌 (plate_touch, 12-30 사용자). 못 찾으면 [y].
         끝나면 판은 홈 안 (x, y) 에 떠 있음."""
-        from types import SimpleNamespace as NS
-
         from paving_inspect.plate_touch import FeelError, find_ys
-        arm = NS(dr=NS(DR_BASE=DR_BASE, DR_MV_MOD_ABS=DR_MV_MOD_ABS, set_ref_coord=set_ref_coord, task_compliance_ctrl=lambda s: task_compliance_ctrl(stx=s),
-                       release_compliance_ctrl=release_compliance_ctrl, amovel=amovel, check_motion=check_motion, get_tool_force=lambda ref: base_ft() or stop_with("ROBOT_ERROR", "툴 힘 값을 읽지 못함")),
-                 ws=NS(check=lambda p: None), posx=posx, _move_stop=move_stop, current_pos=lambda: list(get_current_posx(ref=DR_BASE)[0])[:6],
-                 movel=lambda p, vel, acc: move(*p[:3], vel, acc, ori=tuple(p[3:])))
+        arm = feel_arm()
         up = hit + c["up_mm"]
         move(x, y, up, 10, DOWN_ACC, ori=LV.PLATE_ORI)
         try:
@@ -2733,6 +2761,11 @@ def main(args=None):
             ys = feel_curbs(x, y, hit, touch) if method == "touch" else [y]
             if len(ys) > 1 or ys != [y]:
                 prog["plate_dy"][-1] = sum(ys) / len(ys) - cam  # 다음 자리는 잰 가운데로 내려감
+            # 인도 전체 다짐의 양 끝 자리 (블록이 없을 때만): 끝 경계석까지 밀어 붙이고, 홈에서 안 빠지게 조금씩만 들며 두드림
+            sign = (-1 if i == 1 else 1) if whole and method != "touch" and LV.END_TOUCH and len(spots) > 1 and i in (1, len(spots)) else 0
+            end_x = feel_end(x, y, hit, sign) if sign else None
+            if end_x is not None:
+                x = end_x
             peak = hits = overs = 0
             felt, depth, done = ys != [y], hit - low, []
             if felt:
@@ -2750,7 +2783,7 @@ def main(args=None):
                         ok = True
                         continue
                     hit, low = h, min(h, max(low, h - depth))   # 앞에서 두드려 내려간 만큼 더 깊이 가지 않게
-                p1, h1, o1, ok = tap(x, yi, hit, low)
+                p1, h1, o1, ok = tap(x, yi, hit, low, LV.TAP_LIFT if end_x is None else LV.END_TOUCH["up_mm"])
                 peak, hits, overs = max(peak, p1), hits + h1, overs + o1
                 done.append(yi)
                 if felt:
@@ -2761,7 +2794,11 @@ def main(args=None):
             prog["tapped"] += bool(done) and ok
             log.info(f"  다지기 {i}/{len(spots)}: X {x:.1f}, 닿은 높이 예상보다 {hit - want:+.1f} mm, {hits}번 두드림, 최대 {peak:.0f} N"
                      + (f" (양쪽 경계석에 붙여 Y {ys[0]:.1f}, {ys[-1]:.1f})" if len(ys) > 1 else "")
+                     + (f" ({'앞' if sign < 0 else '끝'} 경계석에 붙임)" if end_x is not None else "")
                      + (f", {LV.TAP_ABORT:.0f} N 을 {overs}번 넘어 그때마다 {LV.TAP_EASE:.0f} mm 덜 내려감" if overs else ""))
+            if end_x is not None:                               # 경계석을 긁으며 올라오지 않게 먼저 떨어짐
+                x -= sign * 2.0
+                move(x, y, hit + LV.END_TOUCH["up_mm"], 10, DOWN_ACC, ori=LV.PLATE_ORI)
             move(x, y, top, 30, DOWN_ACC, ori=LV.PLATE_ORI)
             if not ok:
                 log.warn(f"  닿은 높이까지만 내려가도 {LV.TAP_ABORT:.0f} N 을 넘음 -> 이번 작업에서는 다지지 않음")
@@ -2894,7 +2931,7 @@ def main(args=None):
             return got
 
         def patch(cells, most):
-            """v2 에 맡겨 고름 (12-29 사용자): 영역은 놓인 블록 뒤부터, 목표 높이는 우리가 놓을 높이. 반환: v2 의 답, 못 하면 None."""
+            """v2 에 맡겨 고름 (12-29 사용자): 영역은 블록을 안 놓은 곳 전체 (12-30 사용자), 목표 높이는 그곳의 평균. 반환: v2 의 답, 못 하면 None."""
             if z is None:
                 return None
             back = front()
@@ -2907,7 +2944,7 @@ def main(args=None):
                 return None
             go_travel(*get_current_posx(ref=DR_BASE)[0][:2])    # 이동 높이로 올라간 뒤 넘김
             release(45)                                         # v2 는 폭 70~79 mm 면 무엇을 쥔 줄 알고 거절함
-            return link.run_patch(job["area"], region, exclude, top - goal, most, cells)
+            return link.run_patch(job["area"], region, exclude, top - goal, most, cells, LV.row_area(ar, group, back))
 
         z, rounds = eyes.ground(ar) if done else see(), 0       # 놓은 블록이 있으면 look_front 가 방금 찍었음
         more = LV.ahead(z, ar, [jobs[k] for k in order[order.index(n) + len(ks):]]) if z is not None and not started else []
@@ -2926,14 +2963,17 @@ def main(args=None):
                 rounds += 1
                 cells = f"{'·'.join(str(k + 1) for k in ks)}번 칸"
                 most = LV.SWEEPS if can else LV.TRIES
-                done_v2 = patch(cells, most)
+                done_v2 = patch(cells, LV.TRIES)                # 12-30: 남은 곳 전체라 3번으로는 모자람. v2 는 합격하면 먼저 끝냄
                 if done_v2:
                     ensure_tcp("메꾸기 뒤")
                     count, z = done_v2.get("strokes") or 0, see()
                     got, text = judge(z) if z is not None else ([], "땅 높이를 못 잼")
                     why = "" if got else "메꾼 뒤 땅 높이를 못 잼"
-                    if got and count == 0:                      # v2 기준으로는 이미 고름 (경계석 옆에 쌓인 것 등): 전처럼 직접
-                        done_v2 = None
+                    if done_v2.get("why") == "worse" and any(c["bad"] for c in got):       # 12-30: 되풀이하지 않고 사람에게 물음
+                        why = "쓸수록 나빠져 메꾸기를 멈춤"
+                    if got and count == 0 and not any(c["bad"] for c in got):      # 12-30 사용자 "v2방식대로": v2 가 합격이라 하면 작은 자국은 직접 쓸지 않고 놓음
+                        log.info(f"  {tag}: v2 기준 합격 -> 쓸지 않고 놓음" + (" (작은 자국은 남음)" if any(c["dent"] for c in got) else ""))
+                        return
                 while not done_v2 and count < most and stuck < LV.STUCK and LV.score(got) > 0:
                     link.action(f"{n + 1}번 칸 ({tag}): 다시 평탄화, 쓸 길 계산 ({count}번 쓸었음)")
                     link.think(cells, count, most)
@@ -3068,6 +3108,17 @@ def main(args=None):
         log.info(f"HMI [계획 적용]: 진행 상황 초기화, 처음부터 ({AREA_KO[area]} {len(jobs)}개)")
 
     link.can_reset, link.on_reset = can_reset, reset_job
+
+    def flat_again():
+        """평탄화가 걸려 멈춘 뒤 HMI [재시도] (12-30 사용자): 자세 그대로 곧게 올라가고, 스크래퍼를 쥐고 있으면 받침에 돌려놓음."""
+        if LV.HELD_RANGE[0] <= eyes.width() <= LV.HELD_RANGE[1]:
+            prog["tool"] = True
+            put_tool()
+        now = get_current_posx(ref=DR_BASE)[0]
+        move(*now[:2], max(now[2], LV.CARRY if now[0] < TRAVEL_FAR_X else TRAVEL_FAR_Z), DOWN_VEL, DOWN_ACC, ori=now[3:6])
+        go_travel(*RACK_VIEW[:2])                               # 평탄화는 182 위에서 시작하는데 받침 쪽(먼 쪽)은 140 까지만 올라감. 처음에도 적재대를 본 자리에서 시작함
+
+    link.on_flat_retry = flat_again
 
     def finish_carry():
         """불량을 버리러 가거나 꺼내 두러 가다 멈췄으면 마저 하고 새로 집음."""
@@ -3409,8 +3460,12 @@ def main(args=None):
             log.info(f"{AREA_KO[a]}: 다짐판을 카메라로 경계석에 붙여 자리마다 두 번 다짐 (ycs)" if ecfg else f"{AREA_KO[a]}: 다짐판을 Y {LV.PLATE_Y[a]:.2f} 에 댐 (부분 보수와 같은 자리)")
             if line and spots:                                  # 사진은 확인만 함. 자리는 안 옮김
                 gap = [line(x) + LV.CAM_DY - y for x, y in spots]
-                (log.warn if max(map(abs, gap)) > LV.PLATE_Y_WARN else log.info)(
+                text = (
                     "  사진으로 본 가운데와의 차이 " + ", ".join(f"{q:+.1f}" for q in gap) + " mm")
+                if max(map(abs, gap)) > LV.PLATE_Y_WARN:                # rclpy 는 같은 줄에서 등급이 바뀌면 오류를 내 작업이 멈춤 (12-30) → 줄을 나눔
+                    log.warn(text)
+                else:
+                    log.info(text)
             todo[a] = (spots, z, jobs[ks[0]]["gravel"])
         total, n = sum(len(t[0]) for t in todo.values()), 0
         for a, (spots, z, gravel) in todo.items():
@@ -3716,6 +3771,10 @@ def main(args=None):
                 if not rclpy.ok():                              # Ctrl+C·launch 종료로 통신이 끊겨서 난 예외 -> 다시 기다리지 않고 끝냄
                     raise KeyboardInterrupt from e
                 first = first and not prog["measured"]          # 적재대를 다 쟀으면 다음은 '이어서'
+                if link.flat_stuck is True:                     # 평탄화가 쥔 채 멈춤 (12-30): 다음 [시작] 때 자세 그대로 올라가 받침에 돌려놓고 이어서 함
+                    link.flat_stuck = False
+                    if not prog["holding"] and not prog["tool"] and LV.HELD_RANGE[0] <= eyes.width() <= LV.HELD_RANGE[1]:
+                        prog["tool"] = True
                 if isinstance(e, EyeError):
                     log.error(f"{e}")
                     link.alarm("TARGET_INVALID", f"{e}. [정지] -> [시작]으로 이어서 하기")

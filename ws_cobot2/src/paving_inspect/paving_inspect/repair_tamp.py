@@ -138,9 +138,11 @@ def _touch(robot, x, y, o, zero, plan, cfg, flat, what):
     return r.z
 
 
-def tap_cfg(cfg, flat):
-    """1차 두드리기 설정(tamp_flat.yaml tap) 위에 repair_tamp.yaml tap 을 덮어쓴다. 1차 파일은 그대로 둔다."""
-    return {**flat['tap'], **(cfg.get('tap') or {})}
+def tap_cfg(cfg, flat, x=None):
+    """1차 두드리기 설정(tamp_flat.yaml tap) 위에 repair_tamp.yaml tap 을 덮어쓴다. 1차 파일은 그대로 둔다.
+    x (판 가운데) 가 far.from_x 보다 멀면 far.tap 도 덮어쓴다: 끝 줄은 약하게."""
+    far = cfg.get('far') or {}
+    return {**flat['tap'], **(cfg.get('tap') or {}), **(far['tap'] if far and x is not None and x > far['from_x'] else {})}
 
 
 def tamp_spot(robot, plan, zero, cfg, flat, log, out):
@@ -149,7 +151,10 @@ def tamp_spot(robot, plan, zero, cfg, flat, log, out):
     z = _touch(robot, x, y, o, zero, plan, cfg, flat, '두드리기 전')
     out['plate_before_mm'] = round(z - zero, 2)
     log.info(f"판이 닿은 높이 {z - zero:.1f} mm. 두드리기 시작")
-    t = tap_plate(robot, x, y, z, o, tap_cfg(cfg, flat), zero + plan['bed_mean_mm'] - cfg['below_mm'], log)
+    tap = tap_cfg(cfg, flat, x)
+    if tap['depth_mm'] < tap_cfg(cfg, flat)['depth_mm']:
+        log.info(f"끝 줄이라 약하게: 닿은 높이에서 {tap['depth_mm']:.1f} mm 까지, {tap['abort_force_n']:.0f} N 을 넘으면 그만둠")
+    t = tap_plate(robot, x, y, z, o, tap, zero + plan['bed_mean_mm'] - cfg['below_mm'], log)
     out.update(taps=t.taps, force_n=round(t.peak_force, 1), tap_reason=t.reason)
     if not t.ok:
         stopped = t.reason.startswith('move_fail')

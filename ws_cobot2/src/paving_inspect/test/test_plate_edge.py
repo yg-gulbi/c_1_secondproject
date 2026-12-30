@@ -203,7 +203,7 @@ def test_repair_tamp_covers_the_slot_between_blocks():
     b = min(b, WALLS[1])                                                    # 줄 끝 칸: +X 끝은 벽
     ws = Workspace(**{k: tuple(v) if isinstance(v, list) else v for k, v in INSP['workspace'].items()})
     zero = TCFG['zero']['tcp_z']
-    robot = FakeRobotIO(ws, lambda x, y: zero - 15.0, tap_force=40.0)
+    robot = FakeRobotIO(ws, lambda x, y: zero - 15.0, tap_force=20.0)
     robot.pos = [540.0, 72.0, 170.0, 0.0, 180.0, 0.0]
     probes = []
 

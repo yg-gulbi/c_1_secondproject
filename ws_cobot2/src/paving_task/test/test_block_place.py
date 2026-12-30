@@ -46,6 +46,7 @@ class World:
         self.picks = 0
         self.ghost = 0.0
         self.taps, self.sink, self.plate_err, self.hard, self.no_plate, self.plates = 0, 0.0, 0.0, 1.0, False, 0
+        self.above_groove = False               # 정해 둔 높이에서는 손잡이 홈 위를 묾 (12-30)
         self.no_tool = 0                        # 받침에 스크래퍼가 없는 횟수
         self.heals = []                         # 쓸 때마다 차례로 쓰는 값 (다 쓰면 heal)
         self.heal = 0.0                         # 한 번 쓸면 남는 높이 오차의 비율
@@ -140,14 +141,21 @@ class World:
             self.f[1] = -over * (self.stx or [3000] * 3)[1] / 1000.0
             if not self.stx and abs(over) > .3:
                 self.bad.append(f"순응 없이 판으로 경계석을 {over:.1f} mm 밂")
-        assert abs(v) + 38 < 45 and u - 35 > 0 and u + 35 < self.end(a), "판이 벽에 닿음"
+        push = min(u - 35, 0.0) + max(u + 35 - self.end(a), 0.0)       # 줄 끝 경계석: 홈 안에서 옆으로 가면 막힘 (12-30)
+        if self.inside and push:
+            self.p[0] -= push
+            self.f[0] = -push * (self.stx or [3000] * 3)[0] / 1000.0
+            if not self.stx and abs(push) > .3:
+                self.bad.append(f"순응 없이 판으로 끝 경계석을 {push:.1f} mm 밂")
+            u -= push
+        assert abs(v) + 38 < 45 and u - 35 > -.05 and u + 35 < self.end(a) + .05, "판이 벽에 닿음"
         assert all(b["a"] != a or u - 35 > b["u"] + b["hu"] for b in self.blocks), "판이 놓인 블록에 닿음"
         m = LV.box(u - 35, u + 35, 0, 90)
         ground = float(np.mean(self.sand.setdefault(a, np.full(sim.SHAPE, GRAVEL))[m])) + self.plate_err + (2.4 if self.inside is False else 0.0)      # 2.4: 12-29 14:39 경계석에 걸친 높이
         if h < ground:
             assert self.stx, "순응 없이 누름"
             self.on_curb += self.inside is False and self.stx[2] > 5000      # 경계석 위에서 두드림
-            self.f = [0.0, self.f[1], (ground - h) * self.stx[2] / 1000.0 * self.hard]
+            self.f = [self.f[0], self.f[1], (ground - h) * self.stx[2] / 1000.0 * self.hard]
             self.p[2] = ground + LV.PLATE_TCP
             self.max_force = max(self.max_force, 0.0)
             if self.f[2] > 0.5:
@@ -320,8 +328,11 @@ class World:
             assert at and abs(self.p[2] - LV.PICK[2] - 5) < 1, "스크래퍼를 떨어뜨림"
             self.tool, self.w = False, float(w)
             return self.w
-        if w == "close" and at and abs(self.p[2] - LV.PICK[2]) < 1:
+        if w == "close" and at and abs(self.p[2] - LV.PICK[2]) < 1.2:
             assert self.w == 45 and self.held is None
+            if self.above_groove and self.p[2] > LV.PICK[2] - .5:
+                self.w = 22.6
+                return self.w
             self.picks += 1
             self.tool, self.w = not self.no_tool, 1.4 if self.no_tool else 19.6
             self.no_tool = max(self.no_tool - 1, 0)
@@ -1596,6 +1607,16 @@ def test_relevel_stops_when_it_passes_and_no_longer_improves(monkeypatch):
     assert len(w.strokes) == 2 and len(w.blocks) == 12 and not w.tool, (w.strokes, w.out[-4:])
 
 
+def test_scraper_gripped_above_the_groove_is_retried_lower(monkeypatch):
+    """12-30 실제: 폭 22.6 으로 6번 이어서 못 쥠. 사람에게 묻기 전에 1 mm 낮춰 다시 집음."""
+    w = World()
+    w.above_groove = True
+    w.dent("lower", "1", 4, -6)
+    no_hmi(monkeypatch, w, area="lower")
+    assert w.picks == 1 and w.strokes and not w.tool and len(w.blocks) == 12, w.out[-6:]
+    assert sum("낮춰 다시" in m for m in w.out) == 1
+
+
 def test_relevel_flat_ground_no_tool(monkeypatch):
     w = World()
     no_hmi(monkeypatch, w, area="upper")
@@ -1798,7 +1819,8 @@ class PatchLink(Answers):
     def codes(self):
         return {"lower": PL.CODES["1"]}
 
-    def run_patch(self, area, region, exclude, d, last, cells):
+    def run_patch(self, area, region, exclude, d, last, cells, row=None):
+        self.row = row
         self.got.append((region, exclude, d, last, cells))
         assert self.w.p[2] > 200 and self.w.held is None and not self.w.tool and self.w.w == 45
         if self.reply and self.reply["strokes"]:
@@ -1823,7 +1845,9 @@ def test_hole_is_filled_by_v2(monkeypatch):
     x = exclude[0]
     end = ar.to_local(np.array([[*x["center"], 0.0]]))[0][0] + x["length"] / 2
     assert back + 3 < end <= lo + .1 < back + 8 and region["length"] >= 24, (back, end, lo)
-    assert abs(d - 9.0) < 1.5 and last >= 1 and "5" in cells
+    assert abs(lo + region["length"] - LV.N[0]) < .1 and last == LV.TRIES       # 12-30 사용자: 블록 안 놓은 곳 전체
+    assert abs(d - 9.0) < 1.5 and "5" in cells
+    assert 36 <= k.row["length"] < 80 and k.row["length"] < region["length"] - 50 and k.row["center"][0] < region["center"][0]      # 놓을 줄만 합격하면 끝내라고 알림
 
 
 @pytest.mark.parametrize("k", [1, 9])
@@ -1838,17 +1862,44 @@ def test_first_and_last_row_go_to_v2_too(monkeypatch, k):
     ar = LV.area_of(w.beds["lower"])
     u = ar.to_local(np.array([[*region["center"], 0.0]]))[0][0]
     assert region["length"] >= 24 and u - region["length"] / 2 > -.1 and u + region["length"] / 2 < LV.N[0] + .1 and bool(exclude) == (k == 9)
+    assert abs(u + region["length"] / 2 - LV.N[0]) < .1 and (k == 9 or region["length"] > LV.N[0] - .1)
 
 
-@pytest.mark.parametrize("reply,curb", [(None, 9.0), (dict(DONE, strokes=0), 9.0), (DONE, None)])
+@pytest.mark.parametrize("reply,curb", [(None, 9.0), (DONE, None)])
 def test_hole_falls_back_to_ours(monkeypatch, reply, curb):
-    """v2 가 못 하거나, 고칠 것이 없다고 하거나, 연석을 못 재면 전처럼 직접 고름."""
+    """v2 가 못 하거나 연석을 못 재면 전처럼 직접 고름."""
     w = World()
     w.curb = curb and GRAVEL + curb
     w.dent("lower", "1", 4, -6)
     k = PatchLink(w, reply)
     run(monkeypatch, w, link=k, hmi=True, wait_hmi=True, area="lower")
     assert len(w.blocks) == 12 and w.strokes and not w.tool and bool(k.got) == (curb is not None), w.out[-6:]
+
+
+def test_refill_that_gets_worse_asks(monkeypatch):
+    """12-30: v2 가 쓸수록 나빠져 멈췄고 놓을 칸도 불합격이면 되풀이하지 않고 물음."""
+    w = World()
+    w.dent("lower", "1", 4, -6)
+    k, said = PatchLink(w, dict(DONE, state="failed", why="worse"), left=1.0), []
+
+    def ask(code, msg, actions):
+        said.append(msg)
+        return "use"
+    k.ask = ask
+    run(monkeypatch, w, link=k, hmi=True, wait_hmi=True, area="lower")
+    assert len(k.got) == 1 and not w.strokes and "쓸수록 나빠져" in said[0] and sum("쓸수록 나빠져" in m for m in said) == 1 and len(w.blocks) == 12, (said, w.out[-6:])
+
+
+def test_small_dent_v2_passes_is_left_alone(monkeypatch):
+    """12-30 19:42 실제: 자국 2.6 mm 를 v2 가 0번 쓸고 합격이라 했는데 우리 스크래퍼로 또 쓸었음. 사용자 "v2방식대로"."""
+    w = World()
+    bed = w.beds["lower"]
+    u, v = LV.spot(LV.area_of(bed), CL.cells(CL.CODES["1"], bed)[4])
+    w.sand["lower"] = np.full(sim.SHAPE, GRAVEL)
+    w.sand["lower"][LV.box(u - 7, u + 7, v - 7, v + 7)] -= 6
+    k = PatchLink(w, dict(DONE, strokes=0))
+    run(monkeypatch, w, link=k, hmi=True, wait_hmi=True, area="lower")
+    assert k.got and not w.strokes and not w.tool and len(w.blocks) == 12, w.out[-6:]
 
 
 def test_low_ground_is_not_tamped(monkeypatch):
@@ -2434,6 +2485,27 @@ def test_whole_tamping_feels_both_curbs(monkeypatch, area, off):
         a, b = (float(q) for q in m.split("붙여 Y ")[1].split(")")[0].split(", "))
         assert abs(a - (mid - PLATE_ROOM + .3)) < .25 and abs(b - (mid + PLATE_ROOM - .3)) < .25, (a, b, mid)
     assert k.did == ["flat"] and k.ended[-1][0] == "DONE"
+
+
+@pytest.mark.parametrize("area", ["lower", "upper"])
+@pytest.mark.parametrize("wall", [True, False])
+def test_whole_tamping_goes_up_to_the_end_curbs(monkeypatch, area, wall):
+    """12-30 사용자: 줄 양 끝 자리는 X 로 밀어 경계석을 찾고 붙여서 두드린다. 가운데 자리는 그대로. 못 찾으면 처음 자리에서."""
+    w, k = World(droop=1.0), FlatLink("start")
+    monkeypatch.setattr(LV, "PROBE_STIFF", 500.0)
+    monkeypatch.setattr(FlatLink, "area", lambda self: area)
+    monkeypatch.setattr(FlatLink, "codes", lambda self: {area: PL.CODES["1"]})
+    if not wall:
+        monkeypatch.setitem(LV.END_TOUCH, "reach_mm", 1.0)
+    run(monkeypatch, w, link=k, area=area, **FLAT)
+    text = [m for m in w.out if "번 두드림" in m]
+    assert "5자리 중 5자리" in tamped(w)[0] and len(text) == 5 and all("5번 두드림" in m for m in text), text
+    assert ["경계석에 붙임" in m for m in text] == [wall, False, False, False, wall], text
+    assert not w.on_curb and not w.bad and w.max_force < 25 and not w.tool, (w.on_curb, w.bad, w.max_force)
+    if wall:
+        xs = [float(m.split("X ")[1].split(",")[0]) for m in text]
+        lo, hi = w.beds[area]["x"]
+        assert xs[0] - 35 - lo < 1.5 and hi - xs[-1] - 35 < 1.5, (xs, lo, hi)
 
 
 def test_tamping_between_blocks_feels_the_curbs_too(monkeypatch):

@@ -18,7 +18,7 @@ class Groove(FakeRobotIO):
 
     def __init__(self, lo, hi):
         ws = Workspace(**{k: tuple(v) if isinstance(v, list) else v for k, v in INSP['workspace'].items()})
-        super().__init__(ws, lambda x, y: ZERO + (-14.0 if lo <= y <= hi else -5.0), tap_force=40.0)
+        super().__init__(ws, lambda x, y: ZERO + (-14.0 if lo <= y <= hi else -5.0), tap_force=20.0)
         self.lo, self.hi, self.pos, self.t, self.goal, self.most = lo, hi, [540.0, 72.0, 170.0, 0.0, 180.0, 0.0], 0.0, None, 0.0
         self.soft, self.fy, self.low = False, 0.0, []
 

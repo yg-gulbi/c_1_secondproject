@@ -100,6 +100,14 @@ def test_hole_between_blocks(tmp_path, monkeypatch, name, close):
         assert abs(a[4]) < 45 and min(a[0], a[2]) - 2.5 > u0 + flatten_node.NEAR - 0.6 and max(a[0], a[2]) + 2.5 < u1 - flatten_node.NEAR + 0.6, a
 
 
+def test_refill_request_from_paving(tmp_path, monkeypatch):
+    """포설 중 메꾸기의 요청 그대로 (ok, row, every) 노드를 끝까지 돌린다. 12-30 21:33 실제: 두 번째 사진 뒤 self.first 가 폴더 이름이라 TypeError 로 끝남."""
+    ask = dict(kind="fix", region=at(150, 40, 140, 80), exclude=[at(37, 40, 74, 80)], d=7.5, last=4, every=1, dig=2.4, ok=1.0, row=at(98, 40, 36, 80))
+    code, w, got, log = run(tmp_path, monkeypatch, ask, last=4)
+    assert code == 0 and got["why"] in ("flat", "row", "worse", "limit") and 1 <= got["strokes"] <= 4 and "Error" not in log, log
+    assert log.count("(찍은 지도)") >= 2 and grips(w) == ["450", "c", "450"]
+
+
 def test_region_stroke_limit(tmp_path, monkeypatch):
     """V2-19, V2-22. 지형이 그대로면 5번까지 이어 쓴 뒤에만 찍고, 15번 쓴 뒤 실패를 알리고 반납한다."""
     look = region_node.FlattenRegion.look

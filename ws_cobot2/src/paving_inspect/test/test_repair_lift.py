@@ -421,13 +421,37 @@ def test_reinstall_takes_from_the_road_and_seats_where_it_touches():
 
 
 def test_reinstall_puts_it_back_on_the_road_when_it_sits_on_a_neighbour():
-    r = Robot(stop=(None, EXPECT + 9.0, 21.0))            # 옆 블록 위에 얹힘 → 도로에 되돌림
+    r = Robot(stop=(None, *[EXPECT + 9.0] * 5, 21.0))     # 옆 블록 위에 얹힘 → 도로에 되돌림
     with pytest.raises(LiftAbort, match='도로에 되돌려') as e:
         again(r)
     assert not e.value.holding
     kinds = [q[0] for q in r.log if q[0] != 'movel']
-    assert kinds == ['open', 'check', 'close', 'check', 'check', 'open']        # 빈 자리에서는 벌리지 않음
+    assert kinds == ['open', 'check', 'close', *['check'] * 6, 'open']        # 옮겨 다시 네 번, 빈 자리에서는 벌리지 않음
     assert [q for q in r.log if q[0] == 'open'][-1][2] == pytest.approx(21.0, abs=0.1)
+
+
+def test_reinstall_moves_a_little_and_tries_again_when_caught():
+    r = Robot(stop=(None, EXPECT + 5.0, EXPECT + 0.2))
+    out = again(r)
+    at = [q for q in r.log if q[0] == 'open'][-1]
+    assert out['where'] == 'gap' and out['tries'] == 2 and not out.get('forced') and at[2] == pytest.approx(EXPECT + 0.2, abs=.1)
+
+
+def test_reinstall_just_places_it_when_every_try_is_a_bit_high():
+    """12-30 15:08 사용자 "블록을 놨는데 다시 돌려놓고 왜 멈춰 그냥 놔야지"."""
+    out = again(Robot(stop=(None, EXPECT + 5.0, EXPECT + 4.0, EXPECT + 6.0, EXPECT + 5.0, EXPECT + 5.0, EXPECT + 4.0)))
+    assert out['where'] == 'gap' and out['forced'] and out['seat_z'] == pytest.approx(EXPECT + 4.0)
+
+
+def test_block_held_low_is_expected_that_much_higher():
+    """12-30 15:08 실제: 도로에 3.26 높게 닿은 블록이 빈 자리에서도 3.42 높게 닿았는데 걸린 것으로 봄."""
+    r = Robot(stop=(None, EXPECT + 3.42))
+    out = run_reinstall(r, Hand(r), PLAN, dict(LIFTED, place_over_mm=3.26), SPOT, -1.0, CFG, Log())
+    assert out['where'] == 'gap' and out['seat_over_mm'] == pytest.approx(0.16, abs=.01) and out['tries'] == 1
+    from paving_inspect.repair_lift import held_low
+    c = CFG['reinstall']
+    assert held_low({'place_over_mm': -1.5}, {'place': '판'}, c) == 0.0 and held_low({'place_over_mm': 2.0}, {'place': '판'}, c) == 2.0
+    assert held_low({'place_over_mm': 12.0}, {}, c) == c['held_max_mm'] and held_low({}, {}, c) == 0.0
 
 
 def test_reinstall_does_not_drop_it_when_the_bed_is_far_lower():
@@ -437,7 +461,7 @@ def test_reinstall_does_not_drop_it_when_the_bed_is_far_lower():
 
 
 def test_reinstall_keeps_holding_when_the_road_is_blocked_too():
-    r = Robot(stop=(None, EXPECT + 9.0, None))
+    r = Robot(stop=(None, *[EXPECT + 9.0] * 5, None))
     with pytest.raises(LiftAbort, match='도로에도') as e:
         again(r)
     assert e.value.holding
@@ -505,6 +529,20 @@ def test_go_look_comes_straight_down_first_from_the_both_sidewalks_view(monkeypa
     n.go_look(rb, R, V, view)
     p = [q for _, q in rb.log]
     assert p[0][:3] == [538.1, -67.3, 233.0] and p[1][:3] == [542.75, -202.71, 233.0] and rb.pos == view
+
+
+@pytest.mark.parametrize('pos', [[319.9, 15.0, 232.9, 0.0, 180.0, 0.0], [600.0, -100.0, 200.0, 0.0, 180.0, 0.0]])
+def test_go_look_comes_down_before_the_last_row(monkeypatch, pos):
+    """12-30 18:38 실제: 끝 줄 촬영 자리를 233 높이로 가려다 거절됨. 적재대 위는 높게, 먼 쪽은 촬영 높이로."""
+    import paving_inspect.repair_lift_node as n
+    monkeypatch.setattr(n, 'check_tcp', lambda robot, r: None)
+    rb, view = Mover(pos), [618.42, -200.13, 170.16, 0.0, 180.0, 0.0]
+    n.go_look(rb, R, V, view)
+    p = [q for _, q in rb.log]
+    assert rb.pos == view and all(k == 'movel' for k, _ in rb.log)
+    assert all(q[2] <= 170.17 for q in p if q[0] > 600.0) and all(q[2] >= 170.0 for q in p)
+    if pos[0] < 540.0:
+        assert p[0][0] == p[1][0] == 540.0 and p[0][2] == 232.9 and p[1][2] == 170.16
 
 
 # ---- 12-28 사용자: 빼낸 블록을 적재대 판의 빈 곳에 (plate_spot)

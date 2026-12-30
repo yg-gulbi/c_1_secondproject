@@ -48,7 +48,10 @@ class Eyes:
         self.log, self.bridge, self.SetCommand = logger, CvBridge(), SetCommand
         self.g2c = np.load(get_package_share_directory("paving_vision") + "/config/T_gripper2camera.npy")
         self.defect = defect.make("auto")
-        (logger.info if self.defect.yolo.ready() else logger.warn)(self.defect.status())
+        if self.defect.yolo.ready():                        # 같은 줄에서 등급이 바뀌면 rclpy 오류 (12-30) → 줄을 나눔
+            logger.info(self.defect.status())
+        else:
+            logger.warn(self.defect.status())
         self.K, self.color, self.j, self.depths = None, None, None, None
         self.relevel = False                                    # True: 빈 자리가 솟아 있어도 멈추지 않음 (놓기 전에 스크래퍼로 고름)
         self.node = rclpy.create_node("paving_place_eyes")

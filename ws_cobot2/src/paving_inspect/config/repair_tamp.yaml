@@ -37,4 +37,7 @@ block_moved_mm: 0.7               # 다지기 전후로 이웃 블록 높이가 
 
 tap:                              # 1차 tamp_flat.yaml tap 위에 덮어쓰는 값만. 나머지(속도 50, 깊이 3, 강성, 중단 80 N)는 1차 그대로
   max_force_n: 60.0               # 상한 (넘어도 기록만, 정지 명령 없음). 1차 45 → 60 (12-28 사용자)
+far:                              # 끝 줄: 판 가운데가 이 X 보다 멀면 tap 위에 덮어씀. 팔이 펴져 X 620 에서 약 32 N 이면 안전 정지 (12-30 18:52 실제: 깊이 3 에서 40 N → 7060)
+  from_x: 560.0
+  tap: {depth_mm: 1.5, abort_force_n: 30.0}      # ② 전체 다짐과 같은 값 (level.py TAP_WHOLE, TAP_ABORT). 같은 날 X 624, 626 에서 5번씩 15, 17 N 으로 정상
 log_dir: "~/c1_logs/repair_tamp"

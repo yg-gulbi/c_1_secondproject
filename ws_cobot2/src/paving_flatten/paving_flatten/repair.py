@@ -23,6 +23,7 @@ from .region import AROUND, LENGTH, WIDTH, apart
 LAST = 10                                                              # 영역 보수 요청 하나의 전체 쓸기 한도 (2026-12-29 사용자 결정, 전 15)
 PASS = 2.0                                                             # 찍은 지도의 합격 기준 (mm, 2026-12-29 사용자 결정, 전 1.5). 경로는 그대로 STOP 을 목표로 고른다. 실제가 예상보다 0.2~0.9 mm 나쁘게 나온다
 MAX_LAST = 50                                                          # 요청의 "last" 로 줄 수 있는 쓸기 한도의 최대 (12-29 chan, 사용자 "1~50 으로 우선 설정")
+WORSE = 1.0                                                            # 요청을 시작할 때보다 이만큼 (mm) 넘게 나빠지면 그만둔다 (12-30 jhk, 포설 중 메꾸기만)
 EVERY = 5                                                              # 한 번에 고르는 경로의 최대 쓸기 수. 다 쓰면 다시 찍고 새로 고르기를 LAST 까지 되풀이한다 (2026-12-28, 29 사용자 결정: 12~14번을 이어 쓰면 예상과 1.4~1.8 mm 벌어졌고, 6번째부터는 계산만 하고 버렸다)
 FINE = 2.4                                                             # 처음 쓸 파임 (mm). 가장 잘 맞는 값이 실행마다 달라 (12-29 오전 2.6~2.9, 오후 2.2) 그 사이에서 시작하고, 찍을 때마다 refit 으로 맞춘다 (2026-12-29 사용자 결정)
 DEEP = (1.8, 2.0, 2.2, 2.4, 2.6, 2.8, 3.0, 3.2)                        # 맞출 파임의 후보 (mm). 작을수록 날이 더 내려간다
@@ -278,9 +279,14 @@ def choose(bed, task, plan, rng, avoid=(), ahead=True, **how):
 class Job:
     """요청 하나를 끝까지 끌고 가는 순서: 계획, 구역마다 되풀이, 마지막 점검. 찍은 지도를 줄 때마다 다음 쓸기를 낸다. 로봇과 시뮬레이션이 같이 쓴다."""
 
-    def __init__(self, task, z, top, rng, *, used=0, workers=1, last=None, every=None, **how):
+    def __init__(self, task, z, top, rng, *, used=0, workers=1, last=None, every=None, ok=None, row=None, first=None, **how):
         """z: 처음 찍은 지도, top: 연석 윗면, workers: 계산을 나눌 프로세스 수, how: search 에 넘기는 값.
-        last: 이 요청의 쓸기 한도 (12-29 chan, 사용자 "평탄화 횟수 제한만 걸 수 있게", "1~50"). None 이면 LAST, 많아도 MAX_LAST 까지."""
+        last: 이 요청의 쓸기 한도 (12-29 chan, 사용자 "평탄화 횟수 제한만 걸 수 있게", "1~50"). None 이면 LAST, 많아도 MAX_LAST 까지.
+        ok: 이 요청의 합격 기준 (mm, None 이면 PASS), row: 먼저 합격하면 끝내는 자리 (길이 방향 시작, 끝 mm), first: 요청을 시작할 때의 최대 차이. 주면 이보다 WORSE 넘게 나빠졌을 때 그만둔다 (12-30 jhk, 포설 중 메꾸기만 줌)."""
+        self.ok, self.first, u = PASS if ok is None else float(ok), first, (np.arange(z.shape[0]) + 0.5) * sim.CELL
+        self.row = None if row is None else task.part(((u >= row[0]) & (u < row[1]))[:, None])
+        if self.row is not None and not self.row.full.any():           # 판정할 네모가 없으면 늘 합격으로 나온다
+            self.row = None
         self.limit = LAST if last is None else max(1, min(int(last), MAX_LAST))
         self.every = EVERY if every is None else max(1, min(int(every), EVERY))      # 요청의 "every": 몇 번 쓸 때마다 찍을지. 작은 자리를 마무리할 때 줄인다
         self.way = dict(workers=workers)
@@ -290,7 +296,7 @@ class Job:
         self.used = self.shot = used                                   # shot: 마지막으로 찍었을 때까지 쓴 횟수
         if used >= self.limit:
             self.finish(z)
-        elif task.flat(z, PASS):
+        elif task.flat(z, self.ok):
             self.why = "flat"
         elif abs(self.plan.level - task.target) > LIMIT:               # 다 옮겨도 평균이 합격 기준 밖
             self.why = "short" if self.plan.short > self.plan.extra else "extra"
@@ -312,7 +318,7 @@ class Job:
 
     def finish(self, z):
         """한도에 도달하면 마지막 관측으로 요청 영역 전체의 합격 여부를 확정한다."""
-        self.why = "flat" if self.task.flat(z, PASS) else "limit"
+        self.why = "flat" if self.task.flat(z, self.ok) else "limit"
 
     def leave(self, z, why):
         """구역을 끝냄. 구역이 여럿이면 다 끝난 뒤 불합격 자리와 둘레만 한 번씩 고친다."""
@@ -323,13 +329,13 @@ class Job:
             return
         self.done = None if self.last else (min(a, self.done[0]), max(b, self.done[1])) if self.done else (a, b)
         if not self.rest and len(self.zones) > 1 and not self.last:
-            self.last, self.done, spots = True, None, self.task.judge(z, PASS)["spots"]
+            self.last, self.done, spots = True, None, self.task.judge(z, self.ok)["spots"]
             at = self.task.area.to_local(np.array([[s["x"], s["y"], 0.0] for s in spots]).reshape(-1, 3))[:, 0]
             self.rest = [(u - AROUND, u + AROUND) for u in at]
         if self.rest:
             self.enter()
         else:
-            self.why = "flat" if self.task.flat(z, PASS) else self.bad
+            self.why = "flat" if self.task.flat(z, self.ok) else self.bad
 
     @property
     def waiting(self):
@@ -354,8 +360,10 @@ class Job:
         self.queue = []
         if not len(avoid):                                             # 경로를 다 쓰고 새로 찍은 지도다
             self.shot = self.used
+            if self.why is None and self.used:
+                self.why = "row" if self.row is not None and self.row.flat(z, self.ok) else "worse" if self.first is not None and self.task.worst(z) > self.first + WORSE else None
         while self.why is None:
-            why = "limit" if self.used >= self.limit else "flat" if self.part.flat(z, STOP if len(avoid) else PASS) else None      # avoid 가 있으면 z 는 예상 지도다
+            why = "limit" if self.used >= self.limit else "flat" if self.part.flat(z, STOP if len(avoid) else self.ok) else None      # avoid 가 있으면 z 는 예상 지도다
             if not why:
                 from . import route
                 self.plan = flow.plan(z, self.left)
@@ -371,7 +379,7 @@ class Job:
 
     def result(self, z):
         """요청에 답할 내용."""
-        return dict(self.task.judge(z, PASS), why=self.why, target=self.task.target, level=self.plan.level, short_mL=round(self.plan.short, 2), extra_mL=round(self.plan.extra, 2),
+        return dict(self.task.judge(z, self.ok), why=self.why, target=self.task.target, level=self.plan.level, short_mL=round(self.plan.short, 2), extra_mL=round(self.plan.extra, 2),
                     zones=[(round(a), round(b)) for a, b in self.zones], fixed=int(self.fixed))
 
 
