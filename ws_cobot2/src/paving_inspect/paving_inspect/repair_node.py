@@ -9,6 +9,7 @@
   -p stop_after:=lift   블록을 도로에 놓고 끝      -p stop_after:=push   밀기까지 하고 끝 (다지지 않음)
   -p stop_after:=tamp   다지고 끝 (블록은 도로에)
   -p unseen_ok:=true    repair_lift 와 같음 (바깥 경계석 깊이가 안 찍힐 때, 눈으로 확인한 뒤에만)
+  -p edge:=false        다짐판을 카메라로 경계석·옆 블록에 붙이지 않고 전처럼 가운데 한 번 (기본은 plate_edge.yaml use)
   cell: 뺄 칸 번호 (가로면 같은 줄 3장을 함께). area: upper | lower. pattern: depth_step 과 같음 (HMI 에서 적용한 패턴: 1, 2, 3 또는 V·HHH 코드)
   세로 칸은 한 장만 빼면 빈 자리(약 25 mm)에 스크래퍼 날·다짐판(70 mm)이 안 들어가서 이웃 묶음까지 함께 뺀다 (repair_lift.lift_units).
   보통 세로 3장 (73.4 mm). 세로가 1~2장뿐이면 옆 가로 묶음까지 (약 100 mm, 다짐판은 두 자리에 댐). 다시 깔 때는 로봇 쪽 묶음부터.
@@ -20,7 +21,7 @@
   다시 깔다가 블록을 쥔 채 → 알람을 푼 뒤 블록을 손으로 받치고 그리퍼를 연다 (빈 자리에도 도로에도 못 놓은 경우뿐)
 
 설정: config/repair.yaml (기록 위치), repair_judge.yaml (다시 깐 뒤 단차 허용값, 06-3 과 같음), repair_lift.yaml, repair_scrap.yaml, repair_tamp.yaml, tamp_flat.yaml,
-      depth_step.yaml, inspect.yaml. 판정은 repair_next.py.
+      plate_edge.yaml (다짐판 붙이기), depth_step.yaml, inspect.yaml. 판정은 repair_next.py.
 기록: log_dir 의 repair_*.json 과 깊이 repair_*_<단계>.npz. 블록 단계는 repair_lift 의 log_dir 에도 lift_*.json 으로 남긴다 (put_back 이 읽음).
 """
 import json
@@ -38,6 +39,7 @@ from .repair_place import PlaceError, placed_height, plan_place
 from .repair_scrap import ForceWatch, PushAbort, compare_push, merge, plan_lines, plan_push, rates, run_push, see_bed, view_line
 from .repair_scrap_node import result_lines as push_lines
 from .repair_tamp import plan_line as tamp_line, plan_tamp, result_lines as tamp_lines, run_tamp, tamp_result, why_not, x_range
+from .repair_tamp_node import make_edge
 
 STAGES = ('lift', 'push', 'tamp', 'back')
 STAGE_NAME = {'lift': '블록 빼기', 'push': '밀기', 'tamp': '다지기', 'back': '다시 깔기', None: '단계 사이'}
@@ -92,11 +94,11 @@ def main(args=None):
         return tmp.declare_parameter(name, default).value
     names = (('config', 'repair.yaml'), ('lift_config', 'repair_lift.yaml'), ('scrap_config', 'repair_scrap.yaml'),
              ('tamp_config', 'repair_tamp.yaml'), ('flat_config', 'tamp_flat.yaml'), ('judge_config', 'repair_judge.yaml'),
-             ('depth_config', 'depth_step.yaml'), ('inspect_config', 'inspect.yaml'))
+             ('depth_config', 'depth_step.yaml'), ('inspect_config', 'inspect.yaml'), ('edge_config', 'plate_edge.yaml'))
     paths = [param(k, os.path.join(share, f)) for k, f in names]
     area, cell, unseen_ok = param('area', 'upper'), int(param('cell', 0)), bool(param('unseen_ok', False))
     stop_after = param('stop_after', 'back')
-    pattern = param_text(tmp, 'pattern')
+    pattern, edge_on = param_text(tmp, 'pattern'), param_text(tmp, 'edge')
     tmp.destroy_node()
     node = robot = base = lift_base = r = None
     stage = None
@@ -107,7 +109,8 @@ def main(args=None):
         for p in paths:
             with open(p, encoding='utf-8') as f:
                 got.append(yaml.safe_load(f))
-        cfg, lift, push, tcfg, flat, jcfg, dcfg, insp = got
+        cfg, lift, push, tcfg, flat, jcfg, dcfg, insp, ecfg = got
+        edge_on = record['edge_on'] = bool(ecfg['use']) if edge_on == '' else edge_on.lower() in ('true', '1')
         if cell < 1:
             raise ValueError('뺄 칸 번호를 정해야 함: -p cell:=번호')
         if stop_after not in STAGES:
@@ -283,7 +286,9 @@ def main(args=None):
         log.info(tamp_line(tp))
         hand.ready(tcfg['plate']['force_steps'])
         result = record['tamp'] = {}
-        run_tamp(robot, hand, ForceWatch(robot), tp, tcfg, push, flat, log, False, out=result)
+        edge = make_edge(node, cam, r['id'], topic, ecfg, base, tp['xy'][1], dcfg['layout']['beds'][area][:2], push['pose']['offset_xy'],
+                         tp['ends_x']) if edge_on else None
+        run_tamp(robot, hand, ForceWatch(robot), tp, tcfg, push, flat, log, False, out=result, edge=edge)
         stage = None                                        # 다짐판을 받침에 꽂은 뒤
         log.info('다지기 끝. 다시 찍어 비교')
         shot = shoot('tamp_after')

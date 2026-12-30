@@ -8,8 +8,12 @@
   ros2 run paving_inspect tamp_flat --ros-args -p area:=upper -p dry_run:=true    # 판 들고 각 자리 위에만 떠서 위치 확인
   ros2 run paving_inspect tamp_flat --ros-args -p area:=upper                     # 실제 다지기
   area: upper | lower | both
+  edge: 카메라로 보며 판을 경계석·벽에 붙여 X 자리마다 두 번 다짐 (12-30, plate_cover.py. 기본은 plate_edge.yaml use).
+        -p edge:=false 면 전처럼 정한 자리에서 한 번씩. dry_run:=true 와 같이 주면 찍고 맞추기만 함
+        (wait_request:=true 로 HMI 요청을 받을 때는 아직 전처럼 정한 자리)
 
-설정: config/tamp_flat.yaml. 결과: log_dir 의 tamp_flat_YYYYmmdd_HHMMSS.csv (중단돼도 그때까지 저장)
+설정: config/tamp_flat.yaml, plate_edge.yaml (판 붙이기), depth_step.yaml (카메라), repair_scrap.yaml (카메라-로봇 차이).
+결과: log_dir 의 tamp_flat_YYYYmmdd_HHMMSS.csv (중단돼도 그때까지 저장). 판을 쥐고 찍은 깊이는 tamp_flat_..._<인도>_edgeNN_<자리>.npz
 좌표: 로봇 베이스, TCP GripperDA_v1. 판 바닥 Z = TCP Z - tamper.plate_offset_mm
 """
 import csv
@@ -20,9 +24,11 @@ from types import SimpleNamespace
 
 from paving_common.robot_io import TapResult, tap_targets
 
+from .plate_cover import EdgeAbort, cover
+
 PLATE_HALF_X = 35.0   # 판 70(X) / 2
 CSV_FIELDS = ['area', 'spot', 'x', 'y', 'method', 'z_before', 'z_after', 'settle_mm', 'taps', 'push_mm',
-              'peak_force_n', 'over_force', 'reason']
+              'peak_force_n', 'over_force', 'reason', 'pass']
 
 
 class TampAbort(RuntimeError):
@@ -367,11 +373,14 @@ def return_plate(robot, tm, travel_tcp, log=None):
     place_plate(robot, tm, high)
 
 
-def run_tamp_flat(robot, cfg, areas, dry_run=False, log=None, rows=None):
+def run_tamp_flat(robot, cfg, areas, dry_run=False, log=None, rows=None, edge=None, sleep=time.sleep):
     """다짐판 평탄화 한 번. rows(list)에 자리별 결과를 채운다 (중단돼도 그때까지).
-    벽·물체에 걸림, 힘 한계(abort) 는 TampAbort 로 멈추고 판은 반납한다."""
+    벽·물체에 걸림, 힘 한계(abort) 는 TampAbort 로 멈추고 판은 반납한다.
+    edge: {area: {'see', 'cfg', 'nominal', 'offset'}} (repair_tamp_node.make_edge) 를 주면 그 인도는 카메라로 보며 판을 경계석·벽에 붙여
+    X 자리마다 두 번 다진다 (plate_cover.py, 12-30). 없는 인도는 전처럼 정한 자리에서 한 번씩."""
     info = log.info if log else (lambda m: None)
     rows = [] if rows is None else rows
+    edge = edge or {}
     tm, pr, tp = cfg['tamper'], cfg['probe'], cfg['tap']
     off = float(tm['plate_offset_mm'])
     orient = list(tm.get('orient') or [0, 180, 0])
@@ -386,17 +395,79 @@ def run_tamp_flat(robot, cfg, areas, dry_run=False, log=None, rows=None):
     if method not in ('tap', 'press'):
         raise ValueError(f'method 는 tap 또는 press: {method}')
     info(f'다짐판 평탄화: 인도 {areas}, 자리 X {xs}, 판 바닥 측정 {z_start - off:.1f}→{z_limit - off:.1f}, '
-         f'{"위치 확인만(dry_run)" if dry_run else ("누르기(press)" if method == "press" else "두드리기(tap)")}')
+         f'{"위치 확인만(dry_run)" if dry_run else ("누르기(press)" if method == "press" else "두드리기(tap)")}'
+         + (f', 카메라로 경계석·벽에 붙임: {sorted(edge)}' if edge else ''))
+    state = {'stopped': False}
+
+    def tamp_here(area, i, x, y, row):
+        """(x, y) 위에서 재고 두드리고 다시 잰 뒤 travel 높이로 올라옴. 걸리거나 멈추면 TampAbort."""
+        r = robot.probe_z(x, y, z_start, z_limit, orient, pr)
+        if not r.ok:
+            row['reason'] = f'no_contact:{r.reason}'
+            info(f'{area} {i}번 자리 ({x:.1f}, {y:.1f}): 바닥이 안 닿음({r.reason}) → 건너뜀')
+            robot.movel([x, y, travel, *orient], mv, ma)
+            return
+        before = r.z - off
+        row['z_before'] = round(before, 3)
+        if before > z_high:
+            row['reason'] = 'too_high'
+            robot.movel([x, y, travel, *orient], mv, ma)
+            raise TampAbort(f'{area} {i}번 자리 판 바닥 {before:.1f} 에서 닿음 (> {z_high:.1f}): '
+                            f'벽이나 물체에 걸린 것으로 보고 중단. 인도 Y·벽 위치 확인')
+        if method == 'press':
+            tr = press_plate(robot, x, y, r.z, orient, cfg['press'], z_limit, log)
+        else:
+            tr = tap_plate(robot, x, y, r.z, orient, tp, z_limit, log)
+        row.update(method=method, taps=tr.taps, peak_force_n=round(tr.peak_force, 2),
+                   over_force=getattr(tr, 'over_force', 0), push_mm=getattr(tr, 'push_mm', None),
+                   reason=tr.reason)
+        if not tr.ok:
+            state['stopped'] = tr.reason.startswith('move_fail')
+            if state['stopped']:
+                raise TampAbort(f'{area} {i}번 자리 작업 중 로봇 정지: {tr.reason}. 펜던트 알람 확인, '
+                                f'다짐판을 쥔 채 홈 안에 있음 → Z 로만 먼저 올린 뒤 거치대에 손으로 반납')
+            robot.movel([x, y, travel, *orient], mv, ma)
+            raise TampAbort(f'{area} {i}번 자리 {method} 중단: {tr.reason} (최대 {tr.peak_force:.1f} N)')
+        if cfg.get('re_measure', True):
+            r2 = robot.probe_z(x, y, z_start, z_limit, orient, pr)
+            if r2.ok:
+                row['z_after'] = round(r2.z - off, 3)
+                row['settle_mm'] = round(before - (r2.z - off), 3)
+        info(f"{area} {i}번 자리: 판 바닥 {before:.2f} → {row.get('z_after', '재측정 실패')}, "
+             f"{method} {tr.taps}번, 최대 {tr.peak_force:.1f} N, 상한 초과 {row['over_force']}번")
+        robot.movel([x, y, travel, *orient], mv, ma)
 
     try:
         pick_plate(robot, tm, travel)
     except TampAbort:                        # 판을 쥔 뒤 올리는 중에 [정지] → 거치대에 다시 내려놓음
         return_plate(robot, tm, travel, log)
         raise
-    robot_stopped = False
     try:
         for area in areas:
             y = float(cfg['areas'][area]['y'])
+            if area in edge:
+                e = edge[area]
+                ex = spot_xs(cfg['wall_x'], e['cfg']['target_mm']['end'], cfg.get('step_mm', 57.0))
+                robot.movel([ex[0], y, travel, *orient], *carry_speed(tm))
+                rec = {}
+
+                def at(x, yy, out, area=area):
+                    row = {'area': area, 'spot': out['spot'], 'x': round(x, 2), 'y': round(yy, 2), 'pass': out['pass']}
+                    rows.append(row)
+                    tamp_here(area, f"{out['spot']}-{out['pass']}", x, yy, row)
+                    out.update({k: row[k] for k in ('z_before', 'z_after', 'settle_mm', 'taps', 'reason') if k in row})
+                try:
+                    cover(robot, e['see'], ex, y, orient, float(e['cfg']['zero_tcp_z']), e['cfg'], e['nominal'], e['offset'], at, log, rec,
+                          dry_run, sleep)
+                except EdgeAbort as err:
+                    raise TampAbort(f'{area}: {err}') from None
+                finally:
+                    for s_ in rec.get('spots', []):
+                        if dry_run or s_.get('skipped'):
+                            rows.append({'area': area, 'spot': s_['spot'], 'pass': s_['pass'], 'x': (s_.get('xy') or [''])[0],
+                                         'y': (s_.get('xy') or ['', ''])[1], 'reason': 'dry_run' if dry_run else s_.get('skipped')})
+                robot.movel([*robot.current_pos()[:2], travel, *orient], mv, ma)
+                continue
             for i, x in enumerate(xs, 1):
                 row = {'area': area, 'spot': i, 'x': x, 'y': y}
                 rows.append(row)
@@ -405,43 +476,9 @@ def run_tamp_flat(robot, cfg, areas, dry_run=False, log=None, rows=None):
                     row['reason'] = 'dry_run'
                     time.sleep(cfg.get('dry_run_wait_s', 0.0))
                     continue
-                r = robot.probe_z(x, y, z_start, z_limit, orient, pr)
-                if not r.ok:
-                    row['reason'] = f'no_contact:{r.reason}'
-                    info(f'{area} {i}번 자리 ({x:.1f}, {y:.1f}): 바닥이 안 닿음({r.reason}) → 건너뜀')
-                    robot.movel([x, y, travel, *orient], mv, ma)
-                    continue
-                before = r.z - off
-                row['z_before'] = round(before, 3)
-                if before > z_high:
-                    row['reason'] = 'too_high'
-                    robot.movel([x, y, travel, *orient], mv, ma)
-                    raise TampAbort(f'{area} {i}번 자리 판 바닥 {before:.1f} 에서 닿음 (> {z_high:.1f}): '
-                                    f'벽이나 물체에 걸린 것으로 보고 중단. 인도 Y·벽 위치 확인')
-                if method == 'press':
-                    tr = press_plate(robot, x, y, r.z, orient, cfg['press'], z_limit, log)
-                else:
-                    tr = tap_plate(robot, x, y, r.z, orient, tp, z_limit, log)
-                row.update(method=method, taps=tr.taps, peak_force_n=round(tr.peak_force, 2),
-                           over_force=getattr(tr, 'over_force', 0), push_mm=getattr(tr, 'push_mm', None),
-                           reason=tr.reason)
-                if not tr.ok:
-                    robot_stopped = tr.reason.startswith('move_fail')
-                    if robot_stopped:
-                        raise TampAbort(f'{area} {i}번 자리 작업 중 로봇 정지: {tr.reason}. 펜던트 알람 확인, '
-                                        f'다짐판을 쥔 채 홈 안에 있음 → Z 로만 먼저 올린 뒤 거치대에 손으로 반납')
-                    robot.movel([x, y, travel, *orient], mv, ma)
-                    raise TampAbort(f'{area} {i}번 자리 {method} 중단: {tr.reason} (최대 {tr.peak_force:.1f} N)')
-                if cfg.get('re_measure', True):
-                    r2 = robot.probe_z(x, y, z_start, z_limit, orient, pr)
-                    if r2.ok:
-                        row['z_after'] = round(r2.z - off, 3)
-                        row['settle_mm'] = round(before - (r2.z - off), 3)
-                info(f"{area} {i}번 자리: 판 바닥 {before:.2f} → {row.get('z_after', '재측정 실패')}, "
-                     f"{method} {tr.taps}번, 최대 {tr.peak_force:.1f} N, 상한 초과 {row['over_force']}번")
-                robot.movel([x, y, travel, *orient], mv, ma)
+                tamp_here(area, i, x, y, row)
     finally:
-        if not robot_stopped:
+        if not state['stopped']:
             return_plate(robot, tm, travel, log)   # 중단·오류여도 판은 거치대로 (로봇이 멈춘 경우는 움직일 수 없음)
     return rows
 
@@ -474,6 +511,8 @@ def main(args=None):
     dry_run = bool(tmp.declare_parameter('dry_run', False).value)
     # 12-16 chan: 요청 대기 (스크래퍼처럼 작업 노드가 ② 평탄화에서 부름). 다지는 동작은 그대로 → tamp_serve.py
     wait_request = bool(tmp.declare_parameter('wait_request', False).value)
+    from paving_inspect.depth_step_node import param_text
+    edge_on = param_text(tmp, 'edge')
     tmp.destroy_node()
 
     with open(cfg_path, encoding='utf-8') as f:
@@ -494,8 +533,26 @@ def main(args=None):
             from paving_inspect.tamp_serve import TampServer
             TampServer(node, robot, cfg, log, home).serve()
             return
+        edge = None
+        share = os.path.join(get_package_share_directory('paving_inspect'), 'config')
+
+        def load(name):
+            with open(os.path.join(share, name), encoding='utf-8') as f:
+                return yaml.safe_load(f)
+        ecfg = load('plate_edge.yaml')
+        if (bool(ecfg['use']) if edge_on == '' else edge_on.lower() in ('true', '1')):
+            from paving_inspect.depth_step_node import wait_camera
+            from paving_inspect.repair_tamp_node import make_edge
+            dcfg, push = load('depth_step.yaml'), load('repair_scrap.yaml')
+            topic = wait_camera(node, dcfg['camera'])
+            d = os.path.expanduser(cfg.get('log_dir', '~/c1_logs/tamp_flat'))
+            os.makedirs(d, exist_ok=True)
+            base = os.path.join(d, time.strftime('tamp_flat_%Y%m%d_%H%M%S'))
+            edge = {a: make_edge(node, dcfg['camera'], r['id'], topic, ecfg, f'{base}_{a}', float(cfg['areas'][a]['y']),
+                                 dcfg['layout']['beds'][a][:2], push['pose']['offset_xy']) for a in areas}
+            log.info(f'카메라로 판을 경계석·벽에 붙여 다짐 (plate_edge.yaml). 끄려면 -p edge:=false')
         robot.movej(*home)
-        run_tamp_flat(robot, cfg, areas, dry_run, log, rows)
+        run_tamp_flat(robot, cfg, areas, dry_run, log, rows, edge)
         robot.movej(*home)
         log.info('다짐판 평탄화 끝')
     except KeyboardInterrupt:

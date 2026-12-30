@@ -6,9 +6,11 @@
   ros2 run paving_inspect repair_tamp --ros-args -p cell:=12 -p replay:=자료.npz # 로봇 없이 저장한 깊이로 다질 수 있는지만 판정
   ros2 run paving_inspect repair_tamp --ros-args -p return_plate:=true           # 멈춘 뒤 쥐고 있는 다짐판을 거치대에 놓기만
   cell, area, pattern: repair_scrap 과 같음. dx, dy: 판이 치우쳐 보이면 BASE mm 로 더함 (dx + 는 줄 끝 쪽, dy + 는 바깥 경계석 쪽)
+  edge: 카메라로 보며 판을 경계석·옆 블록에 붙여 자리마다 두 번 다짐 (기본은 plate_edge.yaml use). -p edge:=false 면 전처럼 가운데 한 번.
+        dry_run:=true 와 같이 주면 판을 쥔 채 찍고 맞추기만 하고 다지지 않음 (사진은 tamp_*_edge*.npz)
 
-설정: config/repair_tamp.yaml, tamp_flat.yaml (거치대, 두드리기), repair_scrap.yaml.
-기록: log_dir 의 tamp_*.json, 깊이 tamp_*_before.npz, tamp_*_after.npz
+설정: config/repair_tamp.yaml, tamp_flat.yaml (거치대, 두드리기), repair_scrap.yaml, plate_edge.yaml (판 붙이기).
+기록: log_dir 의 tamp_*.json, 깊이 tamp_*_before.npz, tamp_*_after.npz, 판을 쥐고 찍은 깊이 tamp_*_edgeNN_<자리>.npz
 """
 import json
 import os
@@ -25,6 +27,21 @@ from .repair_tamp import plan_line, plan_tamp, result_lines, run_tamp, setup, ta
 from .tcp_check import check_tcp
 
 
+def make_edge(node, cam, robot_id, topic, ecfg, base, area_cfg_y, walls, offset, ends_x=None):
+    """run_tamp·run_tamp_flat 에 넘길 edge. 판을 쥐고 찍을 때마다 깊이를 <base>_edgeNN_<자리>.npz 로 남긴다.
+    area_cfg_y: 판을 대던 Y (로봇). walls: 인도 양 끝 X (카메라 좌표, depth_step.yaml beds). ends_x: 판을 붙일 X 끝 (로봇). 없으면 벽."""
+    c, n = {**cam, **ecfg['camera']}, [0]
+
+    def see(tag):
+        shot = capture(node, c, robot_id, topic)
+        n[0] += 1
+        np.savez_compressed(f'{base}_edge{n[0]:02d}_{tag}.npz', depths=np.stack(shot[0]), K=shot[1], T=shot[2])
+        return shot
+    yc, w = area_cfg_y - offset[1], ecfg['nominal_width_mm']
+    ends = walls if ends_x is None else [q - offset[0] for q in ends_x]
+    return {'see': see, 'cfg': ecfg, 'offset': list(offset), 'nominal': {'y': (yc - w / 2, yc + w / 2), 'x': tuple(ends), 'walls': tuple(walls)}}
+
+
 def main(args=None):
     import rclpy
     import yaml
@@ -38,11 +55,12 @@ def main(args=None):
     def param(name, default):
         return tmp.declare_parameter(name, default).value
     names = (('config', 'repair_tamp.yaml'), ('scrap_config', 'repair_scrap.yaml'), ('lift_config', 'repair_lift.yaml'),
-             ('tamp_config', 'tamp_flat.yaml'), ('depth_config', 'depth_step.yaml'), ('inspect_config', 'inspect.yaml'))
+             ('tamp_config', 'tamp_flat.yaml'), ('depth_config', 'depth_step.yaml'), ('inspect_config', 'inspect.yaml'), ('edge_config', 'plate_edge.yaml'))
     paths = [param(k, os.path.join(share, f)) for k, f in names]
     area, cell, replay = param('area', 'upper'), int(param('cell', 0)), param('replay', '')
     dry_run, give_back = bool(param('dry_run', False)), bool(param('return_plate', False))
     shift = [float(param(k, 0.0)) for k in ('dx', 'dy')]
+    edge_on = param_text(tmp, 'edge')
     pattern = param_text(tmp, 'pattern')
     tmp.destroy_node()
     node = robot = base = None
@@ -52,7 +70,9 @@ def main(args=None):
         for p in paths:
             with open(p, encoding='utf-8') as f:
                 got.append(yaml.safe_load(f))
-        cfg, push, lift, flat, dcfg, insp = got
+        cfg, push, lift, flat, dcfg, insp, ecfg = got
+        edge_on = bool(ecfg['use']) if edge_on == '' else edge_on.lower() in ('true', '1')
+        record['edge_on'] = edge_on
         if cell < 1 and not give_back:
             raise ValueError('뺀 칸 번호를 정해야 함: -p cell:=번호')
         # 공구 무게는 1차 다짐(tamp_flat.yaml)과 같게 설정한다. 12-28 10:42 실물: 비워 두어 set_tool 을 건너뛴 채 1차와 같은 자리·세기(49 N)로 두드리다 안전 정지
@@ -119,7 +139,9 @@ def main(args=None):
         view, res, plan = decide(shoot('before'))
         hand.ready(cfg['plate']['force_steps'])
         result = record['result'] = {}
-        run_tamp(robot, hand, ForceWatch(robot), plan, cfg, push, flat, log, dry_run, out=result)
+        edge = make_edge(node, cam, r['id'], topic, ecfg, base, plan['xy'][1], dcfg['layout']['beds'][area][:2], push['pose']['offset_xy'],
+                         plan['ends_x']) if edge_on else None
+        run_tamp(robot, hand, ForceWatch(robot), plan, cfg, push, flat, log, dry_run, out=result, edge=edge)
         if not dry_run:
             log.info('다지기 끝. 다시 찍어 비교')
             after, res2 = look(shoot('after'), view)
