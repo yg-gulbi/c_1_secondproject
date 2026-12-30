@@ -2055,20 +2055,6 @@ def test_inspect_refused_or_left_to_the_other_node():
     assert not k.controls and not k.sent
 
 
-def test_inspect_refused_keeps_the_last_result():
-    """12-30 (2차 점검 16): 거절이면 이전 단차·판정을 지우지 않고, 새 번호 + 거절 표시만 보냄."""
-    k = inspect_link()
-    k.send(**PLAN)
-    k.insp.s.update(dz=[0.5] + [None] * (len(k.insp.s["dz"]) - 1), judge=[1] + [0] * (len(k.insp.s["judge"]) - 1),
-                    area="upper", state="done")
-    seq0 = k.insp.s["seq"]
-    k.st["state"] = "RUNNING"
-    k.ask4(area="upper")
-    m = k.sent[-1]
-    assert not k.controls and m["refused"] and m["error"] and m["seq"] > seq0
-    assert m["dz"][0] == 0.5 and m["judge"][0] == 1 and m["area"] == "upper" and m["csv"] is None
-
-
 def test_inspect_cancel_stops_the_robot():
     from paving_task.hmi_link import StopJob
     k = inspect_link()

@@ -1095,9 +1095,6 @@ class MainWindow(QMainWindow):
         self.closing = False      # 창 닫는 중: 새 명령·팝업 안 만듦
         # 계획 요청 번호 (작업 노드가 plan_result.req 로 돌려줌). 12-29 chan (버그 11): HMI 를 다시 켜도 지난 번호와 안 겹치게 시각에서 시작
         self.plan_req = int(time.time() * 1000) % 10**9
-        # 12-30 chan (2차 점검 11): 같은 밀리초에 켠 HMI 두 개는 번호가 겹쳤음 → HMI 마다 무작위 표시를 붙여 보냄
-        import uuid
-        self.plan_sess = uuid.uuid4().hex[:8]
         self.plan_wait = None     # {"req", "t", "then": None|"start"|"fresh", "sent_pr"} 계획 답 기다리는 중
         self.insp_pending = None  # {"area", "t", "seq0"} 검사 요청을 보냈고 검사 노드가 아직 시작 안 함
         self.insp_manual = False
@@ -1585,7 +1582,7 @@ class MainWindow(QMainWindow):
         if s.get("manual"):
             return False, f"수동 동작 중: {s['manual']}"
         # 12-29 chan (버그 07): 실물 작업 노드는 수동 이동 중에도 manual 을 안 보냄 → 관절이 실제로 움직이면 막음
-        if kind != "repair" and s.get("state") in P.MANUAL_STATES and (self.robot_moving() or self.manual_busy(s)):
+        if kind != "repair" and s.get("state") in P.MANUAL_STATES and self.robot_moving():
             return False, "로봇이 움직이는 중 (수동 동작이 끝난 뒤 다시)"
         # 12-29 chan (버그 03): 부분 보수 요청부터 끝 확인까지는 다른 동작을 안 받음
         if kind != "repair" and self.repair_running():
@@ -1623,9 +1620,6 @@ class MainWindow(QMainWindow):
         """12-23 chan (리뷰 5·10): 정지·비상정지·안전 정지·두산 오류·끊김·종료·로그아웃 공통.
         HMI 가 맡긴 검사·재고를 취소하고, 남은 검사 대기열·검사 요청 대기·계획 뒤 예약 시작을 모두 버림."""
         self.insp_queue, self.insp_pending, self.insp_manual, self.insp_started = [], None, False, False
-        if getattr(self, "auto_insp_try", None):          # 12-30 chan (2차 점검 33): 자동 ④ 다시 보내기 예약도 버림
-            self.log("WARN", f"자동 ④ 단차 검사 예약 취소 ({why})")
-            self.auto_insp_try = None
         if self.plan_wait and self.plan_wait.get("then"):
             self.log("WARN", f"예약된 시작 취소 ({why})")
             self.plan_wait["then"] = None
@@ -1740,14 +1734,6 @@ class MainWindow(QMainWindow):
                 self.insp_fail("단차 검사 노드 연결이 끊겼습니다")
                 return
             same_area = (m.get("area") or "upper") == pend["area"]
-            if m.get("refused") and m.get("seq") != pend["seq0"] and (m.get("req_area") or pend["area"]) == pend["area"]:
-                # 12-30 chan (2차 점검 16): 작업 노드가 거절 (이전 결과는 그대로 둠) → 횟수 안 셈
-                self.insp_fail(m.get("msg") or "검사 시작이 거절됐습니다")
-                return
-            if same_area and m.get("seq") != pend["seq0"] and m.get("state") not in ("measuring", "deciding") and m.get("error"):
-                # 12-30 chan (2차 점검 16): 새 번호가 오류로 바로 끝남 = 시작이 거절됨 → 재검사 횟수에 안 셈
-                self.insp_fail(f"검사 시작이 거절됐습니다: {m.get('msg') or m.get('error')}")
-                return
             if same_area and (m.get("seq") != pend["seq0"] or m.get("state") in ("measuring", "deciding")):
                 self.insp_pending = None
                 self.insp_started = True
@@ -1936,18 +1922,8 @@ class MainWindow(QMainWindow):
             self.run_full, self.auto_insp_sent = True, False
         elif cmd == "run_stage":
             self.run_full = False
-        if cmd == "control" and kw.get("command") in ("home", "gripper_open", "gripper_close", "move_joint", "move_line"):
-            self.manual_sent_t = time.time()             # 12-30 chan (2차 점검 07): 작업 노드가 받아 시작하기 전에도 '수동 동작 중'
         self.node.send(cmd, **kw)
         self.log(level, f"[사용자] {text}")
-
-    def manual_busy(self, s):
-        """12-30 chan (2차 점검 07): 실물 작업 노드는 manual 을 안 보내고, 대기열·이동 직전에는 관절 속도가 0 일 수 있음.
-        → 보낸 지 2초 안이거나, 작업 노드 동작 글자가 '수동: …' 인데 아직 '완료'·'실패'·'안 함' 이 아니면 수동 동작 중."""
-        if time.time() - getattr(self, "manual_sent_t", 0.0) < 2.0:
-            return True
-        a = str((s or {}).get("action") or "")
-        return a.startswith("수동:") and not a.endswith(("완료",)) and "실패" not in a and "안 함" not in a
 
     # ---- 12-23 chan 음성 명령 (사용자 "우하단에 마이크 버튼 만들어서 stt가능하게") ----
     def build_mic(self):
@@ -2144,7 +2120,7 @@ class MainWindow(QMainWindow):
             kw = dict(r["kw"])
             said = dlg.voice_plan(kw) if kw else ""
             self.talk.mark(kw, r["keep"], slot)
-            if slot == "confirm" and r["yes"] is True and not r.get("no") and not r.get("cancel") and not kw:   # 12-30 (2차 점검 35): 모순이면 다시 물음
+            if slot == "confirm" and r["yes"] and not kw:
                 bad = dlg.problem()
                 if bad:
                     self.talk_say(f"적용할 수 없어요. {bad[0]}")
@@ -2174,10 +2150,9 @@ class MainWindow(QMainWindow):
                 self.voice_run(text, it, how)
                 self.talk_after_plan = False
                 return
-            done = self.voice_run(text, it, how)
+            self.voice_run(text, it, how)
             res = self.lbl_stt.text().split("→", 1)[-1].strip()
-            # 12-30 chan (2차 점검 38): 취소·막힘이면 LLM 이 미리 쓴 '했습니다' 대신 실제 결과
-            self.talk_say((r["say"] or res or "했습니다.") if done else (res or "실행하지 않았습니다."))
+            self.talk_say(r["say"] or res or "했습니다.")
         else:
             self.talk_say(r["say"] or "잘 못 알아들었어요. 다시 말씀해 주세요.")
         if r.get("end"):
@@ -2241,30 +2216,29 @@ class MainWindow(QMainWindow):
                 f"지금 켜진 명령 {', '.join(on) or '없음'}")
 
     def voice_run(self, text, it, how):
-        """의도 실행: 명령은 버튼과 같은 조건 + 확인 창, 질문은 지금 상태로 만든 대답을 글자·로그·음성으로.
-        12-30 chan (2차 점검 38): 실제로 실행(버튼 누름·요청)했으면 True. 취소·막힘·못 알아들음은 False (대화창이 LLM 안내 대신 진짜 결과를 말함)."""
+        """의도 실행: 명령은 버튼과 같은 조건 + 확인 창, 질문은 지금 상태로 만든 대답을 글자·로그·음성으로."""
         kind = it.get("kind")
         if kind == "none":
             self.lbl_stt.setText(f"'{text}' → 알아들은 명령 없음")
             self.log("INFO", f"[음성] '{text}' → 명령 없음 ({how})")
-            return False
+            return
         if kind == "pattern":
             if self.plan_dlg is None:
                 self.lbl_stt.setText(f"'{text}' → 패턴은 시공 계획 창에서 말하세요")
-                return False
+                return
             self.lbl_stt.setText(f"'{text}' → {self.plan_dlg.voice_pattern(it.get('area'), it['id'])}")
-            return True
+            return
         if kind == "ask":
             ans = self.voice_answer(it["topic"], it.get("key"))
             self.lbl_stt.setText(f"'{text}' → {ans}")
             self.log("INFO", f"[음성 질문] '{text}' → {it['topic']} ({how}) → {ans}")
             self.tts.say(ans)
-            return True
+            return
         key = it["key"]
         if key == "report":                # 12-28 chan: 로봇을 안 움직이므로 확인 창 없이
             self.lbl_stt.setText(f"'{text}' → {self.voice_report()}")
             self.log("INFO", f"[음성] '{text}' → 시공 보고서 ({how})")
-            return True
+            return
         label = VA.LABEL[key] + (f" ({P.AREAS[it['area']]})" if it.get("area") in ("upper", "lower") else "") \
             + (f" {it['pct']}%" if key == "speed" else "")
         self.log("INFO", f"[음성] '{text}' → {label} ({how})")
@@ -2272,27 +2246,26 @@ class MainWindow(QMainWindow):
         if not btn.isEnabled():
             why = self.voice_why(key)
             self.lbl_stt.setText(f"'{text}' → {label}: 지금은 할 수 없음 ({why})")
-            return False
+            return
         if key not in STT.IMMEDIATE:      # 잘못 알아들어 로봇이 움직이지 않게 확인 (멈추는 명령은 바로)
             with self.popups_hidden():
                 ans = QMessageBox.question(self, "음성 명령", f"'{text}'\n\n[{label}] 을(를) 실행할까요?",
                                            QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
             if ans != QMessageBox.Yes:
                 self.lbl_stt.setText(f"'{text}' → 취소")
-                return False
+                return
             self.update_buttons(self.node.status if time.time() - self.node.status_time < LINK_TIMEOUT else None)
             if not btn.isEnabled() or self.closing:    # 12-23 chan (리뷰 17): 확인창을 보는 동안 상태가 바뀜 → 다시 확인
                 self.lbl_stt.setText(f"'{text}' → 확인하는 동안 상태가 바뀌어 실행 안 함")
-                return False
+                return
         self.lbl_stt.setText(f"'{text}' → {label}")
         if key == "speed":
             self.sl_speed.setValue(int(it["pct"]))
             self.send_speed()
         elif key == "inspect" and it.get("area") in ("upper", "lower"):
-            return bool(self.request_inspect(area=it["area"]))     # 12-30: 예전엔 인도 이름이 tol 자리로 들어감
+            self.request_inspect(it["area"])
         else:
             btn.click()
-        return True
 
     def voice_report(self):
         """12-28 chan (사용자 "stt 말하면 쓸 수 있게"): DB 열람 창을 열고 가장 최근 작업으로 AI 보고서. 끝나면 음성 안내."""
@@ -2470,11 +2443,10 @@ class MainWindow(QMainWindow):
             self.require("시공 계획 적용")
             return False
         self.plan_req += 1
-        req = f"{getattr(self, 'plan_sess', 'hmi')}-{self.plan_req}"
         pr = (self.node.status or {}).get("plan_result")
-        self.plan_wait = {"req": req, "t": time.time(), "then": then,
+        self.plan_wait = {"req": self.plan_req, "t": time.time(), "then": then,
                           "sent_pr": json.dumps(pr, sort_keys=True) if pr else None}
-        self.cmd("plan", "INFO", f"계획 보냄 (요청 {req})", req=req, **kw)
+        self.cmd("plan", "INFO", f"계획 보냄 (요청 {self.plan_req})", req=self.plan_req, **kw)
         return True
 
     def plan_ack_tick(self, s):
@@ -3207,7 +3179,7 @@ class MainWindow(QMainWindow):
             self.log("WARN", "④ 단차 검사: 검사하는 노드 소식이 없어 이어서 못 함 → 연결 뒤 [④ 단차 검사]")
             return
         # 12-29 chan (버그 19): 실제로 보냈을 때만 '보냄'. 막히면 10초 동안 2초마다 다시, 그래도 안 되면 사유를 남기고 수동으로
-        self.auto_insp_try = {"t0": time.time(), "t": 0.0, "plan": json.dumps(plan, sort_keys=True)}
+        self.auto_insp_try = {"t0": time.time(), "t": 0.0}
         self.auto_inspect_retry()
 
     def auto_inspect_retry(self):
@@ -3215,19 +3187,15 @@ class MainWindow(QMainWindow):
         if not a or getattr(self, "auto_insp_sent", False):
             return
         now = time.time()
-        s = self.node.status or {}
-        # 12-30 chan (2차 점검 33): 보내기 전에 확인. 10초 넘음 · 설치 끝(DONE)이 아님 · [시작] 한 번 흐름이 아님 · 계획이 바뀜 → 버림
-        if now - a["t0"] > 10.0 or s.get("state") != P.DONE or not getattr(self, "run_full", False) \
-                or a.get("plan") not in (None, json.dumps(s.get("plan"), sort_keys=True)):
-            self.auto_insp_try = None
-            self.log("WARN", "[자동] ④ 단차 검사를 보내지 못함 (시간 초과 또는 상태가 바뀜) → 준비되면 [④ 단차 검사]를 누르세요")
-            return
         if now - a["t"] < 2.0:
             return
         a["t"] = now
         self.log("INFO", "[자동] ③ 설치가 끝나 ④ 단차 검사를 이어서 요청 (작업 노드가 깊이로 잼)")
         if self.request_inspect():
             self.auto_insp_sent, self.auto_insp_try = True, None
+        elif now - a["t0"] > 10.0:
+            self.auto_insp_try = None
+            self.log("WARN", "[자동] ④ 단차 검사를 보내지 못함 (위 사유) → 준비되면 [④ 단차 검사]를 누르세요")
 
     def insp_eta_apply(self, r, s, plan):
         """설치 남은 시간 r 에 ④ 를 더한 표시용 값."""
@@ -3266,7 +3234,7 @@ class MainWindow(QMainWindow):
             return "① 재고 측정"
         if self.repair_running():
             return "부분 보수"
-        if st in P.MANUAL_STATES and ((s or {}).get("manual") or self.robot_moving() or self.manual_busy(s)):
+        if st in P.MANUAL_STATES and ((s or {}).get("manual") or self.robot_moving()):
             return "수동 이동"
         return None
 
@@ -3299,19 +3267,17 @@ class MainWindow(QMainWindow):
                 self.cctv_pause(f"{n}명")
                 what = ("작업 노드에 일시정지를 요청했습니다 (멈추면 상태가 '일시정지'로 바뀝니다).<br>"
                         "사람이 작업구역 밖으로 나간 것을 확인한 뒤 [재개]를 누르세요.")
-            elif manual_job == "수동 이동":
-                # 12-30 사용자 "일시정지지? 비상정지가 아니라?": 관절·직교·홈 이동은 작업 노드가 그 자리에서 move_pause, [재개] 로 이어 감
-                self.cctv_pause(f"{n}명, 수동 이동")
-                what = ("<b>수동 이동</b>: 작업 노드에 일시정지를 요청했습니다 (멈추면 상태가 '일시정지'로 바뀝니다).<br>"
-                        "사람이 작업구역 밖으로 나간 것을 확인한 뒤 [재개]를 누르면 이어서 갑니다. [정지]는 이동을 끝냄"
-                        "<br>(사람이 있는 동안 수동 동작은 모두 막힘)")
             elif manual_job:
-                # 12-30 사용자 "전부 막아 자동때처럼": ④ 만 멈추던 것 → ① 재고 측정·07 부분 보수도 멈춤
+                # 12-30 사용자 "전부 막아 자동때처럼": ④ 만 멈추던 것 → ① 재고 측정·07 부분 보수·수동 이동도 멈춤
                 self.stop_all(f"CCTV 침입 ({manual_job})")
                 self.log("WARN", f"[CCTV] {P.CCTV_ALARM} ({n}명) → {manual_job} 멈춤")
                 again = {"④ 단차 검사": "[④ 단차 검사]", "① 재고 측정": "[재고 측정]", "부분 보수": "[부분 보수]"}.get(manual_job)
-                what = (f"<b>{manual_job}</b>: 멈춤 요청을 보냈습니다.<br>사람이 작업구역 밖으로 나간 것을 확인한 뒤 "
-                        f"{again or '그 동작'} 버튼을 다시 누르세요.<br>(사람이 있는 동안 수동 동작은 모두 막힘)")
+                if again:
+                    what = (f"<b>{manual_job}</b>: 멈춤 요청을 보냈습니다.<br>사람이 작업구역 밖으로 나간 것을 확인한 뒤 "
+                            f"{again} 버튼을 다시 누르세요.<br>(사람이 있는 동안 수동 동작은 모두 막힘)")
+                else:                                  # 관절·직교 이동·홈·그리퍼: 작업 노드에 도중 멈춤이 없음 (지금 이동은 끝까지)
+                    what = ("<b>수동 이동</b>: 지금 하는 이동은 끝까지 갑니다 (작업 노드가 수동 이동 도중 멈춤을 받지 않음).<br>"
+                            "필요하면 TP 비상정지를 누르세요. 사람이 있는 동안 다음 수동 동작은 모두 막힘")
             else:
                 self.log("WARN", f"[CCTV] {P.CCTV_ALARM} ({n}명)")
                 what = None
@@ -3542,7 +3508,7 @@ class MainWindow(QMainWindow):
     # ---------------------------------------------------------------- 07 부분 보수 (12-28 chan)
     # 사용자: "추가 보수가 단차검사쪽에 추가 되었는데 그거 로직 보고 팝업창에 추가 보수 버튼 추가하고 그 처리 공정 2D 3D ar에",
     #   "b둘다" → 유찬 repair 노드에 상태 토픽(repair_hmi)·요청 노드(repair_serve) 를 더하고 HMI 는 토픽으로만.
-    REPAIR_RUN = ("starting", "running", "unknown")      # 12-30 chan (2차 점검 39): unknown = 시작 답이 없어 하는지 모름 (잠금 유지)
+    REPAIR_RUN = ("starting", "running")
 
     def repair_alive(self):
         return time.time() - self.node.repair_time < 6.0
@@ -3683,19 +3649,8 @@ class MainWindow(QMainWindow):
                 self.log("INFO", f"부분 보수 판정: {d['judge']}")
         if r and r.get("state") == "starting" and not r.get("accepted") and time.time() - r.get("t_req", 0) > 20:
             # 12-29 chan (버그 15): 노드가 살아 있어도 요청에 대한 답이 없으면 결과 미확인
-            # 12-30 chan (2차 점검 39): 예전엔 여기서 '실패'로 끝내 잠금이 풀렸음 (실제로는 움직이는 중일 수 있음)
-            #   → '모름'으로 두고 다른 동작은 계속 막음 + 멈춤 요청. 보수 노드가 '쉬는 중'(idle)이라고 하면 풀림
-            r.update(state="unknown", msg="보수 시작 답이 없음 (하는지 모름): 멈춤 요청을 보냈습니다. 보수 노드가 쉬는 중이라고 답하면 풀립니다")
-            self.node.repair_req_pub.publish(String(data=json.dumps({"cmd": "stop", "seq": r.get("seq")})))
-            r["stop_t"] = time.time()
-            self.log("WARN", f"부분 보수: {r['msg']}")
-            self.popup("repair", QMessageBox.Warning, "부분 보수 확인 필요",
-                       f"<b>{r['msg']}</b><br>보수 노드 터미널에서 로봇이 움직이는지 확인하세요. 확인될 때까지 다른 동작은 막습니다.",
-                       [("보수 멈춤", self.stop_repair), ("닫기", None)])
-        elif r and r.get("state") == "unknown" and r.get("stop_t") and time.time() - r["stop_t"] > 5.0 \
-                and time.time() - r.get("stop_sent", r["stop_t"]) > 5.0:
-            r["stop_sent"] = time.time()                       # 답이 올 때까지 5초마다 멈춤 요청을 다시
-            self.node.repair_req_pub.publish(String(data=json.dumps({"cmd": "stop", "seq": r.get("seq")})))
+            r.update(state="fail", msg="보수 시작 답이 없음 (결과 미확인: 보수 노드 터미널에서 실행 여부 확인)", t_end=time.time())
+            self.repair_done(r)
         run = self.repair_running()
         self.btn_repair.setEnabled(not run and self.role == "admin" and self.repair_alive())
         self.btn_repair.setToolTip("" if self.repair_alive() else "보수 노드 없음: ros2 run paving_inspect repair_serve")
@@ -3770,25 +3725,12 @@ class MainWindow(QMainWindow):
             k = (n - 1) // rc
             by_area.setdefault(k, []).append(n - k * rc)          # 인도 안 설치번호 (검사 노드 cell_id)
         ks = sorted(by_area)
-        # 12-30 chan (2차 점검 17): 작업 노드 깊이 검사는 고른 칸만이 아니라 그 인도 전체를 다시 잼 → 보내기 전에 알리고 물음
-        ask = getattr(self, "confirm", None)
-        if ask and not ask("재검사", f"고른 칸: {', '.join(f'{n}번' for n in nos)}<br><br>"
-                                    f"깊이 검사는 <b>{', '.join(P.AREAS.get(areas[k], areas[k]) for k in ks)} 전체</b>를 다시 재고, "
-                                    "다른 칸의 판정도 새 값으로 바뀝니다. 재검사 횟수는 고른 칸만 셉니다.<br><br>재검사할까요?"):
-            self.log("INFO", "재검사 취소")
-            return
         self.insp_queue = [(areas[k], k * rc, j < len(ks) - 1, by_area[k]) for j, k in enumerate(ks)]
         self.insp_started, self.insp_manual = False, True
         self.send_next_inspect(None)
         self.tabs.setCurrentIndex(3)
-        self.log("INFO", f"[사용자] 재검사 요청: {', '.join(f'{n}번' for n in nos)} (그 인도 전체를 다시 잼)")
-
-    def confirm(self, title, html):
-        """예/아니요 확인 (떠 있는 알림창은 잠깐 숨김)."""
-        with self.popups_hidden():
-            box = QMessageBox(QMessageBox.Question, title, html, QMessageBox.Yes | QMessageBox.No, self)
-            box.setDefaultButton(QMessageBox.No)
-            return box.exec_() == QMessageBox.Yes
+        self.log("INFO", f"[사용자] 재검사 요청: {', '.join(f'{n}번' for n in nos)} "
+                 "(작업 노드 깊이 검사는 그 인도 전체를 다시 재고 판정도 전체가 바뀜. 횟수는 고른 칸만 셈)")
 
     def update_depth(self, plan, m=None):
         """12-28 chan: 작업 노드가 깊이로 잰 결과 파일(inspect_result 의 csv = …/depth_시각.json)을 읽어 ④ 2D·3D 아래 칸과 AR 에.
@@ -3907,8 +3849,6 @@ class MainWindow(QMainWindow):
             st = m.get("state")
             if st == "measuring":
                 self.log("INFO", "단차 검사 시작")
-            elif st == "done" and m.get("refused"):     # 12-30 chan (2차 점검 16): 거절 (이전 결과 그대로)
-                self.log("WARN", m.get("msg") or "단차 검사 거절")
             elif st == "done":
                 sm = m.get("summary")
                 self.log("INFO", "단차 검사 끝" + (f": {sm}" if isinstance(sm, str) else "")
@@ -4149,9 +4089,6 @@ class MainWindow(QMainWindow):
             if self.plan_wait and self.plan_wait.get("then"):      # 12-23 chan (리뷰 2): 로그아웃이면 예약 시작 버림
                 self.plan_wait["then"] = None
                 self.log("WARN", "로그아웃: 예약된 시작 취소")
-            if getattr(self, "auto_insp_try", None):            # 12-30 chan (2차 점검 33)
-                self.auto_insp_try = None
-                self.log("WARN", "로그아웃: 자동 ④ 단차 검사 예약 취소")
             self.node.send("logout", user=prev, why=getattr(self, "logout_why", None) or "manual")
             self.logout_why = None
         self.apply_role()
@@ -4483,9 +4420,8 @@ class MainWindow(QMainWindow):
             # 12-23 chan: 공정 하나만 실행 (② ③). 계획이 있고 대기·정지·완료일 때
             # 12-28 chan (사용자 "최초에 켤 때 공정 하나만 실행 부분 구현된 것들은 버튼 활성화 다시 해놔"): 작업 노드가 있고 수동 가능 상태
             #   (처음 켠 IDLE 포함)면 켬. 계획이 없으면 누를 때 run_stage 가 "시공 계획을 먼저 적용하세요" 로 알려 줌. ② 는 CAPS 로 계속 끔
-            # 12-30 chan (2차 점검 40): 완료(DONE)에서는 작업 노드가 '계획을 다시 적용' 만 안내하고 실행 안 함 → 버튼도 끔
-            self.btn_run_flat: bool(s) and state in P.MANUAL_STATES and state != P.DONE and not s.get("manual"),
-            self.btn_run_place: bool(s) and state in P.MANUAL_STATES and state != P.DONE and not s.get("manual"),
+            self.btn_run_flat: bool(s) and state in P.MANUAL_STATES and not s.get("manual"),
+            self.btn_run_place: bool(s) and state in P.MANUAL_STATES and not s.get("manual"),
             # ④: 검사 노드(작업 노드 depth_inspect)가 있으면. 작업 노드 상태가 아직 없어도 (예전처럼)
             self.btn_insp: self.inspect_alive() and (self.node.insp_meas or {}).get("state") not in ("measuring", "deciding")
                            and (s is None or state in P.MANUAL_STATES),
@@ -4524,9 +4460,6 @@ class MainWindow(QMainWindow):
         en[self.btn_reinsp_sel] = en[self.btn_insp]
         for b, e in en.items():
             b.setEnabled(bool(e))
-        for b, base in ((self.btn_run_flat, "적용한 계획대로 바닥 평탄화 + 다지기만 합니다 (계획 적용 뒤, 대기·정지 상태)"),
-                        (self.btn_run_place, "적용한 계획의 패턴대로 블록 설치만 합니다 (계획 적용 뒤, 대기·정지 상태)")):
-            b.setToolTip("완료 상태: 다시 하려면 [시공 계획]을 다시 적용하세요" if state == P.DONE else base)
         if not s:
             hint = "작업 노드를 기다리는 중"
         elif s.get("config_error"):
