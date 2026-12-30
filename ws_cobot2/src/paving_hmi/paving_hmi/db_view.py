@@ -10,6 +10,7 @@
 """
 import csv
 import os
+import re
 import sqlite3
 
 import threading
@@ -23,7 +24,7 @@ TABLES = [("runs", "작업(run)"), ("alarms", "알람"), ("events", "이벤트·
           ("cycle_times", "공정 시간"), ("block_defects", "블록 불량"), ("robot_samples", "로봇 값 (10 Hz)"),
           ("stock_counts", "재고 측정"), ("flat_maps", "평탄화 높이 지도"), ("inspect_rounds", "검사 회차"),
           ("announcements", "음성 안내"), ("eta_results", "남은 시간 결과"), ("resume_points", "중단 지점"),
-          ("cctv_events", "CCTV 접근"), ("repairs", "부분 보수"), ("stock_photos", "재고 사진"),   # 12-28 chan
+          ("cctv_events", "CCTV 접근"), ("repairs", "부분 보수"), ("stock_photos", "재고 사진"), ("stage_photos", "공정 사진"),   # 12-28 chan, 12-30 공정 사진
           ("flat_runs", "평탄화 인도별 결과"), ("flat_measures", "평탄화 찍기마다"), ("flat_strokes", "평탄화 쓸기마다"),
           ("tamp_spots", "다지기 자리마다"), ("inspect_joints", "단차 줄눈마다"), ("task_actions", "작업 동작·재시도"),
           ("user_sessions", "로그인 세션")]                                                         # 12-29 chan
@@ -339,6 +340,28 @@ def part_photos(con, rid=None, lim=500):
     return summ, cols, rows
 
 
+def part_stage_photos(con, rid=None, lim=500):
+    """12-30 chan: 공정별 사진 (①~④ 시작·하는 중·완료 때 손목 카메라 한 장, ~/c1_logs/stage_photos)."""
+    cols = ["시각", "실행", "공정", "때", "진행도 %", "사진 파일", "영상 나이 s", "동작", "메시지"]
+    if not has_table(con, "stage_photos"):
+        return _missing("stage_photos", cols)
+    w, a = _run(rid)
+    n, ok = con.execute(f"SELECT COUNT(*), COALESCE(SUM(path IS NOT NULL), 0) FROM stage_photos WHERE 1=1{w}", a).fetchone()
+    by = con.execute(f"SELECT stage, COALESCE(SUM(path IS NOT NULL), 0) FROM stage_photos WHERE 1=1{w} GROUP BY stage ORDER BY stage",
+                     a).fetchall()
+    summ = (f"<b>공정 사진 {ok}장</b> · 찍을 때 {n}번" + (f" · 남긴 비율 {pct(ok, n)}" if n else "")
+            + "".join(f" · {'①②③④'[g - 1]} {k}장" for g, k in by if g and 1 <= g <= 4))
+    moment = {"start": "시작", "mid": "하는 중", "done": "완료"}
+    rows = con.execute(f"SELECT substr(ts, 1, 19), run_id, stage, moment, progress, COALESCE(path, ''), img_age_s, action, msg "
+                       f"FROM stage_photos WHERE 1=1{w} ORDER BY id DESC LIMIT ?", a + [lim]).fetchall()
+    rows = [(r[0], r[1], f"{'①②③④'[r[2] - 1]} {P_STAGES[r[2] - 1]}" if r[2] and 1 <= r[2] <= 4 else r[2],
+             moment.get(r[3], r[3]), *r[4:]) for r in rows]
+    return summ, cols, rows
+
+
+P_STAGES = ("적재대 확인", "바닥 평탄화", "블록 설치", "단차 검사")      # protocol.STAGES 와 같음 (db_view 는 protocol 을 안 읽음)
+
+
 def part_cctv(con, rid=None, lim=500):
     """12-28 chan: CCTV 접근 (관제 웹이 사람을 찾으면 HMI 가 일시정지·알람창·안내)."""
     cols = ["시각", "실행", "사건", "사람 수", "작업 상태"]
@@ -435,7 +458,7 @@ def part_sessions(con, rid=None, lim=500):
 
 PARTS = [("실행 요약", part_runs), ("자재·블록 불량", part_defects), ("평탄화", part_flat), ("다짐", part_tamp),
          ("설치", part_install), ("검사", part_inspect), ("알람·명령", part_alarms),
-         ("재고 측정", part_stock), ("재고 사진", part_photos), ("평탄화 지도", part_flatmap), ("검사 회차", part_rounds),      # 12-28 chan
+         ("재고 측정", part_stock), ("재고 사진", part_photos), ("공정 사진", part_stage_photos), ("평탄화 지도", part_flatmap), ("검사 회차", part_rounds),      # 12-28 chan
          ("음성 안내", part_tts), ("남은 시간·중단", part_eta), ("CCTV 접근", part_cctv),
          ("부분 보수", part_repairs), ("단차 줄눈", part_joints), ("작업 동작·재시도", part_actions),   # 12-29 chan
          ("로그인 세션", part_sessions)]                                                                  # 12-28 chan
@@ -496,6 +519,40 @@ def write_csv(path, cols, rows):
         w.writerows(rows)
 
 
+IMG_TAG = re.compile(r'<img src="([^"]+)" width="(\d+)" alt="([^"]*)">')
+
+
+def show_markdown(tb, md):
+    """12-30 chan: Qt 의 Markdown 은 MD 안 HTML <img> 를 못 읽고 뒤까지 깨짐 → ![글](경로) 로 바꿔 넣은 뒤
+    보고서가 정한 폭(width)으로 사진 크기를 맞춤 (파일의 MD 는 그대로: VS Code·Typora 는 <img width> 를 읽음)."""
+    widths = {m.group(1): int(m.group(2)) for m in IMG_TAG.finditer(md)}
+    tb.setMarkdown(IMG_TAG.sub(lambda m: f"![{m.group(3)}]({m.group(1)})", md).replace("<br>", " "))   # <br> 도 못 읽어 뒷줄이 비었음
+    if not widths:
+        return
+    from PyQt5.QtGui import QImage, QTextCursor
+    doc = tb.document()
+    b = doc.begin()
+    while b.isValid():
+        it = b.begin()
+        while not it.atEnd():
+            f = it.fragment()
+            fmt = f.charFormat()
+            if fmt.isImageFormat():
+                im = fmt.toImageFormat()
+                w = widths.get(im.name())
+                if w:
+                    src = QImage(os.path.join(tb.searchPaths()[0], im.name()) if tb.searchPaths() else im.name())
+                    im.setWidth(w)
+                    if not src.isNull():
+                        im.setHeight(w * src.height() / max(1, src.width()))
+                    cur = QTextCursor(doc)
+                    cur.setPosition(f.position())
+                    cur.setPosition(f.position() + f.length(), QTextCursor.KeepAnchor)
+                    cur.setCharFormat(im)
+            it += 1
+        b = b.next()
+
+
 class ReportView(QDialog):
     """12-28 chan: AI 보고서 보기 (Markdown). 파일은 이미 저장돼 있음."""
 
@@ -508,7 +565,9 @@ class ReportView(QDialog):
         lb.setWordWrap(True)
         lb.setTextInteractionFlags(Qt.TextSelectableByMouse)
         tb = QTextBrowser()
-        tb.setMarkdown(md)
+        if path:                                       # 12-30 chan: 붙임 3 공정 사진은 보고서 옆 폴더를 가리킴
+            tb.setSearchPaths([os.path.dirname(path)])
+        show_markdown(tb, md)
         v.addWidget(lb)
         v.addWidget(tb, 1)
 

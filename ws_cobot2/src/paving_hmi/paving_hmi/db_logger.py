@@ -37,6 +37,9 @@ HMI·작업 노드와 독립적으로 토픽만 듣고 기록한다 → 실물/�
                 run_id = 그 보수 직전의 시공 (보수는 시공이 끝난 뒤에 하므로)
   stock_photos  재고 측정 사진 (12-29 chan, 사용자 "평탄화 빼고 전부 반영"): 측정이 끝난 순간 손목 카메라 압축 영상 한 장을
                 ~/c1_logs/stock_photos/ 에 jpg 로 저장하고 경로·찍힌 시각을 남김 (영상이 3초 넘게 없으면 이유만)
+  stage_photos  공정별 사진 (12-30 chan, 사용자 "공정별로 찍어 시작 하는중인 사진 그리고 완료 사진"): ①~④ 마다 시작·하는 중
+                (진행도 50% 또는 시작 60초 뒤 먼저 오는 때)·완료 때 손목 카메라 한 장을 ~/c1_logs/stage_photos/ 에 jpg 로
+                (영상이 3초 넘게 없으면 이유만). ④ 양쪽이면 인도마다 시작·하는 중·완료
   inspect_rounds 단차 검사 회차별 칸 결과 (검사 끝날 때마다, 재검사 전후 비교용. block_results 는 최종값만)
   events 의 kind (2026-12-14 추가): hmi (HMI 로그), node (모든 노드 로그, message 앞에 [노드 이름]),
                 flat (평탄화 상태), inspect (검사 끝 결과 JSON)
@@ -99,6 +102,10 @@ CREATE TABLE IF NOT EXISTS block_defects (
 CREATE TABLE IF NOT EXISTS stock_photos (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   ts TEXT, run_id INTEGER, meas INTEGER, path TEXT, img_age_s REAL, msg TEXT
+);
+CREATE TABLE IF NOT EXISTS stage_photos (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts TEXT, run_id INTEGER, stage INTEGER, moment TEXT, progress INTEGER, path TEXT, img_age_s REAL, action TEXT, msg TEXT
 );
 CREATE TABLE IF NOT EXISTS stock_counts (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -188,6 +195,8 @@ MONITOR_STALE = 1.0      # HMI 로봇 값이 이 시간보다 오래되면 비�
 LINK_TIMEOUT = 1.0
 CAM_TOPICS = ("/camera/camera/color/image_raw/compressed", "/camera/color/image_raw/compressed")   # ar_view.TOPICS 와 같음
 PHOTO_MAX_AGE = 3.0      # 재고 사진: 이보다 오래된 영상은 안 남김 [s]
+STAGE_MID_PCT, STAGE_MID_S = 50, 60.0      # 공정 사진 '하는 중': 진행도 이 % 이상 또는 시작 뒤 이 초 (먼저 오는 쪽)
+MOMENT_KO = {"start": "시작", "mid": "하는 중", "done": "완료"}
 
 
 def now():
@@ -247,6 +256,8 @@ class DbLogger(Node):
         # 12-29 chan: 재고 측정 사진. 손목 D435 압축 영상 (HMI AR 과 같은 토픽, best effort)
         self.photo_dir = os.path.expanduser(self.declare_parameter("photo_dir", "~/c1_logs/stock_photos").value)
         self.cam_jpeg, self.cam_t = None, 0.0
+        self.stage_photo_dir = os.path.expanduser(self.declare_parameter("stage_photo_dir", "~/c1_logs/stage_photos").value)
+        self.stage_shot = {}                          # 12-30 chan: 공정 i → {"t0", "mid"} (진행 중인 공정의 사진 상태)
         from sensor_msgs.msg import CompressedImage
         from rclpy.qos import qos_profile_sensor_data
         for t in CAM_TOPICS:
@@ -714,6 +725,7 @@ class DbLogger(Node):
         if s.get("action") != p.get("action"):
             self.log_action(s)                        # 12-29 chan: task_actions
         self.log_stock(s, p)                                   # 12-28 chan
+        self.log_stage_photos(s, p)                            # 12-30 chan: 공정별 시작·하는 중·완료 사진
         self.log_resume(s)
 
         # 알람 발생 / 해제
@@ -744,20 +756,62 @@ class DbLogger(Node):
     def on_cam(self, msg):
         self.cam_jpeg, self.cam_t = bytes(msg.data), time.time()
 
-    def save_stock_photo(self, t):
-        """12-29 chan: 재고 측정이 끝난 순간 마지막 카메라 영상을 jpg 로. 경로를 stock_photos 에."""
+    def write_photo(self, folder, name):
+        """마지막 손목 카메라 영상을 folder/name.jpg 로. 반환 (경로 또는 None, 영상 나이 s 또는 None, 안 남긴 이유)."""
         age = time.time() - self.cam_t if self.cam_jpeg else None
         path, msg = None, ""
         if age is None or age > PHOTO_MAX_AGE:
             msg = "카메라 영상 없음" if age is None else f"영상이 {age:.0f}초 전 것이라 안 남김"
         else:
             try:
-                os.makedirs(self.photo_dir, exist_ok=True)
-                path = os.path.join(self.photo_dir, f"stock_{time.strftime('%Y%m%d_%H%M%S')}_{self.stock_meas}.jpg")
+                os.makedirs(folder, exist_ok=True)
+                path = os.path.join(folder, name + ".jpg")
                 with open(path, "wb") as f:
                     f.write(self.cam_jpeg)
             except OSError as e:
                 path, msg = None, f"저장 실패: {e}"
+        return path, age, msg
+
+    def save_stage_photo(self, i, moment, s):
+        """12-30 chan: 공정 i (0~3) 의 시작·하는 중·완료 사진 한 장 → stage_photos."""
+        pct = None
+        try:
+            pct = int(P.stage_progress(s, None)[i])
+        except Exception:                                      # noqa: BLE001  진행도를 못 구해도 사진은 남김
+            pass
+        name = f"stage{i + 1}_{moment}_{time.strftime('%Y%m%d_%H%M%S')}_r{self.run_id or 0}"
+        path, age, msg = self.write_photo(self.stage_photo_dir, name)
+        self.db.execute("INSERT INTO stage_photos (ts, run_id, stage, moment, progress, path, img_age_s, action, msg) "
+                        "VALUES (?,?,?,?,?,?,?,?,?)",
+                        (now(), self.run_id, i + 1, moment, pct, path, None if age is None else round(age, 2),
+                         s.get("action") or "", msg))
+
+    def log_stage_photos(self, s, p):
+        """12-30 chan: 공정 칸이 진행 중이 된 순간 '시작', 진행도 50% 또는 60초 뒤 '하는 중', 완료가 된 순간 '완료'.
+        건너뛴 공정(대기 → 완료)은 안 찍음. 알람 뒤 다시 진행이면 새 시작으로 보지 않음."""
+        cur = s.get("stage_st") or []
+        old = p.get("stage_st") or [P.S_WAIT] * len(cur)
+        for i in range(min(4, len(cur))):
+            was = old[i] if i < len(old) else P.S_WAIT
+            if cur[i] == P.S_DOING and was != P.S_DOING:
+                if was != P.S_ALARM or i not in self.stage_shot:
+                    self.stage_shot[i] = {"t0": time.time(), "mid": False}
+                    self.save_stage_photo(i, "start", s)
+            elif cur[i] == P.S_DOING and i in self.stage_shot and not self.stage_shot[i]["mid"]:
+                try:
+                    pct = P.stage_progress(s, None)[i]
+                except Exception:                              # noqa: BLE001
+                    pct = 0
+                if pct >= STAGE_MID_PCT or time.time() - self.stage_shot[i]["t0"] >= STAGE_MID_S:
+                    self.stage_shot[i]["mid"] = True
+                    self.save_stage_photo(i, "mid", s)
+            elif cur[i] == P.S_DONE and was in (P.S_DOING, P.S_ALARM):
+                self.stage_shot.pop(i, None)
+                self.save_stage_photo(i, "done", s)
+
+    def save_stock_photo(self, t):
+        """12-29 chan: 재고 측정이 끝난 순간 마지막 카메라 영상을 jpg 로. 경로를 stock_photos 에."""
+        path, age, msg = self.write_photo(self.photo_dir, f"stock_{time.strftime('%Y%m%d_%H%M%S')}_{self.stock_meas}")
         self.db.execute("INSERT INTO stock_photos (ts, run_id, meas, path, img_age_s, msg) VALUES (?,?,?,?,?,?)",
                         (t, self.run_id, self.stock_meas, path, None if age is None else round(age, 2), msg))
 

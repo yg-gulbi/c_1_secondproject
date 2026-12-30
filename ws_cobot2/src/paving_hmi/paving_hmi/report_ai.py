@@ -127,6 +127,7 @@ class Reporter:
 
 # ---------------------------------------------------------------- 작업완료보고서 서식 머리 (12-28 chan)
 # 사용자 "작업완료보고서(서식).hwp 이건 됨?" → "그냥 .md로 만들자... 저거는 참고자료로", "사진도 넣지마".
+#   12-30 사용자 "보고서에 넣고" → 공정 사진(stage_photos)만 '붙임 3' 으로 넣음 (form_photos).
 #   한글 서식의 칸 순서만 따름 (회사·사람 이름·주소는 안 넣음, 공사명은 PAVING_REPORT_TITLE, 보고자는 빈칸). 숫자는 모두 DB 에서 코드가.
 BLOCK_M2 = 0.075 * 0.024          # 블록 윗면 75 × 24 mm (pattern.BLOCK_L·BLOCK_W, 모형)
 TITLE = os.environ.get("PAVING_REPORT_TITLE", "보도블록 포설 로봇 시공")
@@ -172,7 +173,7 @@ def form_head(con, rid=None):
             f"| 보도블록 | 75 × 24 mm · {_patterns(r[4])} | {ok} | {bad or 0} / {drop or 0} |", "",
             f"결과: {r[3] or '-'} · 완료 {ok} · 실패 {r[6] or 0} · 건너뜀 {r[7] or 0} · 걸린 시간 "
             f"{'-' if r[8] is None else f'{r[8] / 60:.1f}'}분", "",
-            "붙임 1. 칸별 시공 결과 · 2. 알람 (보고서 끝)", ""]
+            "붙임 1. 칸별 시공 결과 · 2. 알람 · 3. 공정 사진 (보고서 끝)", ""]
     return "\n".join(out)
 
 
@@ -194,6 +195,66 @@ def form_attach(con, rid=None):
     return "\n".join(out)
 
 
+MOMENT_ORDER = (("start", "시작"), ("mid", "하는 중"), ("done", "완료"))
+PHOTO_W = 240           # 보고서 사진 폭 [px] (한 줄에 시작·하는 중·완료 세 장)
+STAGE_NAMES = ("적재대 확인", "바닥 평탄화", "블록 설치", "단차 검사")
+
+
+def form_photos(con, rid, photo_dir):
+    """12-30 chan (사용자 "보고서에 넣을 사진", "보고서에 넣고"): 붙임 3. 공정 사진 (①~④ 시작·하는 중·완료, 손목 카메라).
+    사진은 보고서 옆 폴더 photo_dir 에 복사하고 그 폴더 이름으로 가리킴 → 폴더째 옮겨도 보임.
+    그 시공 뒤(다음 시공 전)에 따로 한 ④ 단차 검사 사진(run_id 없음)도 같이. 반환 Markdown ('' 이면 표가 없음)."""
+    import shutil
+    if not DV.has_table(con, "stage_photos"):
+        return ""
+    q = "SELECT id, started_at FROM runs "
+    r = con.execute(q + "WHERE id = ?", (rid,)).fetchone() if rid is not None else \
+        con.execute(q + "ORDER BY id DESC LIMIT 1").fetchone()
+    if r is None:
+        return ""
+    rid, t0 = r
+    nxt = con.execute("SELECT started_at FROM runs WHERE id > ? ORDER BY id LIMIT 1", (rid,)).fetchone()
+    rows = con.execute("SELECT stage, moment, path, msg, substr(ts, 12, 8), progress FROM stage_photos "
+                       "WHERE run_id = ? OR (run_id IS NULL AND ts >= ? AND (? IS NULL OR ts < ?)) ORDER BY id",
+                       (rid, t0 or "", nxt[0] if nxt else None, nxt[0] if nxt else None)).fetchall()
+    out = ["", "## 붙임 3. 공정 사진", "", "손목 카메라로 공정마다 시작 · 하는 중(진행도 50 % 또는 시작 60초 뒤) · 완료 때 찍은 사진.", ""]
+    if not rows:
+        return "\n".join(out + ["(공정 사진 기록 없음)", ""])
+    folder = os.path.basename(photo_dir)
+    out += ["| 공정 | 차례 | " + " | ".join(k for _, k in MOMENT_ORDER) + " |", "|---|---|---|---|---|"]
+    rounds = {}                                   # 공정마다 시작이 올 때 새 차례 (④ 양쪽이면 인도마다)
+    for stage, moment, path, msg, hms, pct in rows:
+        lst = rounds.setdefault(stage, [])
+        if moment == "start" or not lst:
+            lst.append({})
+        lst[-1].setdefault(moment, (path, msg, hms, pct))
+    copied = 0
+    for stage in sorted(k for k in rounds if k):
+        for n, shot in enumerate(rounds[stage], 1):
+            cells = []
+            for key, ko in MOMENT_ORDER:
+                path, msg, hms, pct = shot.get(key, (None, None, None, None))
+                if path and os.path.isfile(path):
+                    try:
+                        os.makedirs(photo_dir, exist_ok=True)
+                        name = os.path.basename(path)
+                        shutil.copy2(path, os.path.join(photo_dir, name))
+                        copied += 1
+                        # 원본(640×480)이 그대로 나오면 한 줄에 세 장이 안 들어감 → 폭만 정한 img (MD 보기·HMI 보고서 창 모두 읽음)
+                        cells.append(f'<img src="{folder}/{name}" width="{PHOTO_W}" alt="{"①②③④"[stage - 1]} {ko}"><br>{hms}'
+                                     + (f" · {pct}%" if pct is not None else ""))
+                        continue
+                    except OSError as e:
+                        msg = f"사진 복사 실패: {e}"
+                elif path:
+                    msg = "사진 파일 없음 (지워졌거나 다른 PC)"
+                cells.append(_cell(msg) if msg else ("-" if key not in shot else "사진 없음"))
+            name = f"{'①②③④'[stage - 1]} {STAGE_NAMES[stage - 1]}" if 1 <= stage <= 4 else str(stage)
+            out.append(f"| {name} | {n} | " + " | ".join(cells) + " |")
+    out += ["", f"사진 {copied}장 · 폴더 {folder}/ (보고서 파일과 같은 곳)", ""]
+    return "\n".join(out)
+
+
 def _strip_h1(text):
     lines = (text or "").splitlines()
     return "\n".join(lines[1:] if lines and lines[0].startswith("# ") else lines).strip()
@@ -201,21 +262,23 @@ def _strip_h1(text):
 
 def make_report(db_path, rid=None, reporter=None, out_dir=REPORT_DIR):
     """보고서를 만들어 저장. 반환: (경로, Markdown, how)."""
+    tag = f"run{rid}" if rid is not None else "all"
+    stamp = f"{datetime.datetime.now():%Y%m%d_%H%M%S}"
+    path = os.path.join(out_dir, f"report_{tag}_{stamp}.md")
     con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=2.0)
     try:
         summ = summaries(con, rid)
         ftxt = facts(con, rid)
         head, attach = form_head(con, rid), form_attach(con, rid)
+        photos = form_photos(con, rid, os.path.join(out_dir, f"report_{tag}_{stamp}_사진"))     # 12-30 chan
     finally:
         con.close()
     reporter = reporter or Reporter(api_key())
     body, how = reporter.write(ftxt)
     main = _strip_h1(body) if body else _strip_h1(rule_report(summ, rid, how))
-    md = head + "\n---\n" + main + "\n" + attach + "\n" + appendix(summ) + \
+    md = head + "\n---\n" + main + "\n" + attach + "\n" + photos + "\n" + appendix(summ) + \
         f"\n\n_작성: {how if body else '규칙 요약'} · {datetime.datetime.now():%Y-%m-%d %H:%M:%S}_\n"
     os.makedirs(out_dir, exist_ok=True)
-    tag = f"run{rid}" if rid is not None else "all"
-    path = os.path.join(out_dir, f"report_{tag}_{datetime.datetime.now():%Y%m%d_%H%M%S}.md")
     with open(path, "w", encoding="utf-8") as f:
         f.write(md)
     return path, md, (how if body else f"규칙 요약 ({how})")

@@ -15,6 +15,7 @@ def fake(tmp_path, jpeg, age):
     db.executescript(L.SCHEMA)
     o = types.SimpleNamespace(db=db, run_id=1, stock_meas=0, photo_dir=str(tmp_path / "ph"),
                               cam_jpeg=jpeg, cam_t=time.time() - age, event=lambda *a: None)
+    o.write_photo = types.MethodType(L.DbLogger.write_photo, o)          # 12-30: 공정 사진과 같이 쓰는 저장 함수
     o.save_stock_photo = types.MethodType(L.DbLogger.save_stock_photo, o)
     o.log_stock = types.MethodType(L.DbLogger.log_stock, o)
     return o
