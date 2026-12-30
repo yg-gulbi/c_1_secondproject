@@ -8,12 +8,9 @@
 
 [빠른 시작](#빠른-시작) · [포설 순서](#포설-순서) · [검증 결과](#검증-결과) · [폴더 안내](#폴더-안내) · [FAQ](#faq)
 
-<a href="docs/parts/flatten/height-profile.html"><img src="docs/images/03-flatten.svg" width="30%" alt="스크래퍼로 모래면을 쓸고 높이를 다시 측정하는 구상"></a>
-<a href="docs/parts/pick-place/placement.md"><img src="docs/images/05-place.svg" width="30%" alt="기존 블록에 맞춰 다음 블록을 내려놓는 구상"></a>
-<a href="docs/parts/inspect/repair.md"><img src="docs/images/07-repair.svg" width="30%" alt="문제가 생긴 칸의 블록을 들어 올려 부분 보수하는 구상"></a>
+<img src="docs/images/paving-stages.gif" width="860" alt="포설 계획, 자재 확인, 평탄화, 다짐, 블록 포설, 품질 검사와 결함 확인 시 부분 보수까지 일곱 공정의 설계 예시">
 
-**03 평탄화**　→　**05 블록 포설**　→　**07 부분 보수**<br>
-<sub>7개 공정 중 세 단계의 설계 예시입니다. 부분 보수는 검사에서 결함이 확인된 경우에만 수행합니다.</sub>
+<sub>7개 공정의 설계 예시입니다. 부분 보수는 검사에서 결함이 확인된 경우에만 수행합니다.</sub>
 
 [공정별 비교](docs/parts/system/concept.html) · [전체 공정도](docs/images/flowchart.png) · [30점 측정 데이터](docs/parts/flatten/evidence/profile.csv)
 
@@ -36,6 +33,16 @@ xdg-open docs/parts/system/concept.html
 | 높이 측정 한 곳이 가려진 경우 | [평탄화 그래프](docs/parts/flatten/height-profile.html) | ‘실측 30점’과 ‘X 600 가림’ 비교 |
 
 ## 포설 순서
+
+<div align="center">
+
+<a href="docs/parts/flatten/height-profile.html"><img src="docs/images/03-flatten.svg" width="30%" alt="스크래퍼로 모래면을 쓸고 높이를 다시 측정하는 구상"></a>
+<a href="docs/parts/pick-place/placement.md"><img src="docs/images/05-place.svg" width="30%" alt="기존 블록에 맞춰 다음 블록을 내려놓는 구상"></a>
+<a href="docs/parts/inspect/repair.md"><img src="docs/images/07-repair.svg" width="30%" alt="문제가 생긴 칸의 블록을 들어 올려 부분 보수하는 구상"></a>
+
+**03 평탄화**　→　**05 블록 포설**　→　**07 부분 보수**
+
+</div>
 
 | 단계 | 처리할 일 | 다음 단계로 넘어가는 조건 |
 | --- | --- | --- |
