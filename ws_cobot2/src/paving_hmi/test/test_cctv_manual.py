@@ -24,10 +24,15 @@ def win(job):
 @pytest.mark.parametrize("job", ["④ 단차 검사", "① 재고 측정", "부분 보수", "수동 이동"])
 def test_manual_job_is_stopped_with_popup_and_voice(job):
     w = win(job)
-    w.stop_all.assert_called_once()
+    if job == "수동 이동":                                     # 12-30 "일시정지지?": 작업 노드가 move_pause, [재개] 로 이어 감
+        w.cctv_pause.assert_called_once()
+        w.stop_all.assert_not_called()
+        assert "[재개]" in w.popup.call_args[0][3]
+    else:
+        w.stop_all.assert_called_once()
+        w.cctv_pause.assert_not_called()
     assert w.popup.call_args[0][0] == "cctv" and job in w.popup.call_args[0][3]
     w.tts.say.assert_called_once_with(P.CCTV_TTS, urgent=True)
-    w.cctv_pause.assert_not_called()                           # 자동 운전이 아니라 일시정지는 안 보냄
 
 
 def test_idle_only_logs_and_everything_is_blocked():
@@ -42,7 +47,11 @@ def test_idle_only_logs_and_everything_is_blocked():
 def test_manual_job_names():
     w = MagicMock()
     w.insp_busy.return_value, w.stock_busy.return_value, w.repair_running.return_value, w.robot_moving.return_value = False, False, False, False
+    w.manual_busy.return_value = False
     assert M.MainWindow.cctv_manual_job(w, {"manual": None}, P.READY) is None
+    w.manual_busy.return_value = True                  # 12-30 (2차 점검 07): 보낸 직후·'수동: …' 동작 글자도 수동 이동
+    assert M.MainWindow.cctv_manual_job(w, {"manual": None}, P.READY) == "수동 이동"
+    w.manual_busy.return_value = False
     assert M.MainWindow.cctv_manual_job(w, {"manual": "관절 이동"}, P.READY) == "수동 이동"
     w.robot_moving.return_value = True
     assert M.MainWindow.cctv_manual_job(w, {}, P.DONE) == "수동 이동"

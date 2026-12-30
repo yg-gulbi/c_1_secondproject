@@ -43,6 +43,7 @@ LABEL = {"reset": "비상정지 해제", "estop": "비상정지", "pause": "일�
          "start": "시작", "plan": "시공 계획 열기", "stock": "재고 측정", "inspect": "단차 검사", "home": "홈",
          "gripper_open": "그리퍼 열기", "gripper_close": "그리퍼 닫기", "pattern": "패턴 바꾸기",
          "run_flat": "평탄화만 실행", "run_place": "블록 설치만 실행"}
+NEGATE = ("하지말고", "말고", "대신에", "대신", "아니고", "아니라")
 IMMEDIATE = {"estop", "stop", "pause"}          # 멈추는 쪽은 묻지 않고 바로. 나머지는 확인 창
 NUM = {"1": "1", "일": "1", "하나": "1", "한": "1", "2": "2", "이": "2", "둘": "2", "두": "2",
        "3": "3", "삼": "3", "셋": "3", "세": "3"}
@@ -57,6 +58,11 @@ def parse(text):
     t = norm(text)
     if not t:
         return None, {}
+    # 12-30 chan (2차 점검 34): "재개하지 말고 정지" → 재개, "패턴 2 말고 비상정지" → 패턴 으로 읽었음.
+    #   부정한 앞부분("…말고", "…대신", "…아니고")은 버리고 뒤의 진짜 요구만 읽음
+    for mark in NEGATE:
+        if mark in t and t.split(mark)[-1]:
+            t = t.split(mark)[-1]
     m = re.search(r"패턴(1|2|3|일|이|삼|하나|둘|셋)", t)  # 12-24: 패턴 2 (1차 방식) 다시
     if m:
         area = "lower" if ("아래" in t or "아랫" in t) else ("upper" if ("위쪽" in t or "윗" in t) else None)

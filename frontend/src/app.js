@@ -37,7 +37,8 @@ function render(d){
  const im=d.insp_meas, IST={idle:"요청 대기",measuring:"측정 중",deciding:"작업자 선택 대기",done:"검사 끝"};
  $("inspinfo").textContent=im?`[단차 검사 노드 · ${IST[im.state]||im.state}${d.insp_ok?"":" · 연결 끊김"}] ${im.msg||""}`:(d.insp_ok?"단차 검사 노드 대기 중":"");
  if(!p&&im){render_map({rows:im.rows,cols:im.cols,area:im.area||"upper",pattern:"grid"},null,im);}   // 12-29 chan: 계획 없으면 검사한 인도로
- else if(p)render_map(p,s,im&&im.rows==p.rows&&im.cols==p.cols?im:null);
+ // 12-30 chan (2차 점검 21): 검사 노드 연결이 끊긴 뒤의 지난 결과가 작업 노드의 최신 판정을 덮었음 → 연결된 동안만 덮음
+ else if(p)render_map(p,s,d.insp_ok&&im&&im.rows==p.rows&&im.cols==p.cols?im:null);
  else{$("map").innerHTML='<p class="hint">시공 계획 없음</p>';$("legend").innerHTML="";}
  stock(d,s);
  extra(d.extra||{},s);                 // 12-28 chan
@@ -85,8 +86,10 @@ function depthGrid(a){const gd=a.grid, raw=atob(gd.b64), c=document.createElemen
  for(let i=0;i<raw.length;i++){let q=raw.charCodeAt(i); if(q>127)q-=256; const rgb=q==-128?[200,203,207]:heat(q/20);
   im.data[4*i]=rgb[0]; im.data[4*i+1]=rgb[1]; im.data[4*i+2]=rgb[2]; im.data[4*i+3]=255;}
  x.putImageData(im,0,0); return c;}
-function load_depth(seq){if(seq===depthSeq)return; depthSeq=seq;
- fetch("/api/depth").then(r=>r.json()).then(d=>{depth=d; depthImg=(d.areas||[]).map(a=>a?depthGrid(a):null); draw_insp();}).catch(()=>{depthSeq=-1;});}
+// 12-30 chan (2차 점검 36): 1·2 를 잇달아 받고 응답이 2→1 로 오면 1 이 화면에 남았음 → 보낸 번호가 지금도 마지막일 때만 그림
+function load_depth(seq){if(seq===depthSeq)return; depthSeq=seq; const want=seq;
+ fetch("/api/depth").then(r=>r.json()).then(d=>{if(want!==depthSeq)return; depth=d; depthImg=(d.areas||[]).map(a=>a?depthGrid(a):null); draw_insp();})
+  .catch(()=>{if(want===depthSeq)depthSeq=-1;});}
 setInterval(()=>{depthOn=!depthOn; if(depth&&(depth.areas||[]).some(a=>a&&a.joints.some(j=>DBL[j.status])))draw_insp();},400);
 function draw_insp(){
  const cv=$("cv_insp"), g=cv.getContext("2d"), W=cv.width, H=cv.height, areas=(depth&&depth.areas)||[];
