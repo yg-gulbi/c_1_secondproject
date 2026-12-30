@@ -352,3 +352,24 @@ def test_thinking_card_on_the_3d_map():
         v.think.follow(s)
         assert v.think.isVisibleTo(v) is on, m
     assert v.think.parent() is v and v.rect().contains(v.think.geometry())
+
+
+def test_2d_shows_both_sidewalks():
+    """12-30 사용자 "양쪽이고 왜 한쪽만 하는지 양쪽 다 보여줘야지": 양쪽 인도면 2D A 지도를 둘 다 그림 (지금 쓰는 쪽은 테두리)."""
+    from PyQt5.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication([])       # noqa: F841
+    s = F.V2State()
+    s.feed({"req_id": "r", "state": "running", "area": "lower", "phase": "sweep", "map": MAP, "strokes": 2})
+    s.feed({"req_id": "r", "state": "running", "area": "upper", "phase": "measure", "strokes": 0})
+    v = F.Flat2DV2()
+    v.resize(900, 600)
+    drawn = []
+    v.draw_map = lambda p, rc, m, nxt=None, big=False: big and drawn.append((rc.top(), m is MAP))   # 오른쪽 작은 찍기 전·지금은 뺌
+    v.set_view(s, ["upper", "lower"], 10)
+    v.grab()
+    assert len(drawn) == 2 and drawn[0][0] < drawn[1][0]          # 위쪽 인도 위, 아래쪽 인도 아래
+    assert drawn == sorted(drawn) and [m for _, m in drawn] == [False, True]   # 아래쪽 인도 지도는 끝난 뒤에도 남음
+    drawn.clear()
+    v.set_view(s, ["lower"], 10)
+    v.grab()
+    assert len(drawn) == 1

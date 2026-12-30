@@ -703,6 +703,9 @@ def _qc(rgb, a=255):
     return c
 
 
+ORDER_SHOW = ("upper", "lower")          # 2D 에 쌓는 차례: 로봇에서 먼 위쪽 인도가 위
+
+
 class Flat2DV2(QWidget):
     """2D: A 높이 지도 · B 단면 · C 진행 / 오른쪽 추이·찍기 전후."""
 
@@ -738,24 +741,39 @@ class Flat2DV2(QWidget):
         right = max(170.0, W * 0.27)
         lw = W - right - 24
         y = 6.0
-        p.setFont(QFont(FONT, 10, QFont.Bold))
-        p.setPen(QColor("#1c2833"))
-        p.drawText(QRectF(10, y, lw, 18), Qt.AlignLeft | Qt.AlignVCenter,
-                   f"A. {P.AREAS.get(name, name)} 높이 지도 (찍은 값 − 목표)")
-        lim = r.get("limit") or self.limit                     # 12-29 chan (사용자 "쓸기 횟수 없어졌네"): 크게
-        p.setFont(QFont(FONT, 12, QFont.Bold))
-        p.setPen(QColor(COL[r.get("state", "wait")]) if r.get("state") not in (None, "wait") else QColor("#566573"))
-        p.drawText(QRectF(10, y - 2, lw, 22), Qt.AlignRight | Qt.AlignVCenter,
-                   f"쓸기 {r.get('strokes', 0)}" + (f" / 최대 {lim}회" if lim else "회"))
-        hA = max(80.0, (H - 40) * 0.42)
-        live = self.live.get(name)                             # 날이 깎았거나 판이 누른 뒤: 찍은 지도 + 모델 (실시간)
+        # 12-30 사용자 "양쪽이고 왜 한쪽만 하는지 양쪽 다 보여줘야지": 양쪽 인도면 A 지도를 둘 다 (위쪽 인도 위, 아래쪽 인도 아래).
+        #   지금 쓰는 인도는 굵은 테두리. B 단면·오른쪽 추이는 지금 인도 것
+        names = [a for a in ORDER_SHOW if a in self.areas] or [name]
+        hA = max(80.0, (H - 40) * (0.5 if len(names) > 1 else 0.42))
+        h1 = (hA - 4) / len(names)
+        for k, a in enumerate(names):
+            ra = self.state.areas.get(a) or {}
+            ya = y + k * h1
+            p.setFont(QFont(FONT, 10, QFont.Bold))
+            p.setPen(QColor("#1c2833"))
+            p.drawText(QRectF(10, ya, lw, 18), Qt.AlignLeft | Qt.AlignVCenter,
+                       ("A. " if k == 0 else "") + f"{P.AREAS.get(a, a)} 높이 지도" + (" (찍은 값 − 목표)" if k == 0 else "")
+                       + (" · 지금" if len(names) > 1 and a == name else ""))
+            lim = ra.get("limit") or self.limit                # 12-29 chan (사용자 "쓸기 횟수 없어졌네"): 크게
+            p.setFont(QFont(FONT, 12 if len(names) == 1 else 11, QFont.Bold))
+            p.setPen(QColor(COL[ra.get("state", "wait")]) if ra.get("state") not in (None, "wait") else QColor("#566573"))
+            p.drawText(QRectF(10, ya - 2, lw, 22), Qt.AlignRight | Qt.AlignVCenter,
+                       f"쓸기 {ra.get('strokes', 0)}" + (f" / 최대 {lim}회" if lim else "회"))
+            live = self.live.get(a)                            # 날이 깎았거나 판이 누른 뒤: 찍은 지도 + 모델 (실시간)
+            live = live if live and live.get("touched") else None
+            rc = QRectF(10, ya + 20, lw, h1 - 38)               # 아래 16 = 범례
+            self.draw_map(p, rc, live or ra.get("map"), ra.get("next"), big=True)
+            if len(names) > 1 and a == name:
+                p.setPen(QPen(QColor("#f39c12"), 2.5))
+                p.setBrush(Qt.NoBrush)
+                p.drawRect(rc.adjusted(-2, -2, 2, 2))
+        live = self.live.get(name)
         live = live if live and live.get("touched") else None
-        self.draw_map(p, QRectF(10, y + 20, lw, hA - 36), live or r.get("map"), r.get("next"), big=True)
         y += hA + 4
         hB = max(50.0, (H - 40) * 0.2)
         p.setFont(QFont(FONT, 9, QFont.Bold))
         p.setPen(QColor("#1c2833"))
-        p.drawText(QRectF(10, y, lw, 16), Qt.AlignLeft | Qt.AlignVCenter, f"B. 단면 (가운데 줄, 높이 {z_ex():g}배) · 날 위치는 관절값"
+        p.drawText(QRectF(10, y, lw, 16), Qt.AlignLeft | Qt.AlignVCenter, f"B. {P.AREAS.get(name, name) + ' ' if len(names) > 1 else ''}단면 (가운데 줄, 높이 {z_ex():g}배) · 날 위치는 관절값"
                    + (" · 예상 높이 (사진을 찍으면 실제 값으로)" if live and live.get("guess") else " · 판이 누른 자리 반영" if live else ""))
         self.draw_section(p, QRectF(10, y + 18, lw, hB - 18), dict(r, map=live or r.get("map")))
         y += hB + 4
@@ -763,7 +781,8 @@ class Flat2DV2(QWidget):
         x = W - right - 6
         self.draw_trend(p, QRectF(x, 6, right, (H - 18) * 0.45), r)
         self.draw_before_after(p, QRectF(x, 12 + (H - 18) * 0.45, right, (H - 18) * 0.55), r)
-        paint_thinking(self, p, self.state, QRectF(10, 26, lw, hA - 36))
+        k = names.index(name) if name in names else 0
+        paint_thinking(self, p, self.state, QRectF(10, 26 + k * h1, lw, h1 - 30))
 
     def draw_map(self, p, rc, m, nxt=None, big=False):
         self._draw_map(p, rc, m, nxt, big)
