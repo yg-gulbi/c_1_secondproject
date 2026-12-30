@@ -27,7 +27,7 @@ HMI의 ② 바닥 평탄화가 보내는 **인도 전체 요청**을 PPO 전체 
 
 ## 쓰는 법
 
-HMI와 launch는 전과 같습니다. v2로 되돌리려면 `flatten_serve`에 `-p method:=v2`를 줍니다.
+돌리기 전에 [주의사항](ppo-주의사항.md)을 봅니다. 바꾼 부분과 고정할 부분은 [고정항목](ppo-고정항목.md)에 있습니다. HMI와 launch는 전과 같습니다. v2로 되돌리려면 `flatten_serve`에 `-p method:=v2`를 줍니다.
 
 PyTorch가 있어야 합니다(GPU는 필요 없음). `python3`에 없으면 `-p python:=PyTorch가_있는_파이썬`을 줍니다. 없으면 로봇을 움직이지 않고 이유를 답합니다.
 
