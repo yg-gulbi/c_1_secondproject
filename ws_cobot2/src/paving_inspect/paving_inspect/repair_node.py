@@ -1,6 +1,6 @@
 """07 부분 보수를 한 번에 한다.
 
-블록을 빼서 판의 빈 곳(없으면 도로)에 놓기 → 빈 자리를 찍어 판정 → 스크래퍼로 밀기(판정이 그만하라고 할 때까지)
+블록을 빼서 판의 빈 곳(없으면 도로)에 놓기 → 빈 자리를 찍어 판정 → 스크래퍼로 고르기(평탄화 v2, repair_flat.py. 못 하거나 모자라면 전처럼 직접 밀기)
 → 다짐판으로 다지기 → 다시 찍어 비교 → 도로의 블록을 다시 집어 빈 자리에 깔기 → 찍어서 단차 판정.
 각 단계는 repair_lift, repair_scrap, repair_tamp 의 함수를 그대로 쓴다. 다시 깔기는 repair_lift.run_reinstall (jhk 놓기 방식).
 
@@ -9,6 +9,7 @@
   -p road:=true         빼낸 블록을 늘 도로에 (기본은 적재대 판의 빈 곳 먼저, 없으면 도로. 12-28 사용자, plate_spot.py)
   -p stop_after:=lift   블록을 도로에 놓고 끝      -p stop_after:=push   밀기까지 하고 끝 (다지지 않음)
   -p stop_after:=tamp   다지고 끝 (블록은 도로에)
+  -p scrape:=push       v2 에 맡기지 않고 전처럼 직접 밀기만 (기본은 repair.yaml 의 flat.method = v2. 평탄화 노드 flatten_serve 가 켜져 있어야 함)
   -p unseen_ok:=true    repair_lift 와 같음 (바깥 경계석 깊이가 안 찍힐 때, 눈으로 확인한 뒤에만)
   cell: 뺄 칸 번호 (가로면 같은 줄 3장을 함께). area: upper | lower. pattern: depth_step 과 같음 (HMI 에서 적용한 패턴: 1, 2, 3 또는 V·HHH 코드)
   세로 칸은 한 장만 빼면 빈 자리(약 25 mm)에 스크래퍼 날·다짐판(70 mm)이 안 들어가서 이웃 묶음까지 함께 뺀다 (repair_lift.lift_units).
@@ -33,6 +34,7 @@ import numpy as np
 from .depth_step import measure_aligned, view_pose
 from .depth_step_node import capture, go_home, load_hand_eye, param_text, plan_view, scene, wait_camera
 from .plate_spot import color_shot, plan_plate, plate_cfg, stack_top, still_there
+from .repair_flat import FlatLink, rects, request, usable, view_joints
 from .repair_lift import LiftAbort, compare, lift_level, lift_units, plan_lift, plan_line as lift_line, quick, run_lift, run_reinstall
 from .repair_lift_node import change_lines, go_look
 from .repair_next import NAMES, next_step
@@ -125,7 +127,7 @@ def main(args=None):
     paths = [param(k, os.path.join(share, f)) for k, f in names]
     area, cell, unseen_ok = param('area', 'upper'), int(param('cell', 0)), bool(param('unseen_ok', False))
     stop_after, only_road = param('stop_after', 'back'), bool(param('road', False))
-    pattern = param_text(tmp, 'pattern')
+    pattern, scrape = param_text(tmp, 'pattern'), param('scrape', '')
     seq = param('seq', -1)                                  # 12-28 chan: HMI 요청 번호 (repair_serve 가 넘김)
     tmp.destroy_node()
     node = robot = base = lift_base = r = st = None
@@ -138,6 +140,9 @@ def main(args=None):
             with open(p, encoding='utf-8') as f:
                 got.append(yaml.safe_load(f))
         cfg, lift, push, tcfg, flat, jcfg, dcfg, insp = got
+        scrape = scrape or cfg['flat']['method']
+        if scrape not in ('v2', 'push'):
+            raise ValueError(f'scrape 는 v2 나 push: {scrape!r}')
         lift = quick(lift)                                  # 누르지 않고 카메라 높이로, 빠르게 (12-29 사용자)
         if cell < 1:
             raise ValueError('뺄 칸 번호를 정해야 함: -p cell:=번호')
@@ -167,17 +172,20 @@ def main(args=None):
 
         seen = {}
 
-        def judge(shot, last=None, done=None):
-            """빈 자리 사진 → (view, 다음 할 일). last, done: 바로 앞의 view 와 지금까지 민 결과."""
+        def judge(shot, last=None, done=None, enough=False):
+            """빈 자리 사진 → (view, 다음 할 일). last, done: 바로 앞의 view 와 지금까지 민 결과.
+            enough: v2 로 고른 뒤. 남은 높이 차가 다짐판에 맡길 만하면 더 밀지 않는다."""
             res, placed = measure(shot)
-            seen.update(res=res, shot=shot)
+            seen.update(res=res, shot=shot, cells=placed)
             view = see_bed(*shot, placed, res, frame, block, gone, push, scfg, dcfg['level'], last)
             log.info(view_line(view))
             if last is not None and done is not None:
                 done.append(compare_push(last['bed'], view['same'], last['expect'], scfg))
                 for line in push_lines(done[-1]):
                     log.info(line)
-            step = next_step(view, lambda: plan_push(view, frame, push, scfg), done or [], push, scfg['accept'])
+            step = next_step(view, lambda: None, [], push, scfg['accept']) if enough else None
+            if step is None or step['action'] == 'STOP':
+                step = next_step(view, lambda: plan_push(view, frame, push, scfg), done or [], push, scfg['accept'])
             log.info(f"판정: {NAMES[step['action']]} - {step['why']}")
             st.set(judge=f"{NAMES[step['action']]} - {step['why']}")
             for line in plan_lines(step['plan']) if step['action'] == 'SCRAPE' else ():
@@ -251,6 +259,36 @@ def main(args=None):
                 extra.append(shot2)
                 return plan_with(extra)
         t_start = time.monotonic()
+
+        def flatten(view):
+            """빈 자리를 v2 에 맡겨 고른다. 반환: v2 의 답, 못 했으면 None (부른 쪽이 전처럼 직접 민다)."""
+            link = FlatLink(node)
+            if not link.alive(3.0):
+                log.warn('평탄화 노드(flatten_serve)가 없음 → 전처럼 직접 밀기 (paving.launch.py real_robot:=true 로 켜면 같이 켜짐)')
+                return None
+            region, blocks = rects(view['gap'], seen['cells'], seen['res'], gone, block, frame)
+            joints = None
+            if cfg['flat']['close']['use']:
+                joints, why = view_joints(region['center'], cfg['flat'], lambda p: robot.dr.ikin(robot.posx(*p), 2), list(robot.dr.get_current_posj()))
+                if why:
+                    log.info(f'바로 위에서 찍지 않고 평소 자리에서 찍음: {why}')
+            req = request(area, region, blocks, cfg['flat'], joints)
+            out = record['flat'] = {'request': req}
+            hand.open(45.0)                                 # v2 는 폭 70~79 mm 면 블록을 쥔 줄 알고 거절한다. 높은 촬영 자세에서
+            log.info(f"평탄화 v2 에 맡김: 가운데 {region['center']}, 길이 {region['length']} mm, 막힌 쪽 {len(blocks)}곳, 최대 {req['last']}번")
+
+            def tell(m):
+                n = int(m.get('strokes') or 0)
+                st.set(pushes=n, msg='v2 평탄화: ' + (f'{n + 1}번째 쓸기' if m.get('phase') == 'sweep' else '쓸 길 계산')
+                       + (f", 최대 차이 {m['worst_mm']} mm" if m.get('worst_mm') is not None else ''))
+            m = out['answer'] = {k: q for k, q in link.run(req, tell).items() if k not in ('map', 'expect')}
+            ok = usable(m)
+            robot.ensure_tcp(r.get('tcp_name', ''))
+            if not ok:
+                log.warn(f"v2 가 못 함: {m.get('reason') or m['state']} → 전처럼 직접 밀기")
+                return None
+            log.info(f"v2 끝: {m.get('reason')}, 쓸기 {m.get('strokes')}번, 최대 차이 {m.get('worst_mm')} mm")
+            return m
 
         def relay(plans, spots, lifts, mean_off, res0, aside, how):
             """4. 빼 둔 블록을 다시 집어 빈 자리에 깔고, 찍어서 단차 판정. 멈춘 보수를 이어서 할 때도 이것만 부른다."""
@@ -423,6 +461,11 @@ def main(args=None):
         log.info('[2/4] 빈 자리를 찍어 판정, 필요하면 스크래퍼로 밀기')
         done, n = [], 0
         view, step = judge(shoot('gap0'))
+        v2 = flatten(view) if scrape == 'v2' and step['action'] == 'SCRAPE' else None
+        if v2:
+            last = view
+            view, step = judge(shoot('v2'), last, enough=True)
+            np.savez_compressed(f'{base}_beds_v2.npz', before=last['bed'], after=view['same'])
         while step['action'] == 'SCRAPE':
             p = step['plan']
             if n == 0:
@@ -469,7 +512,7 @@ def main(args=None):
         if stop_after == 'tamp':
             raise RunStop('stop_after:=tamp → 다지고 끝 (블록은 빼 둔 곳에 있음)')
 
-        relay(plans, spots, lifts, after['mean_off_mm'], res0, aside, f'블록 빼기 → 밀기 {n}번 → 다지기 → 다시 깔기')
+        relay(plans, spots, lifts, after['mean_off_mm'], res0, aside, '블록 빼기 → ' + (f"v2 쓸기 {v2.get('strokes')}번 → " if v2 else '') + (f'밀기 {n}번 → ' if n or not v2 else '') + '다지기 → 다시 깔기')
     except Finished:
         pass
     except KeyboardInterrupt:

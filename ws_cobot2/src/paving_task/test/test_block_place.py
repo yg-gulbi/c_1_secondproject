@@ -2261,12 +2261,24 @@ class FlatLink(Answers):
 FLAT = dict(hmi=True, wait_hmi=True, flat=True)
 
 
+def tamped(w):
+    """로그에 남은 인도마다의 다진 뒤 결과."""
+    return [m for m in w.out if "② 다진 뒤 " in m and "자리 중" in m and "묻지 않고" not in m]
+
+
+def not_tamped():
+    """모든 자리에서 판이 걸쳐 다지지 못하는 세계: 합격이 아니라 묻는다."""
+    w = World(droop=10.56)
+    w.plate_err = 8.0
+    return w
+
+
 @pytest.mark.parametrize("tamp", [False, True])
 def test_flat_only_then_start(monkeypatch, tamp):
     """② 만 하면 블록은 안 놓고, 이어서 [시작] 하면 다시 평탄화하지 않고 놓는다."""
     w, k = World(), FlatLink("flat", "start")
     run(monkeypatch, w, link=k, area="lower", tamp=tamp, **FLAT)
-    assert k.did == (["flat", "ask"] if tamp else ["flat"]) and w.plates == int(tamp)
+    assert k.did == ["flat"] + ["ask"] * len(k.said) and w.plates == int(tamp)
     assert "② 바닥 평탄화 끝" in k.ended[0][1] and k.ended[1][0] == "DONE", k.ended
     check(w, "lower", PL.CODES["3"], 1.6)
 
@@ -2280,15 +2292,16 @@ def test_flat_only_refused_after_blocks(monkeypatch):
 
 @pytest.mark.parametrize("area", ["upper", "lower", "both"])
 def test_whole_sidewalk_is_tamped_before_blocks(monkeypatch, area):
-    """이미 설계 높이여도 인도 전체를 5자리 x 5번 두드리고, 묻고, 놓는다. 힘은 안전 정지에 걸리지 않게 작다."""
+    """이미 설계 높이여도 인도 전체를 5자리 x 5번 두드리고, 합격이면 묻지 않고 놓는다 (12-30 사용자). 힘은 안전 정지에 걸리지 않게 작다."""
     w, k = World(droop=10.56), FlatLink("start")
     monkeypatch.setattr(FlatLink, "area", lambda self: area)
     monkeypatch.setattr(FlatLink, "codes", lambda self: {a: PL.CODES["1"] for a in ("upper", "lower") if area in (a, "both")})
     monkeypatch.setattr(LV, "PROBE_STIFF", 500.0)               # 가짜 땅은 200 N/m 로 10 mm 눌러도 2 N 뿐. 실제로는 닿자마자 3.8 N (12-28)
     run(monkeypatch, w, link=k, area=area, **FLAT)
     text, n = [m for m in w.out if "번 두드림" in m], 2 if area == "both" else 1
-    assert k.did == ["flat", "ask"] and w.plates == 1 and len(text) == 5 * n and all("5번 두드림" in m for m in text), text
-    assert "5자리 중 5자리" in k.said[0] and "불합격" not in k.said[0] and "고르지 않은 칸 없음" in k.said[0], k.said
+    assert k.did == ["flat"] and w.plates == 1 and len(text) == 5 * n and all("5번 두드림" in m for m in text), text
+    said = tamped(w)
+    assert len(said) == n and all("5자리 중 5자리" in m and "불합격" not in m and "고르지 않은 칸 없음" in m for m in said), said
     assert k.ended[-1][0] == "DONE" and len(w.blocks) == 12 * n and not w.tool and not w.bad and w.max_force < 25, (k.ended, w.max_force)
 
 
@@ -2299,7 +2312,7 @@ def test_plate_finds_the_groove_without_touching_walls(monkeypatch, off):
     w.plate_off = off
     monkeypatch.setattr(LV, "PROBE_STIFF", 500.0)
     run(monkeypatch, w, link=k, area="lower", **FLAT)
-    assert "5자리 중 5자리" in k.said[0] and not w.on_curb and not w.bad and w.max_force < 25, (k.said, w.bad, w.max_force)
+    assert "5자리 중 5자리" in tamped(w)[0] and not w.on_curb and not w.bad and w.max_force < 25, (tamped(w), w.bad, w.max_force)
     assert not any("다짐판" in m and "밀기" in m for m in w.out) and sum("옮겨서 다시" in m for m in w.out) <= 4
 
 
@@ -2319,7 +2332,7 @@ def test_photo_only_checks_the_plate_y(monkeypatch, off, warned):
     monkeypatch.setattr(LV, "PROBE_STIFF", 500.0)
     run(monkeypatch, w, link=k, area="lower", **FLAT)
     m = [m for m in w.out if "사진으로 본 가운데와의 차이" in m]
-    assert len(m) == 1 and ("warn" in m[0]) == warned and "5자리 중 5자리" in k.said[0] and not w.on_curb, m
+    assert len(m) == 1 and ("warn" in m[0]) == warned and "5자리 중 5자리" in tamped(w)[0] and not w.on_curb, m
     assert not any("옮겨서 다시" in q for q in w.out)
 
 
@@ -2333,14 +2346,34 @@ def test_side_line_follows_a_turned_sidewalk():
 
 
 def test_retry_sweeps_and_tamps_again(monkeypatch):
-    w, k = World(), FlatLink("start", picks=("retry", "use"))
+    w, k = not_tamped(), FlatLink("start", picks=("retry", "use"))
     run(monkeypatch, w, link=k, area="lower", **FLAT)
     assert k.did == ["flat", "ask"] * 2 and w.plates == 2 and k.ended[-1][0] == "DONE", k.ended
 
 
+@pytest.mark.parametrize("why", ["uneven", "one spot missed", "not measured"])
+def test_asks_unless_everything_passed(monkeypatch, why):
+    """고르지 않은 칸이 있거나, 한 자리라도 못 다졌거나, 다진 뒤 높이를 못 재면 전처럼 묻는다. 정지하면 블록을 안 놓는다."""
+    w, k = World(droop=10.56), FlatLink("start", picks=("stop",))
+    monkeypatch.setattr(LV, "PROBE_STIFF", 500.0)
+    if why == "uneven":
+        real, seen = LV.check, []
+        monkeypatch.setattr(LV, "check", lambda *a, **q: (seen.append(1), dict(real(*a, **q), bad=len(seen) == 3))[1])
+    elif why == "one spot missed":
+        class High(World):                                      # 가운데 자리에서만 판이 높은 데 걸침
+            plate_err = property(lambda self: 8.0 if self.tool == "tamp" and abs(self.p[0] - 508.4) < 15 else 0.0, lambda self, v: None)
+        w = High(droop=10.56)
+    else:
+        real = w.ground
+        w.ground = lambda ar: None if w.taps else real(ar)
+    run(monkeypatch, w, link=k, area="lower", **FLAT)
+    assert k.did == ["flat", "ask"] and not w.blocks, (k.did, k.said, k.ended)
+    assert {"uneven": "불합격", "one spot missed": "5자리 중 4자리", "not measured": "5자리 중 5자리"}[why] in k.said[0], k.said
+
+
 def test_stop_after_tamping_does_not_sweep_again(monkeypatch):
     """물었을 때 정지하면 블록을 안 놓고, 다시 [시작] 하면 쓸지 않고 다지기부터."""
-    w, k = World(), FlatLink("start", "start", picks=("stop", "use"))
+    w, k = not_tamped(), FlatLink("start", "start", picks=("stop", "use"))
     run(monkeypatch, w, link=k, area="lower", **FLAT)
     assert k.did == ["flat", "ask", "ask"] and k.ended[0][0] != "DONE" and k.ended[-1][0] == "DONE", k.ended
 

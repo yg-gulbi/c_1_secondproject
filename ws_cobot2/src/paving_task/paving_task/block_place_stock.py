@@ -3245,7 +3245,8 @@ def main(args=None):
             link.stage(2, f"③ 블록 설치 ({AREA_KO[area]})")
 
     def flatten():
-        """② 바닥 평탄화: v2 노드가 쓸고, 우리가 인도 전체를 두드린 뒤 면을 재서 그대로 쓸지 HMI 에 물음 (12-29 사용자).
+        """② 바닥 평탄화: v2 노드가 쓸고, 우리가 인도 전체를 두드린 뒤 면을 잼 (12-29 사용자).
+        모든 자리를 다졌고 고르지 않은 칸이 없으면 바로 넘어가고, 아니면 그대로 쓸지 HMI 에 물음 (12-30 사용자 "합격이면 바로 넘어가게").
         다지다 정지하면 이어서 할 때 다시 쓸지 않고 다지기부터."""
         go_travel(*get_current_posx(ref=DR_BASE)[0][:2])        # 이동 높이로 올라간 뒤 넘김
         link.stage(1, "② 바닥 평탄화")
@@ -3258,7 +3259,10 @@ def main(args=None):
                     ensure_tcp("평탄화 뒤")      # 평탄화가 TCP 를 바꿨다 못 되돌렸어도 설치 전에 GripperDA_v1
             if not tamp_on:
                 break
-            text = tamp_all()
+            text, good = tamp_all()
+            if good:
+                log.info(f"② 다진 뒤 합격 -> 묻지 않고 넘어감: {text}")
+                break
             choice = link.ask("FLAT_CHECK", f"평탄화와 다지기가 끝났습니다. 다진 뒤 {text}. "
                               "화면으로 면을 보고 고르세요: [그대로 사용] 블록 설치로 / [재시도] 다시 쓸고 다지기 / [정지]", ["use", "retry", "stop"])
             if choice != "retry":
@@ -3268,9 +3272,10 @@ def main(args=None):
         link.stage_done(1, "② 바닥 평탄화" + ("와 다지기" if tamp_on else "") + " 완료")
 
     def tamp_all():
-        """설치할 인도마다 전체를 다짐판으로 두드리고 다시 잼. 반환: 다진 뒤 면을 설명하는 글.
+        """설치할 인도마다 전체를 다짐판으로 두드리고 다시 잼. 반환: (다진 뒤 면을 설명하는 글, 모두 합격인지).
+        합격: 인도마다 모든 자리를 다졌고, 다진 뒤 높이를 쟀고, 고르지 않은 칸이 없음. 하나라도 모르면 합격이 아님.
         다짐판은 한 번만 집음: 먼저 모든 인도를 빈손으로 찍고, 든 채로 다음 인도로 바로 감 (12-29 사용자)."""
-        prog["no_tamp"], out, note, todo = False, [], {}, {}
+        prog["no_tamp"], out, note, todo, full, good = False, [], {}, {}, set(), set()     # full: 모든 자리를 다진 인도, good: 그리고 다시 재서 고른 인도
         for a in dict.fromkeys(j["area"] for j in jobs):
             ks = [k for k, j in enumerate(jobs) if j["area"] == a]
             beds.pop(a, None)                                   # 쓸면서 땅이 바뀌었음
@@ -3296,6 +3301,8 @@ def main(args=None):
                 note[a] = "다짐판을 못 쥐어 다지지 않음"
             else:
                 note[a] = f"{len(spots)}자리 중 {prog['tapped']}자리 다짐"
+                if spots and prog["tapped"] == len(spots):
+                    full.add(a)
             n += len(spots)
         if prog["tool"] == "tamp":
             put_plate()
@@ -3312,13 +3319,15 @@ def main(args=None):
             if z is not None:
                 got = [LV.check(z, ar, jobs[k]) for k in ks]
                 bad = [str(i) for i, c in enumerate(got, 1) if c["bad"]]
+                if a in full and not bad:
+                    good.add(a)
                 link.tamped(a, min(c["off"] for c in got), max(c["off"] for c in got), [int(i) for i in bad])
                 note[a] += (f", {'불합격' if bad else '합격'}: 칸 높이 설계보다 {min(c['off'] for c in got):+.1f} ~ {max(c['off'] for c in got):+.1f} mm, "
                             + (f"고르지 않은 칸 {', '.join(bad)}번 (놓기 전에 그 자리만 다시 고름)" if bad else "고르지 않은 칸 없음"))
             log.info(f"② 다진 뒤 {AREA_KO[a]}: {note[a]}")
             out.append(f"{AREA_KO[a]} {note[a]}")
         prog["no_tamp"] = False
-        return " / ".join(out)
+        return " / ".join(out), good == set(note)
 
     def run_job(first):
         """처음 시작 또는 이어서 하기. 끝난 칸은 건너뛴다."""

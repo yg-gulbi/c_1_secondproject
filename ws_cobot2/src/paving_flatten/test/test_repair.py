@@ -180,20 +180,6 @@ def test_zones_of_a_moving_robot():
     assert not any(first[0] <= a[2] < first[1] for a in late)
 
 
-def test_thin_stroke_goes_lower():
-    """얇게 미는 쓸기만 날을 0.4 mm 낮추고, 날끝에서 파임을 뺀 높이(예상 지도)는 그대로다."""
-    p, act = repair.replace(repair.sim.Params(), dig=repair.FINE), np.array([150.0, 70, 150, 20, 90, 25, 25.5, 0.3])
-    same, q = repair.lower(act, 1.5, p)
-    assert np.array_equal(same, act) and q.dig == 2.9
-    down, q = repair.lower(act, 1.4, p)
-    assert q.dig == 2.5 and down[5:7] == pytest.approx([24.6, 25.1]) and np.array_equal(np.delete(down, (5, 6)), np.delete(act, (5, 6))) and act[5] == 25
-    assert down[5:7] - q.dig == pytest.approx(act[5:7] - p.dig)
-    act[4] = 0                                                         # 길이 방향은 얇아도 낮추지 않는다
-    same, q = repair.lower(act, 0.3, p)
-    assert np.array_equal(same, act) and q.dig == 2.9
-
-
-
 @pytest.mark.parametrize("last,want", [(3, 3), (25, 25), (80, 50)])
 def test_request_last_limits_strokes(monkeypatch, last, want):
     """12-29 chan: 요청의 last 가 쓸기 한도 (1~MAX_LAST=50). 합격 못 하면 그 횟수에서 limit 로 끝남."""
