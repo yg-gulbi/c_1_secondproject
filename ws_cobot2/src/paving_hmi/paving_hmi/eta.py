@@ -130,6 +130,10 @@ class Eta:
         cells = pl.get("cells") or []
         cur, phase = pl.get("current", -1), pl.get("phase") or ""
         running = state == "RUNNING" and not s.get("alarm") and s.get("stage") == 2
+        if state == "RUNNING" and self.start_wall is None:
+            # 12-30 사용자 "왜 평탄화 할때 예상 시간 시작 전으로 뜨냐": 시작 시각을 ③ 설치 첫 단계에서야 잡아 ①·② 동안 "시작 전" 이었음
+            #   → [시작] 뒤 운전 중이 처음 보일 때 (어느 공정이든). 설치 시간 재기(t_start)는 그대로 ③ 부터
+            self.start_wall = time.time()
         dt = 0.0 if self.last_t is None else max(0.0, t - self.last_t)
         self.last_t, self._dt = t, dt
         if not running and self.t_start is not None:
@@ -151,7 +155,7 @@ class Eta:
         if running and phase in PHASES and cur in self.by_cell:
             if self.t_start is None:
                 self.t_start = t
-                self.start_wall = time.time()
+                self.start_wall = self.start_wall or time.time()
             if not self.seg or self.seg[0] != cur or self.seg[1] != phase:
                 self._close(t)
                 self.seg = [cur, phase, t, 0.0, True]

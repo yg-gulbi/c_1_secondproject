@@ -188,3 +188,12 @@ def test_end_of_run_shows_one_popup_with_the_cells_to_redo():
     kind, text, btns = shown[0]
     assert kind == "done" and closed == ["reinsp"] and "3번" in text and "14번" in text
     assert "불합격·실패 칸 재검사" in btns and "부분 보수 (로봇)" in btns
+
+
+def test_start_time_shows_during_stock_and_flatten():
+    """12-30 사용자 "왜 평탄화 할때 예상 시간 시작 전으로 뜨냐": ②(stage 1) 운전 중에도 '시작 HH:MM'."""
+    from paving_hmi import eta as E
+    e = E.Eta()
+    e.set_sim({"blocks": [{"cell": 0, "dir": 0, **{p: 10.0 for p in E.PHASES}}], "finish": 5.0, "prep": 20.0})
+    r = e.update({"state": "RUNNING", "stage": 1, "place": {"cells": [0], "current": -1}}, 0.0)
+    assert r["start"] and not E.top_text(r).startswith("시작 전")
