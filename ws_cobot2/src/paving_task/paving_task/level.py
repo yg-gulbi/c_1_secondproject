@@ -19,14 +19,15 @@ HALF = {"V": (12.25, 37.5), "H": (37.5, 12.25)}         # 블록의 (u, v) 반 �
 OFF_MAX = 2.5           # 칸의 평균 높이가 설계보다 이만큼 넘게 높거나 낮으면 고름
 TILT_MAX = 3.5          # 칸의 양 끝 높이가 이만큼 넘게 다르면 고름 (블록이 기욺)
 HOLE_MAX = 2.5          # 칸 안에서 10 mm 크기로 이만큼 넘게 패인 자국도 메움 (12-24 사용자). 평범한 자갈은 대부분 2 안쪽, 손으로 판 곳은 4 안팎
-RIM_MAX, RIM_GOAL = 2.5, 2.0            # 경계석 옆이 가운데보다 이만큼 넘게 높으면 고름, 쓸기 시작하면 이 안에 들 때까지 (12-28 사용자: 경계석 쪽에 돌이 쌓였는데 합격).
+RIM_MAX, RIM_GOAL = 3.5, 2.0            # 경계석 옆이 가운데보다 이만큼 넘게 높으면 고름, 쓸기 시작하면 이 안에 들 때까지 (12-28 사용자: 경계석 쪽에 돌이 쌓였는데 합격).
 #                                         12-24 실제 지도: 고르게 편 뒤 0.4~2.0, 쌓인 채 4~6
 RIM = (6.0, 12.0)       # 경계석 옆으로 볼 띠: 지도 끝에서 이만큼. 더 가까우면 깊이가 번져 평평해도 2~5 mm 높게 나옴
 FAKE = 40.0             # 땅 지도에서 가운데 높이와 이보다 더 다르면 카메라가 잘못 잰 점 [mm] (블록 +15, 경계석 약 +12)
 RIM_COST = 1.5          # 쓸기를 고를 때 띠의 무게
 RIM_GAIN = 0.3          # 나란히 둔 쓸기로 이만큼은 나아져야 그것을 씀 (아니면 다른 방향도 비교)
 CLEAR = 5.0             # 날과 벽 사이. 지도 폭 80 은 실제 안쪽 폭 77.8 보다 넓으므로 실제로는 약 4
-BLOCK_CLEAR = 6.0       # 날과 놓인 블록 사이
+BLOCK_CLEAR = 6.0       # 날과 놓인 블록 사이 (우리 코드가 직접 쓸 때)
+PATCH_CLEAR = 3.0       # v2 메꾸기 때. 12-30 사용자: 6 이면 블록 바로 뒤 자갈이 안 긁혀 +2~4 mm 남음
 V2_CLEAR = 2.4          # v2 가 블록에서 띄우는 거리 (paving_flatten robot.json clear)
 DIG = 1.3               # 날이 제 높이보다 더 깊이 파는 양. 12-24 16:28 실제 마지막 줄에서 잰 값 1.2~1.5 (2.2 로는 첫 쓸기가 헛돎). 쓸 때마다 다시 맞춤 (learn)
 GOAL = (1.5, 2.0, 2.0)  # 쓸기 시작하면 (높이, 양 끝 차이, 자국)이 이 안에 들 때까지 (12-24 사용자 "만족할 때까지 계속")
@@ -34,6 +35,7 @@ SHIFT_MAX = 3.0         # 자갈이 남거나 모자라면 목표 높이를 설�
 LOWEST, HIGHEST = 19.0, 34.0            # 날 높이의 한계. 바닥 돌기 윗면이 16
 PUSH_MAX = 15.0         # 한 번에 미는 자갈의 상한 [mL]
 PICK = (573.37, -222.26, 55.83, 170.50, 179.01, 82.20)     # 받침에 꽂힌 스크래퍼를 쥐는 자세. 2026-12-24 오전 실제 쓸기 4번에서 읽은 값. 받침을 옮기면 다시 잴 것
+PICK_LOWER, HIGH_GRIP = 1.0, (21.6, 24.5)      # 이 폭이면 손잡이 홈 위쪽을 문 것 -> 이만큼 낮춰 한 번 더 (12-30 실제 22.1~22.6 을 10번)
 HELD, HELD_TOL = 19.6, 2.0              # 스크래퍼를 쥔 손끝 폭
 HELD_RANGE = (17.5, 20.8)               # 켤 때 그리퍼가 이 폭이면 스크래퍼를 쥔 채 꺼졌던 것 (실제 18.3~19.6. 세로 블록은 23~24)
 FORCE = 30.0            # 쓸거나 내려가다 힘이 이만큼 변하면 멈춤 [N]
@@ -44,6 +46,7 @@ BLADE_SIDE = (-1.2, -3.9)               # 쥔 날끝이 그리퍼 기준점에�
 N = np.array(sim.SHAPE) * sim.CELL
 
 # 다짐판 (ycs tamp_flat, 신유찬. 12-24 사용자: 쓸기는 어느 정도만 하고 두드려 마무리)
+PATCH_SHIFT = 2.0       # v2 메꾸기의 목표를 남은 곳 평균에 맞출 때 설계에서 이만큼까지만 (OFF_MAX 안쪽이라 우리 검사와 안 어긋남)
 SWEEPS = 3              # 다질 자리가 있으면 한 번에 이만큼까지만 쓸고 다짐
 ROUNDS = 2              # 쓸기 + 다지기를 되풀이하는 횟수
 PLATE = 70.0            # 판의 길이 방향 크기 (폭 방향 76, 인도 안쪽 78~80)
@@ -213,18 +216,28 @@ def region(area, jobs, front):
     return max(front, min(u) - half), min(N[0], max(u) + half)
 
 
+def rect(area, u0, u1, width):
+    """길이 방향 u0~u1 의 네모 (BASE 의 가운데·길이·폭·각도)."""
+    x, y = area.to_base(np.array([[(u0 + u1) / 2, N[1] / 2]]))[0][:2]
+    return {"center": [round(float(x), 2), round(float(y), 2)], "length": round(float(u1 - u0), 2), "width": width, "yaw": area.yaw}
+
+
+def row_area(area, jobs, back):
+    """이번에 놓을 줄의 네모. 여기가 합격이면 v2 는 나머지가 남아도 끝냄 (12-30). 24 mm 네모로 판정할 수 있게 뒤로 조금 넓힘."""
+    lo, hi = region(area, jobs, back)
+    hi = min(max(hi, lo + 36.0), float(N[0]))
+    return rect(area, min(lo, hi - 36.0), hi, float(N[1]))
+
+
 def patch_area(z, area, jobs, back):
     """v2 에 줄 (고를 네모, 피할 블록 네모들, 우리 사진에서의 목표 높이). back: 놓인 블록 뒷면 u (없으면 0). 네모는 BASE 의 가운데·길이·폭·각도."""
-    keep = back + BLOCK_CLEAR - V2_CLEAR if back > 0 else 0.0   # v2 는 블록에서 2.4 만 띄우므로, 전처럼 6 mm 가 되게 넓혀 알림
-    lo, hi = region(area, jobs, back)
-    lo = max(lo, keep)
-    hi = min(max(hi, lo + 26.0), N[0])                          # v2 가 받는 가장 좁은 영역이 24 mm. 마지막 줄은 블록 쪽으로 넓힘 (exclude 가 덮어 쓸지는 않음)
+    keep = back + PATCH_CLEAR - V2_CLEAR if back > 0 else 0.0   # v2 는 블록에서 2.4 만 띄우므로, PATCH_CLEAR 가 되게 넓혀 알림
+    lo, hi = max(back, keep), float(N[0])                       # 12-30 사용자: 놓을 줄만이 아니라 블록 안 놓은 곳 전체 (줄만 고르면 남는 자갈이 옆에 쌓임)
+    # v2 가 받는 가장 좁은 영역이 24 mm. 마지막 줄은 블록 쪽으로 넓힘 (exclude 가 덮어 쓸지는 않음)
     lo = min(lo, hi - 26.0)
-
-    def rect(u0, u1, width):
-        x, y = area.to_base(np.array([[(u0 + u1) / 2, N[1] / 2]]))[0][:2]
-        return {"center": [round(float(x), 2), round(float(y), 2)], "length": round(float(u1 - u0), 2), "width": width, "yaw": area.yaw}
-    return rect(lo, hi, float(N[1])), [rect(-10.0, keep, 100.0)] if back > 0 else [], float(target(z, area, jobs, back))
+    g = jobs[0]["gravel"]                                       # 자갈을 밖으로 버릴 데가 없으므로 남은 곳의 평균에 맞춤
+    goal = g + float(np.clip(z[box(lo, hi, 2, N[1] - 2)].mean() - g, -PATCH_SHIFT, PATCH_SHIFT))
+    return rect(area, lo, hi, float(N[1])), [rect(area, -10.0, keep, 100.0)] if back > 0 else [], goal
 
 
 def target(z, area, jobs, front):

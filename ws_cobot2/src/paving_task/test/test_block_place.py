@@ -46,6 +46,7 @@ class World:
         self.picks = 0
         self.ghost = 0.0
         self.taps, self.sink, self.plate_err, self.hard, self.no_plate, self.plates = 0, 0.0, 0.0, 1.0, False, 0
+        self.above_groove = False               # 정해 둔 높이에서는 손잡이 홈 위를 묾 (12-30)
         self.no_tool = 0                        # 받침에 스크래퍼가 없는 횟수
         self.heals = []                         # 쓸 때마다 차례로 쓰는 값 (다 쓰면 heal)
         self.heal = 0.0                         # 한 번 쓸면 남는 높이 오차의 비율
@@ -327,8 +328,11 @@ class World:
             assert at and abs(self.p[2] - LV.PICK[2] - 5) < 1, "스크래퍼를 떨어뜨림"
             self.tool, self.w = False, float(w)
             return self.w
-        if w == "close" and at and abs(self.p[2] - LV.PICK[2]) < 1:
+        if w == "close" and at and abs(self.p[2] - LV.PICK[2]) < 1.2:
             assert self.w == 45 and self.held is None
+            if self.above_groove and self.p[2] > LV.PICK[2] - .5:
+                self.w = 22.6
+                return self.w
             self.picks += 1
             self.tool, self.w = not self.no_tool, 1.4 if self.no_tool else 19.6
             self.no_tool = max(self.no_tool - 1, 0)
@@ -1603,6 +1607,16 @@ def test_relevel_stops_when_it_passes_and_no_longer_improves(monkeypatch):
     assert len(w.strokes) == 2 and len(w.blocks) == 12 and not w.tool, (w.strokes, w.out[-4:])
 
 
+def test_scraper_gripped_above_the_groove_is_retried_lower(monkeypatch):
+    """12-30 실제: 폭 22.6 으로 6번 이어서 못 쥠. 사람에게 묻기 전에 1 mm 낮춰 다시 집음."""
+    w = World()
+    w.above_groove = True
+    w.dent("lower", "1", 4, -6)
+    no_hmi(monkeypatch, w, area="lower")
+    assert w.picks == 1 and w.strokes and not w.tool and len(w.blocks) == 12, w.out[-6:]
+    assert sum("낮춰 다시" in m for m in w.out) == 1
+
+
 def test_relevel_flat_ground_no_tool(monkeypatch):
     w = World()
     no_hmi(monkeypatch, w, area="upper")
@@ -1805,7 +1819,8 @@ class PatchLink(Answers):
     def codes(self):
         return {"lower": PL.CODES["1"]}
 
-    def run_patch(self, area, region, exclude, d, last, cells):
+    def run_patch(self, area, region, exclude, d, last, cells, row=None):
+        self.row = row
         self.got.append((region, exclude, d, last, cells))
         assert self.w.p[2] > 200 and self.w.held is None and not self.w.tool and self.w.w == 45
         if self.reply and self.reply["strokes"]:
@@ -1830,7 +1845,9 @@ def test_hole_is_filled_by_v2(monkeypatch):
     x = exclude[0]
     end = ar.to_local(np.array([[*x["center"], 0.0]]))[0][0] + x["length"] / 2
     assert back + 3 < end <= lo + .1 < back + 8 and region["length"] >= 24, (back, end, lo)
-    assert abs(d - 9.0) < 1.5 and last >= 1 and "5" in cells
+    assert abs(lo + region["length"] - LV.N[0]) < .1 and last == LV.TRIES       # 12-30 사용자: 블록 안 놓은 곳 전체
+    assert abs(d - 9.0) < 1.5 and "5" in cells
+    assert 36 <= k.row["length"] < 80 and k.row["length"] < region["length"] - 50 and k.row["center"][0] < region["center"][0]      # 놓을 줄만 합격하면 끝내라고 알림
 
 
 @pytest.mark.parametrize("k", [1, 9])
@@ -1845,17 +1862,44 @@ def test_first_and_last_row_go_to_v2_too(monkeypatch, k):
     ar = LV.area_of(w.beds["lower"])
     u = ar.to_local(np.array([[*region["center"], 0.0]]))[0][0]
     assert region["length"] >= 24 and u - region["length"] / 2 > -.1 and u + region["length"] / 2 < LV.N[0] + .1 and bool(exclude) == (k == 9)
+    assert abs(u + region["length"] / 2 - LV.N[0]) < .1 and (k == 9 or region["length"] > LV.N[0] - .1)
 
 
-@pytest.mark.parametrize("reply,curb", [(None, 9.0), (dict(DONE, strokes=0), 9.0), (DONE, None)])
+@pytest.mark.parametrize("reply,curb", [(None, 9.0), (DONE, None)])
 def test_hole_falls_back_to_ours(monkeypatch, reply, curb):
-    """v2 가 못 하거나, 고칠 것이 없다고 하거나, 연석을 못 재면 전처럼 직접 고름."""
+    """v2 가 못 하거나 연석을 못 재면 전처럼 직접 고름."""
     w = World()
     w.curb = curb and GRAVEL + curb
     w.dent("lower", "1", 4, -6)
     k = PatchLink(w, reply)
     run(monkeypatch, w, link=k, hmi=True, wait_hmi=True, area="lower")
     assert len(w.blocks) == 12 and w.strokes and not w.tool and bool(k.got) == (curb is not None), w.out[-6:]
+
+
+def test_refill_that_gets_worse_asks(monkeypatch):
+    """12-30: v2 가 쓸수록 나빠져 멈췄고 놓을 칸도 불합격이면 되풀이하지 않고 물음."""
+    w = World()
+    w.dent("lower", "1", 4, -6)
+    k, said = PatchLink(w, dict(DONE, state="failed", why="worse"), left=1.0), []
+
+    def ask(code, msg, actions):
+        said.append(msg)
+        return "use"
+    k.ask = ask
+    run(monkeypatch, w, link=k, hmi=True, wait_hmi=True, area="lower")
+    assert len(k.got) == 1 and not w.strokes and "쓸수록 나빠져" in said[0] and sum("쓸수록 나빠져" in m for m in said) == 1 and len(w.blocks) == 12, (said, w.out[-6:])
+
+
+def test_small_dent_v2_passes_is_left_alone(monkeypatch):
+    """12-30 19:42 실제: 자국 2.6 mm 를 v2 가 0번 쓸고 합격이라 했는데 우리 스크래퍼로 또 쓸었음. 사용자 "v2방식대로"."""
+    w = World()
+    bed = w.beds["lower"]
+    u, v = LV.spot(LV.area_of(bed), CL.cells(CL.CODES["1"], bed)[4])
+    w.sand["lower"] = np.full(sim.SHAPE, GRAVEL)
+    w.sand["lower"][LV.box(u - 7, u + 7, v - 7, v + 7)] -= 6
+    k = PatchLink(w, dict(DONE, strokes=0))
+    run(monkeypatch, w, link=k, hmi=True, wait_hmi=True, area="lower")
+    assert k.got and not w.strokes and not w.tool and len(w.blocks) == 12, w.out[-6:]
 
 
 def test_low_ground_is_not_tamped(monkeypatch):

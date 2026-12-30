@@ -140,6 +140,19 @@ def lay_cells(plans, before, after):
     return out
 
 
+GAP_FAR = 8.0      # 빈 자리 가운데가 기억한 자리와 이보다 멀면 (mm) 잘못 본 것으로 보고 안 씀
+
+
+def gap_cells(plans, before, after, gap_x):
+    """가로 3장 한 묶음은 뺄 때 본 자리가 아니라 다진 뒤 사진의 빈 자리 가운데 X 에 깐다. before, after: lifts.
+    12-30 21:09 실제: 기억한 X 401.2, 빈 자리 가운데 397.1 (여유 1~2 mm) 이라 4번 쪽에 걸려 3.6 mm 높게 놓임. 18:30 은 393.2 와 393.1 이라 들어감.
+    블록을 사진에서 새로 찾아 집었을 때만: 기억한 자리에서 집으면 블록이 손에서 치우친 채라 뺀 손 자리가 맞다 (lay_cells 와 같은 까닭)."""
+    if gap_x is None or len(plans) != 1 or plans[0]['kind'] != 'H' or before[0]['place_xy'] == after[0]['place_xy']:
+        return plans
+    x, y = plans[0].get('cell_xy', plans[0]['xy'])
+    return [dict(plans[0], cell_xy=[round(float(gap_x), 2), y])] if abs(gap_x - x) <= GAP_FAR else plans
+
+
 def too_far(cells, gone, frame, skip_x):
     """뺄 칸 중 끝 줄이라 보수하지 않는 칸 번호 (가운데 X 가 skip_x 보다 먼 것). skip_x 가 None 이면 막지 않는다."""
     if skip_x is None:
@@ -214,7 +227,7 @@ def main(args=None):
 
         near = {}                                           # go_near 뒤: 보수할 칸 바로 위 자세(pose)와 전체 사진으로 맞춘 칸 자리(cells)
 
-        def go_near(placed, taken):
+        def go_near(placed, taken, wide):
             """블록을 뺀 뒤로는 그 칸 바로 위에서 찍는다 (12-30 사용자). 인도 가운데에서 비스듬히 보면 옆 블록이 바닥을 가려
             빈 자리가 좁게 보였음 (12:11 실제: 약 74 mm 를 70 으로 재서 다짐판이 안 들어간다고 멈춤). 자세 계산은 HMI 검사 ④ 와 같다.
             한쪽 끝이 화면을 벗어나 배치 자리는 못 맞추므로 (12-30 사진 최대 4 mm 틀림) 전체 사진의 것을 그대로 쓴다.
@@ -222,12 +235,13 @@ def main(args=None):
             uv = np.array([c.center_uv for c in placed if c.cell_id in taken], float)
             p = reachable(view_pose([*frame.to_base(*((uv.min(0) + uv.max(0)) / 2)), dcfg['surface']['expected_top_z']], v['distance_mm'], v['tool_orient'], hand_eye),
                           dcfg['cells']['max_xy'])
-            near.update(cells=placed, pose=pose if ws.check(p) else p)
+            coef = wide['level']['coef']                        # wide: 넓게 찍은 사진의 결과. 바로 위에서 한 줄만 보일 때 쓸 폭 방향 기울기
+            near.update(cells=placed, pose=pose if ws.check(p) else p, slope=None if coef is None else coef[1])
             log.info(f"이제부터 {sorted(taken)}번 칸 바로 위에서 찍음 (TCP X {near['pose'][0]:.0f}, Y {near['pose'][1]:.0f})")
 
         def measure(shot):
             if near:
-                level, cs = lift_level(dcfg['level'], lift), near['cells']
+                level, cs = {**lift_level(dcfg['level'], lift), 'line_slope': near['slope']}, near['cells']
                 return measure_steps(*shot, cs, frame, block, dcfg['surface'], dcfg['joint'], level, cs), cs
             res, placed = measure_aligned(*shot, cells, frame, block, dcfg['surface'], dcfg['joint'], lift_level(dcfg['level'], lift), dcfg['align'])
             if res['level']['reason'] == 'position':
@@ -379,7 +393,7 @@ def main(args=None):
                 near['wide'] = near.get('wide', 0.0) + moved(got)       # 앞 보수가 넓혀 둔 것이 있으면 더함
                 log.info(f"{what} 끝: 약 {near['wide']:.1f} mm 넓어짐")
 
-        def relay(plans, spots, lifts, mean_off, res0, aside, how):
+        def relay(plans, spots, lifts, mean_off, res0, aside, how, gap_x=None):
             """4. 빼 둔 블록을 다시 집어 빈 자리에 깔고, 찍어서 단차 판정. 멈춘 보수를 이어서 할 때도 이것만 부른다."""
             nonlocal stage
             stage, many, carry = 'back', len(plans) > 1, plate_cfg(lift)
@@ -404,6 +418,10 @@ def main(args=None):
             if plate:                                           # 그 사이 더미가 높아졌을 수 있음
                 carry = plate_cfg(lift, stack_top(*plate))
             plans = lay_cells(plans, was, lifts)
+            x0 = plans[0].get('cell_xy', plans[0]['xy'])[0]
+            plans = gap_cells(plans, was, lifts, gap_x)
+            if gap_x is not None and len(plans) == 1 and plans[0]['kind'] == 'H':
+                log.info(f"깔 자리 X {plans[0].get('cell_xy', plans[0]['xy'])[0]:.1f} (뺄 때 본 자리 {x0:.1f}, 다진 뒤 빈 자리 가운데 {gap_x:.1f})")
             if plate:
                 record['lift_plans'] = list(plans)
             hand.ready(lift['grip']['force_steps'])             # 높은 촬영 자세에서
@@ -451,7 +469,7 @@ def main(args=None):
                         log.warn(f"{p['cells']}번 깔 자리를 다시 정함: X {p['grip_xy'][0]:.1f} → {p['cell_xy'][0]:.1f}, Y {p['grip_xy'][1]:.1f} → {p['cell_xy'][1]:.1f} (앞 보수가 배치를 틀리게 봄)")
                 record.update(resumed=old['file'], gone=gone, lift_plans=left, spots=old['spots'][k:], lifts=old['lifts'][k:])
                 st.set(gone=gone, msg='멈춘 보수를 이어서 함')
-                go_near(now_at, gone)
+                go_near(now_at, gone, now)
                 b4 = np.load(os.path.join(d, old['before']))
                 res0, _ = measure((list(b4['depths']), b4['K'], b4['T']))
                 record['before'] = old['before']
@@ -589,7 +607,7 @@ def main(args=None):
                     plate = shoot_plate('plate_after' + tail)
                     seen_put = out['seen'] = still_there(*plate[1:], plan, spot, lift)
                     log.info(f"{where}에 놓음. " + ('사진에서도 그 자리에 있음' if seen_put else '사진에서 그 자리에 안 보임  ← 확인'))
-            go_near(placed, gone)
+            go_near(placed, gone, res0)
         record.update(lift_plan=plans[0], spot=spots[0], lift=lifts[0])
         if stop_after == 'lift':
             raise RunStop('stop_after:=lift → 블록을 빼 놓고 끝')
@@ -656,7 +674,9 @@ def main(args=None):
         if stop_after == 'tamp':
             raise RunStop('stop_after:=tamp → 다지고 끝 (블록은 빼 둔 곳에 있음)')
 
-        relay(plans, spots, lifts, after['mean_off_mm'], res0, aside, '블록 빼기 → ' + (f"v2 쓸기 {v2.get('strokes')}번 → " if v2 else '') + (f'밀기 {n}번 → ' if n or not v2 else '') + '다지기 → 다시 깔기')
+        g = after['gap']
+        gap_x = float(frame.to_base((g.u0 + g.u1) / 2, (g.v0 + g.v1) / 2)[0]) + lift['pose']['offset_xy'][0]
+        relay(plans, spots, lifts, after['mean_off_mm'], res0, aside, '블록 빼기 → ' + (f"v2 쓸기 {v2.get('strokes')}번 → " if v2 else '') + (f'밀기 {n}번 → ' if n or not v2 else '') + '다지기 → 다시 깔기', gap_x)
     except Finished:
         pass
     except KeyboardInterrupt:

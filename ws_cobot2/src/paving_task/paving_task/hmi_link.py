@@ -70,6 +70,9 @@ INSPECT_REQ_TOPIC = "/paving/inspect_request"
 INSPECT_TOPIC = "/paving/inspect_result"     # 검사 노드 -> 작업·HMI (transient_local)
 INSPECT_DECISION_TOPIC = "/paving/inspect_decision"
 HEARTBEAT_TIMEOUT = 3.0                       # HMI 신호가 이만큼 끊기면 일시정지 [s]
+PATCH_OK = 2.5                                   # v2 메꾸기의 합격 기준 [mm] (12-30 사용자: 2.0 보다 널널하게). 우리 검사 level.OFF_MAX 와 같음
+PATCH_DIG, PATCH_EVERY = 2.2, 2                # 포설 중 메꾸기: 처음 파임 [mm] (작을수록 날이 더 내려감, v2 기본 2.4), 이만큼 쓸 때마다 찍음 (기본 5).
+#   12-30 18:20 실제: 2.4 로 시작해 10번 쓸어도 2.77 → 2.62 mm. 찍을 때마다 1.8 이 가장 잘 맞았음
 LINK_WAIT = 5.0                               # 요청 뒤 이 시간 안에 응답이 없으면 그 노드 없음 [s]
 INSPECT_SILENT = 60.0                         # 검사 중 무소식 허용 [s] (12-13: 5 s 였는데 접촉 측정 이동 중에는 검사 노드가
                                               #  상태를 못 보내 10 s 가까이 조용해서 '끊김'으로 잘못 멈췄다)
@@ -874,7 +877,7 @@ class HmiLink:
             if choice != "retry":
                 raise StopJob("평탄화 불합격")
 
-    def run_patch(self, area, region, exclude, d, last, cells):
+    def run_patch(self, area, region, exclude, d, last, cells, row=None):
         """놓을 자리만 v2 로 고름 (12-29 사용자: 영역은 놓인 블록 뒤부터, 나머지는 v2). 반환: v2 의 마지막 답. 할 수 없으면 None (부른 쪽이 전처럼 직접 고름)."""
         if self._flat_gone():
             self.log.warn("[HMI] 평탄화 노드가 없어 메꾸기를 직접 함")
@@ -882,7 +885,7 @@ class HmiLink:
         self.flat_busy = True
         try:
             self.checkpoint()
-            m = self._ask_flat(area, dict(region=region, exclude=exclude, d=round(d, 2), last=last), cells)
+            m = self._ask_flat(area, dict(region=region, exclude=exclude, d=round(d, 2), last=last, dig=PATCH_DIG, every=PATCH_EVERY, ok=PATCH_OK, row=row), cells)
         finally:
             self.flat_busy = False
             self.think(None)

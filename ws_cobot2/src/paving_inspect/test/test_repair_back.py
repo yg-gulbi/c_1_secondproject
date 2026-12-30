@@ -136,7 +136,7 @@ def test_resume_lays_only_what_is_left(tmp_path):
         seen = [N_(cell_id=i, center_uv=q) for i, q in ((1, (372.7, -123.0)), (4, (422.9, -120.4)), (3, (422.9, -120.4)), (2, (422.9, -120.4)))]
         env = dict(vars(N), d=str(tmp_path), area='lower', pattern='P', cell=1, stop_after='back', shoot=lambda n, road=False: shots.append(n), measure=lambda s: (res, seen), frame=N_(to_base=lambda u, v: (float(u), float(v))), lift=Q,
                    st=Any(), log=Any(), hand=Any(), robot=None, r=None, record={}, flat={'areas': {'lower': {'y': -118.15}}}, ForceWatch=lambda r: None, t_start=0.0,
-                   shoot_plate=lambda n: (0, 1, 2, 3), pick_places=lambda shot, p, s, q, c, log: list(zip(s, q)), go_near=lambda at, taken: shots.append(taken), kept=None, stack_top=lambda *a: None, run_reinstall=lay, go_home=lambda *a: None,
+                   shoot_plate=lambda n: (0, 1, 2, 3), pick_places=lambda shot, p, s, q, c, log: list(zip(s, q)), go_near=lambda at, taken, wide: shots.append(taken), kept=None, stack_top=lambda *a: None, run_reinstall=lay, go_home=lambda *a: None,
                    jcfg={'tolerance_mm': 1.0})
         exec(body, env)
         try:
@@ -166,6 +166,17 @@ def test_resumed_blocks_go_to_where_the_photo_says_now():
     assert [p['cell_xy'] for p in got] == [[369.7, -123.0], [404.4, -123.0]] and 'grip_xy' not in got[0]
     assert relay_cells(got[1:], [NS(cell_id=2, center_uv=(394.0, -123.0))], frame, [0.0, 0.0])[0]['grip_xy'] == [404.4, -123.0]
     assert lay_cells(old, was, found) == old                    # 이어서 한 것이 아니면 그대로
+
+
+def test_row_goes_back_to_the_middle_of_the_gap():
+    """12-30 21:09 실제: 기억한 X 401.2 에 내려 걸림. 다진 뒤 빈 자리 가운데 397.1 에 깔아야 함."""
+    from paving_inspect.repair_node import gap_cells
+    row, was, now = [{'cells': [3, 2, 1], 'kind': 'H', 'xy': [401.2, -120.4], 'cell_xy': [401.2, -120.4]}], [{'place_xy': [253.0, 63.0]}], [{'place_xy': [251.6, 65.5]}]
+    assert gap_cells(row, was, now, 397.08)[0]['cell_xy'] == [397.08, -120.4] and row[0]['cell_xy'] == [401.2, -120.4]
+    for same in (gap_cells(row, was, was, 397.08), gap_cells(row, was, now, None), gap_cells(row, was, now, 380.0),       # 기억한 자리에서 집음, 이어서 하기, 너무 멂
+                 gap_cells([dict(row[0], kind='V')], was, now, 397.08)):
+        assert same[0]['cell_xy'] == [401.2, -120.4]
+    assert gap_cells(row * 2, was * 2, now * 2, 397.08) == row * 2
 
 
 @pytest.mark.parametrize('area', ['upper', 'lower'])

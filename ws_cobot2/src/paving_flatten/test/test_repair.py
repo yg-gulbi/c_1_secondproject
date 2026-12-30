@@ -155,6 +155,30 @@ def test_stroke_limit_per_request(monkeypatch, offset, why):
     assert job.next(z, p)[0] is None and job.why == why and job.used == repair.LAST == 10
 
 
+@pytest.mark.parametrize("row,near,far,why", [
+    ((80, 116), 0.0, 6.0, "row"), ((80, 116), 4.0, 8.0, "worse"), ((80, 116), 4.0, 4.0, None), (None, 0.0, 8.0, None), ((0, 10), 0.0, 4.0, None)])
+def test_refill_ends_early(monkeypatch, row, near, far, why):
+    """12-30 jhk 20:31 실제: 놓을 줄은 맞는데 맨 끝에 6.6 mm 쌓여 10번을 다 씀. 줄이 합격이거나 1 mm 넘게 나빠지면 끝낸다. 판정할 수 없게 좁은 줄과 안 준 요청은 전과 같다."""
+    from paving_flatten import route
+    t = region.task(BED, BED, target=22.5)
+    z, p = 22.5 + np.where(U > 250, 4.0, 0.0), t.robot.params()
+    monkeypatch.setattr(flow, "zones", lambda *_: [(0, 304)])
+    monkeypatch.setattr(route, "plan", lambda *_a, **_k: ([np.zeros(8)], dict(kind="시험", score=[0, 0]), [z]))
+    monkeypatch.setattr(repair, "gentle", lambda _z, act, *_: act)
+    job = repair.Job(t, z, TOP, np.random.default_rng(0), ok=2.5, row=row, first=t.worst(z) if row else None)
+    assert job.next(z, p)[0] is not None
+    z = 22.5 + np.where(U > 250, far, np.where((U > 70) & (U < 130), near, 0.0))
+    assert (job.next(z, p)[0] is None) == bool(why) and job.why == why
+
+
+def test_request_ok_limit():
+    """요청의 ok 가 합격 기준. 안 주면 PASS 그대로."""
+    t = region.task(BED, BED, target=22.5)
+    z = np.full(SHAPE, 22.5 + 2.3)
+    assert repair.Job(t, z, TOP, np.random.default_rng(0), ok=2.5).why == "flat"
+    assert repair.Job(t, z, TOP, np.random.default_rng(0)).why != "flat"
+
+
 def test_replan_keeps_request_limit():
     """V2-19. 인도 위치를 다시 잡아도 마지막 관측으로 종료하고 부족량은 보존한다."""
     t = region.task(BED, BED, target=22.5)

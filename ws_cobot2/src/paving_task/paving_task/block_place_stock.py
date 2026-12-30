@@ -1653,8 +1653,12 @@ def main(args=None):
         if hit is None and "z" not in end:                      # 힘 값을 못 읽음, 시간 초과
             stop_with("ROBOT_ERROR", f"{tag}: 기울여 내려가다 멈춤: {why}")
         up = (hit if hit is not None else end["z"]) - dz - job["gravel"]
-        (log.warn if up > PLACE_TILT_HIGH else log.info)(
+        text = (
             f"  {tag}: {deg:.0f}° 기울여 내림, 뒤쪽 모서리가 자갈 {up:+.1f} mm 에서 {'닿음' if hit is not None else '멈춤'} -> 놓음")
+        if up > PLACE_TILT_HIGH:                # rclpy 는 같은 줄에서 등급이 바뀌면 오류를 내 작업이 멈춤 (12-30) → 줄을 나눔
+            log.warn(text)
+        else:
+            log.info(text)
         check_held(d)
         release(AFTER[d])
         prog["holding"], prog["grip_up"] = False, 0.0
@@ -2162,7 +2166,11 @@ def main(args=None):
             m = sum(1 for j in jobs if j["area"] == area)
             order = [first_n + i for i in CL.put_order(jobs[first_n:first_n + m])]
             undo, msg = compare_photo(prog["from_file"], done, order)
-            (log.warn if undo or "더 많음" in msg else log.info)(f"{AREA_KO[area]} 진행 기록과 사진 비교: {msg}")
+            text = (f"{AREA_KO[area]} 진행 기록과 사진 비교: {msg}")
+            if undo or "더 많음" in msg:                # rclpy 는 같은 줄에서 등급이 바뀌면 오류를 내 작업이 멈춤 (12-30) → 줄을 나눔
+                log.warn(text)
+            else:
+                log.info(text)
             link.action(f"{AREA_KO[area]} 기록과 사진 비교: {msg}")
             for k in undo:
                 prog["done"][k] = False
@@ -2508,6 +2516,11 @@ def main(args=None):
             base = rest_force()
             ok = slide(dock(30), 50, base) and slide(dock(0), 10, base)
             w = grip() if ok else None
+            if ok and LV.HIGH_GRIP[0] < w <= LV.HIGH_GRIP[1]:   # 홈 위쪽을 묾: 사람에게 묻기 전에 조금 낮춰 한 번 더 (12-30)
+                log.info(f"  스크래퍼 홈 위를 문 듯 (폭 {w:.1f} mm) -> {LV.PICK_LOWER:.0f} mm 낮춰 다시")
+                release(45)
+                ok = slide(dock(10), 10, base) and slide(dock(-LV.PICK_LOWER), 10, base)
+                w = grip() if ok else None
             if ok and abs(w - LV.HELD) <= LV.HELD_TOL:
                 prog["tool"] = True
                 move(*dock(30)[:3], 10, DOWN_ACC, ori=LV.PICK[3:])
@@ -2918,7 +2931,7 @@ def main(args=None):
             return got
 
         def patch(cells, most):
-            """v2 에 맡겨 고름 (12-29 사용자): 영역은 놓인 블록 뒤부터, 목표 높이는 우리가 놓을 높이. 반환: v2 의 답, 못 하면 None."""
+            """v2 에 맡겨 고름 (12-29 사용자): 영역은 블록을 안 놓은 곳 전체 (12-30 사용자), 목표 높이는 그곳의 평균. 반환: v2 의 답, 못 하면 None."""
             if z is None:
                 return None
             back = front()
@@ -2931,7 +2944,7 @@ def main(args=None):
                 return None
             go_travel(*get_current_posx(ref=DR_BASE)[0][:2])    # 이동 높이로 올라간 뒤 넘김
             release(45)                                         # v2 는 폭 70~79 mm 면 무엇을 쥔 줄 알고 거절함
-            return link.run_patch(job["area"], region, exclude, top - goal, most, cells)
+            return link.run_patch(job["area"], region, exclude, top - goal, most, cells, LV.row_area(ar, group, back))
 
         z, rounds = eyes.ground(ar) if done else see(), 0       # 놓은 블록이 있으면 look_front 가 방금 찍었음
         more = LV.ahead(z, ar, [jobs[k] for k in order[order.index(n) + len(ks):]]) if z is not None and not started else []
@@ -2950,14 +2963,17 @@ def main(args=None):
                 rounds += 1
                 cells = f"{'·'.join(str(k + 1) for k in ks)}번 칸"
                 most = LV.SWEEPS if can else LV.TRIES
-                done_v2 = patch(cells, most)
+                done_v2 = patch(cells, LV.TRIES)                # 12-30: 남은 곳 전체라 3번으로는 모자람. v2 는 합격하면 먼저 끝냄
                 if done_v2:
                     ensure_tcp("메꾸기 뒤")
                     count, z = done_v2.get("strokes") or 0, see()
                     got, text = judge(z) if z is not None else ([], "땅 높이를 못 잼")
                     why = "" if got else "메꾼 뒤 땅 높이를 못 잼"
-                    if got and count == 0:                      # v2 기준으로는 이미 고름 (경계석 옆에 쌓인 것 등): 전처럼 직접
-                        done_v2 = None
+                    if done_v2.get("why") == "worse" and any(c["bad"] for c in got):       # 12-30: 되풀이하지 않고 사람에게 물음
+                        why = "쓸수록 나빠져 메꾸기를 멈춤"
+                    if got and count == 0 and not any(c["bad"] for c in got):      # 12-30 사용자 "v2방식대로": v2 가 합격이라 하면 작은 자국은 직접 쓸지 않고 놓음
+                        log.info(f"  {tag}: v2 기준 합격 -> 쓸지 않고 놓음" + (" (작은 자국은 남음)" if any(c["dent"] for c in got) else ""))
+                        return
                 while not done_v2 and count < most and stuck < LV.STUCK and LV.score(got) > 0:
                     link.action(f"{n + 1}번 칸 ({tag}): 다시 평탄화, 쓸 길 계산 ({count}번 쓸었음)")
                     link.think(cells, count, most)
@@ -3444,8 +3460,12 @@ def main(args=None):
             log.info(f"{AREA_KO[a]}: 다짐판을 카메라로 경계석에 붙여 자리마다 두 번 다짐 (ycs)" if ecfg else f"{AREA_KO[a]}: 다짐판을 Y {LV.PLATE_Y[a]:.2f} 에 댐 (부분 보수와 같은 자리)")
             if line and spots:                                  # 사진은 확인만 함. 자리는 안 옮김
                 gap = [line(x) + LV.CAM_DY - y for x, y in spots]
-                (log.warn if max(map(abs, gap)) > LV.PLATE_Y_WARN else log.info)(
+                text = (
                     "  사진으로 본 가운데와의 차이 " + ", ".join(f"{q:+.1f}" for q in gap) + " mm")
+                if max(map(abs, gap)) > LV.PLATE_Y_WARN:                # rclpy 는 같은 줄에서 등급이 바뀌면 오류를 내 작업이 멈춤 (12-30) → 줄을 나눔
+                    log.warn(text)
+                else:
+                    log.info(text)
             todo[a] = (spots, z, jobs[ks[0]]["gravel"])
         total, n = sum(len(t[0]) for t in todo.values()), 0
         for a, (spots, z, gravel) in todo.items():

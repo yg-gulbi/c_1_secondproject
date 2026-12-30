@@ -104,6 +104,32 @@ def rough_height(depth, K, T, uv, half, z, frame):
     return z
 
 
+def _line_level(A, z, level, need, usual):
+    """보이는 블록의 가운데가 한 줄이라 세 점으로 면을 못 정할 때: 폭 방향 기울기는 앞에서 넓게 찍은 사진의 것(line_slope)을 쓰고 나머지만 맞춘다.
+    12-30 20:48 실제: HHHVVVVVVHHH 의 첫 줄을 빼고 그 위에서 찍으니 세로 블록 6장만 보여 두 번 모두 no_level. 못 정하면 None."""
+    b = float(level['line_slope'])
+    r, best = z - b * A[:, 1], None
+    for i, j in combinations(range(len(z)), 2):
+        if abs(A[i, 0] - A[j, 0]) < 20:
+            continue
+        a = (r[i] - r[j]) / (A[i, 0] - A[j, 0])
+        k = np.array([a, b, r[i] - a * A[i, 0]])
+        if not usual(k):
+            continue
+        use = np.abs(A @ k - z) <= level['inlier_mm']
+        key = (int(use.sum()), float(z[use].mean()))
+        if best is None or key > best[0]:
+            best = (key, use)
+    if best is None or best[0][0] < need:
+        return None
+    X, y, w = A[best[1]][:, [0, 2]], r[best[1]], np.ones(best[0][0])
+    for _ in range(30):
+        a, c = np.linalg.lstsq(X * w[:, None], y * w, rcond=None)[0]
+        w = 1.0 / np.maximum(np.abs(X @ [a, c] - y), level['refit_mm'])
+    k = np.array([a, b, c])
+    return k if usual(k) else None
+
+
 def find_level(depth, K, T, cells, frame, block, surface, level):
     """배치 전체 칸의 높이에서 블록 윗면 기준면 z = a x + b y + c 를 찾는다.
     반환 (계수 또는 None, 이유, 카메라 바로 밑에서 평소 블록 면과의 높이 차).
@@ -138,7 +164,8 @@ def find_level(depth, K, T, cells, frame, block, surface, level):
         if best is None or key > best[0]:
             best = (key, use)
     if best is None or best[0][0] < need:
-        return None, 'no_level', None
+        k = None if level.get('line_slope') is None else _line_level(A, pts[:, 2], level, need, usual)
+        return (None, 'no_level', None) if k is None else (k, None, off(k))
     # 몇 mm 솟은 칸이 섞여도 면이 끌려가지 않게, 많이 벗어난 칸일수록 무게를 줄여 다시 맞춘다
     Ai, zi, w = A[best[1]], pts[best[1], 2], np.ones(best[0][0])
     for _ in range(30):
