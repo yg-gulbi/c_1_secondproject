@@ -243,6 +243,7 @@ class DashNode(Node):
                              daemon=True).start()
         self.lock = threading.Lock()
         self.status, self.status_time, self.joint_time = None, 0.0, 0.0
+        self.hmi_time = 0.0                  # 12-30 chan (사용자 "HMI 연결 표시등"): HMI 가 보낸 마지막 연결 신호(heartbeat) 시각
         self.events = deque(maxlen=300)      # 알람·상태·사용자 선택 이력
         self.last_alarm_id = None
         self.last_state = None
@@ -546,6 +547,8 @@ class DashNode(Node):
         except json.JSONDecodeError:
             return
         cmd = c.get("cmd")
+        with self.lock:
+            self.hmi_time = time.time()      # HMI 가 보내는 명령·연결 신호 모두 = HMI 가 살아 있음
         if cmd == "heartbeat":
             return
         text = {"action": f"알람 처리: {P.ACTIONS.get(c.get('name'), c.get('name'))}",
@@ -708,6 +711,7 @@ class DashNode(Node):
             now = time.time()
             return {"time": time.strftime("%H:%M:%S"), "task_ok": now - self.status_time < LINK_TIMEOUT,
                     "robot_ok": now - self.joint_time < LINK_TIMEOUT, "status": self.status,
+                    "hmi_ok": now - self.hmi_time < P.HEARTBEAT_TIMEOUT,     # 12-30 chan: HMI 연결 (작업 노드 E14 와 같은 기준)
                     "force_warn": P.FORCE_WARN_N, "force_danger": P.FORCE_DANGER_N,   # 힘 표시선 (2026-12-14, HMI 와 같음)
                     "hint": P.STATE_HINT.get(self.status["state"], "") if self.status else "",
                     "alarm_e": P.ALARM_E, "events": list(self.events)[-60:],
