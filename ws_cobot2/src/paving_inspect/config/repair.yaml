@@ -1,3 +1,14 @@
-# 07 부분 보수 한 번에 (repair): 블록 빼기 → 판정·밀기 → 다지기. 단계별 값은 각 단계의 설정 파일을 그대로 쓴다
-#   블록 빼기·도로에 놓기: repair_lift.yaml   밀기·판정: repair_scrap.yaml   다지기: repair_tamp.yaml, tamp_flat.yaml
+# 07 부분 보수 한 번에 (repair): 블록 빼기 → 판정·고르기 → 다지기. 단계별 값은 각 단계의 설정 파일을 그대로 쓴다
+#   블록 빼기·도로에 놓기: repair_lift.yaml   직접 밀기·판정: repair_scrap.yaml   다지기: repair_tamp.yaml, tamp_flat.yaml
 log_dir: "~/c1_logs/repair"
+
+flat:                             # 고르기를 평탄화 v2 (paving_flatten flatten_serve) 에 맡김 (12-30 사용자). repair_flat.py
+  method: v2                      # v2 | push (전처럼 repair_scrap 으로 직접 밀기만)
+  last: 4                         # 최대 쓸기 수. 아래 세 값은 12-30 09:43 v2 실기(74 mm 구멍, 3번 쓸고 1.82 mm 합격)와 같음
+  every: 1                        # 몇 번 쓸 때마다 찍을지
+  dig: 2.4                        # 처음 파임 mm. 찍을 때마다 v2 가 다시 맞춤
+  close:                          # 빈 자리 바로 위에서 찍기. 팔이 안 닿는 먼 칸은 저절로 평소 자리에서 찍음
+    use: true
+    offset: [26.8, -78.8, 214.7]  # 빈 자리 가운데에서 TCP 까지 (Z 는 TCP 높이). 12-30 실기의 자리 [423.1, -199.7, 214.7] - [396.3, -120.9]
+    orient: [153.5, 179.9, 154.1] # 그때의 자세
+    turn_max: 100.0               # 지금 자세에서 한 관절이 이보다 많이 돌아야 하면 쓰지 않음 (도)
