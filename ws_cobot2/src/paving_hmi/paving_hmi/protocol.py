@@ -205,6 +205,7 @@ STATE_HINT = {
 MANUAL_STATES = (IDLE, READY, STOPPED, DONE)
 HAND_TOPIC = "/onrobot_joint_states"       # RG2 손가락 관절 (paving_flatten stroke_node 의 gripper 파라미터 + _joint_states)
 SCRAPER_HELD_MM = 19.6                     # 스크래퍼 손잡이 홈 사이 폭 (paving_flatten stroke_node.HELD)
+HAND_EMPTY_MM = 88.0             # 12-31 chan: 그리퍼 폭이 이보다 넓으면 빈 손 (활짝 열림 약 98 mm, 블록·도구를 쥐면 80 mm 아래)
 # 관절 조작 창 (2026-12-14): 슬라이더 범위 = 두산 관절 한계 - 2.5° (HMI 안전 감시 정지선 guard.MARGIN_DEG 와 같음) [°]
 JOG_LIMIT_DEG = [357.5, 92.5, 132.5, 357.5, 132.5, 357.5]
 JOG_VEL = 20.0        # 관절 이동 속도·가속도 [°/s, °/s²] (작업 노드 movej, 다시 HMI 속도 %가 곱해짐)

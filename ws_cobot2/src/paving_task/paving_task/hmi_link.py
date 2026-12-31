@@ -685,7 +685,12 @@ class HmiLink:
             if why:
                 self.st["action"] = f"계획 적용: 초기화 안 함 ({why}), [시작]은 이어서 하기"
                 return
+            # 12-31 chan (bugs_1230 1번): [계획 적용] 바로 뒤 [시작]으로 이미 RUNNING 이 됐으면 늦은 초기화가 상태를 READY 로
+            #   덮어써서, 일하는 중인데 '대기'로 보였음 (시작 버튼 깜빡임·일시정지 안 먹음) → 진행 상황만 비우고 상태는 그대로
+            keep = self.st["state"] if self.st["state"] not in (READY, STOPPED, DONE, IDLE) else None
             self._reset_view()
+            if keep:
+                self.st["state"] = keep
             self.st["action"] = "계획 적용 (처음부터 다시: 진행 상황 초기화)"
         self.on_reset()
 

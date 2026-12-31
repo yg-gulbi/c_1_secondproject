@@ -31,3 +31,17 @@ def test_no_retry_when_done_or_holding():
     w = _win()
     M.MainWindow.repair_done(w, {"state": "fail", "holding": True, "area": "upper", "cell": 2, "gone": [2], "msg": ""})
     assert "다시 보수" not in _buttons(w)
+
+
+def test_open_gripper_overrides_false_holding():
+    """bugs_1230 4번: 노드가 '쥔 채'라고 해도 그리퍼가 활짝 열려 있으면 빈 손 → [다시 보수] 보임."""
+    w = _win()
+    w.node.hand_empty.return_value = True
+    w.node.hand_w = 98.0
+    r = {"state": "fail", "holding": True, "area": "upper", "cell": 2, "gone": [2], "msg": ""}
+    M.MainWindow.repair_done(w, r)
+    assert r["holding"] is False and "다시 보수" in _buttons(w)
+    w = _win()
+    w.node.hand_empty.return_value = None                  # 폭을 모름 → 노드 말대로
+    M.MainWindow.repair_done(w, {"state": "fail", "holding": True, "area": "upper", "cell": 2, "gone": [2], "msg": ""})
+    assert "다시 보수" not in _buttons(w)

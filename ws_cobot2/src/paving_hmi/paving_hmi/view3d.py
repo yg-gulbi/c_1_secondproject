@@ -407,6 +407,11 @@ if HAVE_3D:
                              (scene.mesh(rgba("#7f8c8d")), None)]
             self.block = scene.mesh(C_BLOCK)
             self.block.hide()
+            # 12-31 사용자 "집은 개수대로 1개 2개 3개": 3장 적재 방식은 한 번에 1~3장 (불량을 빼면 1·2장) → 쥔 장수만큼 그림
+            self.hold_n = 1
+            self.block_more = [scene.mesh(C_BLOCK), scene.mesh(C_BLOCK)]
+            for it in self.block_more:
+                it.hide()
             # 스크래퍼 (12-15): 손가락 사이에서 툴 z 방향으로 날 끝까지 P.FLAT_TCP_MM. scraper=True 일 때만 보임
             self.scraper = False
             self.scr = [scene.mesh(rgba("#566573")), scene.mesh(rgba("#2c3e50"))]   # 손잡이 막대, 날 판
@@ -461,6 +466,8 @@ if HAVE_3D:
                 it.setVisible(on)
             if not on:
                 self.block.hide()
+                for it in self.block_more:
+                    it.hide()
 
         def base_tf(self):
             m = np.eye(4)
@@ -491,7 +498,7 @@ if HAVE_3D:
                 #   12-15 다시 (사용자 "블럭도 90도 돌려서 잡네"): 손가락은 블록 길이(75 mm)를 잡음 → 손끝 간격 75 mm = 관절 0.01 (0.0 → 75.6)
                 tgt = 0.01 if self.hold else (robot_model.RG2.Q_CLOSED if closed else robot_model.RG2.Q_OPEN)
                 self.gq = approach(self.gq, tgt, dt, 8.0)
-            sig = (tuple(round(v, 2) for v in self.q), self.base_y, self.hold, round(self.gq, 3), self.scraper, self.tamper, self.roller, self.hold_dir)
+            sig = (tuple(round(v, 2) for v in self.q), self.base_y, self.hold, round(self.gq, 3), self.scraper, self.tamper, self.roller, self.hold_dir, self.hold_n)
             if sig == self._sig:
                 return
             self._sig = sig
@@ -552,12 +559,26 @@ if HAVE_3D:
                 #   잡는 자세(RZ + 90)에서 플랜지 X = 로봇 Y = 적재대 블록 길이 방향 → 길이는 플랜지 X (손가락이 길이를 잡음)
                 # 12-23 chan (사용자 "포설 위치는 가로인데 세로로 꼬라박고 있네"): 2차 작업 노드는 H 는 95 mm 로 벌려 길이를,
                 #   V 는 45 mm 로 벌려 폭을 잡고 놓을 때 그리퍼 각은 같음 (paving_task sequence OPEN·place). → V 는 길이가 플랜지 Y
-                if self.hold_dir == "V":
-                    bl, bw = bw, bl
-                self.block.setTransform(_np_mat(box(0, 0, tip - bt - 0.004, bl, bw, bt)))
-                self.block.show()
+                n = max(1, min(3, int(self.hold_n or 1)))
+                if n > 1:
+                    # 3장 적재: 손가락이 블록 폭 n 장을 한꺼번에 물음 (폭 방향 = 손가락 방향 = 플랜지 X), 길이는 플랜지 Y
+                    pos = [(k - (n - 1) / 2) * bw for k in range(n)]
+                    for it, cx in zip([self.block] + self.block_more, pos):
+                        it.setTransform(_np_mat(box(cx, 0, tip - bt - 0.004, bw * 0.96, bl, bt)))
+                        it.show()
+                    for it in self.block_more[n - 1:]:
+                        it.hide()
+                else:
+                    if self.hold_dir == "V":
+                        bl, bw = bw, bl
+                    self.block.setTransform(_np_mat(box(0, 0, tip - bt - 0.004, bl, bw, bt)))
+                    self.block.show()
+                    for it in self.block_more:
+                        it.hide()
             else:
                 self.block.hide()
+                for it in self.block_more:
+                    it.hide()
 
     # ------------------------------------------------------------------ ① 적재대
     class Stock3D(Scene3D):

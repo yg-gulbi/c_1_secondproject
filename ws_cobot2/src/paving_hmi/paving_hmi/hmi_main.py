@@ -235,6 +235,13 @@ class HmiNode(Node):
             self.hand_w = float(2 * (math.cos(msg.position[0] + 0.76794) * 55 - 14.4 + 108.505 * math.cos(1.41371)) - 7.3)
             self.hand_time = time.time()
 
+    def hand_empty(self):
+        """12-31 chan (bugs_1230 4번): 손가락이 활짝 열려 있으면(빈 그리퍼 약 98 mm, 쥔 블록·도구는 80 mm 아래) True.
+        폭을 모르면 None."""
+        if self.hand_w is None or time.time() - self.hand_time > 2.0:
+            return None
+        return self.hand_w > P.HAND_EMPTY_MM
+
     def scraper_grip(self):
         """손가락 폭이 스크래퍼 손잡이를 쥔 폭인가 (True/False), 폭을 모르면 None."""
         if self.hand_w is None or time.time() - self.hand_time > 2.0:
@@ -3703,6 +3710,12 @@ class MainWindow(QMainWindow):
 
     def repair_done(self, r):
         st = r["state"]
+        # 12-31 chan (bugs_1230 4번): 보수 노드는 예상 못 한 오류면 실제로 쥐었는지 안 보고 '쥔 채'로 보냄
+        #   → 그리퍼 폭이 활짝 열려 있으면 안 쥔 것으로 고쳐 봄 ([다시 보수] 버튼도 이 값을 따름)
+        node = getattr(self, "node", None)
+        if r.get("holding") and node is not None and hasattr(node, "hand_empty") and node.hand_empty() is True:
+            r["holding"] = False
+            self.log("INFO", f"부분 보수: 노드는 '쥔 채'라고 했지만 그리퍼가 열려 있음 (폭 {node.hand_w:.0f} mm) → 빈 그리퍼로 봄")
         area = P.AREAS.get(r.get("area"), r.get("area"))
         if st == "done":
             ok = r.get("ok")

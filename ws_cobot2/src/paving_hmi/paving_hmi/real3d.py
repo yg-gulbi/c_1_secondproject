@@ -589,6 +589,8 @@ if V3.HAVE_3D:
                 self.arm.hold = live and self.working() and self.phase in ("이동", "내려놓기")
                 b = self.blocks[self.current] if self.blocks and 0 <= self.current < len(self.blocks) else None
                 self.arm.hold_dir = b["dir"] if b else "H"          # 12-23 chan: 쥔 블록 방향 = 지금 놓는 블록
+                # 12-31 사용자 "집은 개수대로": 작업 노드는 집은 뒤 실제로 쥔 칸만 '작업 중'으로 남김 (불량을 빼서 1·2장이면 나머지는 대기로)
+                self.arm.hold_n = max(1, min(3, sum(1 for st in self.states if st == V3.P.CELL_DOING)))
             if not self.working() or live:
                 self.fly.hide()
                 for it in self.fly_more:
