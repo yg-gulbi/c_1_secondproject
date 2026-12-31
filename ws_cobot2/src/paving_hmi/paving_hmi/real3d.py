@@ -143,7 +143,7 @@ if V3.HAVE_3D:
             """CAD 메시 (mm, 원점 → 로봇 (x, y, z), 축은 로봇과 같음) → 장면 항목. (12-15)"""
             v = vf[0].astype(float)
             sv = np.stack([-(v[:, 1] + y) / self.U, (v[:, 0] + x) / self.U, (v[:, 2] + z - Z_TABLE) / self.U], axis=1)
-            it = gl.GLMeshItem(meshdata=gl.MeshData(vertexes=sv, faces=vf[1]), shader=V3.BRIGHT, smooth=False,
+            it = V3.QMesh(meshdata=gl.MeshData(vertexes=sv, faces=vf[1]), shader=V3.BRIGHT, smooth=False,
                                color=color, glOptions="opaque")
             self.addItem(it)
             if self.world is not None:
@@ -161,12 +161,12 @@ if V3.HAVE_3D:
             return it
 
         def label(self, text, x, y, z, size=9):
-            t = gl.GLTextItem(pos=self.w(x, y, z), text=text, color=V3.T_DIM, font=QFont(FONT, size, QFont.Bold))
+            t = V3.QText(pos=self.w(x, y, z), text=text, color=V3.T_DIM, font=QFont(FONT, size, QFont.Bold))
             self.addItem(t)
             return t
 
         def textr(self, size=9):
-            t = gl.GLTextItem(pos=(0, 0, 0), text="", color=V3.T_MAIN, font=QFont(FONT, size, QFont.Bold))
+            t = V3.QText(pos=(0, 0, 0), text="", color=V3.T_MAIN, font=QFont(FONT, size, QFont.Bold))
             self.addItem(t)
             return t
 

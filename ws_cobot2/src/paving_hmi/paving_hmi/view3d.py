@@ -20,6 +20,7 @@
   sudo apt install python3-pyqtgraph python3-opengl python3-pyqt5.qtopengl
 """
 import math
+import os
 import time
 
 from PyQt5.QtCore import QSettings, Qt, QTimer
@@ -28,6 +29,10 @@ from PyQt5.QtWidgets import QButtonGroup, QHBoxLayout, QLabel, QPushButton, QSta
 
 try:
     import numpy as np
+    # 12-31 chan (CPU 측정): PyOpenGL 은 GL 명령마다 glGetError 를 불러서 3D CPU 의 큰 몫 (20초에 35만 번).
+    #   OpenGL.GL 을 처음 부르기 전에 꺼야 함. GL 오류를 찾을 땐 PAVING_GL_CHECK=1
+    import OpenGL
+    OpenGL.ERROR_CHECKING = os.environ.get("PAVING_GL_CHECK") == "1"
     import pyqtgraph.opengl as gl
     HAVE_3D, WHY_NO_3D = True, ""
 except Exception as e:          # 패키지 없음 → 2D 만
@@ -143,7 +148,60 @@ def put(item, x, y, z, sx=1.0, sy=1.0, sz=1.0):
 
 
 if HAVE_3D:
-    class FaceMesh(gl.GLMeshItem):
+    # 12-31 chan (사용자 "30 프레임 말고 20 으로"): 3D 는 초당 최대 FPS_3D 번만 그림. 물체가 보내는 그리기 요청은
+    #   모아 두었다가 다음 틱에 한 번 (예전엔 타이머 30 + 물체마다 따로 → 초당 31~41번). 바꾸려면 PAVING_3D_FPS
+    FPS_3D = max(5, min(60, int(os.environ.get("PAVING_3D_FPS", "20") or 20)))
+    FRAME_MS = int(round(1000.0 / FPS_3D))
+    ORBIT_DT = 0.9 / FPS_3D                               # 공전도 틱마다 (FPS_3D)
+    ALWAYS_REDRAW = os.environ.get("PAVING_3D_ALWAYS") == "1"
+    from pyqtgraph import functions as _pgfn
+    from pyqtgraph.Transform3D import Transform3D as _T3
+
+    class QMesh(gl.GLMeshItem):
+        """12-31 chan: 위치·보이기가 그대로면 아무것도 안 함 (같은 값을 매 프레임 넣어도 다시 그리기 요청이 안 감)."""
+
+        def setTransform(self, tr):
+            tr = _T3(tr)
+            if tr == self.transform():
+                return
+            super().setTransform(tr)
+
+        def setVisible(self, vis):
+            if bool(vis) == self.visible():
+                return
+            super().setVisible(vis)
+
+    class QText(gl.GLTextItem):
+        """12-31 chan: 글자·자리·색·글꼴이 그대로면 아무것도 안 함."""
+
+        def setData(self, **kw):
+            if kw and all(self._same(k, v) for k, v in kw.items()):
+                return
+            super().setData(**kw)
+
+        def _same(self, k, v):
+            cur = getattr(self, k, None)
+            if cur is None:
+                return False
+            try:
+                if k == "pos":
+                    return len(cur) == len(v) and all(float(a) == float(b) for a, b in zip(cur, v))
+                if k == "color":
+                    return _pgfn.mkColor(v) == cur
+                return v == cur
+            except (TypeError, ValueError):
+                return False
+
+        def setVisible(self, vis):
+            if bool(vis) == self.visible():
+                return
+            super().setVisible(vis)
+
+    def _cam_key(o):
+        c = o["center"]
+        return (o["distance"], o["elevation"], o["azimuth"], o.get("fov"), c.x(), c.y(), c.z())
+
+    class FaceMesh(QMesh):
         """상자 하나. 색을 주면 면마다 밝기를 달리 칠한다 (윗면 밝게, 옆면 어둡게). 같은 색이면 다시 안 칠함."""
 
         SHADE = np.array(FACE_SHADE)
@@ -178,6 +236,7 @@ if HAVE_3D:
             self.empty_text = empty_text
             self.extra = {}                    # set_extra 로 받는 3D 전용 값
             self.t, self._last, self.user_t, self.tween = 0.0, time.time(), 0.0, None
+            self._dirty = True                # 12-31 chan: 다음 틱에 그릴 것이 있음
             self.home_dist, self.home_center = 10.0, QVector3D(0, 0, 0)
             self.arm = None                    # M0609 (place_robot 에서 만듦)
             self.world = None                  # 거리 묶음 (make_world). 만들어지는 것들이 여기 붙음 → 통째로 돌림
@@ -196,14 +255,14 @@ if HAVE_3D:
             self.setCameraPosition(distance=self.home_dist, elevation=self.ELEV, azimuth=self.AZIM)
             self.timer = QTimer(self)
             self.timer.timeout.connect(self._tick)
-            self.timer.start(33)
+            self.timer.start(FRAME_MS)     # 12-31 chan: 33 ms(30 fps) → FPS_3D
 
         # ---- 만들기 도우미
         def mesh(self, color=C_BLOCK, shader="faces", opts="opaque", depth=0, md=None):
             if shader == "faces" and md is None:
                 it = FaceMesh(color, opts)
             else:
-                it = gl.GLMeshItem(meshdata=md or _box_md(), color=color, shader=shader, smooth=False, glOptions=opts)
+                it = QMesh(meshdata=md or _box_md(), color=color, shader=shader, smooth=False, glOptions=opts)
             it.setDepthValue(depth)
             self.addItem(it)
             if self.world is not None:
@@ -215,7 +274,7 @@ if HAVE_3D:
             return self.mesh(color=(0.24, 0.65, 1.0, 0.3), shader=None, opts="translucent", depth=20)
 
         def text(self, size=10, color=T_MAIN, bold=False):
-            it = gl.GLTextItem(text="", color=color, font=QFont(FONT, size, QFont.Bold if bold else QFont.Normal))
+            it = QText(text="", color=color, font=QFont(FONT, size, QFont.Bold if bold else QFont.Normal))
             it.setDepthValue(30)
             self.addItem(it)
             if self.world is not None:
@@ -288,7 +347,11 @@ if HAVE_3D:
                 if k >= 1.0:
                     self.tween = None
             elif not self.busy() and time.time() - self.user_t > 6.0:
-                o["azimuth"] = (o["azimuth"] + 4.0 * dt + 180) % 360 - 180     # 천천히 공전 (4°/s)
+                # 천천히 공전 (4°/s). 12-31 chan: 15 fps 로만 돌림 (공전 때문에 30 fps 로 계속 다시 그리던 것)
+                self._orbit_dt = getattr(self, "_orbit_dt", 0.0) + dt
+                if self._orbit_dt >= ORBIT_DT:
+                    o["azimuth"] = (o["azimuth"] + 4.0 * self._orbit_dt + 180) % 360 - 180
+                    self._orbit_dt = 0.0
 
         def mousePressEvent(self, ev):
             self.user_t, self.tween = time.time(), None
@@ -318,8 +381,21 @@ if HAVE_3D:
             self.animate(dt)
             if hasattr(self, "world_tick"):    # 12-28 chan: 실좌표 탭 공통 (더미·보수로 뺀 블록)
                 self.world_tick()
+            # 12-31 chan (CPU 측정: 3D 를 켜면 HMI 가 코어 하나를 100%): 예전엔 안 바뀌어도 매 프레임 다시 그림.
+            #   물체(팔·블록·색·글자·보이기)는 바꿀 때 pyqtgraph 가 알아서 다시 그리기를 요청하므로,
+            #   여기선 카메라가 움직였을 때만 요청. 예전처럼 늘 그리려면 PAVING_3D_ALWAYS=1
+            cam = _cam_key(self.opts)
             self._camera(dt)
-            self.update()
+            if ALWAYS_REDRAW or self._dirty or _cam_key(self.opts) != cam:
+                self._dirty = False
+                self._redraw()
+
+        def update(self):
+            """12-31 chan: 물체·마우스가 부르는 그리기 요청 → 표시만 (실제 그리기는 _tick, 초당 최대 FPS_3D 번)."""
+            self._dirty = True
+
+        def _redraw(self):
+            gl.GLViewWidget.update(self)
 
         def animate(self, dt):
             pass
@@ -390,7 +466,7 @@ if HAVE_3D:
             self.parts = []
             for name, parts in self.model.links:
                 for v, f, org in parts:
-                    it = gl.GLMeshItem(meshdata=gl.MeshData(vertexes=v, faces=f), color=rgba("#f2f4f5"),
+                    it = QMesh(meshdata=gl.MeshData(vertexes=v, faces=f), color=rgba("#f2f4f5"),
                                        shader=BRIGHT, smooth=False, glOptions="opaque")
                     scene.addItem(it)
                     self.parts.append((name, org, it))
@@ -398,7 +474,7 @@ if HAVE_3D:
             if self.rg2:                       # (메시 항목, 플랜지 기준 4x4)
                 self.grip = []
                 for v, f, kind, tf in self.rg2.parts:
-                    it = gl.GLMeshItem(meshdata=gl.MeshData(vertexes=v, faces=f), shader=BRIGHT, smooth=False,
+                    it = QMesh(meshdata=gl.MeshData(vertexes=v, faces=f), shader=BRIGHT, smooth=False,
                                        color=rgba("#e5e8e8" if kind == "body" else "#2c3e50"), glOptions="opaque")
                     scene.addItem(it)
                     self.grip.append((it, tf))
@@ -420,7 +496,7 @@ if HAVE_3D:
             if cad is not None:
                 for it in self.scr:
                     scene.removeItem(it)
-                it = gl.GLMeshItem(meshdata=gl.MeshData(vertexes=cad[0] / 1000.0, faces=cad[1]), shader=BRIGHT,
+                it = QMesh(meshdata=gl.MeshData(vertexes=cad[0] / 1000.0, faces=cad[1]), shader=BRIGHT,
                                    smooth=False, color=rgba("#2c3e50"), glOptions="opaque")
                 scene.addItem(it)
                 self.scr = [it]
@@ -431,7 +507,7 @@ if HAVE_3D:
             self.tamper = False
             tcad = robot_model.cad_stl("rg2_tamper_06")
             if tcad is not None:
-                it = gl.GLMeshItem(meshdata=gl.MeshData(vertexes=tcad[0] / 1000.0, faces=tcad[1]), shader=BRIGHT,
+                it = QMesh(meshdata=gl.MeshData(vertexes=tcad[0] / 1000.0, faces=tcad[1]), shader=BRIGHT,
                                    smooth=False, color=rgba("#7d6608"), glOptions="opaque")
                 scene.addItem(it)
                 self.tmp = [it]
@@ -446,7 +522,7 @@ if HAVE_3D:
             for name, col in (("rg2_roller_fork_v6", "#34495e"), ("rg2_roller_wheel_v6", "#d35400")):
                 rc = robot_model.cad_stl(name)
                 if rc is not None:
-                    it = gl.GLMeshItem(meshdata=gl.MeshData(vertexes=rc[0] / 1000.0, faces=rc[1]), shader=BRIGHT,
+                    it = QMesh(meshdata=gl.MeshData(vertexes=rc[0] / 1000.0, faces=rc[1]), shader=BRIGHT,
                                        smooth=False, color=rgba(col), glOptions="opaque")
                     scene.addItem(it)
                     it.hide()

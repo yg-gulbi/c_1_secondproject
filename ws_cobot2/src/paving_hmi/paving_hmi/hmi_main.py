@@ -4562,6 +4562,37 @@ class MainWindow(QMainWindow):
         return self.findChild(QPushButton, f"act_{name}")
 
 
+_NEVER = lambda: False      # noqa: E731  wait_for_ready_callbacks 는 인자가 같아야 대기 목록을 다시 씀 (매번 새 lambda 면 매번 새로 만듦)
+
+
+def spin_ready(exe):
+    """12-31 chan: 준비된 콜백을 하나 실행하면 True, 할 일이 없으면 False (spin_once(0) 과 같게 + 할 일 유무).
+    콜백 안 예외는 spin_once 처럼 다시 던짐. rclpy 안쪽 함수가 없으면(버전이 바뀜) spin_once 로 돌리고 True."""
+    from rclpy import executors as X
+    if not all(hasattr(exe, a) for a in ("_enter_spin", "_exit_spin", "wait_for_ready_callbacks")):
+        exe.spin_once(timeout_sec=0.0)
+        return True
+    idle = tuple(getattr(X, n) for n in ("TimeoutException", "ShutdownException", "ConditionReachedException") if hasattr(X, n))
+    exe._enter_spin()
+    try:
+        for attempt in range(2):
+            # rclpy 는 대기 0 s 면 콜백을 하나 내준 바로 뒤에도 시간 초과를 던짐 (남은 메시지가 있어도) →
+            #   한 번은 새 대기 목록으로 다시 봐서 그래도 없을 때만 "할 일 없음" (테스트 test_each_message_once)
+            try:
+                handler, _, _ = exe.wait_for_ready_callbacks(0.0, None, _NEVER)
+                break
+            except idle:
+                if attempt:
+                    return False
+        handler()
+        if handler.exception() is not None:
+            raise handler.exception()
+        handler.result()
+        return True
+    finally:
+        exe._exit_spin()
+
+
 def main(args=None):
     from rclpy.signals import SignalHandlerOptions
     rclpy.init(args=args, signal_handler_options=SignalHandlerOptions.NO)   # 12-23 chan: 신호는 HMI 종료 경로가 받음
@@ -4591,9 +4622,12 @@ def main(args=None):
             app.quit()
             return
         # 12-23 chan (리뷰 20): 10 ms 마다 30 ms 까지 잡던 것 → 20 ms 마다 최대 8 ms (나머지는 화면·버튼에)
+        # 12-31 chan (CPU 측정): 예전엔 처리할 게 없어도 40번 / 8 ms 를 다 돌았음. rclpy 는 할 일이 떨어질 때마다
+        #   대기 목록을 새로 만들어서 그게 HMI CPU 의 절반 → 할 일이 없으면 이 틱은 끝 (밀렸을 땐 예전처럼 최대 40개·8 ms)
         t_end = time.monotonic() + 0.008
-        for _ in range(40):                     # spin_once(0) 은 처리할 게 없으면 바로 돌아옴
-            exe.spin_once(timeout_sec=0.0)
+        for _ in range(40):
+            if not spin_ready(exe):
+                break
             if time.monotonic() > t_end:
                 break
 
