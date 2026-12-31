@@ -178,6 +178,7 @@ class HmiNode(Node):
         if HAVE_ROSLOG:
             self.create_subscription(RosLog, "/rosout", self.on_rosout, 100)
         self.joint_deg, self.joint_time = None, 0.0
+        self.joint_vel = None                       # 12-31 chan: 관절 속도 [°/s] (DB 기록용으로 robot_monitor 에 실음)
         # 12-28 chan (사용자 "실측에서 AR 위치가 실시간으로 안 바뀜"): 관절값 2초치 (메시지 시각, 관절) → AR 이 영상 찍힌 시각의 자세를 고름
         self.joint_hist = deque(maxlen=250)
         self.ar_stamp = 0.0
@@ -386,6 +387,7 @@ class HmiNode(Node):
         if len(msg.position) >= 6:
             self.joint_deg = [math.degrees(p) for p in msg.position[:6]]
             self.joint_time = time.time()
+            self.joint_vel = [math.degrees(v) for v in msg.velocity[:6]] if len(msg.velocity) >= 6 else None
             self.guard.on_joint(self.joint_deg, self.joint_time)
             st = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
             self.joint_hist.append((st, self.joint_time, self.joint_deg))
@@ -1571,14 +1573,16 @@ class MainWindow(QMainWindow):
             or (self.stock_alive() and m.get("state") == "measuring")
 
     def interlock(self, kind):
-        """kind: task(시작·공정·계획) / manual(홈·그리퍼·관절) / inspect / stock. (가능, 이유).
+        """kind: task(시작·공정·계획) / manual(홈·관절) / gripper(그리퍼 열기·닫기) / inspect / stock. (가능, 이유).
+        12-31 chan (사용자 "두산 안전정지 걸릴 때 그리퍼 열기 닫기 버튼만 살려줘"): gripper 는 두산 안전 정지만 통과
+        (RG2 는 두산 동작 명령이 아니라 그리퍼 쪽으로 바로 감, 팔은 안 움직임). 사전 정지·CCTV·연결 없음 등 나머지 잠금은 그대로.
         로봇을 움직이는 것끼리 겹치지 않게: 작업 노드 운전·수동, HMI 가 맡긴 검사·재고, 계획 답 대기, 안전 정지·사전 정지."""
         if self.closing:
             return False, "HMI 종료 중"
         if getattr(self, "cctv_on", False):            # 12-30 사용자 "전부 막아 자동때처럼": 사람이 있는 동안 수동 동작도 모두 막음
             return False, f"CCTV 접근 경고 중 ({P.CCTV_ALARM}) → 사람이 나간 뒤 다시"
         g = self.node.guard
-        if g.available and g.is_fault():
+        if g.available and g.is_fault() and kind != "gripper":
             return False, "두산 안전 정지 상태: 먼저 [안전 정지 해제]"
         if g.tripped:
             return False, "사전 정지 상태: 원인 확인 뒤 [재무장]"
@@ -1602,7 +1606,7 @@ class MainWindow(QMainWindow):
                 return False, "로봇이 움직이는 중"
             if s.get("state") not in P.MANUAL_STATES:
                 return False, "작업 노드가 일하는 중"
-        if kind in ("manual", "inspect", "stock") and s.get("state") not in P.MANUAL_STATES:
+        if kind in ("manual", "gripper", "inspect", "stock") and s.get("state") not in P.MANUAL_STATES:
             return False, "작업 노드가 일하는 중"
         if kind != "inspect" and self.insp_busy():
             return False, "단차 검사 중"
@@ -1937,7 +1941,7 @@ class MainWindow(QMainWindow):
                 self.log("WARN", "로봇 상태 응답이 없어 안전 감시가 유효하지 않습니다. 연결을 확인하세요")
                 return
         if cmd == "control" and kw.get("command") in ("home", "gripper_open", "gripper_close", "move_joint", "move_line") \
-                and not self.check_lock("manual", text):
+                and not self.check_lock("gripper" if kw.get("command") in ("gripper_open", "gripper_close") else "manual", text):
             return
         if cmd in ("start", "resume"):                   # 12-28 chan (P-1): [시작] 흐름이면 ③ 뒤 ④ 를 이어서 요청
             self.run_full, self.auto_insp_sent = True, False
@@ -4346,17 +4350,26 @@ class MainWindow(QMainWindow):
         self.btn_safe_reset.setEnabled(g.is_fault() and self.role in ("operator", "admin"))   # 작업자도 (12-14 변경)
 
     def publish_monitor(self):
-        """DB 기록용 로봇 값 10 Hz (2026-12-14, 성능 지표): 툴 힘(축별·크기·기준값 뺀 값), 관절 외력, 관절 토크 센서, TCP."""
+        """DB 기록용 로봇 값 10 Hz (2026-12-14, 성능 지표): 툴 힘(축별·크기·기준값 뺀 값), 관절 외력, 관절 토크 센서, TCP.
+        12-31 chan (사용자 "관절도 프레임마다 받으면 되는거잖아"): 관절 각도·속도도 같이 실음 → DB·웹은 100 Hz joint_states 대신
+        이 10 Hz 값을 씀 (HMI 가 꺼지면 DB·웹이 스스로 joint_states 를 다시 구독). 힘 값이 없어도 관절이 있으면 보냄."""
         g = self.node.guard
         now = time.time()
-        if not g.available or now - getattr(self, "_t_mon", 0.0) < 0.1 or now - g.t_data > 1.0:
+        if now - getattr(self, "_t_mon", 0.0) < 0.1:
+            return
+        gok = g.available and now - g.t_data <= 1.0
+        jok = self.node.joint_deg is not None and now - self.node.joint_time < P.MONITOR_JOINT_FRESH
+        if not gok and not jok:
             return
         self._t_mon = now
-        fresh = g.force_fresh()        # 12-16 (힘로그_2026-12-16): 멈춘 값을 DB 에 계속 쌓지 않음 → 1 s 넘은 힘은 비움(None)
+        fresh = gok and g.force_fresh()  # 12-16 (힘로그_2026-12-16): 멈춘 값을 DB 에 계속 쌓지 않음 → 1 s 넘은 힘은 비움(None)
+        r3 = lambda v: [round(float(x), 3) for x in v] if v else None      # noqa: E731
         self.node.mon_pub.publish(String(data=json.dumps({
             "force_vec": g.force_vec if fresh else None, "force": g.force if fresh else None,
             "force_rel": getattr(self, "force_rel", None) if fresh else None,
-            "ext_torque": g.ext_torque, "jts": g.jts, "tcp": g.tcp, "robot_state": g.state})))
+            "ext_torque": g.ext_torque if gok else None, "jts": g.jts if gok else None, "tcp": g.tcp if gok else None,
+            "robot_state": g.state if gok else None,
+            "joints": r3(self.node.joint_deg) if jok else None, "jvel": r3(self.node.joint_vel) if jok else None})))
 
     def guard_enable(self, on):
         if not on and self.role != "admin":             # 관리자만 끔 (위젯도 잠기지만 한 번 더 막음)
@@ -4516,12 +4529,14 @@ class MainWindow(QMainWindow):
             for b in (self.btn_plan, self.btn_start):
                 en[b] = False
         # 12-23 chan (리뷰 1): 로봇을 움직이는 버튼은 공통 잠금(검사·재고·수동·계획 답 대기·안전 상태)으로 한 번 더
-        lock = {k: self.interlock(k)[0] for k in ("task", "manual", "inspect", "stock")}
+        lock = {k: self.interlock(k)[0] for k in ("task", "manual", "gripper", "inspect", "stock")}
         for b in (self.btn_start, self.btn_run_flat, self.btn_run_place):
             en[b] = en[b] and lock["task"]
         en[self.btn_plan] = en[self.btn_plan] and not self.insp_busy() and not self.stock_busy() and not self.plan_wait
-        for b in (self.btn_home, self.btn_gopen, self.btn_gclose, self.btn_joint):
+        for b in (self.btn_home, self.btn_joint):
             en[b] = en[b] and lock["manual"]
+        for b in (self.btn_gopen, self.btn_gclose):         # 12-31 chan: 두산 안전 정지 중에도 그리퍼는 됨
+            en[b] = en[b] and lock["gripper"]
         en[self.btn_insp] = en[self.btn_insp] and lock["inspect"]
         en[self.btn_stock] = en[self.btn_stock] and lock["stock"]
         # 12-23 chan (리뷰 7): 작업 노드에 아직 없는 기능은 임시로 끔

@@ -52,7 +52,20 @@ import math
 CMD_TOPIC = "/paving/cmd"
 # 기록용 (2026-12-14, DB 성능 지표). HMI → DB 기록 노드. std_msgs/String JSON
 MONITOR_TOPIC = "/paving/robot_monitor"   # 10 Hz: {"force_vec": [Fx,Fy,Fz], "force": 크기, "force_rel": 기준값 뺀 크기,
-                                          #  "ext_torque": [6], "jts": [6], "tcp": [x,y,z,rx,ry,rz], "robot_state": 번호}
+                                          #  "ext_torque": [6], "jts": [6], "tcp": [x,y,z,rx,ry,rz], "robot_state": 번호,
+                                          #  12-31 "joints": [6] °, "jvel": [6] °/s}
+MONITOR_JOINT_FRESH = 0.5   # 12-31 chan: robot_monitor 에 싣는 관절 값이 이보다 오래되면 안 실음 [s]
+MONITOR_TAKEOVER = 3.0      # 12-31 chan: robot_monitor 관절이 이 시간 안 오면 DB·웹이 /dsr01/joint_states 를 직접 구독 [s]
+
+
+def joint_source(mon_age, subscribed, takeover=MONITOR_TAKEOVER):
+    """12-31 chan: HMI robot_monitor 관절 값 나이 mon_age [s], 지금 joint_states 를 구독 중인지
+    → "drop"(구독 끔) | "take"(구독 켬) | None (그대로). DB 기록 노드·웹 백엔드가 같이 씀."""
+    if mon_age < takeover:
+        return "drop" if subscribed else None
+    return None if subscribed else "take"
+
+
 HMI_LOG_TOPIC = "/paving/hmi_log"         # HMI 로그 한 줄마다: {"level", "text", "user"}
 STATUS_TOPIC = "/paving/status"
 JOINT_TOPIC = "/dsr01/joint_states"

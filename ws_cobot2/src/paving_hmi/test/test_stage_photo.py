@@ -18,7 +18,7 @@ def fake(tmp_path, jpeg=b"\xff\xd8jpeg", age=0.5):
     db.executescript(L.SCHEMA)
     o = types.SimpleNamespace(db=db, run_id=7, stage_photo_dir=str(tmp_path / "st"), stage_shot={},
                               cam_jpeg=jpeg, cam_t=time.time() - age)
-    for f in ("write_photo", "save_stage_photo", "log_stage_photos"):
+    for f in ("write_photo", "shoot", "save_stage_photo", "log_stage_photos"):
         setattr(o, f, types.MethodType(getattr(L.DbLogger, f), o))
     return o
 

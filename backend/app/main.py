@@ -2,7 +2,7 @@
 
 2차 (12-28 chan, 사용자 "웹 UI도 단순히 볼 수 있게, 기능 추가된 것들만 모니터링할 수 있게"):
   1차 웹(c-1 저장소, 같은 작성자)을 그대로 가져와 2차 paving_hmi.protocol 로 돌림 + 2차에서 더한 기능 모니터링:
-  snapshot.extra = 남은 시간(ETA, HMI 와 같은 eta.py·eta_sim 계산) · 음성 안내(TTS) · 음성 명령(STT) · 블록 불량 ·
+  snapshot.extra = 남은 시간(ETA, HMI 가 /paving/eta 로 보낸 값 그대로, 12-31 웹 계산 뺌) · 음성 안내(TTS) · 음성 명령(STT) · 블록 불량 ·
   중단 지점 · 로그인 사용자. 받는 곳: /paving/hmi_log (kind=tts·eta, [음성] 로그), /paving/block_defect, /paving/cmd.
   /api/runs/<번호> 에 2차 DB 표(재고 측정·평탄화 높이 지도·검사 회차·음성 안내·남은 시간 결과·중단 지점·블록 불량) 추가.
   실행: ws_cobot2 를 빌드·source 한 뒤 python3 backend/app/main.py (명령 경로는 여전히 없음).
@@ -191,7 +191,11 @@ class DashNode(Node):
         self.history = History(str(self.declare_parameter("db_path", DEFAULT_DB).value))
         self.create_subscription(String, P.STATUS_TOPIC, self.on_status, 10)
         self.create_subscription(String, P.CMD_TOPIC, self.on_cmd, 10)
-        self.create_subscription(JointState, P.JOINT_TOPIC, self.on_joint, 10)
+        # 12-31 chan (CPU): 관절은 HMI 가 /paving/robot_monitor 에 10 Hz 로 실어 줌 → 그동안 100 Hz joint_states 구독은 끔.
+        #   HMI 가 꺼지거나 관절이 P.MONITOR_TAKEOVER 동안 안 오면 다시 직접 구독 (watch_joints, 1 초마다)
+        self.joint_sub, self.mon_joint_t = None, 0.0
+        self.create_subscription(String, P.MONITOR_TOPIC, self.on_monitor, 10)
+        self.create_timer(1.0, self.watch_joints)
         self.create_subscription(String, "/paving/flat_status", self.on_flat_status,      # 평탄화 노드 상태 (2D 작업장, 12-15)
                                  QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.q_deg, self.flat_st, self.layout2d, self.probe = None, {}, None, None
@@ -226,8 +230,7 @@ class DashNode(Node):
         self.create_subscription(String, P.DEFECT_TOPIC, self.on_defect, 50)
         self.tts, self.voice, self.defects = deque(maxlen=20), deque(maxlen=20), deque(maxlen=30)
         self.defect_n = {"defect": 0, "ok": 0, "unknown": 0}
-        self.user, self.eta, self.eta_key, self.eta_r, self.eta_last = None, None, None, None, None
-        self.feta, self.ieta, self.insp_t0, self.insp_did = None, None, None, None      # 12-30 chan: ②·④ 남은 시간 (HMI 와 같게)
+        self.user, self.eta_last = None, None
         self.eta_hmi, self.eta_hmi_time = None, 0.0     # 12-30 chan: HMI 가 보낸 남은 시간 (있으면 이것을 그대로 씀)
         self.create_subscription(String, P.ETA_TOPIC, self.on_eta_hmi, QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         # 12-28 chan: CCTV (카메라·사람 감지는 별도 스레드, 결과는 /paving/cctv)
@@ -243,6 +246,7 @@ class DashNode(Node):
                              daemon=True).start()
         self.lock = threading.Lock()
         self.status, self.status_time, self.joint_time = None, 0.0, 0.0
+        self.watch_joints()                  # 12-31 chan: 처음엔 HMI 값이 없으니 joint_states 직접 구독
         self.hmi_time = 0.0                  # 12-30 chan (사용자 "HMI 연결 표시등"): HMI 가 보낸 마지막 연결 신호(heartbeat) 시각
         self.events = deque(maxlen=300)      # 알람·상태·사용자 선택 이력
         self.last_alarm_id = None
@@ -367,73 +371,6 @@ class DashNode(Node):
             time.sleep(max(0.0, period - (time.monotonic() - t0)))
         w.close()
 
-    def eta_update(self, s):
-        """HMI update_eta 와 같은 계산 (eta.py + paving_task.eta_sim). 못 하면 이유 문구."""
-        try:
-            from paving_hmi import eta as ETA
-            from paving_task import eta_sim as ETA_SIM
-        except Exception as e:                       # noqa: BLE001
-            return {"text": f"남은 시간 계산 못 함 ({type(e).__name__})", "top": ""}
-        if self.eta is None:
-            self.eta = ETA.Eta.load()
-        plan = s.get("plan") if s else None
-        if not plan:
-            return {"text": "계획 없음", "top": ""}
-        key = (json.dumps(plan, sort_keys=True), s.get("speed_pct"))
-        if key != self.eta_key:
-            self.eta_key = key
-            self.insp_did = None                       # 새 계획 → ④ 다시 더함
-            try:
-                self.eta.set_sim(ETA_SIM.simulate(plan, (s.get("stock") or {}).get("counts"),
-                                                  float(s.get("speed_pct") or 100.0)))
-            except Exception as e:                   # noqa: BLE001  ETA 가 웹을 멈추면 안 됨
-                self.eta.sim = None
-                self.get_logger().warn(f"남은 시간 계산 실패: {e!r}")
-        r = self.eta.update(s, time.monotonic())
-        try:                                         # 12-30 chan (사용자 "hmi 랑 UI 랑 예상 시간이 달라"): HMI 처럼 ②·④ 를 더함
-            r = self.eta_insp(self.eta_flat(r, s, plan, ETA), s, plan, ETA)
-        except Exception as e:                       # noqa: BLE001  ETA 가 웹을 멈추면 안 됨
-            self.get_logger().warn(f"②·④ 남은 시간 계산 실패: {e!r}")
-        return {"text": ETA.text(r), "top": ETA.top_text(r), "mode": (r or {}).get("mode"),
-                "remain": (r or {}).get("remain"), "lo": (r or {}).get("lo"), "hi": (r or {}).get("hi")}
-
-    # HMI hmi_main.flat_eta_apply 와 같음: ② 가 켜져 있고 설치가 아직이면 FlatEta 로 ② 남은 시간 (끝난 인도 0, 하는 중이면 쓴 만큼 빼고)
-    def eta_flat(self, r, s, plan, ETA):
-        steps = plan.get("steps") or [True] * 4
-        if not r or len(steps) < 2 or not steps[1] or (s.get("ok", 0) + s.get("skip", 0)) > 0:
-            return r
-        if self.feta is None:
-            self.feta = ETA.FlatEta.load()
-        names, areas = P.plan_areas(plan), self.flat_v2["areas"]
-        if names and all((areas.get(a) or {}).get("state") in ("pass", "fail") for a in names):
-            return r
-        sec = 0.0
-        for a in names:
-            x = areas.get(a) or {}
-            if x.get("state") in ("pass", "fail", "ended"):
-                continue
-            sec += self.feta.area(x.get("limit") or plan.get("passes"), x.get("strokes") or 0 if x.get("state") == "run" else 0)
-        return ETA.with_flat(r, sec)
-
-    # HMI hmi_main.insp_eta_apply 와 같음: ④ 재는 중이면 남은 만큼, 아직이면 인도 수 × 한 번 (InspEta). 이번 실행에서 ④ 를 이미 했으면 안 더함
-    def eta_insp(self, r, s, plan, ETA):
-        if not r:
-            return r
-        if self.ieta is None:
-            self.ieta = ETA.InspEta.load()
-        m = self.insp_meas or {}
-        alive = time.time() - self.insp_time < P.INSPECT_LINK_TIMEOUT
-        if alive and m.get("state") in ("measuring", "deciding"):
-            self.insp_t0 = self.insp_t0 or time.monotonic()
-            return ETA.with_inspect(r, self.ieta.remain(1, time.monotonic() - self.insp_t0), True)
-        if self.insp_t0 is not None:
-            self.insp_t0, self.insp_did = None, s.get("run_id") or True     # ④ 끝남 → 이번 실행은 더하지 않음
-        steps = plan.get("steps") or [True] * 4
-        done_in_run = any(v is not None for v in ((s.get("inspect") or {}).get("dz") or []))
-        if steps[3] and not done_in_run and not self.insp_did and s.get("state") != P.DONE:
-            return ETA.with_inspect(r, self.ieta.remain(len(P.plan_areas(plan))))
-        return r
-
     def on_eta_hmi(self, msg):
         try:
             m = json.loads(msg.data)
@@ -443,14 +380,14 @@ class DashNode(Node):
             with self.lock:
                 self.eta_hmi, self.eta_hmi_time = m, time.time()
 
-    ETA_HMI_FRESH_S = 5.0                                   # HMI 값이 이보다 오래되면 (HMI 꺼짐) 웹이 직접 계산한 값
+    ETA_HMI_FRESH_S = 5.0                                   # HMI 값이 이보다 오래되면 (HMI 꺼짐) 안 보임
 
     def eta_shown(self):
-        """12-30 chan (사용자 "hmi 에서 시간 발행하고 UI 는 받아서"): HMI 값이 살아 있으면 그대로, 아니면 웹 계산 (글자에 표시)."""
+        """12-30 chan (사용자 "hmi 에서 시간 발행하고 UI 는 받아서"): HMI 값이 살아 있으면 그대로.
+        12-31 chan (사용자 "웹 백엔드 계산 몫 제거"): HMI 가 꺼졌을 때 웹이 직접 하던 계산(RLS·몬테카를로 1000회, 상태 10 Hz 마다)을 뺌
+        → HMI 가 없으면 남은 시간은 안 보임 (웹 CPU 의 약 1/4 이 이 계산이었음)."""
         if self.eta_hmi and time.time() - self.eta_hmi_time < self.ETA_HMI_FRESH_S:
             return dict(self.eta_hmi, src="hmi")
-        if self.eta_r:
-            return dict(self.eta_r, src="web", text=(self.eta_r.get("text") or "") + " (HMI 연결 없음 · 웹 계산)")
         return None
 
     def extra(self):
@@ -474,7 +411,28 @@ class DashNode(Node):
             ch = d.get("choice")
             self.add_event("WARN", f"단차 검사 {d.get('cell')}번 칸: {P.ACTIONS.get(ch, ch)}", by_user=True)
 
+    def watch_joints(self):
+        """12-31 chan: robot_monitor 에 관절이 오면 joint_states 구독을 끄고, 끊기면 다시 켬 (DB 기록 노드와 같은 규칙)."""
+        act = P.joint_source(time.time() - self.mon_joint_t, self.joint_sub is not None)
+        if act == "drop":
+            self.destroy_subscription(self.joint_sub)
+            self.joint_sub = None
+        elif act == "take":
+            self.joint_sub = self.create_subscription(JointState, P.JOINT_TOPIC, self.on_joint, 10)
+
+    def on_monitor(self, msg):
+        """12-31 chan: HMI 가 10 Hz 로 실어 준 관절 각도 [°] (3D·스크래퍼 날 위치·로봇 연결 표시)."""
+        try:
+            j = json.loads(msg.data).get("joints")
+        except (json.JSONDecodeError, AttributeError):
+            return
+        if isinstance(j, list) and len(j) >= 6:
+            self.mon_joint_t = self.joint_time = time.time()
+            self.q_deg = [float(x) for x in j[:6]]
+
     def on_joint(self, msg):
+        if time.time() - self.mon_joint_t < P.MONITOR_TAKEOVER:
+            return                                      # HMI 값을 쓰는 중 (끄기 직전에 온 것)
         self.joint_time = time.time()
         d = dict(zip(msg.name, msg.position))
         try:
@@ -577,7 +535,6 @@ class DashNode(Node):
         with self.lock:
             self.probe_update(s)
             self.status, self.status_time = s, time.time()
-            self.eta_r = self.eta_update(s)                  # 12-28 chan
             a = s.get("alarm")
             if a and a.get("id", a.get("code")) != self.last_alarm_id:
                 self.last_alarm_id = a.get("id", a.get("code"))

@@ -2,6 +2,8 @@
 
 HMI·작업 노드와 독립적으로 토픽만 듣고 기록한다 → 실물/가상 어느 쪽이든 그대로 동작.
   구독: /paving/status (작업 상태), /paving/cmd (작업자 명령), /dsr01/joint_states (관절)
+        12-31 (CPU): 관절은 HMI 가 /paving/robot_monitor 에 10 Hz 로 실어 주는 값 (HMI 가 없을 때만 joint_states 직접),
+        손목 카메라는 사진을 찍을 때만 구독 (첫 영상에 저장, 5 초 뒤 끔)
         2026-12-14 추가 (성능 지표용으로 진행 로그 전부):
         /paving/robot_monitor (HMI 가 10 Hz 로 읽는 툴 힘·관절 외력·관절 토크 센서·TCP), /paving/hmi_log (HMI 로그),
         /rosout (모든 노드 로그: 작업·평탄화·검사·재고), /paving/flat_status, /paving/inspect_result (검사 결과 전체)
@@ -195,12 +197,17 @@ MONITOR_STALE = 1.0      # HMI 로봇 값이 이 시간보다 오래되면 비�
 LINK_TIMEOUT = 1.0
 CAM_TOPICS = ("/camera/camera/color/image_raw/compressed", "/camera/color/image_raw/compressed")   # ar_view.TOPICS 와 같음
 PHOTO_MAX_AGE = 3.0      # 재고 사진: 이보다 오래된 영상은 안 남김 [s]
+PHOTO_WAIT = 3.0         # 12-31 chan: 카메라를 켠 뒤 첫 영상을 이만큼 기다림. 안 오면 '카메라 영상 없음' [s]
+CAM_HOLD = 5.0           # 12-31 chan: 마지막 사진 요청 뒤 이만큼 지나면 카메라 구독을 끔 [s]
 STAGE_MID_PCT, STAGE_MID_S = 50, 60.0      # 공정 사진 '하는 중': 진행도 이 % 이상 또는 시작 뒤 이 초 (먼저 오는 쪽)
 MOMENT_KO = {"start": "시작", "mid": "하는 중", "done": "완료"}
 
 
 def now():
     return datetime.now().isoformat(timespec="milliseconds")
+
+
+joint_source = P.joint_source      # 12-31 chan: 웹 백엔드와 같은 규칙 (protocol.py)
 
 
 class DbLogger(Node):
@@ -249,7 +256,10 @@ class DbLogger(Node):
         self.create_subscription(String, P.FLAT_SURF_TOPIC, self.on_flat_surface, latched)   # 12-28 chan
         self.create_subscription(String, P.CMD_TOPIC, self.on_cmd, 10)
         self.create_subscription(String, P.DEFECT_TOPIC, self.on_defect, 50)     # 12-24 chan
-        self.create_subscription(JointState, P.JOINT_TOPIC, self.on_joint, 10)
+        # 12-31 chan (CPU): 관절은 HMI 가 robot_monitor 에 10 Hz 로 실어 줌 → 그동안 100 Hz joint_states 구독은 끔.
+        #   HMI 가 꺼지거나 관절이 MONITOR_TAKEOVER 동안 안 오면 다시 직접 구독 (watch_joints, 1 초마다)
+        self.joint_sub, self.mon_joint_t = None, 0.0
+        self.watch_joints()
         self.create_subscription(String, P.REPAIR_TOPIC, self.on_repair, latched)  # 12-28 chan: 07 부분 보수
         self.create_subscription(String, "/paving/flat_result", self.on_flat_v2, latched)    # 12-29 chan: ② v2
         self.create_subscription(String, P.TAMP_STATUS_TOPIC, self.on_tamp, latched)        # 12-29 chan: ② 다지기
@@ -260,11 +270,14 @@ class DbLogger(Node):
         self.stage_shot = {}                          # 12-30 chan: 공정 i → {"t0", "mid"} (진행 중인 공정의 사진 상태)
         from sensor_msgs.msg import CompressedImage
         from rclpy.qos import qos_profile_sensor_data
-        for t in CAM_TOPICS:
-            self.create_subscription(CompressedImage, t, self.on_cam, qos_profile_sensor_data)
+        # 12-31 chan (CPU): 카메라는 사진을 찍을 때만 구독 (예전: 30 fps 압축 영상을 늘 받음). shoot → 첫 영상에 저장 → CAM_HOLD 뒤 끔
+        self._cam_args = (CompressedImage, qos_profile_sensor_data)
+        self.cam_subs, self.cam_wait, self.cam_req_t = [], [], 0.0
+        self.create_timer(0.5, self.cam_tick)
         self.rep = None                               # 진행 중인 보수 줄 {"id", "seq", "t0", "stages", ...}
         self.create_timer(self.sample_period, self.sample)
         self.create_timer(1.0, self.check_link)
+        self.create_timer(1.0, self.watch_joints)
         self.create_timer(2.0, self.db.commit)
         self.get_logger().info(f"DB 기록 시작: {self.db_path} (로봇 데이터 {1 / self.sample_period:.0f} Hz)")
         self.event("INFO", "system", "DB 기록 노드 시작")
@@ -306,7 +319,21 @@ class DbLogger(Node):
         self.run_id = None
 
     # ------------------------------------------------------------------ 구독
+    def watch_joints(self):
+        """12-31 chan: robot_monitor 에 관절이 오면 joint_states 구독을 끄고, 끊기면 다시 켬."""
+        act = joint_source(time.time() - self.mon_joint_t, self.joint_sub is not None)
+        if act == "drop":
+            self.destroy_subscription(self.joint_sub)
+            self.joint_sub = None
+            self.get_logger().info("관절: HMI robot_monitor 10 Hz 사용 (joint_states 구독 끔)")
+        elif act == "take":
+            self.joint_sub = self.create_subscription(JointState, P.JOINT_TOPIC, self.on_joint, 10)
+            if self.mon_joint_t:
+                self.get_logger().info("관절: HMI 값이 끊겨 joint_states 직접 구독")
+
     def on_joint(self, msg):
+        if time.time() - self.mon_joint_t < P.MONITOR_TAKEOVER:
+            return                                      # HMI 값을 쓰는 중 (끄기 직전에 온 것)
         if len(msg.position) >= 6:
             self.joints = [round(math.degrees(p), 3) for p in msg.position[:6]]
         if len(msg.velocity) >= 6:
@@ -317,7 +344,12 @@ class DbLogger(Node):
         try:
             self.mon, self.mon_time = json.loads(msg.data), time.time()
         except json.JSONDecodeError:
-            pass
+            return
+        j, v = self.mon.get("joints"), self.mon.get("jvel")      # 12-31 chan: HMI 가 실어 준 관절 (°, °/s)
+        if isinstance(j, list) and len(j) >= 6:
+            self.joints = [round(float(x), 3) for x in j[:6]]
+            self.jvel = [round(float(x), 3) for x in v[:6]] if isinstance(v, list) and len(v) >= 6 else None
+            self.mon_joint_t = self.mon_time
 
     def on_hmi_log(self, msg):
         try:
@@ -769,6 +801,33 @@ class DbLogger(Node):
 
     def on_cam(self, msg):
         self.cam_jpeg, self.cam_t = bytes(msg.data), time.time()
+        wait, self.cam_wait = self.cam_wait, []
+        for _, folder, name, done in wait:                     # 기다리던 사진을 이 영상으로
+            done(*self.write_photo(folder, name))
+
+    def shoot(self, folder, name, done):
+        """12-31 chan: 사진 한 장 → done(경로, 영상 나이, 이유). 최근 영상이 있으면 바로, 없으면 카메라를 켜고 첫 영상에 (PHOTO_WAIT 까지)."""
+        if getattr(self, "cam_wait", None) is None or (self.cam_jpeg and time.time() - self.cam_t <= PHOTO_MAX_AGE):
+            if getattr(self, "cam_wait", None) is not None:
+                self.cam_req_t = time.time()
+            done(*self.write_photo(folder, name))
+            return
+        self.cam_req_t = time.time()
+        self.cam_wait.append((self.cam_req_t, folder, name, done))
+        if not self.cam_subs:
+            self.cam_subs = [self.create_subscription(self._cam_args[0], t, self.on_cam, self._cam_args[1]) for t in CAM_TOPICS]
+
+    def cam_tick(self):
+        t = time.time()
+        late = [w for w in self.cam_wait if t - w[0] >= PHOTO_WAIT]
+        if late:
+            self.cam_wait = [w for w in self.cam_wait if t - w[0] < PHOTO_WAIT]
+            for _, folder, name, done in late:                 # 영상이 안 옴 → 이유만 남김
+                done(*self.write_photo(folder, name))
+        if self.cam_subs and not self.cam_wait and t - self.cam_req_t >= CAM_HOLD:
+            for sub in self.cam_subs:
+                self.destroy_subscription(sub)
+            self.cam_subs = []
 
     def write_photo(self, folder, name):
         """마지막 손목 카메라 영상을 folder/name.jpg 로. 반환 (경로 또는 None, 영상 나이 s 또는 None, 안 남긴 이유)."""
@@ -794,11 +853,13 @@ class DbLogger(Node):
         except Exception:                                      # noqa: BLE001  진행도를 못 구해도 사진은 남김
             pass
         name = f"stage{i + 1}_{moment}_{time.strftime('%Y%m%d_%H%M%S')}_r{self.run_id or 0}"
-        path, age, msg = self.write_photo(self.stage_photo_dir, name)
-        self.db.execute("INSERT INTO stage_photos (ts, run_id, stage, moment, progress, path, img_age_s, action, msg) "
-                        "VALUES (?,?,?,?,?,?,?,?,?)",
-                        (now(), self.run_id, i + 1, moment, pct, path, None if age is None else round(age, 2),
-                         s.get("action") or "", msg))
+        ts, rid, act = now(), self.run_id, s.get("action") or ""
+
+        def done(path, age, msg):
+            self.db.execute("INSERT INTO stage_photos (ts, run_id, stage, moment, progress, path, img_age_s, action, msg) "
+                            "VALUES (?,?,?,?,?,?,?,?,?)",
+                            (ts, rid, i + 1, moment, pct, path, None if age is None else round(age, 2), act, msg))
+        self.shoot(self.stage_photo_dir, name, done)
 
     def log_stage_photos(self, s, p):
         """12-30 chan: 공정 칸이 진행 중이 된 순간 '시작', 진행도 50% 또는 60초 뒤 '하는 중', 완료가 된 순간 '완료'.
@@ -825,9 +886,12 @@ class DbLogger(Node):
 
     def save_stock_photo(self, t):
         """12-29 chan: 재고 측정이 끝난 순간 마지막 카메라 영상을 jpg 로. 경로를 stock_photos 에."""
-        path, age, msg = self.write_photo(self.photo_dir, f"stock_{time.strftime('%Y%m%d_%H%M%S')}_{self.stock_meas}")
-        self.db.execute("INSERT INTO stock_photos (ts, run_id, meas, path, img_age_s, msg) VALUES (?,?,?,?,?,?)",
-                        (t, self.run_id, self.stock_meas, path, None if age is None else round(age, 2), msg))
+        rid, meas = self.run_id, self.stock_meas
+
+        def done(path, age, msg):
+            self.db.execute("INSERT INTO stock_photos (ts, run_id, meas, path, img_age_s, msg) VALUES (?,?,?,?,?,?)",
+                            (t, rid, meas, path, None if age is None else round(age, 2), msg))
+        self.shoot(self.photo_dir, f"stock_{time.strftime('%Y%m%d_%H%M%S')}_{meas}", done)
 
     def log_stock(self, s, p):
         """12-28 chan: 재고 측정이 끝난 순간(measuring True → False) 칸별 개수·높이 한 벌."""
