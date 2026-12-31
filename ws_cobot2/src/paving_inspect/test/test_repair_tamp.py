@@ -204,18 +204,19 @@ def test_result():
     assert r['camera_settle_mm'] == 1.0 and '-1.3' in result_lines(r)[-1]
 
 
-def test_repair_tap_raises_only_the_limit_and_keeps_the_first_project_values():
+def test_repair_tap_is_as_soft_as_the_whole_tamping():
+    """12-31 14:02, 14:06 실제: 깊이 3 mm 로 다진 자리를 다시 쳐 66 N 에 안전 정지."""
     from paving_inspect.repair_tamp import tap_cfg
     t, f = tap_cfg(CFG, FLAT), FLAT['tap']
-    assert t['max_force_n'] == 60.0 and f['max_force_n'] == 45.0
-    assert {k: v for k, v in t.items() if k != 'max_force_n'} == {k: v for k, v in f.items() if k != 'max_force_n'}
+    mine = {'depth_mm': 1.5, 'max_force_n': 30.0, 'abort_force_n': 50.0}
+    assert t == {**f, **mine} and f['depth_mm'] == 3.0
 
 
 def test_last_row_is_tapped_softly():
     """12-30 18:52 실제: X 620 에서 깊이 3 mm, 40 N 에 안전 정지. ② 전체 다짐은 1.5 mm 로 같은 자리를 다짐."""
     from paving_inspect.repair_tamp import tap_cfg
     near, far = tap_cfg(CFG, FLAT, 543.0), tap_cfg(CFG, FLAT, 619.58)
-    assert near == tap_cfg(CFG, FLAT) and near['depth_mm'] == 3.0
+    assert near == tap_cfg(CFG, FLAT) and near['depth_mm'] == 1.5
     assert far['depth_mm'] == 1.5 and far['abort_force_n'] == 30.0 and far['count'] == near['count'] and far['stiffness'] == near['stiffness']
 
 
