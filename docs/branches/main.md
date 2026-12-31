@@ -27,3 +27,16 @@
 
 - 작업 규칙의 기준을 1차 자료에서 2차 설계문서로 변경했습니다. ROS 2 경로는 `ws_cobot1/`에서 `ws_cobot2/`로 바꾸고, 1차 드라이버가 설치돼 있다는 가정은 제거했습니다. 실행 로그와 브랜치 기록은 [2차 개발 기록](../development-evidence.md)의 해당 항목에 연결했습니다.
 - [재생 명령](../../READ_BEFORE_RUN.md)은 기존의 시각·종료 코드에 더해 현재 디렉터리, 스크립트 위치와 `--full` 옵션을 기록합니다. 실행 위치를 추적하기 위해 예시 명령과 로그 설명을 함께 수정했습니다. 계산 코드와 기준 CSV는 변경하지 않았습니다.
+
+## 2026-12-30 · 보도블록 포설과 보수 공정 설계 7단계
+
+기존 첫 화면에서는 03·05·07 세 공정만 보였다. `docs/images/01-plan.svg`부터 `07-repair.svg`까지의 7개 원본과 `docs/parts/system/concept.html`의 공정명을 2초 간격으로 표시해 전체 순서를 보여 준다. 결함이 확인된 경우에만 부분 보수한다는 조건을 유지했다. 기존 SVG 3개와 상세 문서 링크는 포설 순서에 옮겼다. 설계 예시이며 로봇 동작과 검사 기준은 변경하지 않았다.
+
+`README.md` 상단과 새 파일 `docs/images/paving-stages.gif`을 함께 반영한다. 950×390, 7프레임, 14초 반복. 이미지 전체 디코딩과 추가한 상대 경로를 확인했다.
+
+## 2026-12-30 · 로봇팔 실물 시연과 자갈 높이 실측
+
+- `README.md`의 첫 화면에 1차 스크래퍼 동작(왼쪽 55%)과 2차에서 실제 자갈을 촬영하고 측정한 높이 지도(오른쪽 43%)를 놓았다. 서로 다른 실험임을 표시했다. [1차 원본](https://github.com/yg-gulbi/Yarikkiri-Construction/blob/67647404b5345a5641904ed2902ada42e3e504a1/docs/images/demonstration/03-sweep.gif)을 `docs/images/first-project-sweep.gif`으로, [2차 12월 23일 측정 사진](https://github.com/yg-gulbi/c_1_secondproject/blob/10ff0f0a8dad1a5c15591a9aa1aab8c2028d61a2/docs/parts/flatten/evidence/20261223-lower-gravel.jpg)을 `docs/parts/flatten/evidence/20261223-lower-gravel.jpg`으로 복사했다. 두 파일은 원본과 바이트가 같다.
+- 상단의 `docs/images/paving-stages.gif`과 설명은 ‘포설 순서’로 옮겼다. 기존 03·05·07 설명 그림과 링크는 같은 절의 펼침 영역에 유지했다.
+- 1차 재생 결과만 있던 ‘검증 결과’에 [2차 실기 기록](https://github.com/yg-gulbi/c_1_secondproject/tree/10ff0f0a8dad1a5c15591a9aa1aab8c2028d61a2/flatten_log/c1_logs/flatten/20261224_211407_312691)을 구분해 연결했다. 12월 24일 `result_1.json`의 `flat_before[1]`과 `result_13.json`, `result_15.json`의 `flat_after[1]`을 소수점 둘째 자리로 표시했다. 쓸기 전 6.08 mm, 13회 후 1.23 mm, 15회 후 2.22 mm로 1.0 mm 목표 미달이다. 상단 사진과 다른 날의 시험이다.
+- `README.md`, 이 문서와 실물 파일 두 개를 함께 옮긴다. 제어 코드와 장비 설정, 1차 재현 파일은 그대로 둔다.
