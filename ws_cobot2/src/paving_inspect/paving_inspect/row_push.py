@@ -50,14 +50,14 @@ def _one(c, frame, u, face, coef, cfg, part):
     x, y = (float(q) for q in frame.to_base(u, c.center_uv[1]))
     bx, by = frame.to_base(*c.center_uv)
     top = float(coef[0] * bx + coef[1] * by + coef[2]) + cfg['cam_offset_mm']      # 다문 손끝이 그 블록 윗면에 닿는 TCP Z
-    return {'cell': c.cell_id, 'xy': [round(x, 2), round(y, 2)], 'face': round(float(face), 2), 'top': round(top, 2), 'z': round(top - part['below_mm'], 2)}
+    return {'cell': c.cell_id, 'xy': [round(x, 2), round(y, 2)], 'face': round(float(face), 2), 'reach': float(part['reach_mm']), 'top': round(top, 2), 'z': round(top - part['below_mm'], 2)}
 
 
-def push_x(robot, at, o, sign, face, limit, c, log, what, sleep=time.sleep, clock=time.monotonic):
-    """at (x, y, z) 에서 순응으로 sign 쪽 X 로 민다. face: 블록 면까지 예상 거리. 닿은 뒤 limit 만큼 밀었거나 힘이 push_n 이면 멈추고 조금 물러난다.
+def push_x(robot, at, o, sign, face, limit, c, log, what, reach=0.0, sleep=time.sleep, clock=time.monotonic):
+    """at (x, y, z) 에서 순응으로 sign 쪽 X 로 민다. face: 블록 면까지 예상 거리, reach: 그보다 더 찾아가는 거리. 닿은 뒤 limit 만큼 밀었거나 힘이 push_n 이면 멈추고 조금 물러난다.
     반환 {'touched', 'moved_mm', 'force_n', 'why'}."""
     dr, (x, y, z) = robot.dr, at
-    goal = [x + sign * (face + limit + c['spare_mm']), y, z, *o]
+    goal = [x + sign * (face + reach + limit + c['spare_mm']), y, z, *o]
     why = robot.ws.check(goal)
     if why:
         raise ValueError(f'이동 거부 (SR-S06): {why}')
@@ -81,12 +81,14 @@ def push_x(robot, at, o, sign, face, limit, c, log, what, sleep=time.sleep, cloc
             out['force_n'] = round(max(out['force_n'], f), 1)
             if out['touched'] is None and f > c['load_n'] and sign * (now - x) > face - c['early_mm']:
                 out['touched'] = round(now, 2)
+            elif out['touched'] is not None and f < c['load_n'] / 2 and out['moved_mm'] < 2.0:      # 자갈에 잠깐 걸린 것이었음 → 다시 찾음
+                out['touched'], out['moved_mm'] = None, 0.0
             if out['touched'] is not None:
                 out['moved_mm'] = round(max(0.0, min(sign * (now - out['touched']), sign * (now - x) - face + 1.0)), 2)     # 닿기 전에 힘이 튀었어도 블록 면(±1)부터 셈
             stop = '끝까지 붙음' if f > c['push_n'] else f'{limit:.0f} mm 밀었음' if out['moved_mm'] >= limit else None
             if pos[2] > z + c['ride_mm']:                                      # 12-31 14:18 실제: 24 mm 가도록 안 멈추고 블록 위로 올라탄 뒤 물러나다 안전 정지
                 stop = '블록을 타고 넘음'
-            if stop is None and out['touched'] is None and sign * (now - x) > face + limit:
+            if stop is None and out['touched'] is None and sign * (now - x) > face + reach:
                 stop = '블록에 안 닿음'
             if stop:
                 robot._move_stop()
@@ -150,7 +152,7 @@ def run_row(robot, hand, plans, o, sign, limit, cfg, move, check, log, what, out
                     log.warn(f'{what}: 가운데를 못 밀어 양옆도 밀지 않음')
                     break
                 continue
-            out.append({'cell': p['cell'], **push_x(robot, [x, y, z], o, sign, p['face'], limit, cfg, log, f"{what} {p['cell']}번", **clocks)})
+            out.append({'cell': p['cell'], **push_x(robot, [x, y, z], o, sign, p['face'], limit, cfg, log, f"{what} {p['cell']}번", p['reach'], **clocks)})
             now = robot.current_pos()
             robot.movel([now[0], y, low, *o], *slow)
     finally:

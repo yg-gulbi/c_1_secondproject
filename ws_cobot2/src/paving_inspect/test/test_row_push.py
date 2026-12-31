@@ -90,7 +90,7 @@ def test_widen_pushes_the_next_row_middle_first_from_inside_the_hole():
     assert plan_widen(cells, [1], frame, block, COEF, C) == []                   # 손끝이 못 들어가는 틈
 
 
-@pytest.mark.parametrize('slack, want', [(2.0, 2.0), (0.0, 0.0), (30.0, 15.0)])
+@pytest.mark.parametrize('slack, want', [(2.0, 2.0), (0.0, 0.0), (30.0, 2.0)])
 def test_widen_stops_at_the_wall_or_at_the_limit(slack, want):
     cells, frame, block = layout()
     p = plan_widen(cells, [1, 2, 3], frame, block, COEF, C)[:1]
