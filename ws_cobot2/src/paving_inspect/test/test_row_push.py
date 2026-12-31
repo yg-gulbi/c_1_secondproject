@@ -90,7 +90,7 @@ def test_widen_pushes_the_next_row_middle_first_from_inside_the_hole():
     assert plan_widen(cells, [1], frame, block, COEF, C) == []                   # 손끝이 못 들어가는 틈
 
 
-@pytest.mark.parametrize('slack, want', [(2.0, 2.0), (0.0, 0.0), (30.0, 4.0)])
+@pytest.mark.parametrize('slack, want', [(2.0, 2.0), (0.0, 0.0), (30.0, 15.0)])
 def test_widen_stops_at_the_wall_or_at_the_limit(slack, want):
     cells, frame, block = layout()
     p = plan_widen(cells, [1, 2, 3], frame, block, COEF, C)[:1]
@@ -98,6 +98,15 @@ def test_widen_stops_at_the_wall_or_at_the_limit(slack, want):
     out = go(r, p, 1, 'widen')
     assert moved(out) == pytest.approx(want, abs=.5) and r.most < C['push_n'] + 2 and not r.soft
     assert r.pos[2] == L['move']['travel_z']
+
+
+def test_widen_reaches_a_row_farther_than_expected():
+    """12-31 12:46 실제: 블록이 계산보다 멀리 있어 4 mm 더 가고 '블록에 안 닿음' 으로 끝남."""
+    cells, frame, block = layout()
+    p = plan_widen(cells, [1, 2, 3], frame, block, COEF, C)[:1]
+    r = Row(1, p[0]['xy'][0] + p[0]['face'] + 9.0, 1.5)
+    out = go(r, p, 1, 'widen')
+    assert out[0]['why'] == '끝까지 붙음' and r.moved == pytest.approx(1.5, abs=.5) and r.most < C['push_n'] + 2
 
 
 @pytest.mark.parametrize('area', ['lower', 'upper'])

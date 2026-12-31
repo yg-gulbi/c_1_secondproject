@@ -387,15 +387,16 @@ SIDE_OVER = 3.0            # 아래쪽 인도 5·4번: 쥔 채 옆으로 붙일 
 SIDE_TOL = 1.0             # 옆면 사진이 이만큼은 틀릴 수 있어, 이미 밀어 둔 블록은 이보다 더 들어왔을 때만 다시 밂 [mm]
 SIDE_ROOM = 1.5            # 옆 블록 때문에 이 블록을 -Y 로 비켜 놓을 수 있는 최대 거리 [mm]
 OFF_MAX_V = 1.0            # 세로 블록을 놓을 때 치우침 때문에 옮기는 최대 거리 [mm]
-CURB_FORCE = 12.0          # 걸친 블록을 밀 때 멈추는 힘 [N]
+CURB_FORCE = 12.0          # 걸친 블록을 밀 때 멈추는 힘 [N]. 강성 1000 이라 막힌 뒤 12 mm 더 보내야 나옴 (PACK_DIST 에 포함)
 END_MIN = 0.4                # 벽에 맞추는 블록의 끝이 기준선에서 이보다 모자라면 밂 [mm] (12-24 녹화 사진: 벽에 붙인 세로 블록은 7번 중 6번이 0.2 이하. 사용자: 0.7 보다 빡빡하게)
 GAP_MIN = 0.7                # 사진에서 벽·옆 블록과의 빈틈이 이보다 크면 밂 [mm] (12-24 실제 사진: 붙은 블록 0~0.5, 떨어진 블록 1.0~4.5)
 CURB_BELOW_TOP = 2.0         # 경계석 위에서 밀 때 손끝 높이: 블록 윗면보다 이만큼 아래 [mm]
 CURB_TIP_MIN = 11.5          # 그래도 자갈보다 이만큼은 위 (경계석 돌기는 높은 곳이 자갈 위 약 10 mm) [mm]
 CURB_SHORT, CURB_RAISE = 3.0, 0.6      # 블록에 닿을 자리보다 이만큼 못 가고 멈추면 걸린 것 -> 이만큼 높여 다시 [mm]
 OFF_H = -1.4                 # 가로 블록 가운데가 손에서 벗어난 거리 [mm]. 실제 놓인 자리로 본 7장 (12-24): -1.6 -0.3 -1.3 -2.2 +0.5 -1.7 -2.9
-CURB_MORE, CURB_TRIES = 2.5, 3         # 그래도 걸쳐 있으면 다음에는 이만큼씩 더 안쪽까지 밂 [mm], 모두 몇 번 (12-24: 0.7 mm 로는 두 번 다 안 움직임)
-CURB_OUT, CURB_IN = 8.0, 0.7       # 걸친 블록 밀기: 벽에서 바깥으로 떨어져 내려가는 거리, 블록 끝을 벽 안쪽으로 넣는 거리 [mm]
+CURB_MORE, CURB_TRIES = 2.5, 3         # 그래도 걸쳐 있으면 다음에는 이만큼씩 더 세게 [N], 그만큼 더 멀리 [mm] 밂, 모두 몇 번
+CURB_OUT, CURB_OPEN = 8.0, 5.0     # 걸친 블록 밀기: 벽에서 바깥으로 떨어져 내려가는 거리, 막아 줄 옆 블록이 아직 없을 때 벽 안쪽으로 가는 거리 [mm]
+                           # (실제로 닿는 곳은 계산보다 약 5 안쪽. 12-31 로그 10번: 4.0~5.5)
 OFF_MAX = 5.0              # 쥔 블록이 손 가운데에서 이보다 벗어났다고 나오면 안 믿음 [mm]
 SHIFT_DY = {"H": 1.5, "V": 0.8, "U": 0.8, "W": 0.8, "T": 0.8, "D": 0.8, "C": 0.8}     # X 로 옮겨도 닿으면 Y 로도 옮겨 볼 거리 (블록을 가운데로 못 잡은 경우. 옆 벽까지 1.4~2.2 mm 뿐이라 5 는 안 됨) [mm]
 FAR_DX = (8.0, 10.0, 6.0)  # 못 쟀을 때: 앞 블록에서 떨어지는 거리. 자리가 5 mm 틀려도 앞 블록 위로 내려가지 않음 [mm]
@@ -409,7 +410,8 @@ SLIDE_FORCE, SLIDE_STIFFNESS = 8.0, 1000    # 쥔 채 붙이기: 멈추는 힘 [
 PACK_DZ, PACK_UP = 10.8, 25.0       # 미는 TCP Z = 자갈 + PACK_DZ, 그 위로 드는 거리 [mm]
 PACK_LOW_TOL = 3.0         # 밀려고 내려간 손끝이 목표보다 이보다 높으면 블록 위로 지나갈 수 있어 밀지 않음 [mm]
 SIDE_BELOW_TOP, SIDE_LOW_TOL = 3.0, 1.5     # 옆(Y)에서 밀 때 손끝: 누를 때 잰 윗면보다 이만큼 아래 (12-28 사용자 "위쪽을 밀게". 전에는 약 7.5), 이보다 더 높게 서면 안 밂 [mm]
-PACK_CLEAR, PACK_DIST = 5.0, 20.0   # 블록 뒷면에서 떨어져 내려가는 거리, 최대로 미는 거리 [mm] (6 N 이 나오는 거리 6 포함)
+PACK_CLEAR, PACK_DIST = 5.0, 32.0   # 블록 뒷면에서 떨어져 내려가는 거리, 최대로 미는 거리 [mm]. 멈추는 것은 힘이고 이것은 상한
+                                    # (12-31 사용자 "벽에 닿을 때까지 밀어야지": 20 -> 32. 실제 9번이 16 mm 에서 닿고 6 N 이 나오기 전에 20 에서 끝남)
 TOP_DZ, TOP_HIGH = 15.8, 3.0        # 다 들어갔을 때 윗면 = 자갈 + TOP_DZ. 이보다 TOP_HIGH 넘게 높으면 덜 들어간 것
                                     # 가운데만 누르므로 (사용자 결정) 5 -> 3: 한쪽 끝만 6 mm 들려도 가운데는 3 mm 만 높음
 V_RETRY_Y = 0.8            # 세로 블록이 옆 벽에 걸리면 Y 로 옮겨 볼 거리 [mm]
@@ -2201,7 +2203,8 @@ def main(args=None):
 
     def off_curb(k, side, snug=False, more=0.0):
         """경계석에 걸친 블록: 다문 손끝을 바깥에서 경계석 위까지 내린 뒤 안쪽으로 밀어 떨어뜨리고 누름 (12-24 사용자).
-        손끝이 벽 안쪽 CURB_IN + more 까지만 감. 벽에서 떨어진 만큼은 다음 사진에서 빈틈을 보고 다시 붙임 (align).
+        옆 블록이나 반대쪽 벽에 막혀 힘이 CURB_FORCE + more 가 될 때까지 밂 (12-31 사용자). 전에는 벽 안쪽 0.7~5.7 mm 에서 끝나, 제자리 블록의
+        옆면까지도 안 가거나 (12-31 아래쪽 1번) 4.6 mm 덜 들어간 채 끝남 (4번). 맞추는 벽에서 떨어진 만큼은 다음 사진에서 보고 다시 붙임 (align).
         snug: 걸친 것이 아니라 옆 블록에 붙이기 (아래쪽 인도 4번. 경계석 위로 나온 윗부분을 옆 블록에 닿을 때까지 밂)."""
         job = jobs[k]
         x, y = job.get("at") or (job["x"], job["y"])
@@ -2221,13 +2224,17 @@ def main(args=None):
         close_above(job, x, y, True)
         go_travel(*p)
         want = y + s * ((WOOD_W / 2 if job["dir"] == "H" else 37.5) + tip) if axis == 1 else None      # 이보다 CURB_SHORT 넘게 못 가면 블록에 닿기 전에 걸린 것
+        # 가로 줄의 첫 블록은 안쪽이 비어 있어 힘으로는 안 멈춤 (12-31 시험: 23 mm 밀려가 줄 가운데를 막음) -> 거리로 멈춤
+        backed = job["dir"] == "V" or any(prog["done"][i] and j["area"] == job["area"] and j["unit"] == job["unit"] and s * (y - j["y"]) > WOOD_W / 2
+                                          for i, j in enumerate(jobs))
+        far = PACK_DIST if snug else (PACK_DIST if backed else CURB_OUT + CURB_OPEN) + more
         for n in range(3):
             if not push_down(*p, z, "경계석 위에서 밀기"):
                 log.warn(f"  {job['tag']}: 경계석보다 높은 곳에 닿아 밀지 않음")
                 return
             move(*p, z + prog["droop"] * STIFF_Z / 3000.0, DOWN_VEL, DOWN_ACC)      # 순응을 켜면 처지는 만큼 더 띄움
             push_until_wall(axis=axis, sign=-s, label=f"{job['tag']} 경계석에서 {'붙이기' if snug else '밀기'} {'XY'[axis]}",
-                            max_dist=PACK_DIST if snug else CURB_OUT + CURB_IN + more, contact_force=ROW_PUSH_FORCE if snug else CURB_FORCE,
+                            max_dist=far, contact_force=ROW_PUSH_FORCE if snug else CURB_FORCE + more,
                             stiffness=SLIDE_STIFFNESS, aim=True, hold_z=z)
             q = list(get_current_posx(ref=DR_BASE)[0][:3])
             short = s * (q[axis] - want) if snug and want is not None else 0.0
@@ -2271,13 +2278,17 @@ def main(args=None):
             untouched = all(not jobs[ks[i]].get("curb_felt", True) for i, _ in bad)
             if fixes < CURB_TRIES + untouched and all(kind in ("걸침+Y", "걸침-Y") for _, kind in bad):
                 for i, kind in bad:
-                    # 경계석 안쪽 5.7 mm 까지 밀어도 손끝이 블록에 안 닿으면 걸친 것이 아님: 사람을 부르기 전에 옆 블록에 닿을 때까지 밂
+                    # 경계석 쪽에서 끝까지 밀어도 손끝이 블록에 안 닿으면 걸친 것이 아님: 사람을 부르기 전에 옆 블록에 닿을 때까지 밂
                     # (12-28 실제 위쪽 6번: 0.6~0.8 N 으로 허공만 세 번씩 밀고 옆 밀기는 안 함)
                     snug = fixes >= CURB_TRIES
                     if snug:
                         log.warn(f"  {jobs[ks[i]]['tag']}: 경계석 쪽에서 밀어도 블록에 안 닿음 -> 걸친 것이 아니라 보고 옆 블록에 닿을 때까지 밂")
                     off_curb(ks[i], kind[2:], more=CURB_MORE * fixes, snug=snug)
                     jobs[ks[i]]["loose"] = True
+                    if jobs[ks[i]]["dir"] == "H" and (kind[2] == "+") == (jobs[ks[i]].get("pack", 1) > 0):     # 맞추는 벽에서 멀어지게 밀면 옆 블록도 함께 밀림 -> 같이 다시 봄
+                        for k in ks:
+                            if jobs[k]["unit"] == jobs[ks[i]]["unit"]:
+                                jobs[k]["loose"] = True
                 fixes += 1
                 continue
             link.ask("INSERT_FAIL", f"{text}: 경계석에 걸쳤거나 서 있거나 기울었거나 빠져 있음. 손으로 바로 놓은 뒤 [재시도](다시 찍음) / [정지]", ["retry", "stop"])

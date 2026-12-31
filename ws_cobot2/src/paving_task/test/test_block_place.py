@@ -487,7 +487,7 @@ class World:
                 bad.append((i, ("걸침+Y" if b["v"] > 0 else "걸침-Y") + self.curb_note))
             else:
                 b["stuck"] = False                              # 떨어졌으면 벽에 다시 붙여도 걸침이 아님
-            if self.false_curb and self.false_curb in j["tag"] and not any("닿을 때까지 밂" in m for m in self.out):     # 바르게 놓였는데 걸침으로 잘못 봄
+            if self.false_curb and self.false_curb in j["tag"] and not any("닿을 때까지 밂" in m or ("경계석에서 밀기" in m and "처음 힘" in m) for m in self.out):     # 바르게 놓였는데 걸침으로 잘못 봄
                 bad.append((i, "걸침-Y" if area == "upper" else "걸침+Y"))
             if self.end_stuck and b["u"] == max(q["u"] for q in self.blocks if q["a"] == area) and j["last"]:      # 끝 벽에 걸친 마지막 줄
                 self.end_stuck -= 1
@@ -850,7 +850,7 @@ def test_turned_block_is_pushed_at_its_lagging_end(monkeypatch, area):
 
 
 @pytest.mark.parametrize("area", ["upper", "lower"])
-@pytest.mark.parametrize("wedge,tries", [(0.0, 1), (2.5, 2), (5.0, 3)])
+@pytest.mark.parametrize("wedge,tries", [(0.0, 1), (4.0, 1), (7.0, 2)])
 def test_horizontal_block_stuck_on_curb_is_pushed_further_each_time(monkeypatch, area, wedge, tries):
     """가로 블록이 바깥 경계석에 걸침: 안 떨어지면 더 멀리 밀고, 떨어지면 벽에 다시 붙여 이어서 함 (2026-12-24 실제 위쪽 6번)."""
     w = World(droop=10.56)
@@ -862,13 +862,13 @@ def test_horizontal_block_stuck_on_curb_is_pushed_further_each_time(monkeypatch,
     assert w.max_force < 25 and all(abs(b["v"]) + b["hv"] <= PL.HALF_WIDTH + .05 for b in w.blocks)
 
 
-@pytest.mark.parametrize("area", ["upper", "lower"])
-def test_flat_block_taken_for_stuck_is_pushed_to_its_neighbour(monkeypatch, area):
+@pytest.mark.parametrize("area,pushes,snugs", [("upper", 1, 0), ("lower", 3, 1)])       # 옆 블록이 있으면 첫 번에 끝까지 밀어 닿음 (12-31)
+def test_flat_block_taken_for_stuck_is_pushed_to_its_neighbour(monkeypatch, area, pushes, snugs):
     """12-28 실제 위쪽 6번: 걸침으로 봤지만 경계석 쪽에서 밀어도 안 닿음 -> 사람을 부르기 전에 옆 블록까지 밀어 붙이고 이어서 함."""
     w = World(droop=10.56)
     w.false_curb, w.slides = "6번", [(1 if area == "upper" else -1) * -3.0]
     no_hmi(monkeypatch, w, pattern="1", area=area)
-    assert sum("경계석에 걸침 -> 바깥에서" in m for m in w.out) == 3 and sum("닿을 때까지 밂" in m for m in w.out) == 1
+    assert sum("경계석에 걸침 -> 바깥에서" in m for m in w.out) == pushes and sum("닿을 때까지 밂" in m for m in w.out) == snugs
     check(w, area, PL.CODES["1"], 2.0)
     assert w.max_force < 25
 
