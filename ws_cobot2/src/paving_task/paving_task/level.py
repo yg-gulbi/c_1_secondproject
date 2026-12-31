@@ -80,7 +80,6 @@ TAP_WHOLE = 1.5         # 인도 전체를 다질 때: 닿은 높이에서 이�
 #   up_mm 땅에서 든 높이 (경계석은 땅 위 약 9 라 홈에서 안 빠짐), push_n 이만큼 막히면 경계석, off_mm 닿은 뒤 떼는 거리
 END_TOUCH = {"up_mm": 3.0, "reach_mm": 8.0, "vel": 3.0, "push_n": 4.0, "stiffness": [2000, 500, 3000, 200, 200, 200], "off_mm": 0.5}
 EDGE_STEP = 58.0        # 카메라로 붙여 다질 때 (ycs plate_cover) 자리 사이 간격의 상한. 벽 틈 0.5 로 양 끝에 붙여도 5자리
-TAMP_FROM = -1.0        # 설계보다 이보다 낮은 칸이 있으면 안 다짐 (다지면 1 mm 쯤 더 내려감)
 MARK = os.path.expanduser("~/.ros/paving_tamper_in_hand")      # 다짐판을 쥐고 있는 동안만 있는 파일 (껐다 켜도 스크래퍼와 헷갈리지 않게)
 
 

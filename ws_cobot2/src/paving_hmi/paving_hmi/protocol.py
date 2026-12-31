@@ -52,7 +52,20 @@ import math
 CMD_TOPIC = "/paving/cmd"
 # 기록용 (2026-12-14, DB 성능 지표). HMI → DB 기록 노드. std_msgs/String JSON
 MONITOR_TOPIC = "/paving/robot_monitor"   # 10 Hz: {"force_vec": [Fx,Fy,Fz], "force": 크기, "force_rel": 기준값 뺀 크기,
-                                          #  "ext_torque": [6], "jts": [6], "tcp": [x,y,z,rx,ry,rz], "robot_state": 번호}
+                                          #  "ext_torque": [6], "jts": [6], "tcp": [x,y,z,rx,ry,rz], "robot_state": 번호,
+                                          #  12-31 "joints": [6] °, "jvel": [6] °/s}
+MONITOR_JOINT_FRESH = 0.5   # 12-31 chan: robot_monitor 에 싣는 관절 값이 이보다 오래되면 안 실음 [s]
+MONITOR_TAKEOVER = 3.0      # 12-31 chan: robot_monitor 관절이 이 시간 안 오면 DB·웹이 /dsr01/joint_states 를 직접 구독 [s]
+
+
+def joint_source(mon_age, subscribed, takeover=MONITOR_TAKEOVER):
+    """12-31 chan: HMI robot_monitor 관절 값 나이 mon_age [s], 지금 joint_states 를 구독 중인지
+    → "drop"(구독 끔) | "take"(구독 켬) | None (그대로). DB 기록 노드·웹 백엔드가 같이 씀."""
+    if mon_age < takeover:
+        return "drop" if subscribed else None
+    return None if subscribed else "take"
+
+
 HMI_LOG_TOPIC = "/paving/hmi_log"         # HMI 로그 한 줄마다: {"level", "text", "user"}
 STATUS_TOPIC = "/paving/status"
 JOINT_TOPIC = "/dsr01/joint_states"
@@ -205,6 +218,7 @@ STATE_HINT = {
 MANUAL_STATES = (IDLE, READY, STOPPED, DONE)
 HAND_TOPIC = "/onrobot_joint_states"       # RG2 손가락 관절 (paving_flatten stroke_node 의 gripper 파라미터 + _joint_states)
 SCRAPER_HELD_MM = 19.6                     # 스크래퍼 손잡이 홈 사이 폭 (paving_flatten stroke_node.HELD)
+HAND_EMPTY_MM = 88.0             # 12-31 chan: 그리퍼 폭이 이보다 넓으면 빈 손 (활짝 열림 약 98 mm, 블록·도구를 쥐면 80 mm 아래)
 # 관절 조작 창 (2026-12-14): 슬라이더 범위 = 두산 관절 한계 - 2.5° (HMI 안전 감시 정지선 guard.MARGIN_DEG 와 같음) [°]
 JOG_LIMIT_DEG = [357.5, 92.5, 132.5, 357.5, 132.5, 357.5]
 JOG_VEL = 20.0        # 관절 이동 속도·가속도 [°/s, °/s²] (작업 노드 movej, 다시 HMI 속도 %가 곱해짐)

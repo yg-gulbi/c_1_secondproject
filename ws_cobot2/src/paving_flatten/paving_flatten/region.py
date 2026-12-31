@@ -13,7 +13,9 @@ from .planner import LIMIT
 from .site import Area
 
 DEPTHS = (0.0, 20.0)                                                   # d: 연석 윗면에서 목표 자갈면까지 (mm). 받을 수 있는 범위. 주지 않으면 영역의 평균 높이로 고른다 (goal)
-N, RIM = 12, 3                                                         # 판정하는 네모 24 mm (블록 폭), 연석·블록 옆 띠 6 mm (칸)
+N, RIM = 12, 3                                                         # 받을 수 있는 가장 좁은 영역 24 mm (블록 폭), 연석·블록 옆 띠 6 mm (칸)
+JUDGE = 4                                                              # 판정하고 쓸기를 고르는 네모 8 mm (칸, 2026-12-31 사용자 결정, 전 24 mm)
+EASY = 0.5                                                             # 연석·블록 옆 6 mm 띠는 네모보다 이만큼 (mm) 느슨하게 본다: 네모 3.0, 띠 3.5 (2026-12-31 사용자 결정). 날이 벽에서 2.5 mm 떨어져 지나 거기 자갈은 덜 밀린다
 AROUND = 80.0                                                          # 영역 밖에서 자갈을 가져오거나 내보내는 거리 (mm)
 BAND, CORNER = (1.0, 14.0), 12.0                                       # 연석 윗면으로 보는 띠 (안쪽 면에서 바깥으로 mm)와 빼는 모서리
 LENGTH, WIDTH = 0.0, 90.0                                              # 날 각도. 0 이면 길이 방향, 90 이면 폭 방향으로 민다
@@ -29,7 +31,7 @@ class Robot:
     moves: bool = False                                                # 영역의 길이 방향으로 옮겨 다니며 일하는 로봇인지
     blade: float = 75.0
     thick: float = 5.0
-    clear: float = 2.4                                                 # 날과 연석·블록 사이
+    clear: float = 1.5                                                 # 날과 연석·블록 사이
     push: float = 10.0                                                 # 한 번에 미는 양 (mL). 실제 로봇이 쓰는 한도 (choose.GENTLE) 와 같다
     low: float = 17.0                                                  # 날끝의 가장 낮은 높이 (카메라 높이)
     finish: float = 0.5                                                # 마무리 정확도. 임시값, 실제 로봇에서 잰 뒤 바꾼다
@@ -139,17 +141,18 @@ class Task:
     curbs: tuple = (True,) * 4                                         # 지도의 네 변 (u=0, u 끝, v=0, v 끝) 이 연석인지. 아니면 자갈이 이어진다
     done: tuple = None                                                 # 끝난 구역 (시작, 끝) 길이 방향 mm. 이 안에서 끝나는 쓸기는 하지 않는다
     room: tuple = None                                                 # 옮겨 다니는 로봇이 지금 자리에서 닿는 길이 (시작, 끝) mm
+    size: int = JUDGE                                                  # 재는 네모 한 변 (칸). 판정은 늘 8 mm 이고, route.plan 이 고를 쓸기가 없을 때만 24 mm 로 바꿔 고른다
 
     def __post_init__(self):
         g = np.pad(self.ground, 1)                                     # 둘레 한 칸: 연석이면 막힘
         g[0], g[-1], g[:, 0], g[:, -1] = (not k for k in self.curbs)
         free = ndimage.binary_erosion(g, np.ones((3, 3)), border_value=1)                   # 날이 닿지 않는 연석·블록 옆 한 칸을 뺀 곳
         self.todo = self.region & free[1:-1, 1:-1]
-        self.full = boxes(self.todo, N, N) == N * N                    # 판정하는 24 mm 네모
-        self.side = []                                                 # 그 한 칸에 붙은 6 x 24 mm 띠 (길이 쪽 끝, 폭 쪽 끝)
+        self.full = boxes(self.todo, self.size, self.size) == self.size ** 2       # 판정하는 네모 (8 mm)
+        self.side = []                                                 # 그 한 칸에 붙은 6 x 8 mm 띠 (길이 쪽 끝, 폭 쪽 끝)
         for r, w in ((self.todo, ~free), (self.todo.T, ~free.T)):
-            wall = boxes(w[:, 1:-1], 1, N) == N                        # [i] 는 지도의 i - 1 번째 줄
-            self.side.append((boxes(r, RIM, N) == RIM * N) & (wall[:-RIM - 1] | wall[RIM + 1:]))
+            wall = boxes(w[:, 1:-1], 1, self.size) == self.size                # [i] 는 지도의 i - 1 번째 줄
+            self.side.append((boxes(r, RIM, self.size) == RIM * self.size) & (wall[:-RIM - 1] | wall[RIM + 1:]))
         self.side[1] = self.side[1].T
 
     def part(self, mask, **more):
@@ -161,21 +164,22 @@ class Task:
         return self.ground & ~self.region & (self.lanes[0] | self.lanes[1]) & (ndimage.distance_transform_edt(~self.region) * sim.CELL <= AROUND)
 
     def means(self, z):
-        """판정하는 자리마다의 평균 높이 - 목표. (24 mm 네모, 길이 쪽 띠, 폭 쪽 띠) 이고 판정하지 않는 자리는 0."""
-        return [np.where(ok, boxes(z - self.target, a, b) / (a * b), 0.0) for ok, a, b in ((self.full, N, N), (self.side[0], RIM, N), (self.side[1], N, RIM))]
+        """판정하는 자리마다의 평균 높이 - 목표. (8 mm 네모, 길이 쪽 띠, 폭 쪽 띠) 이고 판정하지 않는 자리는 0."""
+        return [np.where(ok, boxes(z - self.target, a, b) / (a * b), 0.0) for ok, a, b in ((self.full, self.size, self.size), (self.side[0], RIM, self.size), (self.side[1], self.size, RIM))]
 
     def worst(self, z):
         """목표에서 가장 많이 벗어난 양 [...]."""
         return np.max([np.abs(m).max((-2, -1), initial=0) for m in self.means(z)], 0)
 
     def flat(self, z, tol=LIMIT):
-        return bool(self.worst(z) <= tol)
+        """8 mm 네모는 tol, 연석·블록 옆 띠는 tol + EASY 안인지."""
+        return all(float(np.abs(m).max(initial=0)) <= t for m, t in zip(self.means(z), (tol, tol + EASY, tol + EASY)))
 
     def judge(self, z, tol=LIMIT):
         """판정 결과. spots: 불합격 덩어리 (BASE x, y, 가장 크게 벗어난 양, 넓이), fill_mL 과 remove_mL: 불합격 자리의 칸들이 허용 범위를 벗어난 양 (팀 노션 03-4)."""
         worst, bad, fail = np.zeros(z.shape), np.zeros(z.shape, bool), np.zeros(z.shape, bool)
-        for m, (a, b) in zip(self.means(z), ((N, N), (RIM, N), (N, RIM))):
-            over = np.abs(m) > tol
+        for m, (a, b), t in zip(self.means(z), ((self.size, self.size), (RIM, self.size), (self.size, RIM)), (tol, tol + EASY, tol + EASY)):
+            over = np.abs(m) > t
             i, j = np.nonzero(over)
             fail |= boxes(np.pad(over.astype(float), ((a - 1,) * 2, (b - 1,) * 2)), a, b) > 0.5
             for x, y, d in zip(i + a // 2, j + b // 2, m[i, j]):
@@ -191,7 +195,7 @@ class Task:
         volume = lambda e: round(float(np.maximum(e, 0)[fail].sum() * ML), 2)
         w = self.means(z)
         top = max((m.flat[np.abs(m).argmax()] for m in w if m.size), key=abs, default=0.0)
-        return dict(flat=bool(abs(top) <= tol), worst_mm=round(float(top), 2), spots=sorted(spots, key=lambda s: -abs(s["dz"])), fill_mL=volume(self.target - tol - z), remove_mL=volume(z - self.target - tol),
+        return dict(flat=self.flat(z, tol), worst_mm=round(float(top), 2), spots=sorted(spots, key=lambda s: -abs(s["dz"])), fill_mL=volume(self.target - tol - z), remove_mL=volume(z - self.target - tol),
                     lost_mm2=int(self.lost.sum() * sim.CELL ** 2), judged_mm2=int(self.region.sum() * sim.CELL ** 2))
 
 

@@ -19,7 +19,7 @@ let live=false,lastMsg=0,lastRes="";
 function order(rows,cols,na){const o=[];for(let a=0;a<na;a++)for(let r=0;r<rows;r++)for(let c=cols-1;c>=0;c--)o.push(a*rows*cols+r*cols+c);return o;}
 function led(id,on){$(id).style.background=on?"#28b463":"#c0392b";}
 function render(d){
- lastMsg=Date.now(); $("upd").textContent=d.time; led("l_task",d.task_ok); led("l_robot",d.robot_ok);
+ lastMsg=Date.now(); $("upd").textContent=d.time; led("l_hmi",d.hmi_ok); led("l_task",d.task_ok); led("l_robot",d.robot_ok);
  const s=d.status;
  if(!s||!d.task_ok){$("state").textContent="작업 노드 연결 없음";$("state").style.background="#7f8c8d";}
  load_depth(d.depth_seq||0);          // 12-28 chan: ④ 깊이 높이 지도 (HMI 가 보낸 /paving/depth_view, 바뀔 때만 받음). 작업 노드가 없어도 보임

@@ -21,17 +21,21 @@ from .planner import LIMIT, STOP
 from .region import AROUND, LENGTH, WIDTH, apart
 
 LAST = 10                                                              # 영역 보수 요청 하나의 전체 쓸기 한도 (2026-12-29 사용자 결정, 전 15)
-PASS = 2.0                                                             # 찍은 지도의 합격 기준 (mm, 2026-12-29 사용자 결정, 전 1.5). 경로는 그대로 STOP 을 목표로 고른다. 실제가 예상보다 0.2~0.9 mm 나쁘게 나온다
+PASS = 3.0                                                             # 찍은 지도의 합격 기준 (8 mm 네모, mm, 2026-12-31 사용자 결정, 전 24 mm 네모 2.5. 2026-12-29 사용자 결정, 전 1.5). 경로는 그대로 STOP 을 목표로 고른다. 실제가 예상보다 0.2~0.9 mm 나쁘게 나온다
 MAX_LAST = 50                                                          # 요청의 "last" 로 줄 수 있는 쓸기 한도의 최대 (12-29 chan, 사용자 "1~50 으로 우선 설정")
-WORSE = 1.0                                                            # 요청을 시작할 때보다 이만큼 (mm) 넘게 나빠지면 그만둔다 (12-30 jhk, 포설 중 메꾸기만)
-EVERY = 5                                                              # 한 번에 고르는 경로의 최대 쓸기 수. 다 쓰면 다시 찍고 새로 고르기를 LAST 까지 되풀이한다 (2026-12-28, 29 사용자 결정: 12~14번을 이어 쓰면 예상과 1.4~1.8 mm 벌어졌고, 6번째부터는 계산만 하고 버렸다)
+EVERY = 1                                                              # 몇 번 쓸 때마다 찍을지. 한 번 찍고 한 번 쓴다 (2026-12-31 사용자 결정, 전 5). 고르는 쓸기도 하나다
+FILLS = 2                                                              # 벽 옆 채우기(route.fill) 를 잇달아 하는 최대 수. 한 번씩 찍어도 채우기만 되풀이하지 않게 한다 (2026-12-31)
 FINE = 2.4                                                             # 처음 쓸 파임 (mm). 가장 잘 맞는 값이 실행마다 달라 (12-29 오전 2.6~2.9, 오후 2.2) 그 사이에서 시작하고, 찍을 때마다 refit 으로 맞춘다 (2026-12-29 사용자 결정)
+START = 2.4                                                            # 로봇의 첫 쓸기에 쓸 파임 (mm, 2026-12-31 사용자 결정, 요청의 2.2 는 쓰지 않는다). 그 뒤는 찍을 때마다 TURN 까지 맞춘다. 08:55 실기의 첫 쓸기는 2.2 로 보고 실제로 3.4 mm 파여 블록 앞에 10 mm 쌓았다
 DEEP = (1.8, 2.0, 2.2, 2.4, 2.6, 2.8, 3.0, 3.2)                        # 맞출 파임의 후보 (mm). 작을수록 날이 더 내려간다
-HOLD, TURN = 0.3, 0.2                                                  # FINE 에서 1 mm 벗어날 때 더하는 벌점 (mm^2), 한 번 찍고 바꾸는 최대량 (mm). 사진 한 장의 오차에 끌려다니지 않게 한다. 실기 52구간에서 0.2 가 0.4 나 제한 없음보다 잘 맞았다
+HOLD, TURN = 0.3, 0.3                                                  # FINE 에서 1 mm 벗어날 때 더하는 벌점 (mm^2), 한 번 찍고 바꾸는 최대량 (mm). 사진 한 장의 오차에 끌려다니지 않게 한다. 실기 52구간에서 0.2 가 0.4 나 제한 없음보다 잘 맞았다. 0.3 은 2026-12-31 사용자 결정 (전 0.2)
+DROP, LEAST_DIG = 0.3, 1.8                                              # 헛쓸면 다음 날을 DROP mm 더 내린다. 거듭 헛쓸면 파임을 LEAST_DIG 로 볼 때까지 (mm, 2026-12-31 사용자 결정). 0.4, 1.4 로는 세 번 헛쓴 뒤 깊이 들어가 2.7 → 6.8 mm 가 됐다 (08:19 실기). 0.2 로는 09:06 실기의 마지막 다섯 번을 내리 헛쓸어 0.3 으로 (2026-12-31 사용자 결정)
 ROUGH = 4.0                                                            # 처음 찍은 지도의 최대 차이가 이보다 크면 (mm) 벽 옆 채우기(route.fill) 보다 큰 더미를 먼저 옮긴다
 WIDE = (11, 21)                                                        # 점수에서 둘레 평균을 보는 크기 22, 42 mm (칸)
 AGAIN = 3                                                              # 좋은 후보 둘레를 다시 뽑는 횟수
 OVER = 6.0                                                             # 후보를 뽑을 때 날 앞 더미가 연석이나 블록 윗면보다 높아도 되는 양 (mm). 실제로 넘치는 양은 정밀 계산에서 SPILL 로 센다
+MORE, LOAD, SHORT = 1.0, 3.5, 45.0                                      # 날이 MORE (mm) 더 파면 LOAD (mL) 넘게 싣고, 날이 앞의 벽이나 블록에서 SHORT (mm) 안에 멈추는 쓸기는 하지 않는다 (2026-12-31 사용자 결정). 12-31 실기 40번 가운데 0.5 mm 넘게 나빠진 7번 중 6번이 여기 걸린다. 계획한 양은 0.8~7.8 mL 여서 그것으로는 가르지 못한다
+TOUCH = 0.3                                                             # 날끝이 지나는 자리의 높은 자갈 (위 2 %) 보다 이만큼 (mm) 은 낮아야 쓴다. 계산은 날이 떠 있어도 파임만큼 파인다고 보아, 12-31 실기 4번에서 헛쓴 15번 중 14번이 자갈 위 0.1~2.2 mm 를 지나갔다 (2026-12-31)
 SAME = 15.0                                                            # 자리와 각도가 모두 이만큼 (mm, 도) 안으로 비슷하면 같은 쓸기로 본다
 SPILL = 10.0                                                           # 블록이나 연석 위, 밖으로 나간 자갈 1 mL 를 오차 몇 mm 로 볼지
 
@@ -140,6 +144,47 @@ def lift(z, acts, p, push, near=None, bands=5):
     return a
 
 
+def dumps(z, acts, p, near):
+    """자갈을 많이 싣고 앞의 벽이나 블록 바로 앞에서 멈춰 쏟을 쓸기인지. 벽과 블록에 똑같이 본다. near: walls 가 낸 것."""
+    a = np.atleast_2d(acts)
+    k = np.where(a[:, 4] == LENGTH, 0, 1)                              # 움직이는 축
+    i = np.arange(len(a))
+    way = np.where(a[i, k + 2] > a[i, k], 0, 1) + 2 * k
+    gap = np.full(len(a), np.inf)
+    for s in np.linspace(-0.45, 0.45, 5) * p.blade:                    # 날이 걸친 폭에서 가장 가까운 벽
+        at = a[:, 2:4].copy()
+        at[i, 1 - k] += s
+        c = np.clip((at // sim.CELL).astype(int), 0, np.array(z.shape) - 1)
+        gap = np.minimum(gap, near[0][way, c[:, 0], c[:, 1]] - p.half_thick)
+    out = gap <= SHORT
+    if out.any():
+        out[out] = sim.sweep(z, a[out], replace(p, dig=p.dig + MORE))[1] > LOAD
+    return out
+
+
+def depth(z, acts, p):
+    """날끝이 지나는 자리의 높은 자갈 (위 2 %) 보다 얼마나 낮은지 (mm). 음수면 자갈에 닿지 않고 지나간다. 파임은 넣지 않은 실제 날 높이로 본다."""
+    out = []
+    u, v = ((np.arange(n) + 0.5) * sim.CELL for n in z.shape)
+    for a in np.atleast_2d(acts):
+        k = 0 if a[4] == LENGTH else 1                                 # 움직이는 축
+        go, side = (u, v) if k == 0 else (v, u)
+        on, wide = (go >= min(a[k], a[k + 2])) & (go <= max(a[k], a[k + 2])), np.abs(side - a[1 - k]) <= p.blade / 2
+        g = (z if k == 0 else z.T)[on][:, wide]
+        tip = a[5] + (a[6] - a[5]) * (go[on] - a[k]) / (a[k + 2] - a[k] if abs(a[k + 2] - a[k]) > 1e-6 else 1.0)
+        out.append(np.percentile(g - tip[:, None], 98) if g.size else -np.inf)
+    return np.array(out)
+
+
+def press(z, acts, p):
+    """자갈에 닿지 않는 쓸기는 닿을 때까지 (TOUCH) 날을 내린다. 너무 낮거나 많이 미는 것은 allowed 와 미는 양이 다시 거른다."""
+    a = np.array(acts, float)
+    if len(a):
+        d = depth(z, a, p)
+        a[..., 5:7] -= np.where(np.isfinite(d), np.maximum(TOUCH - d, 0), 0).reshape(a.shape[:-1] + (1,))
+    return a
+
+
 def straight(a, way, shape, p):
     """날을 way 로 두고 그 방향으로만 움직이는 쓸기."""
     a = np.array(a, float)
@@ -213,6 +258,13 @@ def misses(before, after, acts, task, top, p, workers=1):
     return {d: float(((z - after)[m] ** 2).mean()) for d, z in zip(DEEP, maps)} if m.sum() >= 300 else None
 
 
+def missed(before, after, acts, task, top, p):
+    """헛쓸었는지: 바뀌었어야 할 칸들이 예상한 지형보다 쓸기 전 지형에 더 가까운지. 바뀌었어야 할 칸이 적으면 False."""
+    z = _after((before, acts, task, top, p))
+    m = (np.abs(z - before) > 0.5) & np.isfinite(after) & task.ground
+    return bool(m.sum() >= 100 and ((before - after)[m] ** 2).mean() < ((z - after)[m] ** 2).mean())
+
+
 def refit(past, now):
     """이번 실행에서 찍을 때마다 구한 misses 를 모두 더해 고른 다음 파임. 덜 파였으면 작아져 날이 더 내려간다. now: 지금 파임."""
     if not past:
@@ -222,6 +274,34 @@ def refit(past, now):
 
 
 # ---- 고르기
+def off_blocks(acts, way, task, p):
+    """블록에 걸리는 쓸기를 벽에서처럼 (sim.limit) p.clear 만큼 띄운 자리로 옮긴다. 할 수 있는지는 allowed 가 다시 본다.
+
+    한쪽 끝만 걸리면 그 끝을 다른 끝 쪽으로, 지나는 길 전체가 걸리면 옆으로 옮긴다.
+    2026-12-31 사용자 결정 (블록과 벽은 같은 조건). 전에는 버려서, 블록 앞에 쌓인 자갈을 미는 쓸기가 후보에 거의 없었다.
+    """
+    a = np.array(acts, float)
+    k = 0 if way == LENGTH else 1                                      # 움직이는 축, 1 - k 는 옆
+    half = np.array([p.half_thick, p.blade / 2] if way == LENGTH else [p.blade / 2, p.half_thick]) + p.clear + 0.01
+    size = np.array(task.region.shape) * sim.CELL
+    for u, v, x, y, yaw in task.blocks:
+        c, s = abs(np.cos(np.radians(yaw))), abs(np.sin(np.radians(yaw)))
+        r = np.array([x * c + y * s, x * s + y * c]) + half
+        lo, hi = np.array([u, v]) - r, np.array([u, v]) + r            # 날 가운데가 들어가면 안 되는 네모
+        side = (a[:, 1 - k] > lo[1 - k]) & (a[:, 1 - k] < hi[1 - k])
+        at, to = a[:, k].copy(), a[:, k + 2].copy()
+        i, j = (at > lo[k]) & (at < hi[k]), (to > lo[k]) & (to < hi[k])
+        a[:, k] = np.where(side & i & ~j, np.where(to >= hi[k], hi[k], lo[k]), at)
+        a[:, k + 2] = np.where(side & j & ~i, np.where(at >= hi[k], hi[k], lo[k]), to)
+        over = side & ((i & j) | (np.minimum(at, to) <= lo[k]) & (np.maximum(at, to) >= hi[k]))
+        q, m = a[:, 1 - k], half[1 - k]
+        low, high = lo[1 - k] >= m, hi[1 - k] <= size[1 - k] - m       # 블록 옆에 날이 들어갈 자리가 있는 쪽
+        near = np.where(low & (~high | (q - lo[1 - k] < hi[1 - k] - q)), lo[1 - k], hi[1 - k])
+        a[:, 1 - k] = np.where(over & (low | high), near, q)
+        a[:, 3 - k] = a[:, 1 - k]
+    return a
+
+
 def search(bed, task, plan, rng, score, avoid=(), look=6, rules=True, n=300):
     """좋은 쓸기들 [(점수, 쓸기, 쓸고 난 Bed, 어디서 나왔는지)] 을 점수 순서로. 날이 들어갈 자리가 하나도 없으면 None."""
     z, p, push, shape = bed.z, bed.p, task.robot.push, task.region.shape
@@ -232,6 +312,8 @@ def search(bed, task, plan, rng, score, avoid=(), look=6, rules=True, n=300):
         c, ok = np.full(len(acts), np.inf), allowed(acts, task, p, avoid)
         room |= bool(ok.any())
         if ok.any():
+            ok[ok] = ~dumps(z, acts[ok], p, full) & (depth(z, acts[ok], p) >= TOUCH - 0.05)
+        if ok.any():
             new, peak = sim.sweep(z, acts[ok], p)
             c[ok] = np.where(peak <= push, score(new), np.inf)
         return c
@@ -239,11 +321,11 @@ def search(bed, task, plan, rng, score, avoid=(), look=6, rules=True, n=300):
     rule = flow.strokes(plan, task, p, push) if rules else np.zeros((0, 8))
     for way in (LENGTH, WIDTH):                                        # 두 방향을 모두 보고 더 나은 쪽을 고른다
         r = straight(rule[rule[:, 4] == way], way, shape, p)
-        a = lift(z, np.concatenate([r, candidates(rng, way, task, plan.level + p.dig, p, n)]), p, push, full)
+        a = lift(z, press(z, off_blocks(np.concatenate([r, candidates(rng, way, task, plan.level + p.dig, p, n)]), way, task, p), p), p, push, full)
         c, kind = rate(a), np.array(["규칙"] * len(r) + ["표본"] * n)
         for k in range(AGAIN):
             best = np.argsort(c)[:10]
-            b = lift(z, straight((a[best][:, None] + rng.normal(size=(len(best), 20, 8)) * np.array([15, 8, 15, 8, 0, 0.4, 0.4, 0.3]) / (k + 1)).reshape(-1, 8), way, shape, p), p, push, full)
+            b = lift(z, press(z, off_blocks(straight((a[best][:, None] + rng.normal(size=(len(best), 20, 8)) * np.array([15, 8, 15, 8, 0, 0.4, 0.4, 0.3]) / (k + 1)).reshape(-1, 8), way, shape, p), way, task, p), p), p, push, full)
             a, c, kind = np.concatenate([a, b]), np.concatenate([c, rate(b)]), np.concatenate([kind, np.repeat(kind[best], 20)])
         pick = []
         for i in np.argsort(c):                                        # 서로 다른 쓸기만 남긴다
@@ -279,17 +361,18 @@ def choose(bed, task, plan, rng, avoid=(), ahead=True, **how):
 class Job:
     """요청 하나를 끝까지 끌고 가는 순서: 계획, 구역마다 되풀이, 마지막 점검. 찍은 지도를 줄 때마다 다음 쓸기를 낸다. 로봇과 시뮬레이션이 같이 쓴다."""
 
-    def __init__(self, task, z, top, rng, *, used=0, workers=1, last=None, every=None, ok=None, row=None, first=None, **how):
+    def __init__(self, task, z, top, rng, *, used=0, workers=1, last=None, every=None, ok=None, row=None, first=None, fills=0, **how):
         """z: 처음 찍은 지도, top: 연석 윗면, workers: 계산을 나눌 프로세스 수, how: search 에 넘기는 값.
         last: 이 요청의 쓸기 한도 (12-29 chan, 사용자 "평탄화 횟수 제한만 걸 수 있게", "1~50"). None 이면 LAST, 많아도 MAX_LAST 까지.
-        ok: 이 요청의 합격 기준 (mm, None 이면 PASS), row: 먼저 합격하면 끝내는 자리 (길이 방향 시작, 끝 mm), first: 요청을 시작할 때의 최대 차이. 주면 이보다 WORSE 넘게 나빠졌을 때 그만둔다 (12-30 jhk, 포설 중 메꾸기만 줌)."""
-        self.ok, self.first, u = PASS if ok is None else float(ok), first, (np.arange(z.shape[0]) + 0.5) * sim.CELL
+        ok: 쓰지 않는다. 포설이 보내는 2.5 는 24 mm 네모로 정한 값이라 늘 PASS (8 mm 네모) 로 본다, row: 이번에 블록을 놓을 자리 (길이 방향 시작, 끝 mm). 여기만 합격해도 끝내지 않고 영역 전체로 판정한다 (2026-12-31 사용자 결정), first: 쓰지 않는다. 시작할 때보다 나빠져도 멈추지 않고 last 번까지 쓴다 (2026-12-31 사용자 결정)."""
+        self.ok, u = PASS, (np.arange(z.shape[0]) + 0.5) * sim.CELL
         self.row = None if row is None else task.part(((u >= row[0]) & (u < row[1]))[:, None])
         if self.row is not None and not self.row.full.any():           # 판정할 네모가 없으면 늘 합격으로 나온다
             self.row = None
         self.limit = LAST if last is None else max(1, min(int(last), MAX_LAST))
         self.every = EVERY if every is None else max(1, min(int(every), EVERY))      # 요청의 "every": 몇 번 쓸 때마다 찍을지. 작은 자리를 마무리할 때 줄인다
         self.way = dict(workers=workers)
+        self.fills = self.fills_before = fills                         # 바로 앞까지 잇달아 고른 벽 옆 채우기 수, 이번 쓸기를 고르기 전의 수
         self.queue = []                                                # 고른 경로에서 아직 쓰지 않은 [(쓸기, 그 앞의 예상 지형)]
         self.task, self.top, self.rng, self.how, self.u = task, top, rng, how, (np.arange(z.shape[0]) + 0.5) * sim.CELL
         self.plan, self.zones, self.done, self.last, self.fixed, self.bad, self.why = flow.plan(z, task), [], None, False, 0, "limit", None
@@ -350,7 +433,7 @@ class Job:
         bed = lambda z, p: ground(z, self.task, self.top, p)
         if len(avoid) and self.why is None:                            # 앞에서 준 쓸기를 하지 못했으므로 횟수에서 빼고, 그 지형에서 다시 고른다
             self.used -= 1
-            self.queue = []
+            self.queue, self.fills = [], self.fills_before
         if self.waiting and self.used < self.limit:
             (act, zp), self.queue = self.queue[0], self.queue[1:]
             self.used += 1
@@ -360,19 +443,19 @@ class Job:
         self.queue = []
         if not len(avoid):                                             # 경로를 다 쓰고 새로 찍은 지도다
             self.shot = self.used
-            if self.why is None and self.used:
-                self.why = "row" if self.row is not None and self.row.flat(z, self.ok) else "worse" if self.first is not None and self.task.worst(z) > self.first + WORSE else None
         while self.why is None:
             why = "limit" if self.used >= self.limit else "flat" if self.part.flat(z, STOP if len(avoid) else self.ok) else None      # avoid 가 있으면 z 는 예상 지도다
             if not why:
                 from . import route
                 self.plan = flow.plan(z, self.left)
                 acts, note, zs = route.plan(bed(z, p), self.part, self.plan, self.rng, avoid, min(self.limit, self.shot + self.every) - self.used,
-                                            wall=2 if not len(avoid) and (self.used > 0 or self.part.worst(z) <= ROUGH) else 0, **self.way, **self.how)
+                                            wall=max(FILLS - self.fills, 0) if not len(avoid) and (self.used > 0 or self.part.worst(z) <= ROUGH) else 0, **self.way, **self.how)
                 if acts:
                     self.queue, self.note, self.k, self.n = list(zip(acts[1:], zs[1:])), note, 0, len(acts)
                     self.used += 1
-                    return gentle(z, acts[0], p, bed), dict(note, kind=f"{note['kind']} 경로 1/{len(acts)}")
+                    # 고를 때는 비탈을 무너뜨린 지도를 보므로, 찍은 지도에서도 닿게 마지막에 한 번 더 내린다
+                    self.fills_before, self.fills = self.fills, self.fills + 1 if note["kind"].startswith("벽 옆 채우기") else 0
+                    return press(z, gentle(z, acts[0], p, bed), p), dict(note, kind=f"{note['kind']} 경로 1/{len(acts)}")
                 why = note["why"]
             self.leave(z, why)
         return None, {}

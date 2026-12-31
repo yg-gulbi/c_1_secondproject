@@ -9,9 +9,11 @@ bed 를 파라미터로 주면 areas.json 을 쓰지 않고 area, bed, view 파�
 벽 옆이 낮으면 채우기 쓸기부터 한다 (route.fill). HMI 의 요청을 기다리며 쓰는 노드는 serve_node (flatten_serve) 다.
 kind 가 check 면 찍고 판정만 한다. go 를 주지 않으면 계획과 첫 쓸기만 저장하고 로봇을 움직이지 않는다. 답은 실행 폴더의 answer.json 에 남긴다.
 """
+import copy
 import json
 import os
 import threading
+import time
 import warnings
 from dataclasses import replace
 
@@ -20,17 +22,36 @@ from ament_index_python.packages import get_package_share_directory
 
 from . import flatten_node, gripper, region, repair, site, stroke_node
 from . import sand_sim as sim
-from .flatten_node import NEAR, Refused
+from .flatten_node import FAR, FREE, NEAR, Adrift, Refused, Unseen
 from .height_map import transform
 
 SAID = {"flat": "합격", "row": "놓을 줄이 합격", "worse": "쓸수록 나빠져 멈춤", "limit": "쓸기 횟수를 다 씀", "stuck": "더 나아지는 쓸기 없음", "no_room": "날이 들어갈 자리 없음", "short": "자갈이 모자라 합격할 수 없음", "extra": "자갈이 남아 합격할 수 없음"}
 
+STAY = 1.0                                                             # 다시 찍은 인도의 네 모서리가 이 안에서 움직였으면 (mm) 같은 자리로 보고 날 깊이를 맞춘다 (지도 한 칸의 절반). 촬영마다 0.1~0.4 mm 흔들려 08:36 실기에서는 한 번도 맞추지 못했다 (2026-12-31 사용자 결정)
+
+
+def moved(a, b):
+    """두 인도 자리의 네 모서리가 가장 많이 움직인 거리 (mm)."""
+    corner = lambda x: x.to_base(np.array([[0, 0], [x.length, 0], [0, x.width], [x.length, x.width]]))
+    return float(np.linalg.norm(corner(a) - corner(b), axis=1).max())
+
+
+class Shifted(Refused):
+    """날을 내리기 전에 블록과 가까워 옮겨야 한다. act: 옮긴 쓸기."""
+
+    def __init__(self, why, act):
+        super().__init__(why)
+        self.act = act
+
 
 class FlattenRegion(flatten_node.Flatten):
+    keep, same = 1.5, 0.5                                              # 벽과 블록에 더 붙는다 (2026-12-31 사용자 결정, 전 2.0, 1.0). 맞춘 뒤 0.9 mm 까지 어긋나 있었으므로 더 꼼꼼히 맞춘다. NEAR 1.0 보다 좁으면 내리지 않는 것은 그대로
+
     def __init__(self):
         super().__init__()
         p = lambda name, default: self.declare_parameter(name, default).value
         self.goal, self.used, self.blocks, self.worst0 = None, None, [], None      # worst0: 요청을 시작할 때의 최대 차이 (self.first 는 처음 찍은 지도의 폴더 이름)
+        self.seat, self.hop = {}, False                                # seat: (날 각도, 미는 쪽) 마다 마지막으로 잰 인도의 자리, hop: 블록에서 조금 옮겨 다시 재러 가는 중
         self.asked, self.tell, self.halt = None, lambda **_: None, threading.Event()       # serve_node 가 넣는 요청, 진행을 알리는 함수, 정지 요청
         self.asked_file, self.machine = p("request", ""), p("machine", "") or os.path.join(get_package_share_directory("paving_flatten"), "config", "robot.json")
 
@@ -165,23 +186,78 @@ class FlattenRegion(flatten_node.Flatten):
         ask = self.asked or {}
         if self.worst0 is None:
             self.worst0 = float(task.worst(z))
-        row = ask.get("row")                                           # 12-30 jhk: 먼저 합격하면 끝내는 자리 (region 과 같은 네모)
+        row = ask.get("row")                                           # 12-30 jhk: 이번에 놓을 자리 (region 과 같은 네모). 판정은 영역 전체 (2026-12-31)
         if row:
             u = float(area.to_local(np.array([[*row["center"], 0.0]]))[0][0])
             row = u - row["length"] / 2, u + row["length"] / 2
         self.area, self.job = area, repair.Job(task, z, self.top, np.random.default_rng(0), used=used, workers=8,
-                                                last=ask.get("last"), every=ask.get("every"), ok=ask.get("ok"), row=row or None, first=self.worst0 if row else None)       # 12-29 chan: 요청의 쓸기 한도
+                                                last=ask.get("last"), every=ask.get("every"), ok=ask.get("ok"), row=row or None, first=self.worst0 if row else None, fills=self.job.fills if used and getattr(self, "job", None) else 0)       # 12-29 chan: 요청의 쓸기 한도
+
+    def beside(self, act, area):
+        """잰 인도의 자리 area 에서 블록과의 간격이 NEAR 보다 좁으면 벽에서처럼 keep 만큼 띄운 쓸기. 넉넉하면 그대로, FAR 넘게 옮겨야 하거나 옮겨도 안 되면 None."""
+        task = replace(self.job.task, area=area, blocks=[region.local(b, area) for b in self.blocks])
+        fine = lambda a: bool(repair.allowed(a[None], task, task.robot.params(clear=NEAR))[0])
+        if fine(act):
+            return act
+        way = region.LENGTH if act[4] == region.LENGTH else region.WIDTH
+        new = repair.off_blocks(act[None], way, task, task.robot.params(clear=self.keep))[0]
+        return new if np.abs(new - act)[:4].max() <= FAR and np.abs(new[2:4] - new[:2]).max() >= 5 and fine(new) else None
 
     def last_check(self, act, area):
-        """벽을 피해 옮긴 뒤에도 블록과 NEAR 넘게 떨어져 있는지."""
-        task = replace(self.job.task, area=area, blocks=[region.local(b, area) for b in self.blocks])
-        if not repair.allowed(act[None], task, task.robot.params(clear=NEAR))[0]:
+        """내리기 직전에 방금 잰 인도의 자리에서 블록과의 간격을 본다. 좁으면 옮겨 쓰게 하고 (Shifted), 옮길 수 없으면 Refused."""
+        self.seat[act[4], bool(act[2:4].sum() > act[:2].sum())] = area
+        new = self.beside(act, area)
+        if new is None:
             raise Refused(f"벽을 피해 옮기면 블록에 {NEAR} mm 보다 가깝거나 작업 범위를 벗어남")
+        if new is not act:
+            raise Shifted(f"블록과의 간격이 {NEAR} mm 보다 좁아 {np.abs(new - act)[:4].max():.1f} mm 옮김", new)
+
+    def go(self, pose, speed=100.0):
+        """옮겨 다시 쓸 때는 (hop) 위로 올라갔다 오지 않고 그 높이에서 옆으로만 간다."""
+        if self.hop:
+            self.hop, now = False, self.state()[0]
+            if np.hypot(*np.subtract(pose[:2], now[:2])) <= 2 * FAR and abs(pose[2] - now[2]) <= 2 and stroke_node.gap(now, pose)[1] < 1:
+                return self.move(pose, 10)
+        return super().go(pose, speed)
+
+    def sweep(self, act, area):
+        """블록에 가까우면 벽에서처럼 띄운 자리에서 쓴다 (2026-12-31 사용자 결정: 블록과 벽은 같은 조건). 같은 방향으로 앞에서 잰 자리가 있으면
+        가기 전에 미리 옮기고, 가서 재 보니 가까우면 한 번만 옮겨 다시 잰다."""
+        seat = self.seat.get((act[4], bool(act[2:4].sum() > act[:2].sum())))
+        new = None if seat is None else self.beside(act, seat)
+        if new is not None and new is not act:
+            self.log(f"앞에서 잰 자리로 보아 블록에서 {self.keep} mm 띄움: 길이 {act[0]:.1f} → {new[0]:.1f}, 끝 {act[2]:.1f} → {new[2]:.1f} mm")
+            act = new
+        try:
+            return super().sweep(act, area)
+        except Shifted as e:
+            self.log(f"{e}. 간격을 다시 재고 씀: 길이 {e.act[0]:.1f} → {e.act[2]:.1f} mm, 폭 {e.act[1]:.1f} → {e.act[3]:.1f} mm")
+            self.hop = True
+            try:
+                return super().sweep(e.act, area)
+            finally:
+                self.hop = False
+
+    # ---- 내리기 전 날과 벽의 간격 (2026-12-31 사용자 결정: 확인하지 않고 내리지 않는다)
+    def measure(self):
+        """두 번 다 재지 못하면 흔들림이 멎게 잠깐 기다렸다가 한 번 더 잰다."""
+        try:
+            return super().measure()
+        except Unseen as e:
+            self.log(f"{e}. 잠깐 기다렸다가 다시 잼")
+            time.sleep(1.0)
+            return super().measure()
+
+    def absolute(self, act, area, hand):
+        """벽에서 먼 쓸기도 먼저 잰다 (간격 0 으로 알려 재는 쪽으로 보낸다). 재지 못했을 때 절대좌표로 내리는 것은 벽에서 FREE 넘게 떨어진 쓸기만이고,
+        벽 옆 쓸기는 None 이라 내리지 않고 (Unseen) 다른 쓸기를 고른다. 2026-12-31 07:27 실기: 재지 못한 벽 옆 쓸기를 그대로 내리다 23.8 N 으로 닿아 멈춤."""
+        got = super().absolute(act, area, hand)
+        return None if got is None or got[3] < FREE else (*got[:3], 0.0)
 
     # ---- 쓸기
     def one(self, n, z, area, p):
         """쓸기 하나를 골라 쓴다. 할 수 없는 쓸기면 그것을 빼고 다시 고른다. 반환 (실제로 쓴 쓸기 또는 None, 예상 지도)."""
-        avoid, now = [], repair.ground(z, self.job.task, self.top, p)
+        avoid, now, kept = [], repair.ground(z, self.job.task, self.top, p), copy.deepcopy(self.job)      # kept: 다시 잡은 뒤 처음부터 고를 때 쓴 횟수와 구역을 되돌린다
         while len(avoid) < 4:
             act, note = self.job.next(z, p, avoid)
             if act is None:
@@ -205,13 +281,19 @@ class FlattenRegion(flatten_node.Flatten):
             except Refused as e:
                 avoid.append(act)
                 self.log(f"이 쓸기는 하지 않음: {e}")
+                if isinstance(e, Adrift) and self.regrasp(n, e):
+                    avoid, self.job = [], kept
         raise RuntimeError("고른 쓸기 네 개를 모두 할 수 없음")
 
     def learn(self, before, after, acts, area, p):
         """방금 쓴 쓸기들의 예상과 찍은 지도를 견줘 다음 파임을 정한다. 덜 파였으면 날이 더 내려간다. 견줄 수 없으면 그대로 둔다."""
         try:
-            if area != self.area or before.shape != after.shape:       # 인도가 옮겨져 찍히면 두 지도의 칸이 맞지 않는다
+            if before.shape != after.shape or moved(self.area, area) > STAY:      # 인도가 옮겨져 찍히면 두 지도의 칸이 맞지 않는다
                 raise ValueError("인도 자리가 옮겨져 찍힘")
+            if repair.missed(before, after, acts, self.job.task, self.top, p):
+                dig = round(max(p.dig - repair.DROP, min(p.dig, repair.LEAST_DIG)), 1)
+                self.log(f"헛쓸음: 자갈이 거의 바뀌지 않음. 파임 {p.dig:.1f} → {dig:.1f} mm, 다음 날을 {p.dig - dig:.1f} mm 더 내림")
+                return dig
             got = repair.misses(before, after, acts, self.job.task, self.top, p, workers=8)
             if got is None:
                 raise ValueError("바뀐 칸이 적음")
@@ -242,9 +324,9 @@ class FlattenRegion(flatten_node.Flatten):
         self.note(self.plan_picture, z)
         if kind == "check":
             return self.answer("done", "판정만 함", **self.told(z, 0))
-        n, p, shot, before, did, self.past = 0, job.task.robot.params(dig=float((self.asked or {}).get("dig") or repair.FINE)), 0, z, [], []
+        n, p, shot, before, did, self.past = 0, job.task.robot.params(dig=repair.START), 0, z, [], []
         while True:
-            self.log(f"{n}번 쓴 뒤 목표와의 최대 차이 {self.job.task.worst(z):.2f} mm {'(찍은 지도)' if n == shot else '(예상, 찍지 않음)'} (합격 {self.job.ok} 이하)")
+            self.log(f"{n}번 쓴 뒤 목표와의 최대 차이 {self.job.task.worst(z):.2f} mm {'(찍은 지도)' if n == shot else '(예상, 찍지 않음)'} (합격 {self.job.ok}, 벽·블록 옆 띠 {self.job.ok + region.EASY} 이하)")
             self.tell(state="running", reason="", strokes=n, worst_mm=round(float(self.job.task.worst(z)), 2), measured=n == shot,
                       phase="judge", target_z=round(float(self.job.task.target), 2), limit=self.job.limit,   # 12-29 chan: HMI 지도·한도
                       **({"map": self.map_msg(z, area)} if n == shot else {}))

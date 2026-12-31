@@ -685,7 +685,12 @@ class HmiLink:
             if why:
                 self.st["action"] = f"계획 적용: 초기화 안 함 ({why}), [시작]은 이어서 하기"
                 return
+            # 12-31 chan (bugs_1230 1번): [계획 적용] 바로 뒤 [시작]으로 이미 RUNNING 이 됐으면 늦은 초기화가 상태를 READY 로
+            #   덮어써서, 일하는 중인데 '대기'로 보였음 (시작 버튼 깜빡임·일시정지 안 먹음) → 진행 상황만 비우고 상태는 그대로
+            keep = self.st["state"] if self.st["state"] not in (READY, STOPPED, DONE, IDLE) else None
             self._reset_view()
+            if keep:
+                self.st["state"] = keep
             self.st["action"] = "계획 적용 (처음부터 다시: 진행 상황 초기화)"
         self.on_reset()
 
@@ -878,9 +883,9 @@ class HmiLink:
                 raise StopJob("평탄화 불합격")
 
     def run_patch(self, area, region, exclude, d, last, cells, row=None):
-        """놓을 자리만 v2 로 고름 (12-29 사용자: 영역은 놓인 블록 뒤부터, 나머지는 v2). 반환: v2 의 마지막 답. 할 수 없으면 None (부른 쪽이 전처럼 직접 고름)."""
+        """놓을 자리만 v2 로 고름 (12-29 사용자: 영역은 놓인 블록 뒤부터, 나머지는 v2). 반환: v2 의 마지막 답. 할 수 없으면 None (부른 쪽이 사람에게 물음)."""
         if self._flat_gone():
-            self.log.warn("[HMI] 평탄화 노드가 없어 메꾸기를 직접 함")
+            self.log.warn("[HMI] 평탄화 노드가 없어 메꾸기를 못 함")
             return None
         self.flat_busy = True
         try:
@@ -895,7 +900,7 @@ class HmiLink:
                        + (" 로봇이 스크래퍼를 받침에 돌려놓고 이어서 합니다" if m.get("holding") else ""))
             raise StopJob("메꾸기 실패")
         if m is None or m["state"] == "rejected" or "judged_mm2" not in m:
-            self.log.warn(f"[HMI] v2 메꾸기를 못 함: {(m or {}).get('reason') or '답 없음'} -> 직접 고름")
+            self.log.warn(f"[HMI] v2 메꾸기를 못 함: {(m or {}).get('reason') or '답 없음'}")
             return None
         self.log.info(f"[HMI] v2 메꾸기 끝: {m.get('reason')}, 쓸기 {m.get('strokes')}번, 최대 차이 {m.get('worst_mm')} mm")
         return m

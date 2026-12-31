@@ -129,7 +129,9 @@ if V3.HAVE_3D:
             if robot_model.load() is not None:
                 self.arm = V3.RobotArm(self)
                 self.arm.set_base(0.0)
+            self._collect = []                                  # 12-31 chan: _static 의 고정 상자 모음 (merge_static)
             self._static()
+            self.merge_static()
             cx, cy, _ = self.w(380.0, -10.0, 0.0)               # 적재대·판·받침이 다 들어오게
             self.ELEV, self.AZIM = 34.0, -40.0
             self.set_home(30.0, (cx, cy, 2.0))
@@ -143,7 +145,7 @@ if V3.HAVE_3D:
             """CAD 메시 (mm, 원점 → 로봇 (x, y, z), 축은 로봇과 같음) → 장면 항목. (12-15)"""
             v = vf[0].astype(float)
             sv = np.stack([-(v[:, 1] + y) / self.U, (v[:, 0] + x) / self.U, (v[:, 2] + z - Z_TABLE) / self.U], axis=1)
-            it = gl.GLMeshItem(meshdata=gl.MeshData(vertexes=sv, faces=vf[1]), shader=V3.BRIGHT, smooth=False,
+            it = V3.QMesh(meshdata=gl.MeshData(vertexes=sv, faces=vf[1]), shader=V3.BRIGHT, smooth=False,
                                color=color, glOptions="opaque")
             self.addItem(it)
             if self.world is not None:
@@ -158,15 +160,48 @@ if V3.HAVE_3D:
             it = V3.FaceMesh(color, opts)
             self.addItem(it)
             self.putr(it, (x0 + x1) / 2, (y0 + y1) / 2, z0, x1 - x0, y1 - y0, z1 - z0)
+            if getattr(self, "_collect", None) is not None and opts == "opaque":
+                self._collect.append(it)
             return it
 
+        def merge_static(self):
+            """12-31 chan (사용자 "5번 허가", 합치기 그림 3D_합치기_대상_12-31.png): _static 이 만든 불투명 고정 상자
+            (레고판·받침·도로·노란 선·벽 W01~W10·모래·적재대 판·칸 자리·받침·거치대 상자)를 메시 하나로 합침 → 프레임마다 그리기 1번.
+            면 색(FaceMesh 의 면 밝기)·위치는 그대로 옮겨 담으므로 보이는 모양은 같음.
+            로봇이 집어 가는 것(받침 위 스크래퍼 dock_scr · 거치대 위 다짐판 rack_tmp · 롤러 dock_rol)은 숨겼다 보였다 하므로 빼고 따로 둠.
+            CAD 메시(조명 셰이더)·글자는 원래 따로. 반환: 합친 상자 수."""
+            got, self._collect = self._collect or [], None
+            if os.environ.get("PAVING_3D_MERGE", "1") == "0":   # 끄기 (비교·문제 생길 때)
+                self.static_mesh = None
+                return 0
+            keep = {id(it) for name in ("dock_scr", "rack_tmp", "dock_rol") for it in (getattr(self, name, None) or [])}
+            boxes = [it for it in got if id(it) not in keep and it.visible() and it.parentItem() is None]
+            self.static_mesh = None
+            if len(boxes) < 2:
+                return 0
+            vs, fs, cs, n = [], [], [], 0
+            for it in boxes:
+                md = it.opts["meshdata"]
+                v = md.vertexes()
+                T = np.array(it.transform().data(), float).reshape(4, 4).T          # Qt 는 열 우선
+                vs.append(v @ T[:3, :3].T + T[:3, 3])
+                fs.append(md.faces() + n)
+                cs.append(md.faceColors())
+                n += len(v)
+            md = gl.MeshData(vertexes=np.vstack(vs), faces=np.vstack(fs), faceColors=np.vstack(cs))
+            self.static_mesh = V3.QMesh(meshdata=md, shader=None, smooth=False, glOptions="opaque", computeNormals=False)
+            self.addItem(self.static_mesh)
+            for it in boxes:
+                self.removeItem(it)
+            return len(boxes)
+
         def label(self, text, x, y, z, size=9):
-            t = gl.GLTextItem(pos=self.w(x, y, z), text=text, color=V3.T_DIM, font=QFont(FONT, size, QFont.Bold))
+            t = V3.QText(pos=self.w(x, y, z), text=text, color=V3.T_DIM, font=QFont(FONT, size, QFont.Bold))
             self.addItem(t)
             return t
 
         def textr(self, size=9):
-            t = gl.GLTextItem(pos=(0, 0, 0), text="", color=V3.T_MAIN, font=QFont(FONT, size, QFont.Bold))
+            t = V3.QText(pos=(0, 0, 0), text="", color=V3.T_MAIN, font=QFont(FONT, size, QFont.Bold))
             self.addItem(t)
             return t
 
@@ -589,6 +624,8 @@ if V3.HAVE_3D:
                 self.arm.hold = live and self.working() and self.phase in ("이동", "내려놓기")
                 b = self.blocks[self.current] if self.blocks and 0 <= self.current < len(self.blocks) else None
                 self.arm.hold_dir = b["dir"] if b else "H"          # 12-23 chan: 쥔 블록 방향 = 지금 놓는 블록
+                # 12-31 사용자 "집은 개수대로": 작업 노드는 집은 뒤 실제로 쥔 칸만 '작업 중'으로 남김 (불량을 빼서 1·2장이면 나머지는 대기로)
+                self.arm.hold_n = max(1, min(3, sum(1 for st in self.states if st == V3.P.CELL_DOING)))
             if not self.working() or live:
                 self.fly.hide()
                 for it in self.fly_more:

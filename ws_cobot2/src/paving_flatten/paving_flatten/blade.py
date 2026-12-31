@@ -27,6 +27,7 @@ SMOOTH = np.exp(-(np.arange(-8, 9) * 0.25 / 0.7) ** 2 / 2)              # 화면
 SMOOTH /= SMOOTH.sum()
 HELD = (8.0, 8.0, 8.0, 20.0, 3.0, 6.0)                                 # START 에서 이보다 벗어나면 (mm, 도) 잘못 찾은 것이다
 FEW, ROUGH = 10, 1.0                                                    # 한쪽 끝에서 찾은 점이 이보다 적거나 오차가 이보다 크면 (화소) 쓰지 않는다
+SLIPS, SURE, CLEAR = (3.0, -3.0, 6.0, -6.0), 50, 60                      # 날이 손 안에서 앞뒤로 밀렸을 만한 양 (mm), 그 자리에서 믿을 경계점 수, 더 찾지 않아도 될 경계점 수. 12-31 10시 실기 사진 69장에서 맞는 날은 52~66점, 잘못 맞은 것은 40점까지. 못 읽던 26장을 모두 읽었다
 TILT = -4.0                                                             # 쥔 날의 x 축 기울기 (도). 재지 않고 이 값으로 둔다. 화면에 거의 드러나지 않아 끝 벽 그늘에서 -29도까지 잘못 나왔고, 다른 곳에서 잰 121번은 -4.3 ± 0.9도였다 (2026-12-28 실기, 사용자 결정)
 
 DARK = 110                                                              # 윤곽 안쪽의 가운데 밝기가 이보다 밝으면 날이 아니다. 실제 날 26~46, 날이 없는 자갈 189 이상
@@ -105,10 +106,9 @@ def fit(gray, K, handeye, start):
     return p, e, np.abs(away(e, outline(p, K, handeye)))
 
 
-def find(image, K, handeye):
-    """쥔 날끝의 자리 (공구 좌표, handeye 기준). 반환 (p, 기록). 믿을 수 없으면 ValueError."""
-    gray = cv2.GaussianBlur(image.max(2).astype(np.float32), (0, 0), 0.8)     # 흑백으로 바꾸면 파란 벽돌이 날만큼 어두워진다
-    p, e, off = fit(gray, K, handeye, (*START[:3], TILT, 0.0, 0.0))
+def look(gray, K, handeye, start):
+    """start 에서 시작해 찾은 날 (p, 경계점, 어긋난 화소). 믿을 수 없으면 ValueError."""
+    p, e, off = fit(gray, K, handeye, start)
     if np.any(np.abs(p - START) >= HELD):
         raise ValueError("쥘 수 있는 자리에서 날을 찾지 못함")
     if np.median(off) > ROUGH:
@@ -117,6 +117,29 @@ def find(image, K, handeye):
     cv2.fillConvexPoly(mask, np.round(outline(p, K, handeye)).astype(np.int32), 1)
     if not mask.any() or np.median(gray[mask > 0]) > DARK:
         raise ValueError("날로 본 자리가 밝음. 스크래퍼를 쥐지 않은 것으로 보임")
+    return p, e, off
+
+
+def find(image, K, handeye):
+    """쥔 날끝의 자리 (공구 좌표, handeye 기준). 반환 (p, 기록). 믿을 수 없으면 ValueError.
+
+    쥔 자리에서 뚜렷하게 찾지 못하면 날이 앞뒤로 밀렸을 자리 (SLIPS) 에서도 찾아 윤곽이 가장 많이 맞는 것을 쓴다.
+    """
+    gray = cv2.GaussianBlur(image.max(2).astype(np.float32), (0, 0), 0.8)     # 흑백으로 바꾸면 파란 벽돌이 날만큼 어두워진다
+    got, why = [], None
+    for slip in (0.0, *SLIPS):
+        try:
+            f = look(gray, K, handeye, (START[0], START[1] + slip, START[2], TILT, 0.0, 0.0))
+        except ValueError as bad:
+            why = why or bad
+            continue
+        if slip == 0 or len(f[1]) >= SURE and abs(f[0][2] - START[2]) <= 4:                              # 밀린 자리에서는 날의 일부만 맞았거나 높이가 다른 것을 믿지 않는다 (맞는 날은 38.5~40.7 mm, 12-31 08:37 에 32.1 로 잘못 맞음)
+            got.append(f)
+        if slip == 0 and len(f[1]) >= CLEAR and np.median(f[2]) <= 0.6:
+            break
+    if not got:
+        raise why or ValueError("쥘 수 있는 자리에서 날을 찾지 못함")
+    p, e, off = max(got, key=lambda f: len(f[1]) - 10 * np.median(f[2]))
     return p, {"points": len(e), "miss_px": float(np.median(off)), "miss90_px": float(np.percentile(off, 90)), "at": e.tolist()}
 
 

@@ -91,3 +91,15 @@ def test_move_ends_while_paused_restores_state(link):
     done.set()                                                 # 멈춘 채 이동이 끝남 (오류 등)
     t.join(2)
     assert link.st["state"] == H.READY and link.manual_paused is None
+
+
+def test_late_plan_reset_keeps_running(link):
+    """12-31 (bugs_1230 1번): [계획 적용] 뒤 늦은 초기화가 이미 RUNNING 인 상태를 READY 로 덮어쓰지 않음."""
+    link.reset_req, link.on_reset, link.can_reset = True, (lambda: None), (lambda: None)
+    link.st["state"] = H.RUNNING
+    link._take_reset()
+    assert link.st["state"] == H.RUNNING and link.st["stage"] == -1          # 진행 상황은 비움
+    link.reset_req = True
+    link.st["state"] = H.STOPPED
+    link._take_reset()
+    assert link.st["state"] == H.READY                                      # 멈춘 상태에서는 예전처럼 READY

@@ -8,16 +8,15 @@ import copy
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import nullcontext
 from dataclasses import replace
-from itertools import product
 from multiprocessing import get_context
 
 import numpy as np
 
 from . import flow, repair, sand_sim as sim
 from .planner import STOP
-from .region import WIDTH
+from .region import N, WIDTH
 
-CASES = tuple(product((-0.3, 0.0, 0.3), (12.0, 16.0), (2.0, 3.0)))   # 파임 차이 (mm, 지금 믿는 깊이에 더함), 옮긴 자갈의 비탈 (도), 닿는 면이 날 중심보다 앞선 양 (mm). v1 robust.CASES 와 같은 12조건
+CASES = ((0.0, sim.Params().moving, sim.Params().shift),)              # 견줄 자갈 조건 (파임 차이 mm, 옮긴 자갈의 비탈 도, 닿는 면이 날 중심보다 앞선 양 mm). 지금 믿는 값 하나 (2026-12-31 사용자 결정, 전에는 12조건 평균)
 LOOK = 6                                                               # 한 번씩 고를 때 12조건으로 견주는 후보 수
 COST = 0.5                                                             # 쓸기 한 번을 점수 얼마로 볼지. 비슷하게 평평하면 적게 쓴다 (12-28 1.5 → 0.5: 쓸기를 줄이려 합격선을 넘는 경로를 골랐다)
 MISS = 20.0                                                            # 멈춤 기준(STOP)을 넘은 양 1 mm 를 점수 얼마로 볼지 (12-28 3 → 20: 합격이 쓸기 수보다 먼저)
@@ -99,7 +98,7 @@ class Planner:
         for a in acts:
             z = r.z()
             b = self.fit(z, a[None])
-            if len(r.acts) >= self.left or not self.usable(b, not r.acts)[0] or sim.sweep(z, b, self.p)[1][0] > self.most:
+            if len(r.acts) >= self.left or not self.usable(b, not r.acts)[0] or repair.dumps(z, b, self.p, self.walls)[0] or repair.depth(z, b, self.p)[0] < repair.TOUCH - 0.1 or sim.sweep(z, b, self.p)[1][0] > self.most:
                 return None
             r.acts.append(a)
             r.done.append(b[0])
@@ -183,6 +182,9 @@ def plan(bed, task, plan, rng, avoid=(), left=1, workers=1, wall=0, **how):
     if wall and left > 0:
         before = Planner(bed, task, plan.level, left, avoid, **how)
         r = fill(before)
+        if r is not None:                                              # 보통 쓸기보다 점수가 나을 때만 채운다. 07:45 실기: 블록 앞에 4.7 mm 쌓인 것을 두고 낮은 가운데를 더 파서 벽으로 보냈다 (2026-12-31)
+            other = before.careful(before.empty, rng)
+            r = r if r.gain < min(before.now, other.gain if other else np.inf) - 1e-3 else None
         if r is not None:
             acts, note, zs = [], {}, []
             if left > 1 and not task.flat(r.z(), STOP):
@@ -191,7 +193,7 @@ def plan(bed, task, plan, rng, avoid=(), left=1, workers=1, wall=0, **how):
             if not acts:
                 note = dict(cases=len(CASES), route=[], route_worst=round(float(task.worst(r.z())), 2), score=[0, round(r.cost, 2)])
             return [r.done[0], *acts], dict(note, kind="벽 옆 채우기", score=[round(before.now, 2), note["score"][1]], route=[np.round(r.done[0], 2).tolist(), *note["route"]]), [r.z(0), *zs]
-    pool = ProcessPoolExecutor(workers, mp_context=get_context("spawn")) if workers > 1 else nullcontext()
+    pool = ProcessPoolExecutor(workers, mp_context=get_context("spawn")) if workers > 1 and len(CASES) > 1 else nullcontext()      # 조건이 하나면 나눌 것이 없다
     with pool as ex:
         planner = Planner(bed, task, plan.level, left, avoid, ex, **how)
         best = planner.greedy(rng)
@@ -200,6 +202,8 @@ def plan(bed, task, plan, rng, avoid=(), left=1, workers=1, wall=0, **how):
     if not planner.room:
         return [], dict(why="no_room"), []
     if not best.acts or best.gain >= planner.now - 1e-3:
+        if task.size < N:                                              # 8 mm 로는 한 점이 튀는 것 때문에 전체를 고르는 쓸기까지 버린다. 24 mm 로 한 번 더 고른다 (2026-12-31)
+            return globals()["plan"](bed, replace(task, size=N), plan, rng, avoid, left, workers, 0, **how)
         return [], dict(why="stuck"), []
     zs = [best.z(k) for k in range(len(best.acts))]
     note = dict(kind="한 번씩", score=[round(planner.now, 2), round(best.cost, 2)], cases=len(CASES), route=[np.round(a, 2).tolist() for a in best.done], route_worst=round(float(task.worst(best.z())), 2))
