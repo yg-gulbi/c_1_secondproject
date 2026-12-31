@@ -2408,19 +2408,6 @@ def main(args=None):
         go_travel(x, y)
         return False
 
-    def tamp_rear(job):
-        """패턴 2: 방금 찍은 자리에서 앞줄 뒷면을 사진으로 재어 job["tamp_rear"] 에 적음. 가로 세 장 중 가장 튀어나온 블록에 맞춤. 못 재면 None."""
-        row = [j for k, j in enumerate(jobs) if prog["done"][k] and j["area"] == job["area"] and j["unit"] == job["unit"] - 1]
-        ends = {j["cell"]: (j.get("at") or (j["fx"], j["fy"]))[0] + W_HALF[j["dir"]] for j in row}
-        if not ends:
-            return
-        want = ends.get(job["cell"], max(ends.values()))
-        probe = dict(job, x=want + W_HALF[job["dir"]] + CL.GAP_LINE)
-        front, _, _ = eyes.look(probe, row, list(get_current_posx(ref=DR_BASE)[0])[:6])
-        if front is not None and abs(front - want) <= FRONT_MAX:
-            job["tamp_rear"] = front + max(ends.values()) - want
-            log.info(f"  {job['tag']}: 다짐판 자리용 앞줄 뒷면 X {job['tamp_rear']:.1f}")
-
     def look_front(n):
         """집기 전(빈손): 작업면을 찍어 앞 블록 뒷면을 재고 이 칸의 놓을 자리를 거기에 맞춤. 첫 줄(벽)과 패턴 2(누른 뒤 밀어 붙임)는 안 함."""
         job = jobs[n]
@@ -2428,7 +2415,7 @@ def main(args=None):
             return
         link.action(f"{n + 1}번 칸 ({job['tag']}): 앞 블록 위치 재기")
         measure = job["unit"] > 0 and not job["tight"]
-        job["rear"] = job["tamp_rear"] = None
+        job["rear"] = None
         near = next((k for k, j in enumerate(jobs) if j["area"] == job["area"] and j["unit"] == job["unit"] and j["cell"] == job["cell"] - job.get("pack", 1)), None)
         side = jobs[near] if near is not None and job["dir"] == "H" else None
         want = job["x"] - W_HALF[job["dir"]] - CL.GAP_LINE
@@ -2463,15 +2450,13 @@ def main(args=None):
         if edge is not None and s * (edge - y0) < WOOD_W / 2 - SIDE_TOL:     # 밀어도 모자라면 이 블록이 비켜 놓임 (남은 폭 안에서만)
             job["y"] = y0 - s * min(WOOD_W / 2 + 0.3 - s * (edge - y0), SIDE_ROOM)
             log.info(f"  {job['tag']}: 옆 블록 옆면 Y {edge:.1f} -> 놓는 Y 를 {job['y'] - y0:+.1f} mm 옮김")
-        if job["unit"] > 0 and job["tight"]:                    # 12-31 사용자 "템핑은 무조건": 패턴 2 도 다짐판 자리를 잡게 뒷면만 잼 (놓을 자리는 그대로)
-            tamp_rear(job)
         if not measure:
             return
         if front is None or abs(front - want) > FRONT_MAX:
             job["found"] = False
             log.warn(f"  {job['tag']}: 앞 블록 뒷면을 사진으로 못 잼 ({'경계 없음' if front is None else f'{front - want:+.1f} mm'}) -> 떨어져 내려서 밀어 찾음")
             return
-        job["rear"] = job["tamp_rear"] = front                  # 다짐판 자리도 이 값으로 (계산값은 12-24 실제로 2.3 mm 달라 블록을 건드림)
+        job["rear"] = front                                     # 다짐판 자리도 이 값으로 (계산값은 12-24 실제로 2.3 mm 달라 블록을 건드림)
         x, gap, direct = fit_x(front, job)
         log.info(f"  {job['tag']}: 앞 블록 뒷면 X {front:.1f} (계산보다 {front - want:+.1f} mm) -> 틈 {gap:.1f} mm, 놓는 X {x:.2f}"
                  + ("" if direct else ", 남은 틈이 모자라 살짝 밀어 붙임"))
@@ -2766,9 +2751,11 @@ def main(args=None):
                     continue
                 prog["no_tamp"] = True
                 break
-            low = None if whole else LV.tap_low(hit, want, gravel)
-            if low is None:                                     # 12-31 사용자 "템핑은 무조건": 이미 설계 바닥이어도 인도 전체를 다질 때만큼 두드림
-                low = hit - LV.TAP_WHOLE
+            low = hit - LV.TAP_WHOLE if whole else LV.tap_low(hit, want, gravel)
+            if low is None:
+                log.info(f"  다지기 {i}/{len(spots)}: X {x:.1f}, 닿은 높이가 이미 설계 바닥 (모래보다 {hit - want:+.1f} mm) -> 안 두드림")
+                move(x, y, top, 30, DOWN_ACC, ori=LV.PLATE_ORI)
+                continue
             log.info(f"  다지기 {i}/{len(spots)}: 모래 높이 Z {want:.1f}, 닿은 Z {hit:.1f} -> Z {low:.1f} 까지 (모래에서 {want - low:.1f} mm 아래)")
             # 기존: 닿은 자리에서 한 번 -> tap(x, y, hit, low). plate_edge.yaml 의 method: fixed 로 돌아감
             ys = feel_curbs(x, y, hit, touch) if method == "touch" else [y]
@@ -2930,42 +2917,18 @@ def main(args=None):
                 return eyes.ground(ar)
             return see()
 
-        def spots(over):
-            """over 칸들을 다질 다짐판 자리. 안 쓰거나 안 들어가면 []."""
+        def spots():
+            """다짐판을 댈 자리. 안 쓰거나 안 들어가면 []."""
             if not tamp_on or prog["no_tamp"] or started:
                 return []
-            back = job.get("tamp_rear") if done else beds[job["area"]]["x"][0]
+            back = job.get("rear") if done else beds[job["area"]]["x"][0]
             if back is None:
                 log.info("  놓인 블록 뒷면을 사진으로 못 재서 다지지 않음 (쓸기만)")
                 return []
-            got, wall = LV.tamp_spots(beds[job["area"]], over, back), beds[job["area"]]["x"][1]
+            got, wall = LV.tamp_spots(beds[job["area"]], group, back), beds[job["area"]]["x"][1]
             log.info(f"  다짐판 자리: 블록 뒷면 X {back:.1f} ~ 끝 벽 X {wall:.1f} -> " + (", ".join(
                 f"X {x:.1f} (블록 쪽 {x - LV.PLATE / 2 - back:.1f}, 벽 쪽 {wall - x - LV.PLATE / 2:.1f} mm)" for x, _ in got) or "판이 안 들어감, 쓸기만"))
             return got
-
-        def tamp(z):
-            """메꾼 자리를 다짐. v2 는 남은 곳 전체를 고르므로 다지기도 남은 곳 전체 (패턴 2 마지막 줄은 제 차례에 판이 안 들어가 지금 다져야 함).
-            못 다지면 넘어가지 않고 물음 (12-31 사용자 "템핑은 무조건"). HMI 가 없으면 예전처럼 쓸기만으로 계속. 반환: 도구를 썼는지."""
-            used = False
-            while tamp_on and not started:
-                can = spots([jobs[k] for k in order if not prog["done"][k]] if use_hmi else group)
-                if can:
-                    used = tamp_ground(can, z, ar, job["gravel"]) or used
-                    if not prog["no_tamp"]:
-                        return used
-                    bad = "다짐판을 못 쥐었거나 걸려서 다 다지지 못함"
-                elif done and job.get("tamp_rear") is None:
-                    bad = "놓인 블록 뒷면을 사진으로 못 재서 다지지 못함"
-                else:
-                    return used                                 # 판이 안 들어가는 자리 (로그에 남음)
-                if not use_hmi or link.ask("INSERT_FAIL", f"{tag}: {bad}. 거치대와 작업면을 확인한 뒤 [재시도](다시 다짐) / [그대로 사용](안 다지고 진행) / [정지]",
-                                           ["retry", "use", "stop"]) != "retry":
-                    return used
-                prog["no_tamp"] = False
-                z = again()
-                if z is None:
-                    return True
-            return used
 
         def patch(cells, most):
             """v2 에 맡겨 고름 (12-29 사용자): 영역은 블록을 안 놓은 곳 전체 (12-30 사용자), 목표 높이는 그곳의 평균. 반환: v2 의 답, 못 하면 None."""
@@ -2983,9 +2946,6 @@ def main(args=None):
             release(45)                                         # v2 는 폭 70~79 mm 면 무엇을 쥔 줄 알고 거절함
             return link.run_patch(job["area"], region, exclude, top - goal, most, cells, LV.row_area(ar, group, back))
 
-        if use_hmi:
-            prog["no_tamp"] = False                             # 앞에서 한 번 못 다졌다고 남은 작업 내내 빼지 않음
-        owed = False                                            # 메꾸기에 들어왔는데 아직 안 다졌는지
         z, rounds = eyes.ground(ar) if done else see(), 0       # 놓은 블록이 있으면 look_front 가 방금 찍었음
         more = LV.ahead(z, ar, [jobs[k] for k in order[order.index(n) + len(ks):]]) if z is not None and not started else []
         if more:
@@ -2995,17 +2955,11 @@ def main(args=None):
             why = ""
             got, text = judge(z) if z is not None else ([], "땅 높이를 못 잼")
             if got and not any(c["bad"] for c in (got[:1] if started else got)) and (started or not any(c["dent"] for c in got)):
-                if not owed or not tamp_on or started:
-                    return
-                owed = False                                    # 손으로 고른 뒤 [재시도]: 고른 자리도 다지고 다시 봄
-                if tamp(z):
-                    z = again()
-                    continue
                 return
             if got and not started:                             # 만족할 때까지: 쓸고, 든 채 재고, 다음 쓸기를 다시 정함
                 log.warn(f"  {tag}: 땅이 고르지 않음 -> 그 자리만 다시 평탄화")
                 rng, dig, best, stuck, count = np.random.default_rng(0), prog["dig"], LV.score(got), 0, 0
-                owed, can, used = True, spots(group), False                      # 다질 수 있으면 쓸기는 합격까지만, 많아야 SWEEPS 번 (12-24 사용자)
+                can, used = spots(), False                      # 다질 수 있으면 쓸기는 합격까지만, 많아야 SWEEPS 번 (12-24 사용자)
                 rounds += 1
                 cells = f"{'·'.join(str(k + 1) for k in ks)}번 칸"
                 most = LV.SWEEPS if can else LV.TRIES
@@ -3018,7 +2972,8 @@ def main(args=None):
                     if done_v2.get("why") == "worse" and any(c["bad"] for c in got):       # 12-30: 되풀이하지 않고 사람에게 물음
                         why = "쓸수록 나빠져 메꾸기를 멈춤"
                     if got and count == 0 and not any(c["bad"] for c in got):      # 12-30 사용자 "v2방식대로": v2 가 합격이라 하면 작은 자국은 직접 쓸지 않고 놓음
-                        log.info(f"  {tag}: v2 기준 합격 -> 쓸지 않음" + (" (작은 자국은 남음)" if any(c["dent"] for c in got) else ""))
+                        log.info(f"  {tag}: v2 기준 합격 -> 쓸지 않고 놓음" + (" (작은 자국은 남음)" if any(c["dent"] for c in got) else ""))
+                        return
                 elif use_hmi:                                   # 12-31 사용자 "예비쓸기는 하지마": v2 가 못 하면 옛 방식으로 직접 쓸지 않고 사람에게 물음
                     why = "v2 가 메꾸기를 못 함"
                 while not done_v2 and not why and count < most and stuck < LV.STUCK and LV.score(got) > 0:
@@ -3057,9 +3012,8 @@ def main(args=None):
                 if prog["tool"]:
                     put_tool()
                     used = True
-                if not why and got:                             # 12-31 사용자 "템핑은 무조건": 쓸지 않았거나 조금 낮아도 다짐
-                    owed = False
-                    used = tamp(z) or used
+                if can and not why and got and min(c["off"] for c in got) > LV.TAMP_FROM:
+                    used = tamp_ground(can, z, ar, job["gravel"]) or used
                 if used:
                     z = again()
                     got, text = judge(z) if z is not None else ([], "땅 높이를 못 잼")

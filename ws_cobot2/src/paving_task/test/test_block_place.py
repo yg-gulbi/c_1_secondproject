@@ -1895,7 +1895,6 @@ def test_refill_that_gets_worse_asks(monkeypatch):
 def test_small_dent_v2_passes_is_left_alone(monkeypatch):
     """12-30 19:42 실제: 자국 2.6 mm 를 v2 가 0번 쓸고 합격이라 했는데 우리 스크래퍼로 또 쓸었음. 사용자 "v2방식대로"."""
     w = World()
-    w.hard = 2.0                                                # 실제처럼 단단해야 판이 닿음을 느낌
     bed = w.beds["lower"]
     u, v = LV.spot(LV.area_of(bed), CL.cells(CL.CODES["1"], bed)[4])
     w.sand["lower"] = np.full(sim.SHAPE, GRAVEL)
@@ -1903,64 +1902,14 @@ def test_small_dent_v2_passes_is_left_alone(monkeypatch):
     k = PatchLink(w, dict(DONE, strokes=0))
     run(monkeypatch, w, link=k, hmi=True, wait_hmi=True, area="lower")
     assert k.got and not w.strokes and not w.tool and len(w.blocks) == 12, w.out[-6:]
-    assert w.plates == 1 and w.taps > 0                         # 12-31 사용자 "템핑은 무조건": 안 쓸어도 다짐
 
 
-def two(k):
-    k.codes = lambda: {"lower": PL.CODES["2"]}
-    return k
-
-
-@pytest.mark.parametrize("cell", [4, 7])
-def test_pattern_2_is_tamped_after_filling(monkeypatch, cell):
-    """12-31 실제: 패턴 2 는 앞줄 뒷면을 안 재서 메꾼 뒤 늘 안 다졌음. 놓인 블록은 안 건드림."""
-    w = World()
-    w.hard = 2.0                                                # 실제처럼 단단해야 판이 닿음을 느낌
-    w.dent("lower", "2", cell, -6)
-    k = two(PatchLink(w, DONE))
-    run(monkeypatch, w, link=k, hmi=True, wait_hmi=True, area="lower")
-    assert w.plates == 1 and w.taps > 0 and len(w.blocks) == 12 and not w.tool and not w.bad, w.out[-6:]
-    assert not any("못 재서" in m for m in w.out)
-
-
-def test_cannot_tamp_asks_then_tamps(monkeypatch):
-    """다짐판을 못 쥐면 조용히 넘어가지 않고 묻고, [재시도]면 다시 다짐."""
-    w = World()
-    w.hard = 2.0                                                # 실제처럼 단단해야 판이 닿음을 느낌
-    w.no_plate = True
-    w.dent("lower", "1", 4, -6)
-    k, said = PatchLink(w, DONE), []
-
-    def ask(code, msg, actions):
-        said.append(msg)
-        w.no_plate = False
-        return "retry"
-    k.ask = ask
-    run(monkeypatch, w, link=k, hmi=True, wait_hmi=True, area="lower")
-    assert len(said) == 1 and "다지지 못함" in said[0] and w.taps > 0 and len(w.blocks) == 12 and not w.tool, (said, w.out[-6:])
-
-
-def test_leveled_by_hand_is_tamped(monkeypatch):
-    """v2 가 못 해서 손으로 고르고 [재시도]: 그 땅도 다진 뒤 놓음."""
-    w = World()
-    w.hard = 2.0                                                # 실제처럼 단단해야 판이 닿음을 느낌
-    w.dent("lower", "1", 4, -6)
-    k = PatchLink(w, None)
-
-    def ask(code, msg, actions):
-        w.sand["lower"] = np.full(sim.SHAPE, GRAVEL)
-        return "retry"
-    k.ask = ask
-    run(monkeypatch, w, link=k, hmi=True, wait_hmi=True, area="lower")
-    assert w.plates == 1 and w.taps > 0 and len(w.blocks) == 12, w.out[-6:]
-
-
-def test_low_ground_is_tamped_too(monkeypatch):
+def test_low_ground_is_not_tamped(monkeypatch):
     w = World()
     w.heals = [0.6]                                             # -3.0 -> -1.8
     w.dent("lower", "1", 4, -3.0)
     no_hmi(monkeypatch, w, area="lower")
-    assert w.strokes and w.plates and w.taps > 0 and len(w.blocks) == 12
+    assert w.strokes and not w.plates and len(w.blocks) == 12
 
 
 def test_starts_with_tamper_in_hand(monkeypatch):
