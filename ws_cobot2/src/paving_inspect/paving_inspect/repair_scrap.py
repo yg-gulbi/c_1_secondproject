@@ -681,10 +681,13 @@ def put(robot, hand, watch, cfg, log):
     """집은 것을 받침에 꽂는다. 실패하면 쥔 채 멈춘다."""
     m, s = cfg['move'], cfg['scraper']
     d, near, name = s['dock'], s.get('near_mm', 30.0), s.get('name', '스크래퍼')
+    up = s['release_up_mm']
+    if s.get('put'):                                        # 놓는 자세가 따로 있으면 (다짐판) 그 높이에서 그대로 벌림
+        d, up = s['put'], 0.0
     _up(robot, cfg)
     robot.movel([*d[:2], m['travel_z'], *d[3:]], m['vel'], m['acc'])
     robot.movel([*d[:2], d[2] + near, *d[3:]], m['mid_vel'], m['mid_vel'])
-    watch.move([*d[:2], d[2] + s['release_up_mm'], *d[3:]], m['slow_vel'], watch.rest(), cfg['force']['push_n'], f'{name} 꽂기')
+    watch.move([*d[:2], d[2] + up, *d[3:]], m['slow_vel'], watch.rest(), cfg['force']['push_n'], f'{name} 꽂기')
     hand.open(s['open_mm'])
     robot.movel([*d[:2], d[2] + near, *d[3:]], m['slow_vel'], m['slow_vel'])
     robot.movel([*d[:2], m['travel_z'], *d[3:]], m['mid_vel'], m['mid_vel'])

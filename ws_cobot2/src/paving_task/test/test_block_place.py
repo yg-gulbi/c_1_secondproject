@@ -320,7 +320,7 @@ class World:
                 self.tool, self.w = False if self.no_plate else "tamp", 1.4 if self.no_plate else 19.0      # 스크래퍼 폭과 겹쳐도 됨
                 self.plates += not self.no_plate
             else:
-                assert not self.tool or abs(self.p[2] - LV.PLATE_PICK[2] - 1) < 1, "다짐판을 떨어뜨림"
+                assert not self.tool or min(abs(self.p[2] - LV.PLATE_PICK[2] - 1), abs(self.p[2] - LV.PLATE_PUT[2])) < 1, "다짐판을 떨어뜨림"
                 self.tool, self.w = False, float(w)
             return self.w
         assert self.tool != "tamp", "다짐판을 떨어뜨림"

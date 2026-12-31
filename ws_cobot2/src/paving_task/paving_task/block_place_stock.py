@@ -2615,6 +2615,9 @@ def main(args=None):
         log.warn(f"  다짐판을 못 쥠 ({why}) -> 이번에는 다지지 않고 쓸기만 함. 거치대를 확인하세요")
         return False
 
+    def plate_put(up):
+        return [*LV.PLATE_PUT[:2], LV.PLATE_PUT[2] + up, *LV.PLATE_PUT[3:]]
+
     def put_plate():
         """다짐판을 거치대에 돌려놓음."""
         link.action("다짐판 돌려놓기")
@@ -2626,20 +2629,20 @@ def main(args=None):
                 if os.path.exists(LV.MARK):
                     os.remove(LV.MARK)
                 return
-        carry(plate_dock(0))
+        carry(plate_put(0))
         while True:
             base = rest_force()
-            if slide(plate_dock(40), 50, base) and slide(plate_dock(8), 10, base) and slide(plate_dock(1), 3, base):      # 끝은 천천히 (12-29 14:39 여기서 47 N 안전 정지)
+            if slide(plate_put(40), 50, base) and slide(plate_put(8), 10, base) and slide(plate_put(0), 3, base):      # 끝은 천천히 (12-29 14:39 여기서 47 N 안전 정지)
                 break
-            move(*plate_dock(60)[:3], 10, DOWN_ACC, ori=LV.PLATE_PICK[3:])
+            move(*plate_put(60)[:3], 10, DOWN_ACC, ori=LV.PLATE_PUT[3:])
             if link.ask("GRIP_FAIL", "다짐판을 거치대에 넣다 걸림. 거치대를 확인하고 [재시도] / [정지]", ["retry", "stop"]) != "retry":
                 raise StopJob("다짐판을 거치대에 못 넣음")
         release(LV.PLATE_OPEN)
         prog["tool"] = False
         if os.path.exists(LV.MARK):
             os.remove(LV.MARK)
-        move(*plate_dock(40)[:3], 20, DOWN_ACC, ori=LV.PLATE_PICK[3:])
-        move(*plate_dock(80)[:3], DOWN_VEL, DOWN_ACC, ori=LV.PLATE_PICK[3:])
+        move(*plate_put(40)[:3], 20, DOWN_ACC, ori=LV.PLATE_PUT[3:])
+        move(*plate_put(80)[:3], DOWN_VEL, DOWN_ACC, ori=LV.PLATE_PUT[3:])
 
     def tap(x, y, z, low, lift=LV.TAP_LIFT):
         """닿은 높이 z 위 lift (10 mm) 에서 low 까지 LV.TAPS 번 두드리기 (순응 제어). 한도를 넘으면 바로 들고, 다음부터 덜 내려감.

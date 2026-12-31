@@ -336,13 +336,13 @@ def pick_plate(robot, tm, travel_tcp):
 
 def place_plate(robot, tm, travel_tcp):
     """거치대에 반납하고, 손끝 측정·다른 노드를 위해 그리퍼를 닫아 둔다."""
-    rack = list(tm['rack_pose'])
+    rack = list(tm.get('put_pose') or _above(list(tm['rack_pose']), tm.get('place_clear_mm', 0.5)))
     above = _above(rack, tm.get('approach_dz_mm', 60.0))
     v, a, sv = tm.get('approach_vel', 60), tm.get('approach_acc', 60), tm.get('grip_vel', 20)
     high = rack[:2] + [max(travel_tcp, above[2])] + rack[3:]
     robot.movel(high, *carry_speed(tm))
     robot.movel(above, v, a)
-    robot.movel(_above(rack, tm.get('place_clear_mm', 0.5)), sv, sv)
+    robot.movel(rack, sv, sv)
     robot.gripper_open(tm.get('grip_wait_s', 1.0))
     robot.movel(above, sv, sv)
     robot.gripper_close(tm.get('grip_wait_s', 1.0))

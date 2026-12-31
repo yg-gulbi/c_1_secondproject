@@ -19,7 +19,8 @@ def setup(cfg, push_cfg, flat_cfg):
     """repair_scrap 의 집기·꽂기에 넘길 설정: 이동·힘은 스크래퍼와 같고, 집는 물건만 다짐판."""
     rack = flat_cfg['tamper']['rack_pose']
     return {'move': dict(push_cfg['move'], travel_z=cfg['travel_z'], slow_vel=cfg['plate']['slow_vel']), 'force': push_cfg['force'],
-            'scraper': dict(cfg['plate'], dock=[*rack[:2], rack[2] + cfg['plate']['grip_up_mm'], *rack[3:]])}
+            'scraper': dict(cfg['plate'], dock=[*rack[:2], rack[2] + cfg['plate']['grip_up_mm'], *rack[3:]],
+                            put=flat_cfg['tamper'].get('put_pose'))}
 
 
 def why_not(view, judge):
