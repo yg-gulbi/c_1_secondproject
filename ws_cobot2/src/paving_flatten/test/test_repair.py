@@ -220,3 +220,12 @@ def test_request_last_limits_strokes(monkeypatch, last, want):
         n += 1
         assert n <= 60
     assert n == want and job.used == want and job.why == "limit"
+
+
+def test_stroke_above_the_gravel_is_lowered():
+    """12-31 실기: 날이 자갈 위를 지나가 헛쓸었다. 닿지 않는 쓸기는 닿을 때까지 내린다."""
+    p, z = repair.sim.Params(dig=2.4), np.full(repair.sim.SHAPE, 22.0)
+    a = np.array([[100.0, 40, 200, 40, repair.LENGTH, 24, 23, 0], [100.0, 40, 200, 40, repair.LENGTH, 20, 20, 0]])
+    assert repair.depth(z, a, p)[0] < 0 < repair.depth(z, a, p)[1]
+    b = repair.press(z, a, p)
+    assert abs(repair.depth(z, b, p)[0] - repair.TOUCH) < 0.05 and np.allclose(b[1], a[1])

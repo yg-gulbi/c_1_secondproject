@@ -8,12 +8,11 @@
 
 [빠른 시작](#빠른-시작) · [포설 순서](#포설-순서) · [검증 결과](#검증-결과) · [폴더 안내](#폴더-안내) · [FAQ](#faq)
 
-<a href="docs/parts/flatten/height-profile.html"><img src="docs/images/03-flatten.svg" width="30%" alt="스크래퍼로 모래면을 쓸고 높이를 다시 측정하는 구상"></a>
-<a href="docs/parts/pick-place/placement.md"><img src="docs/images/05-place.svg" width="30%" alt="기존 블록에 맞춰 다음 블록을 내려놓는 구상"></a>
-<a href="docs/parts/inspect/repair.md"><img src="docs/images/07-repair.svg" width="30%" alt="문제가 생긴 칸의 블록을 들어 올려 부분 보수하는 구상"></a>
+<a href="docs/images/first-project-sweep.gif"><img src="docs/images/first-project-sweep.gif" width="55%" alt="1차 실물 시연에서 로봇팔이 스크래퍼로 노란 골재를 밀어 펴는 장면"></a>
+<a href="docs/parts/flatten/evidence/20261223-lower-gravel.jpg"><img src="docs/parts/flatten/evidence/20261223-lower-gravel.jpg" width="43%" alt="2차 실험에서 카메라로 촬영한 자갈과 같은 영역의 높이 지도. 가운데 자갈을 걷어낸 부분이 파란색으로 보인다."></a>
 
-**03 평탄화**　→　**05 블록 포설**　→　**07 부분 보수**<br>
-<sub>7개 공정 중 세 단계의 설계 예시입니다. 부분 보수는 검사에서 결함이 확인된 경우에만 수행합니다.</sub>
+**왼쪽 · [1차 실물 시연](https://github.com/yg-gulbi/Yarikkiri-Construction#readme)**　로봇팔이 스크래퍼로 골재를 펴는 모습<br>
+**오른쪽 · [2차 실측](https://github.com/yg-gulbi/c_1_secondproject/blob/10ff0f0a8dad1a5c15591a9aa1aab8c2028d61a2/docs/parts/flatten/height-map.md#실제-자갈-측정)**　자갈을 걷어낸 가운데 부분이 높이 지도에서 파란색으로 보입니다.
 
 [공정별 비교](docs/parts/system/concept.html) · [전체 공정도](docs/images/flowchart.png) · [30점 측정 데이터](docs/parts/flatten/evidence/profile.csv)
 
@@ -37,6 +36,29 @@ xdg-open docs/parts/system/concept.html
 
 ## 포설 순서
 
+<div align="center">
+
+<img src="docs/images/paving-stages.gif" width="860" alt="포설 계획, 자재 확인, 평탄화, 다짐, 블록 포설, 품질 검사와 결함 확인 시 부분 보수까지 일곱 공정의 설계 예시">
+
+<sub>7개 공정의 설계 예시입니다. 부분 보수는 검사에서 결함이 확인된 경우에만 수행합니다.</sub>
+
+</div>
+
+<details>
+<summary><b>평탄화·포설·부분 보수 상세 보기</b></summary>
+
+<div align="center">
+
+<a href="docs/parts/flatten/height-profile.html"><img src="docs/images/03-flatten.svg" width="30%" alt="스크래퍼로 모래면을 쓸고 높이를 다시 측정하는 구상"></a>
+<a href="docs/parts/pick-place/placement.md"><img src="docs/images/05-place.svg" width="30%" alt="기존 블록에 맞춰 다음 블록을 내려놓는 구상"></a>
+<a href="docs/parts/inspect/repair.md"><img src="docs/images/07-repair.svg" width="30%" alt="문제가 생긴 칸의 블록을 들어 올려 부분 보수하는 구상"></a>
+
+**03 평탄화**　→　**05 블록 포설**　→　**07 부분 보수**
+
+</div>
+
+</details>
+
 | 단계 | 처리할 일 | 다음 단계로 넘어가는 조건 |
 | --- | --- | --- |
 | 01 계획 · 02 자재 확인 | 작업 범위와 블록 순서를 정하고 사용할 수 있는 수량을 확인합니다. | 배치 승인 후 자재가 충분해야 합니다. 부족하면 보충하고, 수량이 불확실하면 다시 확인합니다. |
@@ -55,7 +77,19 @@ xdg-open docs/parts/system/concept.html
 
 ## 검증 결과
 
-**1차 작업 기록을 이용한 오프라인 분석**입니다. 2차 카메라의 정확도와 실제 시공 시간은 아직 측정하지 않았습니다.
+### 2차 실물 평탄화 시험
+
+2026년 12월 24일에 로봇팔로 자갈을 15회 쓸었습니다. 블록 폭 단위로 평균 높이를 구해 가장 높은 곳과 낮은 곳의 차이를 비교했습니다. **13회 후 1.23 mm**로 가장 평평했고, 두 번 더 쓸자 2.22 mm로 다시 벌어졌습니다. 목표인 1.0 mm 이내에는 도달하지 못했습니다.
+
+| [쓸기 전](https://github.com/yg-gulbi/c_1_secondproject/blob/10ff0f0a8dad1a5c15591a9aa1aab8c2028d61a2/flatten_log/c1_logs/flatten/20261224_211407_312691/map_0/map.png) | [13회 후](https://github.com/yg-gulbi/c_1_secondproject/blob/10ff0f0a8dad1a5c15591a9aa1aab8c2028d61a2/flatten_log/c1_logs/flatten/20261224_211407_312691/map_13/map.png) | [15회 후](https://github.com/yg-gulbi/c_1_secondproject/blob/10ff0f0a8dad1a5c15591a9aa1aab8c2028d61a2/flatten_log/c1_logs/flatten/20261224_211407_312691/map_15/map.png) |
+| ---: | ---: | ---: |
+| 6.08 mm | 1.23 mm | 2.22 mm |
+
+[회차별 측정 기록](https://github.com/yg-gulbi/c_1_secondproject/tree/10ff0f0a8dad1a5c15591a9aa1aab8c2028d61a2/flatten_log/c1_logs/flatten/20261224_211407_312691) · [장비 설정과 시험 조건](https://github.com/yg-gulbi/c_1_secondproject/blob/10ff0f0a8dad1a5c15591a9aa1aab8c2028d61a2/docs/branches/flatten.md#기준이-된-실험)
+
+### 1차 작업 기록을 이용한 오프라인 분석
+
+아래 표는 1차 기록을 이용한 분석입니다. 2차 카메라의 절대 정확도와 전체 시공 시간은 이 분석에서 평가하지 않았습니다.
 
 | 질문 | 확인한 결과 | 해석 |
 | --- | --- | --- |

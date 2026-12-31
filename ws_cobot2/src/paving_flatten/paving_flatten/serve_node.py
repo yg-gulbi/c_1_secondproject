@@ -8,8 +8,8 @@ flatten_region 과 같은 값을 받는다. go 를 주지 않으면 요청을 �
   {"req_id": "20261226-0001", "kind": "fix" | "check", "region": {...}, "exclude": [...], "d": null}
   {"req_id": "...", "kind": "fix", "area": "lower" | "upper" | "both"}      인도 전체. both 는 아래쪽, 위쪽 순서로 하고 답의 areas 에 인도마다의 결과를 넣는다
   선택 "last": 1~50  인도 하나의 쓸기 한도 (12-29 chan, HMI 계획의 횟수). 없으면 repair.LAST(10). PPO 는 이 값을 쓰지 않고 늘 최대 15 (ppo_node.SAME). 합격하면 그 전에 끝남
-  선택 "ok": 1~4 mm  이 요청의 합격 기준 (없으면 repair.PASS). "row": region 과 같은 네모. 찍은 지도에서 이 자리가 합격이면 나머지가 남아도 끝내고,
-       시작할 때보다 repair.WORSE 넘게 나빠져도 끝낸다 (12-30 jhk, 포설 중 메꾸기)
+  선택 "ok": 1~4 mm  받기만 하고 쓰지 않는다. 합격 기준은 늘 repair.PASS (8 mm 네모). "row": region 과 같은 네모. 시작할 때보다 나빠져도
+       끝내지 않고 last 번까지 쓴다 (2026-12-31 사용자 결정). 합격은 이 자리만이 아니라 region 전체로 본다 (2026-12-31)
   {"req_id": "...", "kind": "stop"}      지금 하는 일을 그 자리에서 멈춘다. 어느 요청이 실행 중이든 듣는다
 답 result_topic (기본 /paving/flat_result, 마지막 값 유지)
   {"req_id", "seq", "state": "accepted" | "running" | "done" | "rejected" | "failed", "reason", "holding": 스크래퍼를 쥐고 있는지, ...}

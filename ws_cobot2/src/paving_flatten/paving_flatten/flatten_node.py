@@ -22,6 +22,7 @@ from . import blade, gripper, height_map as hmap, sand_sim as sim, stroke_node
 from .camera_pick import CameraPick
 from .gap_node import GapNode
 from .height_map import posx_to_matrix, transform
+from .regrasp import Regrasp, slipped
 
 CLEAR = 2.4                      # 계획에서 날과 벽 사이 (mm). 폭 80 mm 인도에 날 75 mm 를 똑바로 두면 양쪽에 2.5 mm 남는다 (2026-12-24 사용자 결정)
 NEAR, ROOM = 1.0, 2.0            # 내리기 전에 잰 간격이 NEAR 보다 좁으면 내리지 않는다. 벽에서 ROOM 보다 가까운 쓸기는 그만큼 안쪽으로 옮겨 쓴다 (mm)
@@ -101,11 +102,17 @@ class Unseen(Refused):
     """간격을 재지 못했다. 로봇과 스크래퍼는 멀쩡하므로 절대좌표로 쓴다."""
 
 
+class Adrift(Refused):
+    """날이 손 안에서 밀려 이 쓸기를 할 수 없다. 스크래퍼를 다시 잡으면 된다 (regrasp)."""
+
+
 class Dropped(RuntimeError):
     """쥐고 있던 스크래퍼를 놓쳤다."""
 
 
-class Flatten(CameraPick):
+class Flatten(Regrasp, CameraPick):
+    keep, same = ROOM, SAME                                            # 벽에서 띄우는 간격, 더 맞추지 않는 오차 (mm). region_node (v2) 는 더 붙는다
+
     force = 20.0                 # 힘이 이만큼 넘게 변하면 멈춘다 (N)
 
     def __init__(self):
@@ -303,7 +310,7 @@ class Flatten(CameraPick):
         if getattr(self, "blocks", None):                                # 부른 쪽이 비스듬히 내려오며 블록을 지나지 않게 바로 위까지 먼저 간다
             self.move(lift(pose), 30)
         if sure is None and "쥘 수 있는 자리" in why:                    # 날이 blade.HELD (8 mm) 밖에 있다. 어디인지 모르고 옛 날끝으로 내리면 벽에 닿을 수 있다
-            raise Refused(f"날이 손 안에서 너무 많이 밀려 자리를 알 수 없음: {why}")
+            raise Adrift(f"날이 손 안에서 너무 많이 밀려 자리를 알 수 없음: {why}")
         if sure is None:                                                 # 쓸기를 버리지 않는다. 벽 간격 (NEAR) 과 힘 정지는 그대로 본다
             sure = np.median(self.seen, 0) if self.seen else tip
             self.log(f"쓸기는 그대로 하고, 앞서 믿은 날끝 {np.round(sure[:3], 1).tolist()} 을 씀")
@@ -380,6 +387,8 @@ class Flatten(CameraPick):
                     rooms = np.array([room(q) for q in ends])
                     self.log(f"{e}. 앞서 재서 옮긴 자리에서 그대로 내림")
                     break
+                if slipped(e):                                           # 앞서 믿은 날끝은 밀리기 전 값이다. 다시 잡는다 (2026-12-31 사용자 결정)
+                    raise Adrift(str(e)) from None
                 if sure is None:
                     raise
                 spots, ends, real, _ = sure
@@ -399,13 +408,13 @@ class Flatten(CameraPick):
             for uv, q in zip((act[:2], act[2:4]), gripper.from_stroke(act, base, side=np.median(self.seen, 0)[:2].tolist())):      # 확인한 날끝의 치우침은 빼고, 벽이 있을 자리와 얼마나 다르게 보이는지만 FAR 로 본다
                 moved = np.hypot(*np.subtract(aim(uv, q)[:2], q[:2]))
                 if not moved <= FAR:
-                    raise Refused(f"계획한 자리에서 {moved:.1f} mm 옮겨야 함 ({FAR} mm 까지)")
-                spots.append(uv + inward(room(aim(uv, q))))
+                    raise Adrift(f"계획한 자리에서 {moved:.1f} mm 옮겨야 함 ({FAR} mm 까지)")
+                spots.append(uv + inward(room(aim(uv, q)), self.keep))
                 want.append(aim(spots[-1], q))
             left, rooms = max(np.hypot(*np.subtract(w[:2], q[:2])) for w, q in zip(want, ends)), np.array([room(q) for q in ends])
             self.log(f"벽 간격 (로봇 쪽, 먼 쪽, -Y, +Y): 시작 {np.round(rooms[0], 1).tolist()}, 끝 {np.round(rooms[1], 1).tolist()} mm. 쓸 자리까지 {left:.2f} mm, "
                      f"벽을 피해 옮긴 양 {np.round(np.subtract(spots, [act[:2], act[2:4]]), 1).tolist()}")
-            if left <= SAME:
+            if left <= self.same:
                 break
             ends = want
             self.move(over(ends[0], away), 10)

@@ -2940,7 +2940,7 @@ def main(args=None):
             region, exclude, goal = LV.patch_area(z, ar, group, back)
             top = eyes.curb_top(ar)                             # 두 카메라 보정이 1 mm 쯤 달라, 높이가 아니라 연석 윗면에서의 깊이로 알림
             if top is None or not 0 <= top - goal <= 20:
-                log.warn("  연석 윗면을 못 재서 v2 에 맡기지 않고 직접 고름")
+                log.warn("  연석 윗면을 못 재서 v2 에 맡기지 못함")
                 return None
             go_travel(*get_current_posx(ref=DR_BASE)[0][:2])    # 이동 높이로 올라간 뒤 넘김
             release(45)                                         # v2 는 폭 70~79 mm 면 무엇을 쥔 줄 알고 거절함
@@ -2974,7 +2974,9 @@ def main(args=None):
                     if got and count == 0 and not any(c["bad"] for c in got):      # 12-30 사용자 "v2방식대로": v2 가 합격이라 하면 작은 자국은 직접 쓸지 않고 놓음
                         log.info(f"  {tag}: v2 기준 합격 -> 쓸지 않고 놓음" + (" (작은 자국은 남음)" if any(c["dent"] for c in got) else ""))
                         return
-                while not done_v2 and count < most and stuck < LV.STUCK and LV.score(got) > 0:
+                elif use_hmi:                                   # 12-31 사용자 "예비쓸기는 하지마": v2 가 못 하면 옛 방식으로 직접 쓸지 않고 사람에게 물음
+                    why = "v2 가 메꾸기를 못 함"
+                while not done_v2 and not why and count < most and stuck < LV.STUCK and LV.score(got) > 0:
                     link.action(f"{n + 1}번 칸 ({tag}): 다시 평탄화, 쓸 길 계산 ({count}번 쓸었음)")
                     link.think(cells, count, most)
                     try:

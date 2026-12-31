@@ -10,6 +10,7 @@ from dataclasses import replace
 
 import numpy as np
 
+from ..regrasp import slipped
 from . import gripper, stroke_node, v2_blade as blade
 from .height_map import posx_to_matrix
 from .v2_gap import GapNode
@@ -27,6 +28,10 @@ class Refused(RuntimeError):
 
 class Unseen(Refused):
     """간격을 재지 못했다. 로봇과 스크래퍼는 멀쩡하다."""
+
+
+class Adrift(Refused):
+    """날이 손 안에서 밀려 이 쓸기를 할 수 없다. 스크래퍼를 다시 잡으면 된다 (regrasp)."""
 
 
 class Dropped(RuntimeError):
@@ -112,6 +117,8 @@ class Approach:
                     rooms = np.array([room(q) for q in ends])
                     self.log(f"{e}. 앞서 재서 옮긴 자리에서 그대로 내림")
                     break
+                if slipped(e):                                           # 앞서 잰 날끝은 밀리기 전 값이다. 그대로 내리다 벽에 닿아 멈췄다 (12-30 17:55, 12-31 10:04 실기)
+                    raise Adrift(str(e)) from None
                 if sure is None:
                     raise
                 spots, ends, real, _ = sure
@@ -126,7 +133,7 @@ class Approach:
             for uv, q in ((act[:2], plan[0]), (act[2:4], plan[1])):
                 moved = np.hypot(*np.subtract(aim(uv, q)[:2], q[:2]))
                 if not moved <= FAR:
-                    raise Refused(f"계획한 자리에서 {moved:.1f} mm 옮겨야 함 ({FAR} mm 까지)")
+                    raise Adrift(f"계획한 자리에서 {moved:.1f} mm 옮겨야 함 ({FAR} mm 까지)")
                 spots.append(uv + inward(room(aim(uv, q))))
                 want.append(aim(spots[-1], q))
             left, rooms = max(np.hypot(*np.subtract(w[:2], q[:2])) for w, q in zip(want, ends)), np.array([room(q) for q in ends])

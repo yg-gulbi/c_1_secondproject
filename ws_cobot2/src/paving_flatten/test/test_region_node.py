@@ -12,7 +12,7 @@ pytest.importorskip("dsr_msgs2.srv")
 pytest.importorskip("onrobot_rg_msgs.srv")
 from rclpy.executors import SingleThreadedExecutor
 
-from paving_flatten import flatten_node, region, region_node, repair, route, sand_sim as sim, site, stroke_node
+from paving_flatten import flatten_node, region, region_node, regrasp, repair, route, sand_sim as sim, site, stroke_node
 from test_flatten_node import Robot, grips, low
 from test_height_map import PKG
 from world import AREA, BED, HANDEYE, VIEW, World
@@ -277,3 +277,53 @@ def test_depth_follows_what_the_camera_saw(real):
     one = repair.refit([got], p.dig)
     assert abs(one - p.dig) <= repair.TURN + 1e-9 and np.sign(one - p.dig) == np.sign(real - p.dig)
     assert repair.refit([], p.dig) == p.dig and repair.misses(Z, Z, [], task, 30.0, p) is None
+
+
+
+SLIP = "간격을 재지 못함: 날의 한쪽 끝에서 윤곽을 4곳만 찾음 (10곳 필요)"
+
+
+def once(real, error):
+    """처음 한 번만 날을 재지 못한다."""
+    left = [1]
+
+    def measure(self, *a):
+        if left:
+            left.pop()
+            raise error(SLIP)
+        return real(self, *a)
+    return measure
+
+
+def test_slipped_blade_is_grasped_again(tmp_path, monkeypatch):
+    """12-31 사용자: 날이 밀려 잴 수 없으면 포기하지 않고 스크래퍼를 꽂았다가 다시 잡아 이어서 쓴다. 쓴 횟수는 세지 않는다."""
+    monkeypatch.setattr(region_node.FlattenRegion, "measure", once(region_node.FlattenRegion.measure, flatten_node.Unseen))
+    code, w, answer, log = run(tmp_path, monkeypatch, dict(region=at(150, 40, 140, 80)), last=1)
+    assert code == 0 and answer["strokes"] == 1 and log.count("다시 잡음") == 1, log[-1500:]
+    assert grips(w) == ["450", "c", "450", "450", "c", "450"]
+
+
+def test_regrasp_limits():
+    """쓸기 하나에 한 번, 실행 하나에 MOST 번까지. 놓쳤거나 움직이다 멈췄으면 반납하러 가지 않는다."""
+    class Hand(regrasp.Regrasp):
+        holding, fault, width, find, view, did = True, False, 19.6, True, "찍는 자리", ()
+
+        def log(self, text):
+            pass
+
+        def go(self, pose):
+            self.did += (pose,)
+
+        def put(self):
+            self.holding, self.did = False, (*self.did, "반납")
+
+        def pick(self):
+            self.holding, self.did = True, (*self.did, "집기")
+    h = Hand()
+    assert h.regrasp(0, "") and h.did == ("반납", "찍는 자리", "집기") and h.known == {} and not h.regrasp(0, "")
+    assert [h.regrasp(n, "") for n in range(1, 7)] == [True] * 4 + [False] * 2
+    for bad in (dict(fault=True), dict(width=5.0), dict(holding=False)):
+        h = Hand()
+        vars(h).update(bad)
+        assert not h.regrasp(0, "") and not h.did
+    assert regrasp.slipped(SLIP) and not regrasp.slipped("벽마다 보여야 할 돌기") and not regrasp.slipped("색 영상 0/10장")

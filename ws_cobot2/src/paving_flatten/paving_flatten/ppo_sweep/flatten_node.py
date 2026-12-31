@@ -51,7 +51,8 @@ from dsr_msgs2 import srv
 
 from . import bed_reference, blade, gripper, height_map as hmap, lookahead, planner, rim, robust, rolling, sand_sim as sim, stroke_node
 from .accelerator import Accelerator
-from .approach import Approach, Refused
+from ..regrasp import Regrasp
+from .approach import Adrift, Approach, Refused
 from .camera_pick import CameraPick, check_speed
 from .choose import cut_depth, gentle
 from .evaluate import WALLS
@@ -103,7 +104,7 @@ def settle(faces, last):
     return np.array([move[0], move[1:].mean()])
 
 
-class Flatten(Approach, CameraPick):
+class Flatten(Regrasp, Approach, CameraPick):
     wall_edges = True            # 지도를 찍을 때 색 영상도 받는다 (stroke_node.see)
     force = 20.0                 # 힘이 이만큼 넘게 변하면 멈춘다 (N)
     sweep_speed = 30.0           # 쓰는 속도 (mm/s). 1차의 마지막 실기 설정과 같음 (2026-12-28 사용자 요청. 이전 10)
@@ -494,8 +495,8 @@ class Flatten(Approach, CameraPick):
         """쓸기 하나를 골라 쓴다. 할 수 없는 쓸기면 지도를 뒤집어 다른 쓸기를 고른다. 반환: 실제로 쓴 쓸기. 계획만 하거나 작업자가 끝내면 None."""
         self.options = self.live.candidates(n, z, p, self.log) if not self.rolling and self.live is not None and self.worker.enabled else {}
         order = list(self.options) + [i for i in range(4) if i not in self.options]
-        for flip in order:
-            started = time.monotonic()
+        while order:
+            flip, started = order.pop(0), time.monotonic()
             try:
                 try:
                     act, low, push, new = self.checked(z, n, p, flip)
@@ -543,6 +544,8 @@ class Flatten(Approach, CameraPick):
                 return command
             except Refused as e:
                 self.log(f"이 쓸기는 하지 않음: {e}. {'다른 쓸기를 고름' if flip < 3 else ''}")
+                if isinstance(e, Adrift) and self.regrasp(n, e):
+                    self.expected, order = self.state()[0], [flip, *(i for i in range(4) if i != flip)]      # 같은 쓸기부터 다시 해 본다
         raise RuntimeError("고른 쓸기 네 개를 모두 할 수 없음")
 
     def rolling_loop(self):

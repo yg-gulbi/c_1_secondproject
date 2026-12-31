@@ -1866,14 +1866,16 @@ def test_first_and_last_row_go_to_v2_too(monkeypatch, k):
 
 
 @pytest.mark.parametrize("reply,curb", [(None, 9.0), (DONE, None)])
-def test_hole_falls_back_to_ours(monkeypatch, reply, curb):
-    """v2 가 못 하거나 연석을 못 재면 전처럼 직접 고름."""
+def test_hole_v2_cannot_fill_asks(monkeypatch, reply, curb):
+    """12-31 사용자 "예비쓸기는 하지마": v2 가 못 하거나 연석을 못 재면 직접 쓸지 않고 물음."""
     w = World()
     w.curb = curb and GRAVEL + curb
     w.dent("lower", "1", 4, -6)
-    k = PatchLink(w, reply)
+    k, said = PatchLink(w, reply), []
+    k.ask = lambda code, msg, actions: said.append(msg) or "use"
     run(monkeypatch, w, link=k, hmi=True, wait_hmi=True, area="lower")
-    assert len(w.blocks) == 12 and w.strokes and not w.tool and bool(k.got) == (curb is not None), w.out[-6:]
+    assert len(w.blocks) == 12 and not w.strokes and not w.tool and bool(k.got) == (curb is not None), w.out[-6:]
+    assert any("v2 가 메꾸기를 못 함" in m for m in said), said
 
 
 def test_refill_that_gets_worse_asks(monkeypatch):

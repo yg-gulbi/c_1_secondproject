@@ -10,12 +10,12 @@ pytest.importorskip("onrobot_rg_msgs.srv")
 
 import test_serve_node
 from paving_flatten import ppo_node, serve_node
-from paving_flatten.ppo_sweep import grasp
+from paving_flatten.ppo_sweep import approach, grasp
 from test_camera_pick import Bench
 from test_flatten_node import grips
 from test_grasp import PICK
 from test_pick_node import Dock
-from test_region_node import HOME, at, both
+from test_region_node import HOME, at, both, once
 from world import VIEW
 
 ASK = dict(kind="fix", area="lower")
@@ -106,3 +106,16 @@ def test_same_as_real_runs():
     want = dict(mode="rolling", measure=True, find=True, descent_speed=20.0, sweep_speed=30.0, max_strokes=15, clear=2.4, edges=False, pipeline=False, held=False,
                 pick=[573.87, -222.85, 55.92, 171.80, 179.02, 82.32])
     assert ppo_node.SAME == want
+
+
+def test_slipped_blade_is_grasped_again(tmp_path, monkeypatch):
+    """12-31 사용자: 날이 밀려 잴 수 없으면 포기하지 않고 스크래퍼를 꽂았다가 카메라로 다시 찾아 잡고 이어서 쓴다."""
+    monkeypatch.setattr(approach.Approach, "gap_seen", once(approach.Approach.gap_seen, approach.Unseen))
+
+    def script(send, wait, w):
+        send(dict(ASK, req_id="a"))
+        wait(lambda m: m["req_id"] == "a" and m["state"] in serve_node.ENDED)
+    got, w = serve(tmp_path, monkeypatch, script)
+    end = got[-1][0]
+    assert end["state"] in ("done", "failed") and end["strokes"] == 1 and not end["holding"] and not end["blocked"], end
+    assert grips(w) == ["450", "c", "450", "450", "c", "450"] and np.allclose(w.pose, VIEW, atol=0.05)
