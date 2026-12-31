@@ -130,7 +130,7 @@ def test_cancel_anywhere_lifts_straight_before_moving_sideways():
 def test_return_passes_over_roller():
     """12-16 실기: 거치대로 돌아가다 세워 둔 롤러를 침 → 판 바닥이 롤러 꼭대기(117)보다 10 mm 넘게 위로 지나감."""
     _, _, moves, _ = run_cancelled_at(10 ** 6)
-    off, rack = cfg()['tamper']['plate_offset_mm'], cfg()['tamper']['put_pose']
+    off, rack = cfg()['tamper']['plate_offset_mm'], cfg()['tamper']['rack_pose']
     back = [(a, b) for a, b in moves if abs(b[0] - rack[0]) < 0.1 and abs(b[1] - rack[1]) < 0.1 and abs(a[1] - b[1]) > 1][-1]
     assert min(back[0][2], back[1][2]) - off >= 127.0
 

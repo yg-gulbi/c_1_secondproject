@@ -133,8 +133,8 @@ def test_order_and_result():
     assert e is None and names(robot) == ['open', 'close', 'probe', 'tap', 'probe', 'open']
     assert out['plate_before_mm'] == -14.0 and out['plate_settle_mm'] == 1.0 and out['taps'] == FLAT['tap']['count']
     docked = [q for q in robot.log if q[0] == 'watch']
-    assert len(docked) == 2 and docked[0][2][:2] == tuple(RACK[:2]) and docked[1][2][:2] == tuple(FLAT['tamper']['put_pose'][:2])
-    assert docked[0][2][2] == pytest.approx(RACK[2] + UP) and docked[1][2][2] == pytest.approx(FLAT['tamper']['put_pose'][2])
+    assert len(docked) == 2 and docked[0][2][:2] == tuple(RACK[:2]) and docked[1][2][:2] == tuple(RACK[:2])
+    assert docked[0][2][2] == pytest.approx(RACK[2] + UP) and docked[1][2][2] == pytest.approx(RACK[2] + UP + CFG['plate']['release_up_mm'])
     assert 1.0 <= UP <= 2.0
 
 

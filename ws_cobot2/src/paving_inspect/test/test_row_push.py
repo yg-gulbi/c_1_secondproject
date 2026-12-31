@@ -147,3 +147,41 @@ def test_small_force_before_the_face_is_not_a_block():
     r.dr.get_tool_force = lambda ref: [true(ref)[0] - (3.5 if r.goal is not None and r.f == 0.0 and r.t % 1 > .5 else 0.0), 0, 0, 0, 0, 0]
     out = go(r, p, 1, 'widen')
     assert r.moved == pytest.approx(2.0, abs=.5) and moved(out) > 1.0
+
+
+def close_row(contact):
+    """끝 줄 세 칸. contact: 칸 순서대로 밀 높이보다 이만큼 위에서 닿음 (None = 안 닿음)."""
+    cells, frame, block = layout()
+    p = plan_close(cells, frame, block, COEF, C)
+    r, todo = Row(-1, p[0]['xy'][0] - p[0]['face'], 3.0), list(contact)
+
+    def probe(x, y, z0, z1, o, q):
+        h = todo.pop(0)
+        r.pos = [x, y, z1 if h is None else z0, *o]
+        return types.SimpleNamespace(ok=h is not None, z=None if h is None else z1 + h, reason='below_limit' if h is None else 'contact')
+    r.probe_z = probe
+    return r, p
+
+
+def test_light_touch_on_the_curb_is_raised_and_pushed():
+    """12-31 14:18 실제: 가운데가 0.8 mm 위에서 닿아 건너뜀."""
+    r, p = close_row([0.8, None, None])
+    out = go(r, p, -1, 'close', True)
+    assert len(out) == 3 and not any('skipped' in q for q in out) and out[0]['moved_mm'] > 2.0
+    r, p = close_row([5.0, None, None])                          # 많이 높으면 가운데도 옆도 안 밂
+    assert [q.get('skipped') for q in go(r, p, -1, 'close', True)] == ['contact'] and r.most == 0
+
+
+def test_riding_over_the_block_stops_and_lifts_before_backing_off():
+    """12-31 14:18 실제: 블록 위로 올라탄 채 밀던 높이로 물러나다 안전 정지."""
+    r, p = close_row([None])
+    z, sleep = p[0]['z'], r.sleep
+
+    def ride(s):
+        sleep(s)
+        if r.goal is not None and r.pos[0] < p[0]['xy'][0] - p[0]['face'] - 1.0:
+            r.pos[2] = z + 2.5
+    r.sleep, r.slack = ride, 30.0
+    out = go(r, p[:1], -1, 'close', True)
+    i = next(i for i, q in enumerate(r.path) if q[2] == pytest.approx(z + 7.5))
+    assert out[0]['why'] == '블록을 타고 넘음' and r.path[i][0] < p[0]['xy'][0] - p[0]['face'] and r.path[i + 1][2] == pytest.approx(z + 7.5) and r.path[i + 1][0] > r.path[i][0]

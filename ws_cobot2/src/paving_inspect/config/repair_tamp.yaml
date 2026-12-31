@@ -18,7 +18,7 @@ plate:
   open_mm: 60.0                   # 손잡이 23.6 보다 넉넉하게
   slow_vel: 20                    # 거치대에서 집고 놓기 (tamp_flat.yaml grip_vel 과 같음. 전 10)
   near_mm: 60.0                   # 거치대 위 이 높이부터 천천히 (tamp_flat.yaml approach_dz_mm 과 같음)
-  release_up_mm: 0.5              # tamp_flat.yaml place_clear_mm 과 같음
+  release_up_mm: 1.5              # tamp_flat.yaml place_clear_mm 과 같음
   force_steps: [0, 16]
 
 zero:                             # 판 바닥이 블록 윗면 높이일 때의 TCP Z

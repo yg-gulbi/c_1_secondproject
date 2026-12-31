@@ -76,13 +76,16 @@ def push_x(robot, at, o, sign, face, limit, c, log, what, sleep=time.sleep, cloc
         plan_s = abs(goal[0] - x) / c['vel']
         while clock() - t0 < 2 * plan_s + 3.0:
             f = -sign * (float(dr.get_tool_force(dr.DR_BASE)[0]) - rest)        # 미는 반대 방향 힘만
-            now = robot.current_pos()[0]
+            pos = robot.current_pos()
+            now = pos[0]
             out['force_n'] = round(max(out['force_n'], f), 1)
             if out['touched'] is None and f > c['load_n'] and sign * (now - x) > face - c['early_mm']:
                 out['touched'] = round(now, 2)
             if out['touched'] is not None:
                 out['moved_mm'] = round(max(0.0, min(sign * (now - out['touched']), sign * (now - x) - face + 1.0)), 2)     # 닿기 전에 힘이 튀었어도 블록 면(±1)부터 셈
             stop = '끝까지 붙음' if f > c['push_n'] else f'{limit:.0f} mm 밀었음' if out['moved_mm'] >= limit else None
+            if pos[2] > z + c['ride_mm']:                                      # 12-31 14:18 실제: 24 mm 가도록 안 멈추고 블록 위로 올라탄 뒤 물러나다 안전 정지
+                stop = '블록을 타고 넘음'
             if stop is None and out['touched'] is None and sign * (now - x) > face + limit:
                 stop = '블록에 안 닿음'
             if stop:
@@ -106,7 +109,11 @@ def push_x(robot, at, o, sign, face, limit, c, log, what, sleep=time.sleep, cloc
         raise
     finally:
         dr.release_compliance_ctrl()
-    robot.movel([robot.current_pos()[0] - sign * c['off_mm'], y, z, *o], c['down_vel'], c['down_vel'])
+    now = robot.current_pos()
+    if now[2] > z + 0.5:                                                   # 들린 채면 그 높이에서 곧게 올린 뒤 물러남 (밀던 높이로 돌아가면 블록을 누름)
+        robot.movel([now[0], y, now[2] + 5.0, *o], c['down_vel'], c['down_vel'])
+        z = now[2] + 5.0
+    robot.movel([now[0] - sign * c['off_mm'], y, z, *o], c['down_vel'], c['down_vel'])
     log.info(f"{what}: {out['why']}, 블록이 움직인 거리 {out['moved_mm']:.1f} mm, 최대 {out['force_n']:.1f} N")
     return out
 
@@ -132,11 +139,18 @@ def run_row(robot, hand, plans, o, sign, limit, cfg, move, check, log, what, out
             (x, y), z = p['xy'], p['z']
             robot.movel([x, y, low, *o], *fast)
             q = robot.probe_z(x, y, z + cfg['probe_mm'], z, o, dict(check, stay_free=True))
-            if q.ok or q.reason != 'below_limit':
+            if q.ok and q.z is not None and q.z <= z + cfg['over_mm']:      # 경계석 돌기에 살짝 닿음: 조금 들어서 밂
+                log.info(f"{what} {p['cell']}번: 밀 높이보다 {q.z - z:+.1f} mm 에서 닿음 → {cfg['lift_mm']:.1f} mm 들어서 밂")
+                z = q.z + cfg['lift_mm']
+                robot.movel([x, y, z, *o], *slow)
+            elif q.ok or q.reason != 'below_limit':
                 log.warn(f"{what} {p['cell']}번: 밀 높이까지 못 내려감 ({q.reason}) → 건너뜀")
                 out.append({'cell': p['cell'], 'skipped': q.reason})
-            else:
-                out.append({'cell': p['cell'], **push_x(robot, [x, y, z], o, sign, p['face'], limit, cfg, log, f"{what} {p['cell']}번", **clocks)})
+                if outside and len(out) == 1 and len(plans) > 1:            # 가운데를 못 밀면 옆만 밀지 않음 (뒤의 세로 줄이 비틀림)
+                    log.warn(f'{what}: 가운데를 못 밀어 양옆도 밀지 않음')
+                    break
+                continue
+            out.append({'cell': p['cell'], **push_x(robot, [x, y, z], o, sign, p['face'], limit, cfg, log, f"{what} {p['cell']}번", **clocks)})
             now = robot.current_pos()
             robot.movel([now[0], y, low, *o], *slow)
     finally:
